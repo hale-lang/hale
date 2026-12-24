@@ -616,6 +616,9 @@ pub(super) fn emit<'a>(
     lifecycle: &[serde_json::Value],
     inferred_states: &[serde_json::Value],
     sampled: &[serde_json::Value],
+    transfers: &[serde_json::Value],
+    mapped_weights: &[serde_json::Value],
+    buffer_pipelines: &[serde_json::Value],
 ) -> Result<Option<(String, serde_json::Value)>, String> {
     let wasm = target.arch == TargetArch::Wasm32;
     let selected = select(model, table, p, theorems, target)?;
@@ -760,9 +763,11 @@ pub(super) fn emit<'a>(
     };
     // The comparison on every value of the bits read is stated over
     // the model's typed expressions, which a package has where a claim
-    // of its own is a refinement or uses a bit certificate. Ordered
-    // arrays also bring the typed expression module into Proofs.lean.
+    // of its own is a refinement, uses a bit certificate, or carries
+    // buffer projections.
     let typed_ready = bits_ready
+        || !replay::buffer::selected(model).is_empty()
+        || !replay::buffer::sequences(model).is_empty()
         || theorems.iter().any(|t| {
             table
                 .rows
@@ -777,8 +782,7 @@ pub(super) fn emit<'a>(
         });
     let by_values = |f: usize| {
         let b = &model.analyses.proof_bodies.functions[&model.entities.functions[f].name];
-        (typed_ready || (wasm && !arrays.is_empty()))
-            && b.ranked_value.is_none() && !b.inputs.is_empty() && b.term.is_ok()
+        typed_ready && b.ranked_value.is_none() && !b.inputs.is_empty() && b.term.is_ok()
     };
     // Check optimized enclosing entries, including call sites where LLVM
     // eliminated the original call entirely. The claim remains attached to
@@ -894,9 +898,6 @@ pub(super) fn emit<'a>(
         // A table read and a successful arena call are conditional value
         // evidence. Neither can discharge a progress, isolation or cost law.
         let checked_value = wasm
-            // Enabling the finite comparison for a sibling of an array
-            // must not change which entries can assume a runtime table.
-            && typed_ready
             && !b.export
             && !scratch
             && refined.contains(&f)
@@ -1514,7 +1515,15 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &mut bindings,
     );
     wasm_keyed::emit(&keyed, &mut text, &mut entries, &mut bindings);
-    let buffers = buffer::emit(&arrays, model, target, &bytes, &mut text)?;
+    let (buffers, linked_buffers) = buffer::emit(&arrays, model, target, &bytes, &mut text)?;
+    let (quantized_transfers, linked_mapped, linked_pipelines) = buffer::quantized::emit(
+        &linked_buffers,
+        model,
+        transfers,
+        mapped_weights,
+        buffer_pipelines,
+        &mut text,
+    )?;
     // Methods that are all open leave nothing to check on the linked
     // file. With no bound claim either, there is no artifact proof to
     // write, as when the program has no such method at all.
@@ -1650,6 +1659,15 @@ theorem {label}_bytes : noHost linked_{f} ∧
     }
     if !buffers.is_empty() {
         meta["buffers"] = json!(buffers);
+    }
+    if !quantized_transfers.is_empty() {
+        meta["quantized_transfers"] = json!(quantized_transfers);
+    }
+    if !linked_mapped.is_empty() {
+        meta["mapped_weights"] = json!(linked_mapped);
+    }
+    if !linked_pipelines.is_empty() {
+        meta["buffer_pipelines"] = json!(linked_pipelines);
     }
     if !methods.is_empty() {
         meta["methods"] = json!(methods);
