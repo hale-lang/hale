@@ -396,7 +396,7 @@ fn a_certified_array_routine_is_accepted_by_lean() {
         return;
     }
     let dir = scratch("array-certified");
-    let program = |slot: &str| {
+    let program = |slot: &str, saved: &str, mask: &str| {
         format!(
             "fn forwarded(cells: [Int; 4]) -> Int {{
     cells[0] = 4;
@@ -410,16 +410,20 @@ fn chosen(cells: [Int; 4], at: Int, x: Int) -> Int {{
     cells[0] = if !(x > 3 && at < 2) || x == 9 {{ at }} else {{ x }};
     return cells[at];
 }}
-group all_cells = {{ forwarded, chosen }};
+fn masked(cells: [Int; 4], x: Int) -> Int {{
+    let low = x & {saved};
+    return cells[x & {mask}] + low;
+}}
+group all_cells = {{ forwarded, chosen, masked }};
 claims {{ inside: require terminates(all all_cells); }}
 fn main() {{
     let mut cells = [1, 2, 3, 0];
-    println(forwarded(cells) + chosen(cells, 1, 7));
+    println(forwarded(cells) + chosen(cells, 1, 7) + masked(cells, 5));
 }}
 "
         )
     };
-    fs::write(dir.join("main.hl"), program("1")).unwrap();
+    fs::write(dir.join("main.hl"), program("1", "(1 + 2)", "3")).unwrap();
     let args = [
         "verify",
         "main.hl",
@@ -433,18 +437,26 @@ fn main() {{
     assert_eq!(code, 0, "{out} {err}");
     let m = manifest(&dir);
     let routines = m["array_routines"].as_array().unwrap();
-    assert_eq!(routines.len(), 2, "{m}");
+    assert_eq!(routines.len(), 3, "{m}");
     assert!(routines.iter().all(|r| r["status"] == "proved"));
 
-    // The guard that the stored literal passes.
-    fs::write(dir.join("main.hl"), program("4")).unwrap();
-    let (code, out, err) = run(&["verify", "main.hl"], &dir);
-    assert_ne!(code, 0, "{out} {err}");
-    let said = format!("{out} {err}");
-    assert!(
-        said.contains("`forwarded` has an array subscript"),
-        "{said}"
-    );
+    // The guard that the stored literal passes, and a mask that is a sum:
+    // Lean reads a bound from a literal mask alone, whether or not the
+    // same word was masked by a literal before.
+    for (which, text) in [
+        ("forwarded", program("4", "3", "3")),
+        ("masked", program("1", "3", "(1 + 2)")),
+        ("masked", program("1", "1", "(1 + 2)")),
+    ] {
+        fs::write(dir.join("main.hl"), text).unwrap();
+        let (code, out, err) = run(&["verify", "main.hl"], &dir);
+        assert_ne!(code, 0, "{out} {err}");
+        let said = format!("{out} {err}");
+        assert!(
+            said.contains(&format!("`{which}` has an array subscript")),
+            "{said}"
+        );
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 
