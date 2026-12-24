@@ -2,7 +2,7 @@ import Artifact
 open HaleCommand HaleProgram
 
 -- Run a few instructions as a routine of their own.
-private def program : Program := ⟨[],[],[],fun _ args _ => some (args,fun _ _ => true)⟩
+private def program : Program := ⟨[],[],[],fun _ args _ => [(args,fun _ _ => true)]⟩
 
 private def packed (width : Nat) (xs : List Nat) : Nat :=
   xs.foldr (fun x rest => x + 2^width*rest) 0
@@ -166,7 +166,7 @@ private def linked (order : List Nat) (read : Code → Routine) (caller callee :
   let at_ := 0x1000+caller.length
   let f := read ⟨0x1000,caller.length,packed 8 caller,[]⟩
   let g := read ⟨at_,callee.length,packed 8 callee,[]⟩
-  let p : Program := ⟨order,[(at_,g)],[],fun _ args _ => some (args,fun _ _ => true)⟩
+  let p : Program := ⟨order,[(at_,g)],[],fun _ args _ => [(args,fun _ _ => true)]⟩
   let (v,_) ← p.run 64 f (f.read 0 f.start) [] [] 0 {}
   v
 
@@ -255,27 +255,50 @@ example : pushed 0 = some (.lit 7) ∧ pushed 1 = some (.lit 8) ∧ pushed 2 = s
 example : sysWord [0x53,0x48,0xf7,0xe0,0x48,0x89,0xd3,0x53,0xeb,0x0b,0xb8,1,0,0,0,0x48,0xf7,0xe0,
     0x58,0x5b,0xc3,0xeb,0xf3] (2^40) = some (2^16) := by decide +kernel
 -- Two words that every source call shares are gone from the call, and the
--- last argument has moved up. Without that rule, or in another order, the
--- same words are no such call. A word that was not matched is unknown.
-example : passed [(false,(· == some 9)),(true,(· == some 2)),(true,(· == some 5)),(false,(· == some 7))]
-    [some 9,some 7,some 1] = some [some 9,some 7,none] := by decide +kernel
-example : passed [(true,(· == some 2)),(false,(· == some 7))] [none,some 7] =
-    some [none,some 7] := by decide +kernel
-example : passed [(false,(· == some 9)),(false,(· == some 2)),(false,(· == some 7))]
-    [some 9,some 7] = none := by decide +kernel
-example : passed [(false,(· == some 9)),(true,(· == some 2)),(false,(· == some 7))]
-    [some 7,some 9] = none := by decide +kernel
+-- last argument has moved up. Another number of them, or another order,
+-- is no such call. Only words that were matched can be read.
+private def four : List (Bool × (Option Nat → Bool)) :=
+  [(false,(· == some 9)),(true,(· == some 2)),(true,(· == some 5)),(false,(· == some 7))]
+
+example : (List.range 4).map (passed · four [some 9,some 7,some 1]) = [false,false,true,false] := by
+  decide +kernel
+example : passed 2 four [some 7,some 9] = false ∧ passed 0 four [some 9,some 2,some 5,some 7] = true := by
+  decide +kernel
+example : passed 0 [(true,(· == some 2)),(false,(· == some 7))] [none,some 7] = true := by decide +kernel
+example : first 2 [some 9,some 7,some 1] = [some 9,some 7,none] := by decide +kernel
 -- Every source call passes 4 and returns 4. A function with the 4 built
 -- in may be called with 5 left in its register. A function that reads the
 -- register may not, even if it returns 4: lea rax,[rsi-1]; ret.
 private def fixedWord (code : List Nat) (rsi : Nat) : Option Nat := do
-  let call := fun _ args _ => matched args (passed [(true,(· == some 4))] args.tail) fun v _ => v == some 4
-  let p : Program := ⟨[7,6],[(0,readSys [] ⟨0,code.length,packed 8 code,[]⟩)],[],call⟩
+  let asks := fun args omitted => if passed omitted [(true,(· == some 4))] args then
+    [fun v _ => v == some 4] else []
+  let p : Program := ⟨[7,6],[(0,readSys [] ⟨0,code.length,packed 8 code,[]⟩)],[],
+    fun _ args _ => ways (asks args.tail) args 1 2 0⟩
   (← p.enter 0 [some 0,some rsi] {}).1
 
 example : fixedWord [0xb8,4,0,0,0,0xc3] 5 = some 4 := by decide +kernel
 example : fixedWord [0x48,0x8d,0x46,0xff,0xc3] 5 = none := by decide +kernel
 example : fixedWord [0x48,0x89,0xf0,0xc3] 4 = some 4 := by decide +kernel
+-- The source calls f(4,4) and f(4,7), and f adds. Only the first word is
+-- shared. A linked call that passes 4 and 7 is the second one, whichever
+-- comes first in the list. A function with the 4 built in,
+-- lea rax,[rsi+4]; ret, may be called with 4 and an old 7 beside it.
+private def twoCalls (calls : List (Nat × Nat)) (code : List Nat) (rsi rdx : Nat) : Option Nat := do
+  let asks := fun args omitted => calls.filterMap fun (a,b) =>
+    if passed omitted [(true,(· == some a)),(false,(· == some b))] args then
+      some fun v _ => v == some (a+b) else none
+  let p : Program := ⟨[7,6,2],[(0,readSys [] ⟨0,code.length,packed 8 code,[]⟩)],[],
+    fun _ args _ => ways (asks args.tail) args 2 3 0⟩
+  (← p.enter 0 [some 0,some rsi,some rdx] {}).1
+
+private def bothOrders := [[(4,4),(4,7)],[(4,7),(4,4)]]
+example : bothOrders.map (twoCalls · [0x48,0x8d,0x04,0x16,0xc3] 4 7) = [some 11,some 11] := by
+  decide +kernel
+example : bothOrders.map (twoCalls · [0x48,0x8d,0x46,4,0xc3] 4 7) = [some 8,some 8] := by
+  decide +kernel
+-- lea rax,[rsi+rdx-3]; ret returns 8 too, and it reads the old 7.
+example : bothOrders.map (twoCalls · [0x48,0x8d,0x44,0x16,0xfd,0xc3] 4 7) = [none,none] := by
+  decide +kernel
 -- push r12; mov r12d,8; mov ecx,1; push 7; push 3; shlx rax,[rsp+r12],rcx;
 -- add rsp,16; pop r12; ret. The index is part of the address, and this
 -- form is not read. Without the index it shifts the 3.
