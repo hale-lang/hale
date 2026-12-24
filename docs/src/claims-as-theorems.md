@@ -838,7 +838,8 @@ The claims cover these fields after alignment. They leave stream
 parsing, capacity checks and the surrounding zlib format open.
 
 The same four claims are checked on the linked code. Build the program
-and add `--lean-artifact`:
+and add `--lean-artifact`. For Wasm32, pass `--target wasm32` to both
+commands and use `lengths.wasm` as the output and artifact path.
 
 ```sh
 hale build tests/lean/verification/lengths.hl -o lengths.bin
@@ -856,9 +857,14 @@ for the source body, and compares the two circuits as functions.
 `HaleWord.bits_agree` then says the linked entry returns, on every
 input, what the model's evaluator gives for the body. Change one bit
 of a constant in the linked function and the comparison fails, and
-with it the artifact proof. This works on Linux x86-64 and macOS ARM64
-today, for functions made of masks, constant shifts, or, exclusive or
-and complement.
+with it the artifact proof. This works on Linux x86-64, macOS ARM64
+and Wasm32 for functions made of masks, constant shifts, or, exclusive
+or and complement.
+
+On Wasm32 the compiler can duplicate the low sixteen bits by multiplying
+them by 65,537. The reader checks that the two copies occupy disjoint
+bits before treating the product as a bitwise or. With a wider mask
+the copies could overlap and the addition could carry.
 
 ## Checking a decoder with a finite input field
 
