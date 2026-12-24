@@ -85,7 +85,9 @@ inductive Operand where
 /-- ModRM at `p`, with `tail` immediate bytes after the operand. Gives
     the register field, the operand and the position after it. Forms:
     register, [base], [base+disp8], [base+disp32], [RSP+disp],
-    [R12+disp] and [RIP+disp32]. An index register is refused. -/
+    [R12+disp], [RIP+disp32] and a base with a scaled index and a
+    displacement. A base or an index that points into the frame is
+    refused where there is an index, and so is an index with no base. -/
 def modrm (base : Nat) (code : List Nat) (p rex tail : Nat) (s : State) :
     Option (Nat × Operand × Nat) := do
   let m ← code[p]?
@@ -93,6 +95,16 @@ def modrm (base : Nat) (code : List Nat) (p rex tail : Nat) (s : State) :
   let reg := m / 8 % 8 + 8 * (rex / 4 % 2)
   let rm := m % 8
   if mode == 3 then return (reg, .reg (rm + 8 * (rex % 2)), p+1)
+  if rm == 4 && ((← code[p+1]?) / 8 % 8 != 4 || rex / 2 % 2 == 1) then
+    let sib ← code[p+1]?
+    guard (sib % 8 != 4 && !(mode == 0 && sib % 8 == 5))
+    let b := s.get (sib % 8 + 8 * (rex % 2))
+    let i := s.get (sib / 8 % 8 + 8 * (rex / 2 % 2))
+    guard (!b.hasFrame && !i.hasFrame)
+    let a := Term.add b (if sib / 64 == 0 then i else .shl i (sib / 64))
+    if mode == 0 then return (reg, .mem a, p+2)
+    if mode == 1 then return (reg, .mem (a.offset (signed (← code[p+2]?) 8)), p+3)
+    return (reg, .mem (a.offset (signed (← le32 code (p+2)) 32)), p+6)
   if rm == 4 then
     -- A SIB byte with no index names the stack pointer, or R12 with
     -- REX.B.
@@ -367,8 +379,15 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       guard (imm < 128)
       return ← s.probe a bytes imm (next+1)
     | .reg r, 7 =>
-      guard (r != 4 && imm < 128)
+      -- Against a register a negative literal is read on whole words.
+      guard (r != 4 && (imm < 128 || wide))
+      let imm := if imm < 128 then imm else 2^64 - 256 + imm
       return .go (next+1) (s.subtracted ⟨bytes, s.get r, .lit imm, .eq⟩)
+    | .reg r, 6 =>
+      -- XOR with imm8, sign-extended, on whole words.
+      guard (r != 4 && wide)
+      let v := Term.bxor (s.get r) (.lit (if imm < 128 then imm else 2^64 - 256 + imm))
+      return .go (next+1) {s.put r v with flags := some ⟨8, v, .lit 0, .eq⟩}
     | .reg r, 4 =>
       -- AND with imm8, which is sign-extended to the operand size. A
       -- 32-bit result has nothing above its low half either way. AND
@@ -499,11 +518,16 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     | .mem a => return ← s.modify a (·.offset d) next
   if op == 0xc7 then
     let (reg,operand,next) ← modrm base code (p+1) rex 4 s
-    let .mem a := operand | none
     guard (reg % 8 == 0)
     let imm ← le32 code next
-    guard (imm < 2^31)
-    return ← s.store a 8 (.lit imm) (next+4)
+    match operand with
+    | .mem a =>
+      guard (imm < 2^31)
+      return ← s.store a 8 (.lit imm) (next+4)
+    | .reg r =>
+      -- The literal is sign-extended.
+      guard (r != 4)
+      return .go (next+4) (s.put r (.lit (if imm < 2^31 then imm else 2^64 - 2^32 + imm)))
   let m ← code[p+1]?
   let sib := (code[p+2]?).getD 0
   let index := sib / 8 % 8 + 8 * (rex / 2 % 2)
@@ -763,6 +787,22 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     guard (rn != 31)
     let c := s.compare (if w >>> 31 == 1 then 8 else 4) (s.get rn) ((w >>> 10) % 4096)
     return .go (pc+4) (s.subtracted c)
+  if w &&& 0xffc0001f == 0xb100001f then
+    -- CMN Xn,#imm12 leaves the flags of the comparison of Xn with
+    -- -imm. With zero the carry is not a subtraction's.
+    let imm := (w >>> 10) % 4096
+    guard (rn != 31 && imm != 0)
+    return .go (pc+4) (s.subtracted ⟨8, s.get rn, .lit (2^64 - imm), .eq⟩)
+  if w &&& 0xffa0fc00 == 0xf8207800 then
+    -- LDR and STR Xt,[Xn,Xm,LSL #3].
+    let b := s.get rn
+    let i := s.get ((w >>> 16) % 32)
+    guard (rn != 31 && (w >>> 16) % 32 != 31 && !b.hasFrame && !i.hasFrame)
+    let a := Term.add b (.shl i 3)
+    if (w >>> 22) % 2 == 1 then
+      guard (rd != 31)
+      return ← s.load a 8 rd (pc+4)
+    return ← s.store a 8 (if rd == 31 then .lit 0 else s.get rd) (pc+4)
   if w &&& 0x1f800000 == 0x12000000 then
     -- AND, ORR, EOR and ANDS with a bitmask immediate, on a whole word
     -- or on its low half. ANDS leaves the flags of its result against
