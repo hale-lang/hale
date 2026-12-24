@@ -46,6 +46,16 @@ fn artifact<'a>(
     Ok((file, symbol))
 }
 
+/// The address ranges of the artifact's code.
+pub(crate) fn code(target: TargetSpec, bytes: &[u8]) -> Result<Vec<std::ops::Range<u64>>, String> {
+    let (file, _) = artifact(target, bytes, "")?;
+    Ok(file
+        .sections()
+        .filter(|s| s.kind() == object::SectionKind::Text)
+        .map(|s| s.address()..s.address() + s.size())
+        .collect())
+}
+
 /// The function's definitions in the artifact: text symbols of that
 /// name with the asked visibility.
 fn definitions<'a, 'f>(

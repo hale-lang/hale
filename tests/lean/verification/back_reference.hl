@@ -1,0 +1,33 @@
+// The second half of a window of eight words is filled from what lies
+// `back` words before, `length` words of it. That is the copy of a
+// dictionary coder: where the length exceeds the distance, it repeats
+// words it has just written. A malformed pair writes nothing.
+fn expand(window: [Int; 8], back: Int, length: Int) -> Int {
+    if back < 1 || back > 4 { return 0 - 1; }
+    if length < 0 || length > 4 { return 0 - 2; }
+    for i in 0..length { window[4 + i] = window[4 + i - back]; }
+    return length;
+}
+
+group copies = { expand };
+claims {
+    expands: require terminates(all copies);
+}
+
+fn tail(w: [Int; 8], a: Int, b: Int, c: Int, d: Int) -> Bool {
+    return w[4] == a && w[5] == b && w[6] == c && w[7] == d;
+}
+
+fn main() {
+    let mut run = [1, 2, 3, 4, 0, 0, 0, 0];
+    std::test::assert(expand(run, 1, 4) == 4 && tail(run, 4, 4, 4, 4), "a run of one word");
+    let mut pair = [1, 2, 3, 4, 0, 0, 0, 0];
+    std::test::assert(expand(pair, 2, 3) == 3 && tail(pair, 3, 4, 3, 0), "a pair and a half");
+    let mut far = [1, 2, 3, 4, 0, 0, 0, 0];
+    std::test::assert(expand(far, 4, 4) == 4 && tail(far, 1, 2, 3, 4), "no overlap");
+    let mut kept = [1, 2, 3, 4, 5, 6, 7, 8];
+    std::test::assert(expand(kept, 3, 0) == 0 && tail(kept, 5, 6, 7, 8), "no length");
+    std::test::assert(expand(kept, 0, 2) == -1 && expand(kept, 5, 2) == -1, "no such distance");
+    std::test::assert(expand(kept, 1, 5) == -2 && expand(kept, 1, -1) == -2, "no such length");
+    std::test::assert(tail(kept, 5, 6, 7, 8), "nothing written");
+}
