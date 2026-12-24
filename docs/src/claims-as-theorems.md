@@ -1152,8 +1152,26 @@ that writes before it has tested its input. `berths.hl` beside
 `pattern_fill.hl` in `tests/lean/verification` has a swap in place and
 a guarded write.
 
-A branch inside a loop over an array is not followed yet, and neither
-is a loop whose length depends on the input.
+The length can come from the input as well. This is the copy of a
+dictionary coder, where a length beyond the distance repeats words that
+the same call has just written:
+
+```hale,fragment
+fn expand(window: [Int; 8], back: Int, length: Int) -> Int {
+    if back < 1 || back > 4 { return 0 - 1; }
+    if length < 0 || length > 4 { return 0 - 2; }
+    for i in 0..length { window[4 + i] = window[4 + i - back]; }
+    return length;
+}
+```
+
+Without the test of `length > 4` the claim is refused, since the fifth
+round writes past the window. A loop may also branch in each round, or
+return from the middle, as the searches in `shelves.hl` do. The routine
+has a step for every round of every path, up to 128 in all, so this is
+for short buffers. Where the compiler turns the loop into a call of
+`memset` or `memcpy`, `returns_F` still holds and the report lists the
+linked entry as open.
 
 ## Auditing an application with a linked record and an array result
 
