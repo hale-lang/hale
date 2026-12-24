@@ -199,6 +199,16 @@ fn checked_hale_programs_preserve_type_semantics_returns_expressions_and_limits(
 
     let money_bounds =
         parse_formula("implies(0 <= fee && fee <= rev, 0 <= result && result <= rev)");
+    let record_reply = Formula {
+        binders: vec![],
+        body: Condition::Compare(
+            Compare::Eq, Word::Arg(Reference::Reply("previous".into())), Word::Arg(Reference::Result),
+        ),
+    };
+    assert!(matches!(
+        prove_function_contract(meanings, escrow_m_id, escrow_m_b, &record_reply, Limits::default()),
+        Err(Failure::InvalidFormula(message)) if message.contains("method projection")
+    ));
     let money_proof = prove_function_contract(
         meanings,
         escrow_m_id,

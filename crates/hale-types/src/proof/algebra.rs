@@ -1764,6 +1764,9 @@ fn check_spec_domains(
             Word::Lit(0) => Ok(FormulaVal::ZeroLit),
             Word::Lit(_) => Ok(FormulaVal::RawLit),
             Word::Arg(r) => match r {
+                Reference::Reply(_) => Err(Failure::InvalidFormula(
+                    "record replies require a method projection".into(),
+                )),
                 Reference::Count(..) | Reference::Element(..) => Err(Failure::InvalidFormula(
                     "list observations require receiver state".into(),
                 )),
@@ -2102,6 +2105,9 @@ pub fn prove_function_contract(
     let mut goal = spec
         .body
         .bind(&mut |v| match v {
+            Reference::Reply(_) => Err(Failure::InvalidFormula(
+                "record replies require a method projection".into(),
+            )),
             Reference::Count(..) | Reference::Element(..) => Err(Failure::InvalidFormula(
                 "list observations require receiver state".into(),
             )),

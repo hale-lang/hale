@@ -6,6 +6,7 @@ use hale_types::proof::structural::{BitLaw, Derivation, Lemma, Prefix, Proof};
 use std::{collections::BTreeSet, fmt::Write};
 
 mod execution;
+pub(in crate::verbs::check::lean) use execution::calls;
 mod guarded;
 mod modular;
 mod measure;

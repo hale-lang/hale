@@ -192,24 +192,14 @@ pub(super) fn statement(
             continue;
         }
         let spec = reference.0.index();
-        for (idx, (f, t, alg_proof)) in entries.iter().enumerate() {
+        for (idx, (f, t, algebra)) in entries.iter().enumerate() {
             if !has(*f) {
                 continue;
             }
-            let mut extra_defs = String::new();
             let i = f.index();
             let lhs = word(t);
             let rhs = word(reference.1);
-            let check = super::refinement::member_equality(
-                &mut extra_defs,
-                ordinal,
-                idx,
-                *n,
-                t,
-                reference.1,
-                alg_proof.as_ref(),
-            );
-            out.push_str(&extra_defs);
+            let check = super::refinement::agreement(ordinal, idx, *n, t, reference.1, algebra.is_some());
             writeln!(out,"theorem execution_{i} : HaleIR.SameWord r{i}.code.run r{spec}.code.run := by
   have agree : ∀ ρ : HaleIR.Inputs {n}, (@HaleIR.eval {n} ρ .word {lhs}) = (@HaleIR.eval {n} ρ .word {rhs}) := {check}
   exact HaleIR.Projects.transfer projection_{i} projection_{spec} agree").unwrap();

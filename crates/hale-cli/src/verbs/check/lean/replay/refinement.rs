@@ -78,42 +78,34 @@ pub(super) fn bit_equality(inputs: usize, x: &Term, y: &Term) -> Option<String> 
     ))
 }
 
-pub(super) fn member_equality(
-    definitions: &mut String,
+/// Reuse the same member proof in the law and in execution transfer.
+pub(super) fn agreement(
     ordinal: u32,
     idx: usize,
     inputs: usize,
     actual: &Term,
-    expected: &Term,
-    alg_proof: Option<&Proof>,
+    spec: &Term,
+    algebra: bool,
 ) -> String {
-    if let Some(ap) = alg_proof {
-        let args: String = (0..inputs)
-            .map(|i| format!(" (ρ (⟨{i}, by decide⟩ : Fin {inputs}))"))
-            .collect();
-        let intro_binder = if inputs == 0 { "_" } else { "ρ" };
-        let needs_congr = term_has_if(actual) || term_has_if(expected);
-        let helper = format!("algebra_refines_{ordinal}_{idx}");
-        if !definitions.contains(&format!("\ntheorem {helper} :")) {
-            let (stmt, cert_body) =
-                hale_types::proof::algebra::emit_lean_statement_and_proof(ap)
-                    .expect("checked Carrier::INT algebraic refinement certificate");
-            definitions.push_str(&format!("\ntheorem {helper} : {stmt} := {cert_body}\n"));
-        }
-        if needs_congr {
-            format!(
-                "by intro {intro_binder}; refine HaleIR.eq_evalProp ?_; exact {helper}{args}"
-            )
-        } else {
-            format!("by intro {intro_binder}; exact {helper}{args}")
-        }
-    } else if let Some(term) = bit_equality(inputs, actual, expected) {
-        format!("by have h := {term}; exact h")
+    if !algebra {
+        return bit_equality(inputs, actual, spec)
+            .map(|term| format!("by have h := {term}; exact h"))
+            .unwrap_or_else(|| {
+                format!(
+                    "by intro ρ; simp only [HaleIR.eval] <;> exact ({})",
+                    super::SOLVE
+                )
+            });
+    }
+    let helper = format!("algebra_refines_{ordinal}_{idx}");
+    let args: String = (0..inputs)
+        .map(|i| format!(" (ρ (⟨{i}, by decide⟩ : Fin {inputs}))"))
+        .collect();
+    let intro_binder = if inputs == 0 { "_" } else { "ρ" };
+    if term_has_if(actual) || term_has_if(spec) {
+        format!("by intro {intro_binder}; refine HaleIR.eq_evalProp ?_; exact {helper}{args}")
     } else {
-        format!(
-            "by intro ρ; simp only [HaleIR.eval] <;> exact ({})",
-            super::SOLVE
-        )
+        format!("by intro {intro_binder}; exact {helper}{args}")
     }
 }
 
@@ -138,14 +130,20 @@ pub(super) fn statement(
     );
     let mut entry_proofs = Vec::with_capacity(entries.len());
     for (idx, (_, actual, alg_proof)) in entries.iter().enumerate() {
-        entry_proofs.push(member_equality(
-            definitions,
+        if let Some(ap) = alg_proof {
+            let helper = format!("algebra_refines_{ordinal}_{idx}");
+            let (stmt, cert_body) =
+                hale_types::proof::algebra::emit_lean_statement_and_proof(ap)
+                    .expect("checked Carrier::INT algebraic refinement certificate");
+            definitions.push_str(&format!("\ntheorem {helper} : {stmt} := {cert_body}\n"));
+        }
+        entry_proofs.push(agreement(
             ordinal,
             idx,
             inputs,
             actual,
             reference.1,
-            alg_proof.as_ref(),
+            alg_proof.is_some(),
         ));
     }
     let proof = entry_proofs

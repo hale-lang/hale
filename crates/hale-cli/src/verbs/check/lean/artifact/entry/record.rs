@@ -173,6 +173,8 @@ pub(super) fn cells(
     machine: &StateMachine,
     pointer_bytes: usize,
 ) -> Result<Vec<Cell>, String> {
+    // A composed leaf can return a reply through a hidden pointer.
+    // Its service updates need their own calling convention proof.
     if machine.composed && machine.children.is_empty() {
         return Err("composed updates require a linked storage proof".into());
     }

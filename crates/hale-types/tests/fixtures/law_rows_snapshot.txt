@@ -87,6 +87,8 @@ crates/hale-cli/tests/lean_verify.rs#5	two	count subscribers(topic Pings) == 1	H
 crates/hale-cli/tests/lean_verify/verification.rs#0	growing	require preserves(all gauges, (probe.peak >= old(probe.peak)))	Holds	None
 crates/hale-cli/tests/lean_verify/verification.rs#0	ordered	require invariant(all gauges, (observed <= probe.peak))	Holds	None
 crates/hale-cli/tests/lean_verify/verification.rs#0	warm	require invariant(all gauges, observed >= 0)	Holds	None
+crates/hale-cli/tests/lean_verify/verification/buffer_calls.rs#0	count	require refines(all totals, four)	Holds	None
+crates/hale-cli/tests/lean_verify/verification/buffer_calls.rs#0	small	require ensures(all writes, ((result >= 0) && (result <= 31)))	Holds	None
 crates/hale-cli/tests/model_cli.rs#0	wired	require subscribes(some subs, topic Evt)	Holds	None
 crates/hale-cli/tests/model_diff.rs#0	consumed	require subscribes(some workers, topic Evt)	Holds	None
 crates/hale-cli/tests/placement_artifact.rs#0	separated	require separate_domains(all left, all right)	Holds	None

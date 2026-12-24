@@ -11,10 +11,11 @@ const WASM: &str = include_str!("../../../../../../lean/Verification/Wasm.lean")
 const TRANSFER: &str = include_str!("../../../../../../lean/Verification/Transfer.lean");
 const LIMIT: u64 = 32768;
 
-pub(super) fn emit(
+pub(super) fn emit<'a>(
     snap: &Snapshot,
     path: &Path,
-    model: &ApplicationModel,
+    model: &'a ApplicationModel,
+    checks: &hale_types::proof::Evaluation<'a, '_>,
     table: &hale_model::ClaimIrTable,
     p: &Projection,
     theorems: &[Theorem],
@@ -23,7 +24,7 @@ pub(super) fn emit(
     let target = snap
         .demand_target()
         .map_err(|_| "could not resolve artifact target")?;
-    if let Some(package) = entry::emit(target.effective, path, model, table, p, theorems, model_of)?
+    if let Some(package) = entry::emit(target.effective, path, model, checks, table, p, theorems, model_of)?
     {
         return Ok(package);
     }

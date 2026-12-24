@@ -9,11 +9,11 @@ use hale_types::proof::Evidence;
 
 pub(in crate::verbs::check::lean) struct Law<'a> {
     ordinal: u32,
+    refinement: String,
     slot: usize,
     inputs: usize,
     members: Vec<(usize, &'a Term)>,
     reference: String,
-    refines_witness: String,
     spec: &'a Term,
     image: String,
     proof: String,
@@ -28,15 +28,15 @@ impl Law<'_> {
         let label = crate::verbs::lean_evidence::label("sampling", &self.row);
         let Self {
             ordinal,
+            refinement,
             slot,
-            refines_witness,
             image,
             ..
         } = self;
         text.push_str(&format!(
             "
 theorem {label} : {image} :=
-  HaleIR.Sampling.checked {refines_witness} (by
+  HaleIR.Sampling.checked {refinement} (by
     intro ρ a
     simp [HaleIR.Sampling.sample, HaleIR.eval, HaleIR.Sampling.put] <;> grind)
 
@@ -103,12 +103,11 @@ pub(in crate::verbs::check::lean) fn discover<'a>(
             .map(|(id, t, _)| format!("⟨{}, {}⟩", id.index(), word(t)))
             .collect::<Vec<_>>()
             .join(", ");
-        let refines_witness =
-            if super::quantity::refinement_uniform_quantity(entries).is_some() {
-                format!("{refinement}.2")
-            } else {
-                refinement.clone()
-            };
+        let selected = if super::quantity::refinement_uniform_quantity(entries).is_some() {
+            format!("{refinement}.2")
+        } else {
+            refinement.clone()
+        };
         let image = format!(
             "@HaleIR.Sampling.Image {inputs} model {} ⟨{}, {reference_code}⟩ [{members}] ⟨{slot}, by decide⟩",
             group.index(), reference.0.index()
@@ -119,12 +118,12 @@ pub(in crate::verbs::check::lean) fn discover<'a>(
         });
         laws.push(Law {
             ordinal,
+            refinement: selected,
             slot,
             inputs: *inputs,
             members: entries.iter().map(|(id, t, _)| (id.index(), *t)).collect(),
             spec: reference.1,
             reference: format!("⟨{}, {reference_code}⟩", reference.0.index()),
-            refines_witness,
             image,
             proof: String::new(),
             row,

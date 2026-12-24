@@ -913,10 +913,9 @@ fn evaluate_row<'a>(batch: &Evaluation<'a, '_>, q: &Goal) -> Result<Vec<Evidence
             if matches!(facts.measured.get(&id).map(|m| &m.operation), Some(hale_model::proof::Measured::Conversion { .. })) {
                 return quantity::conversion(facts, id, xs).map(|e| vec![e]);
             }
-            let fast_refines = (|| -> Result<Vec<Evidence<'a>>, Refusal> {
+            let fast_refines = (|| -> Result<Evidence<'a>, Refusal> {
                 let expected = value(label, reference)?;
                 let inputs = reference.inputs.len();
-                let mut rows = Vec::new();
                 let mut entries = Vec::new();
                 for member in xs {
                     let (name, arity, actual) = if let Some(step) = subject::get(m, *member) {
@@ -933,37 +932,24 @@ fn evaluate_row<'a>(batch: &Evaluation<'a, '_>, q: &Goal) -> Result<Vec<Evidence
                     equivalence(name, inputs, actual, expected.clone())?;
                     if let Some(step) = subject::get(m, *member) {
                         let (_, method) = step?;
-                        let post = Condition::Compare(
-                            hale_model::proof::Compare::Eq,
-                            Term::Arg(inputs + method.fields.len()),
-                            expected.clone(),
-                        );
-                        rows.push(Evidence::Invocation {
-                            function: f,
-                            method,
-                            inputs,
-                            post,
-                        });
+                        let post = Condition::Compare(hale_model::proof::Compare::Eq,
+                            Term::Arg(inputs + method.fields.len()), expected.clone());
+                        evidence.push(Evidence::Invocation { function: f, method, inputs, post });
                     }
                     entries.push((f, actual, None));
                 }
                 // The group table in the package is in FunctionId order.
                 entries.sort_by_key(|(f, ..)| f.index());
                 entries.dedup_by_key(|(f, ..)| f.index());
-                let roots = std::iter::once(id).chain(entries.iter().map(|(f, ..)| *f));
-                if let Some(p) = projection::collect(m, roots) {
-                    rows.push(Evidence::Projection(Box::new(p)));
-                }
-                rows.push(Evidence::Refinement {
+                Ok(Evidence::Refinement {
                     group: q.groups[0].group.expect("resolved before evaluation"),
                     inputs,
                     reference: (id, expected),
                     entries,
-                });
-                Ok(rows)
+                })
             })();
-            match fast_refines {
-                Ok(rows) => evidence.extend(rows),
+            let comparison = match fast_refines {
+                Ok(ev) => ev,
                 Err(e)
                     if !search
                         || reference.projection_issue.is_some()
@@ -1034,18 +1020,21 @@ fn evaluate_row<'a>(batch: &Evaluation<'a, '_>, q: &Goal) -> Result<Vec<Evidence
                     };
                     entries.sort_by_key(|(f, ..)| f.index());
                     entries.dedup_by_key(|(f, ..)| f.index());
-                    let roots = std::iter::once(id).chain(entries.iter().map(|(f, ..)| *f));
-                    if let Some(p) = projection::collect(m, roots) {
-                        evidence.push(Evidence::Projection(Box::new(p)));
-                    }
-                    evidence.push(Evidence::Refinement {
+                    Evidence::Refinement {
                         group: q.groups[0].group.expect("resolved before evaluation"),
                         inputs: reference.inputs.len(),
                         reference: (id, expected_term),
                         entries,
-                    });
+                    }
+                }
+            };
+            if let Evidence::Refinement { entries, .. } = &comparison {
+                let roots = std::iter::once(id).chain(entries.iter().map(|(f, ..)| *f));
+                if let Some(p) = projection::collect(m, roots) {
+                    evidence.push(Evidence::Projection(Box::new(p)));
                 }
             }
+            evidence.push(comparison);
         }
         Equivalent => {
             let ([a], [b]) = (&xs[..], &groups[1][..]) else {
