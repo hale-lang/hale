@@ -1,10 +1,11 @@
 //! Proof obligations over the checked application. The source producer
 //! projects bodies once. Selection and proof consumers use model rows only.
-mod algebra;
+pub mod algebra;
 pub mod bits;
 pub mod closure;
 mod command;
 mod decide;
+pub mod deduction;
 pub mod diagnostic;
 mod execute;
 pub mod formula;
@@ -630,6 +631,7 @@ fn equal(name: &str, a: &Affine, b: &Affine) -> Answer {
 /// the normalized result used to decide the verdict here.
 #[derive(Debug)]
 pub enum Evidence<'a> {
+    Algebra(Box<hale_model::proof::algebra::Proof>),
     Measured {
         domain: &'a hale_model::proof::meaning::Scalar,
         goal: Condition<usize>,
@@ -657,7 +659,11 @@ pub enum Evidence<'a> {
         group: GroupId,
         inputs: usize,
         reference: (hale_model::FunctionId, &'a Term),
-        entries: Vec<(hale_model::FunctionId, &'a Term)>,
+        entries: Vec<(
+            hale_model::FunctionId,
+            &'a Term,
+            Option<hale_model::proof::algebra::Proof>,
+        )>,
     },
     Linear {
         update: &'a Term,
@@ -734,8 +740,36 @@ pub fn evaluate<'a>(
 
 /// Search is an input to a judgment, never to executable lowering.
 pub fn evaluate_with_search<'a>(
-    search: bool, table: &ClaimIrTable, m: &'a ApplicationModel, q: &Goal,
+    search: bool,
+    table: &ClaimIrTable,
+    m: &'a ApplicationModel,
+    q: &Goal,
 ) -> Result<Vec<Evidence<'a>>, Refusal> {
+    Evaluation::new(search, table, m).evaluate(q)
+}
+
+/// A judgment or replay owns one immutable law selection. The structural
+/// worklist is lazy, so even an opted-in check pays for it only after
+/// direct and independent rewriting have left an open equation.
+pub struct Evaluation<'a, 't> {
+    search: bool,
+    table: &'t ClaimIrTable,
+    model: &'a ApplicationModel,
+    reuse: structural::Reuse<'a>,
+}
+
+impl<'a, 't> Evaluation<'a, 't> {
+    pub fn new(search: bool, table: &'t ClaimIrTable, model: &'a ApplicationModel) -> Self {
+        Self { search, table, model, reuse: structural::Reuse::default() }
+    }
+
+    pub fn evaluate(&self, q: &Goal) -> Result<Vec<Evidence<'a>>, Refusal> {
+        evaluate_row(self, q)
+    }
+}
+
+fn evaluate_row<'a>(batch: &Evaluation<'a, '_>, q: &Goal) -> Result<Vec<Evidence<'a>>, Refusal> {
+    let (search, table, m) = (batch.search, batch.table, batch.model);
     let mut evidence = Vec::new();
     use Predicate::*;
     if q.predicate.arity() != (q.groups.len(), q.topics.len()) {
@@ -837,50 +871,135 @@ pub fn evaluate_with_search<'a>(
                 return Err(Invalid(format!("ambiguous reference function `{spec}`")));
             }
             let (label, reference) = free(m, EntityRef::Function(id))?;
-            if let Some(result) = structural::try_refinement(m, q.groups[0].group.unwrap(), id, xs) {
+            if let Some(result) = structural::try_refinement(batch, q.groups[0].group.unwrap(), id, xs) {
                 return result.map(|e| vec![e]);
             }
             let facts = &m.analyses.proof_bodies;
             if matches!(facts.measured.get(&id).map(|m| &m.operation), Some(hale_model::proof::Measured::Conversion { .. })) {
                 return quantity::conversion(facts, id, xs).map(|e| vec![e]);
             }
-            let expected = value(label, reference)?;
-            let inputs = reference.inputs.len();
-            let mut entries = Vec::new();
-            for member in xs {
-                let (name, arity, actual) = if let Some(step) = subject::get(m, *member) {
-                    let (name, body) = step?;
-                    (name, body.fields.len() + body.arguments.len(), subject::reply(name, body)?)
-                } else {
-                    let (name, b) = free(m, *member)?;
-                    (name, b.inputs.len(), value(name, b)?)
-                };
-                let EntityRef::Function(f) = *member else { unreachable!() };
-                if inputs != arity {
-                    return Err(Invalid(format!("different parameter counts for `{name}` and `{label}`")));
+            let fast_refines = (|| -> Result<Evidence<'a>, Refusal> {
+                let expected = value(label, reference)?;
+                let inputs = reference.inputs.len();
+                let mut entries = Vec::new();
+                for member in xs {
+                    let (name, arity, actual) = if let Some(step) = subject::get(m, *member) {
+                        let (name, body) = step?;
+                        (name, body.fields.len() + body.arguments.len(), subject::reply(name, body)?)
+                    } else {
+                        let (name, b) = free(m, *member)?;
+                        (name, b.inputs.len(), value(name, b)?)
+                    };
+                    let EntityRef::Function(f) = *member else { unreachable!() };
+                    if inputs != arity {
+                        return Err(Invalid(format!("different parameter counts for `{name}` and `{label}`")));
+                    }
+                    equivalence(name, inputs, actual, expected.clone())?;
+                    if let Some(step) = subject::get(m, *member) {
+                        let (_, method) = step?;
+                        let post = Condition::Compare(hale_model::proof::Compare::Eq,
+                            Term::Arg(inputs + method.fields.len()), expected.clone());
+                        evidence.push(Evidence::Invocation { function: f, method, inputs, post });
+                    }
+                    entries.push((f, actual, None));
                 }
-                equivalence(name, inputs, actual, expected.clone())?;
-                if let Some(step) = subject::get(m, *member) {
-                    let (_, method) = step?;
-                    let post = Condition::Compare(hale_model::proof::Compare::Eq,
-                        Term::Arg(inputs + method.fields.len()), expected.clone());
-                    evidence.push(Evidence::Invocation { function: f, method, inputs, post });
+                // The group table in the package is in FunctionId order.
+                entries.sort_by_key(|(f, ..)| f.index());
+                entries.dedup_by_key(|(f, ..)| f.index());
+                Ok(Evidence::Refinement {
+                    group: q.groups[0].group.expect("resolved before evaluation"),
+                    inputs,
+                    reference: (id, expected),
+                    entries,
+                })
+            })();
+            let comparison = match fast_refines {
+                Ok(ev) => ev,
+                Err(e)
+                    if !search
+                        || reference.projection_issue.is_some()
+                        || matches!(e, Invalid(_) | Violated(_))
+                        || xs.iter().any(|x| subject::get(m, *x).is_some()) =>
+                {
+                    return Err(e);
                 }
-                entries.push((f, actual));
+                Err(fast_err) => {
+                    let mut entries = Vec::with_capacity(xs.len());
+                    for member in xs {
+                        let (name, b) = free(m, *member)?;
+                        if b.inputs.len() != reference.inputs.len() {
+                            return Err(Invalid(format!(
+                                "different parameter counts for `{name}` and `{label}`"
+                            )));
+                        }
+                        if b.projection_issue.is_some() {
+                            return Err(fast_err);
+                        }
+                        let EntityRef::Function(fid) = *member else {
+                            unreachable!()
+                        };
+                        let mut proof = match algebra_equivalence_proof(
+                            m, fid, name, b, id, reference,
+                        ) {
+                            Ok(p) => p,
+                            Err(e) => {
+                                return Err(prefer_fast_refusal(
+                                    fast_err,
+                                    e,
+                                    b.term.is_ok() && reference.term.is_ok(),
+                                ));
+                            }
+                        };
+                        // `HaleIR.Refines` asserts unconstrained agreement over all `Inputs n`.
+                        // When a signature carries enforced `Kind::Range` refinements, verify
+                        // unconstrained word equality as well before emitting `HaleIR.checked`.
+                        if proof.domains.iter().any(|d| d.range.is_some()) {
+                            let mut unconstrained = proof.domains.clone();
+                            for d in &mut unconstrained {
+                                d.range = None;
+                            }
+                            let unconstrained_ret = proof.result_domain.clone().map(|mut rd| {
+                                rd.range = None;
+                                rd
+                            });
+                            let Ok(unconstrained_proof) = algebra::prove_typed_with_result(
+                                &unconstrained,
+                                unconstrained_ret,
+                                &proof.goal,
+                                hale_model::proof::algebra::Limits::default(),
+                            ) else {
+                                return Err(fast_err);
+                            };
+                            proof = unconstrained_proof;
+                        }
+                        let (Some(actual_term), Some(_)) = (
+                            refinement_term(m, fid, b),
+                            refinement_term(m, id, reference),
+                        ) else {
+                            return Err(fast_err);
+                        };
+                        entries.push((fid, actual_term, Some(proof)));
+                    }
+                    let Some(expected_term) = refinement_term(m, id, reference) else {
+                        return Err(fast_err);
+                    };
+                    entries.sort_by_key(|(f, ..)| f.index());
+                    entries.dedup_by_key(|(f, ..)| f.index());
+                    Evidence::Refinement {
+                        group: q.groups[0].group.expect("resolved before evaluation"),
+                        inputs: reference.inputs.len(),
+                        reference: (id, expected_term),
+                        entries,
+                    }
+                }
+            };
+            if let Evidence::Refinement { entries, .. } = &comparison {
+                let roots = std::iter::once(id).chain(entries.iter().map(|(f, ..)| *f));
+                if let Some(p) = projection::collect(m, roots) {
+                    evidence.push(Evidence::Projection(Box::new(p)));
+                }
             }
-            // The group table in the package is in FunctionId order.
-            entries.sort_by_key(|(f, _)| f.index());
-            entries.dedup_by_key(|(f, _)| f.index());
-            let roots = std::iter::once(id).chain(entries.iter().map(|(f,_)| *f));
-            if let Some(p) = projection::collect(m, roots) {
-                evidence.push(Evidence::Projection(Box::new(p)));
-            }
-            evidence.push(Evidence::Refinement {
-                group: q.groups[0].group.expect("resolved before evaluation"),
-                inputs,
-                reference: (id, expected),
-                entries,
-            });
+            evidence.push(comparison);
         }
         Equivalent => {
             let ([a], [b]) = (&xs[..], &groups[1][..]) else {
@@ -888,12 +1007,40 @@ pub fn evaluate_with_search<'a>(
             };
             let (an, ab) = free(m, *a)?;
             let (bn, bb) = free(m, *b)?;
-            let (actual, expected) = (value(an, ab)?, value(bn, bb)?);
             let inputs = ab.inputs.len();
             if inputs != bb.inputs.len() {
                 return Err(Invalid("different parameter counts".into()));
             }
-            evidence.push(equivalence(an, inputs, actual, expected.clone())?);
+            let fast = match (value(an, ab), value(bn, bb)) {
+                (Ok(actual), Ok(expected)) => equivalence(an, inputs, actual, expected.clone()),
+                (Err(e), _) | (_, Err(e)) => Err(e),
+            };
+            match fast {
+                Ok(ev) => evidence.push(ev),
+                Err(e)
+                    if !search
+                        || ab.projection_issue.is_some()
+                        || bb.projection_issue.is_some()
+                        || matches!(e, Invalid(_) | Violated(_)) =>
+                {
+                    return Err(e);
+                }
+                Err(fast_err) => {
+                    let (EntityRef::Function(aid), EntityRef::Function(bid)) = (*a, *b) else {
+                        unreachable!()
+                    };
+                    match algebra_equivalence(m, aid, an, ab, bid, bb) {
+                        Ok(ev) => evidence.push(ev),
+                        Err(e) => {
+                            return Err(prefer_fast_refusal(
+                                fast_err,
+                                e,
+                                ab.term.is_ok() && bb.term.is_ok(),
+                            ));
+                        }
+                    }
+                }
+            }
         }
         Invariant(field, k) => {
             for x in xs {
@@ -983,7 +1130,43 @@ pub fn evaluate_with_search<'a>(
                         Ok(Term::Arg(*i))
                     }
                 })?;
-                evidence.push(decide::check(name, n, goal)?);
+                let fast = decide::check(name, n, goal.clone());
+                match fast {
+                    Ok(ev) => evidence.push(ev),
+                    Err(open_err @ Open(_)) if search => {
+                        let EntityRef::Function(fid) = *member else {
+                            unreachable!()
+                        };
+                        let Ok((domains, ret_dom)) = algebra::validate_function_meanings(
+                            &m.analyses.proof_bodies.meanings,
+                            fid,
+                            b,
+                        ) else {
+                            return Err(open_err);
+                        };
+                        let int_dom = hale_model::proof::algebra::InputDomain::int_word();
+                        if ret_dom.is_none()
+                            || domains
+                                .iter()
+                                .chain(&ret_dom)
+                                .any(|d| d.check_compatible(&int_dom).is_err())
+                        {
+                            return Err(open_err);
+                        }
+                        let names: Vec<_> = b.inputs.iter().map(String::as_str).collect();
+                        let proof = algebra::prove_typed_with_result(
+                            &domains,
+                            ret_dom,
+                            &goal,
+                            hale_model::proof::algebra::Limits::default(),
+                        )
+                        .map_err(|f| {
+                            prefer_fast_refusal(open_err, algebra_refusal(name, &names, f), true)
+                        })?;
+                        evidence.push(algebra_admit(proof)?);
+                    }
+                    Err(e) => return Err(e),
+                }
             }
         }
         ConstantTime(arg) => {
@@ -1064,10 +1247,64 @@ pub fn evaluate_with_search<'a>(
                 let (name, b) = free(m, *x)?;
                 if let (Contract(spec), EntityRef::Function(id)) = (&q.predicate, *x) {
                     let facts = &m.analyses.proof_bodies;
-                    if facts.measured.contains_key(&id) {
-                        evidence.push(quantity::contract(facts, id, name, b, spec)?);
-                        continue;
+                    let fast = if facts.measured.contains_key(&id) {
+                        quantity::contract(facts, id, name, b, spec)
+                    } else {
+                        function(&q.predicate, name, b)
+                    };
+                    match fast {
+                        Ok(ev) => evidence.push(ev),
+                        Err(e)
+                            if !search
+                                || b.projection_issue.is_some()
+                                || matches!(e, Invalid(_) | Violated(_)) =>
+                        {
+                            return Err(e);
+                        }
+                        Err(fast_err) => match algebra_contract(m, id, name, b, spec) {
+                            Ok(ev) => evidence.push(ev),
+                            Err(e) => return Err(prefer_fast_refusal(fast_err, e, b.term.is_ok())),
+                        },
                     }
+                    continue;
+                }
+                if let (Ensures(arg, k), EntityRef::Function(id)) = (&q.predicate, *x) {
+                    let fast = function(&q.predicate, name, b);
+                    match fast {
+                        Ok(ev) => evidence.push(ev),
+                        Err(e)
+                            if !search
+                                || b.projection_issue.is_some()
+                                || matches!(e, Invalid(_) | Violated(_)) =>
+                        {
+                            return Err(e);
+                        }
+                        Err(fast_err) => {
+                            let spec = hale_model::proof::Formula {
+                                binders: vec![],
+                                body: Condition::Compare(
+                                    Compare::Eq,
+                                    hale_model::proof::Word::Arg(
+                                        hale_model::proof::Reference::Result,
+                                    ),
+                                    hale_model::proof::Word::Mul(
+                                        hale_model::proof::Word::Arg(
+                                            hale_model::proof::Reference::Current(arg.clone()),
+                                        )
+                                        .into(),
+                                        hale_model::proof::Word::Lit(*k).into(),
+                                    ),
+                                ),
+                            };
+                            match algebra_contract(m, id, name, b, &spec) {
+                                Ok(ev) => evidence.push(ev),
+                                Err(e) => {
+                                    return Err(prefer_fast_refusal(fast_err, e, b.term.is_ok()));
+                                }
+                            }
+                        }
+                    }
+                    continue;
                 }
                 if b.term.is_err() && matches!(q.predicate, DeadlockFree) {
                     let EntityRef::Function(id) = x else {
@@ -1192,11 +1429,199 @@ fn function<'a>(property: &Predicate, name: &str, b: &'a Body) -> Result<Evidenc
     }
 }
 
+fn algebra_admit<'a>(
+    proof: hale_model::proof::algebra::Proof,
+) -> Result<Evidence<'a>, Refusal> {
+    if !proof
+        .domains
+        .iter()
+        .chain(&proof.result_domain)
+        .all(hale_model::proof::algebra::InputDomain::is_wrapping_i64)
+    {
+        return Err(Missing(
+            "Lean word replay currently requires 64-bit wrapping Carrier::INT domains".into(),
+        ));
+    }
+    Ok(Evidence::Algebra(Box::new(proof)))
+}
+
+fn algebra_refusal(name: &str, names: &[&str], failure: algebra::Failure) -> Refusal {
+    use hale_model::proof::algebra::DomainError;
+    let leaf_assumptions = |assumptions: &[(Condition<usize>, bool)]| -> Vec<String> {
+        assumptions
+            .iter()
+            .filter(|(c, pos)| {
+                !matches!(
+                    (c, pos),
+                    (Condition::And(..), true)
+                        | (Condition::Or(..), false)
+                        | (Condition::Not(..), _)
+                )
+            })
+            .map(|(f, p)| diagnostic::render(f, *p, names))
+            .collect()
+    };
+    match failure {
+        algebra::Failure::Counterexample(xs) => {
+            Violated(format!("`{name}` on {xs:?} falsifies the contract"))
+        }
+        algebra::Failure::InvalidFormula(s) => Invalid(s),
+        algebra::Failure::InvalidDomain(de) => match de {
+            DomainError::IncompatibleCarrier { .. }
+            | DomainError::IncompatibleKind { .. }
+            | DomainError::IncompatibleRange { .. }
+            | DomainError::IncompatibleDimension { .. }
+            | DomainError::IncompatibleScale { .. }
+            | DomainError::IncompatibleOrigin { .. }
+            | DomainError::InvalidRange { .. } => Invalid(de.to_string()),
+            _ => Missing(de.to_string()),
+        },
+        algebra::Failure::Exhausted {
+            obligation,
+            positive,
+            assumptions,
+            budgets,
+        } => Open(Box::new(hale_syntax::error::ProofDiagnostic {
+            ordinal: 0,
+            kind: "exhausted",
+            obligation: diagnostic::render(&obligation, positive, names),
+            assumptions: leaf_assumptions(&assumptions),
+            budgets,
+            unsupported: vec![],
+            detail: format!("`{name}` reached a search limit"),
+        })),
+        algebra::Failure::Unresolved {
+            obligation,
+            positive,
+            assumptions,
+            unsupported,
+            budgets,
+        } => {
+            let (kind, why) = if unsupported.is_empty() {
+                ("unresolved", "has no proof from the available facts")
+            } else {
+                ("unsupported", "could not establish the signed comparison")
+            };
+            Open(Box::new(hale_syntax::error::ProofDiagnostic {
+                ordinal: 0,
+                kind,
+                obligation: diagnostic::render(&obligation, positive, names),
+                assumptions: leaf_assumptions(&assumptions),
+                budgets,
+                unsupported,
+                detail: format!("`{name}` {why}"),
+            }))
+        }
+    }
+}
+
+fn prefer_fast_refusal(fast_err: Refusal, alg_err: Refusal, has_fast_term: bool) -> Refusal {
+    if has_fast_term && matches!(alg_err, Missing(_)) {
+        return fast_err;
+    }
+    if matches!(&fast_err, Open(d) if d.kind == "exhausted")
+        && matches!(&alg_err, Open(ad) if ad.kind != "exhausted")
+    {
+        return fast_err;
+    }
+    alg_err
+}
+
+fn algebra_contract<'a>(
+    m: &'a ApplicationModel,
+    id: hale_model::FunctionId,
+    name: &str,
+    b: &'a Body,
+    spec: &hale_model::proof::Formula,
+) -> Result<Evidence<'a>, Refusal> {
+    let names: Vec<_> = b
+        .inputs
+        .iter()
+        .chain(&spec.binders)
+        .map(String::as_str)
+        .collect();
+    let proof = algebra::prove_function_contract(
+        &m.analyses.proof_bodies.meanings,
+        id,
+        b,
+        spec,
+        hale_model::proof::algebra::Limits::default(),
+    )
+    .map_err(|f| algebra_refusal(name, &names, f))?;
+    algebra_admit(proof)
+}
+
+fn refinement_term<'a>(
+    m: &'a ApplicationModel,
+    fid: hale_model::FunctionId,
+    b: &'a Body,
+) -> Option<&'a Term> {
+    use hale_model::proof::meaning::Returned;
+    match (m.analyses.proof_bodies.meanings.returns.get(&fid), &b.term) {
+        (Some(Returned::Cast { .. }), _) => None,
+        (Some(Returned::Expression(ret_term)), Ok(body_term)) => {
+            (ret_term == body_term).then_some(ret_term)
+        }
+        (Some(Returned::Expression(ret_term)), Err(_)) => Some(ret_term),
+        (None, Ok(body_term)) => Some(body_term),
+        (None, Err(_)) => None,
+    }
+}
+
+fn algebra_equivalence_proof(
+    m: &ApplicationModel,
+    lhs_id: hale_model::FunctionId,
+    lhs_name: &str,
+    lhs_body: &Body,
+    rhs_id: hale_model::FunctionId,
+    rhs_body: &Body,
+) -> Result<hale_model::proof::algebra::Proof, Refusal> {
+    let names: Vec<_> = lhs_body.inputs.iter().map(String::as_str).collect();
+    let proof = algebra::prove_function_equivalence(
+        &m.analyses.proof_bodies.meanings,
+        lhs_id,
+        lhs_body,
+        rhs_id,
+        rhs_body,
+        hale_model::proof::algebra::Limits::default(),
+    )
+    .map_err(|f| algebra_refusal(lhs_name, &names, f))?;
+    if !proof
+        .domains
+        .iter()
+        .chain(&proof.result_domain)
+        .all(hale_model::proof::algebra::InputDomain::is_wrapping_i64)
+    {
+        return Err(Missing(
+            "Lean word replay currently requires 64-bit wrapping Carrier::INT domains".into(),
+        ));
+    }
+    Ok(proof)
+}
+
+fn algebra_equivalence<'a>(
+    m: &'a ApplicationModel,
+    lhs_id: hale_model::FunctionId,
+    lhs_name: &str,
+    lhs_body: &'a Body,
+    rhs_id: hale_model::FunctionId,
+    rhs_body: &'a Body,
+) -> Result<Evidence<'a>, Refusal> {
+    let proof = algebra_equivalence_proof(m, lhs_id, lhs_name, lhs_body, rhs_id, rhs_body)?;
+    Ok(Evidence::Algebra(Box::new(proof)))
+}
+
 pub fn judge(table: &ClaimIrTable, m: &ApplicationModel, bases: &[u32]) -> Vec<Judged> {
     judge_with_search(false, table, m, bases)
 }
 
-pub(crate) fn judge_with_search(search: bool, table: &ClaimIrTable, m: &ApplicationModel, bases: &[u32]) -> Vec<Judged> {
+pub(crate) fn judge_with_search(
+    search: bool,
+    table: &ClaimIrTable,
+    m: &ApplicationModel,
+    bases: &[u32],
+) -> Vec<Judged> {
+    let batch = Evaluation::new(search, table, m);
     table
         .rows
         .iter()
@@ -1204,7 +1629,7 @@ pub(crate) fn judge_with_search(search: bool, table: &ClaimIrTable, m: &Applicat
             let ClaimIr::Proof(q) = &row.law else {
                 return None;
             };
-            let (verdict, diags) = match evaluate_with_search(search, table, m, q) {
+            let (verdict, diags) = match batch.evaluate(q) {
                 Ok(_) => (Verdict::Holds, vec![]),
                 Err(e) => {
                     let report = e.diagnostic(row.ordinal, q);

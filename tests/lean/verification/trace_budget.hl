@@ -1,0 +1,50 @@
+// Collapse adjacent readings of the same level into a single run.
+type Trace { row: Row = Row::End; }
+type Row = enum { End, Reading(Trace, Int) };
+fn skip(xs: Trace, level: Int) -> Trace {
+    return match xs.row {
+        Row::End -> Trace { row: Row::End },
+        Row::Reading(t, value) -> if value == level { skip(t, level) } else { xs },
+    };
+}
+fn rest(xs: Trace) -> Trace {
+    return match xs.row {
+        Row::End -> Trace { row: Row::End },
+        Row::Reading(t, v) -> skip(t, v),
+    };
+}
+fn current(xs: Trace) -> Int {
+    return match xs.row {
+        Row::End -> 0,
+        Row::Reading(t, v) -> 1,
+    };
+}
+fn transitions(ticks: Trace, xs: Trace) -> Int {
+    return match ticks.row {
+        Row::End -> 0,
+        Row::Reading(t, n) -> if current(xs) == 0 { 0 }
+        else { 1 + transitions(t, rest(xs)) },
+    };
+}
+fn plus(xs: Trace, spare: Trace) -> Trace {
+    return match xs.row {
+        Row::End -> spare,
+        Row::Reading(t, n) -> Trace { row: Row::Reading(plus(t, spare), n) },
+    };
+}
+fn count(xs: Trace, spare: Trace) -> Int { return transitions(xs, xs); }
+fn padded(xs: Trace, spare: Trace) -> Int { return transitions(plus(xs, spare), xs); }
+
+group counters = { count };
+claims { complete: require refines(all counters, padded); }
+
+fn main() {
+    let end = Trace { };
+    let last = Trace { row: Row::Reading(end, 1) };
+    let second = Trace { row: Row::Reading(last, 2) };
+    let third = Trace { row: Row::Reading(second, 2) };
+    let first = Trace { row: Row::Reading(third, 1) };
+    std::test::assert(count(first, last) == 3, "runs");
+    std::test::assert(padded(first, last) == 3, "extra clock");
+    std::test::assert(padded(end, first) == 0, "no observations");
+}

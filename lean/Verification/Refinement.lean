@@ -211,6 +211,16 @@ def MembersAgree {I O : Type} (spec : Entry I O) : List (Entry I O) → Prop
   | [] => True
   | f :: fs => SameResult f.run spec.run ∧ MembersAgree spec fs
 
+-- Construct group agreement without reducing the functions in entries
+-- while converting the projections of a concrete list.
+theorem MembersAgree.cons {I O : Type} {a b : I → O} {i j : Fn}
+    {tail : List (Entry I O)} (h : SameResult a b)
+    (rest : MembersAgree ⟨j, b⟩ tail) : MembersAgree ⟨j, b⟩ (⟨i, a⟩ :: tail) :=
+  And.intro h rest
+
+theorem MembersAgree.nil {I O : Type} {entry : Entry I O} :
+    MembersAgree entry [] := trivial
+
 def ReturnsLike {I O : Type} (m : Model) (g : Group) (spec : Entry I O)
     (entries : List (Entry I O)) : Prop :=
   m.groupFns g ≠ [] ∧ entries.map Entry.fn = m.groupFns g ∧ MembersAgree spec entries

@@ -281,10 +281,17 @@ fn certify(module: &str, dir: &Path, items: &mut Items, rejected: &mut Rejected)
     }
 }
 
-fn translate(module: &str, roots: &[String], dir: &Path, kernel: bool) -> Result<()> {
-    let dump = extract(module, roots, dir, kernel)?;
-    if kernel {
-        return super::kernel::project(module, roots, dir, &dump);
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Words,
+    Kernel,
+    Prove,
+}
+
+fn translate(module: &str, roots: &[String], dir: &Path, mode: Mode) -> Result<()> {
+    let dump = extract(module, roots, dir, mode != Mode::Words)?;
+    if mode != Mode::Words {
+        return super::kernel::project(module, roots, dir, &dump, mode == Mode::Prove);
     }
     let rows = word_rows(&dump, roots)?;
     let mut items = Items::new();
@@ -367,23 +374,49 @@ fn translate(module: &str, roots: &[String], dir: &Path, kernel: bool) -> Result
 }
 
 pub(super) fn run(args: &[String]) -> Result<()> {
-    let kernel = matches!(
-        args.first().map(String::as_str),
-        Some("--kernel" | "--check-kernel")
-    );
-    let (dir, module, roots, check) = match args {
+    let (dir, module, roots, mode, check) = match args {
+        [flag, opt, m, module, roots @ .., o, dir]
+            if flag == "--kernel" && opt == "--prove" && m == "--module" && o == "-o" =>
+        {
+            (dir, module, roots, Mode::Prove, false)
+        }
+        [flag, dir, opt, m, module, roots @ ..]
+            if flag == "--check-kernel" && opt == "--prove" && m == "--module" =>
+        {
+            (dir, module, roots, Mode::Prove, true)
+        }
         [flag, m, module, roots @ .., o, dir]
             if matches!(flag.as_str(), "--translate" | "--kernel")
                 && m == "--module"
                 && o == "-o" =>
         {
-            (dir, module, roots, false)
+            (
+                dir,
+                module,
+                roots,
+                if flag == "--kernel" {
+                    Mode::Kernel
+                } else {
+                    Mode::Words
+                },
+                false,
+            )
         }
         [flag, dir, m, module, roots @ ..]
             if matches!(flag.as_str(), "--check-translation" | "--check-kernel")
                 && m == "--module" =>
         {
-            (dir, module, roots, true)
+            (
+                dir,
+                module,
+                roots,
+                if flag == "--check-kernel" {
+                    Mode::Kernel
+                } else {
+                    Mode::Words
+                },
+                true,
+            )
         }
         _ => return Err(USAGE.into()),
     };
@@ -394,7 +427,7 @@ pub(super) fn run(args: &[String]) -> Result<()> {
     let dir = Path::new(dir);
     if !check {
         fs::create_dir(dir).map_err(io)?;
-        return translate(module, roots, &dir.canonicalize().map_err(io)?, kernel);
+        return translate(module, roots, &dir.canonicalize().map_err(io)?, mode);
     }
 
     // Replay only fresh sources, never execute anything in the supplied directory.
@@ -408,8 +441,8 @@ pub(super) fn run(args: &[String]) -> Result<()> {
     }
     let scratch = std::env::temp_dir().join(format!("hale-translation-{}", std::process::id()));
     fs::create_dir(&scratch).map_err(io)?;
-    let result = translate(module, roots, &scratch, kernel).and_then(|()| {
-        let files: &[&str] = if kernel {
+    let result = translate(module, roots, &scratch, mode).and_then(|()| {
+        let files: &[&str] = if mode != Mode::Words {
             &[
                 "Expressions.lean",
                 "expressions.jsonl",
@@ -419,7 +452,12 @@ pub(super) fn run(args: &[String]) -> Result<()> {
         } else {
             &FILES
         };
-        for file in files {
+        let proof_files = if mode == Mode::Prove {
+            super::kernel::prove::FILES
+        } else {
+            &[]
+        };
+        for file in files.iter().chain(proof_files) {
             if fs::read(dir.join(file)).map_err(io)? != fs::read(scratch.join(file)).map_err(io)? {
                 return Err(format!("translation mismatch in {file}"));
             }

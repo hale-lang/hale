@@ -11,6 +11,26 @@ private def scale (e : Expr) (n : Nat) := Expr.mul e (.lit (BitVec.ofNat 64 (2 ^
 private def zr (r : Regs) (i : Nat) : Option Expr :=
   if i == 31 then some (.lit 0) else reg r i
 
+/-- The low half of a word. A 32-bit operation leaves its result there
+    and clears the high half. -/
+private def low32 (e : Expr) : Expr := .band e (.lit 0xffffffff)
+
+/-- The immediate of an ARM64 AND, ORR or EOR. The three fields choose
+    an element of 2, 4, 8, 16, 32 or 64 bits that is `S+1` ones rotated
+    right by `R`, and the element is repeated across the word. `none`
+    for the fields that encode no immediate. -/
+def bitmask (n immr imms : Nat) : Option Nat :=
+  let key := n * 64 + (63 - imms % 64)
+  let len := Nat.log2 key
+  if key == 0 || len == 0 then none else
+  let esize := 2 ^ len
+  let s := imms % esize
+  let r := immr % esize
+  if s == esize - 1 then none else
+  let ones := 2 ^ (s + 1) - 1
+  let elem := ((ones >>> r) ||| (ones <<< (esize - r))) % 2 ^ esize
+  some (elem * ((2 ^ 64 - 1) / (2 ^ esize - 1)))
+
 private def armCond : Nat → Option Cmp
   | 0 => some .eq | 1 => some .ne | 10 => some .ge
   | 11 => some .lt | 12 => some .gt | 13 => some .le
@@ -48,9 +68,8 @@ def a64 (r : Regs) : List Nat → Option Entry
       return (← a64 ((v%32,val)::r) rest).atPC (rest.length+3) |>.atPC (tail.length+3)
     guard (rd < 18)
     let result ←
-      if k == 0xd3400000 then do
+      if k == 0xd3400000 && (w >>> 16) % 64 == (s+1) % 64 then do
         -- UBFM Xd,Xn,#immr,#imms in the LSL alias.
-        guard ((w >>> 16) % 64 == (s+1) % 64)
         pure (scale (← zr r rn) (63-s))
       else if w &&& 0xfffffc00 == 0x927ff400 then
         -- AND Xd,Xn with N=1, immr=63 and imms=61.
@@ -74,12 +93,85 @@ def a64 (r : Regs) : List Nat → Option Entry
       -- shift bit must be clear (only shifts 0 and 16 are defined).
       else if w &&& 0xff800000 == 0xd2800000 || k == 0x52800000 then
         pure (Expr.lit (BitVec.ofNat 64 (((w >>> 5) % 65536) <<< (16 * ((w >>> 21) % 4)))))
+      else if w &&& 0x1f800000 == 0x12000000 && (w >>> 29) % 4 != 3 then do
+        -- AND, ORR and EOR with a bitmask immediate, on a whole word or
+        -- on its low half. The flag-setting form is not read.
+        let wide := w >>> 31 == 1
+        let n := (w >>> 22) % 2
+        guard (wide || n == 0)
+        let mask ← bitmask n ((w >>> 16) % 64) s
+        let m := Expr.lit (BitVec.ofNat 64 (if wide then mask else mask % 2 ^ 32))
+        let x ← zr r rn
+        let v := match (w >>> 29) % 4 with
+          | 0 => Expr.band x m
+          | 1 => Expr.bor x m
+          | _ => Expr.bxor x m
+        pure (if wide then v else low32 v)
+      else if w &&& 0x1f000000 == 0x0a000000 && (w >>> 29) % 4 != 3 then do
+        -- AND, ORR, EOR and BIC, ORN, EON, which complement the second
+        -- operand, of a register shifted left or right by a constant.
+        -- An arithmetic shift, a rotation and the flag-setting forms
+        -- are not read.
+        let wide := w >>> 31 == 1
+        guard ((w >>> 22) % 4 < 2 && (wide || s < 32))
+        let x ← zr r rn
+        let y ← zr r rm
+        let y := if wide then y else low32 y
+        let y := if s == 0 then y
+          else if (w >>> 22) % 4 == 1 then Expr.shr y s
+          else if wide then Expr.shl y s else low32 (.shl y s)
+        let y := if (w >>> 21) % 2 == 1 then Expr.bxor y (.lit (-1)) else y
+        let v := match (w >>> 29) % 4 with
+          | 0 => Expr.band x y
+          | 1 => Expr.bor x y
+          | _ => Expr.bxor x y
+        pure (if wide then v else low32 v)
+      else if w &&& 0x1f800000 == 0x13000000 && ((w >>> 29) % 4 == 1 || (w >>> 29) % 4 == 2) then do
+        -- BFM and UBFM: a field of the source moved to the low end, or
+        -- its low bits moved up. UBFM clears the rest of the
+        -- destination and BFM keeps it. The 32-bit forms work in the
+        -- low half and clear the high half. SBFM, which extends a
+        -- sign, is not read.
+        let wide := w >>> 31 == 1
+        let size := if wide then 64 else 32
+        let immr := (w >>> 16) % 64
+        guard ((w >>> 22) % 2 == (if wide then 1 else 0) && immr < size && s < size)
+        let src ← zr r rn
+        let src := if wide then src else low32 src
+        let width := if s >= immr then s - immr + 1 else s + 1
+        let low := if s >= immr then 0 else size - immr
+        let field := Expr.band (if s >= immr && immr != 0 then .shr src immr else src)
+          (.lit (BitVec.ofNat 64 (2 ^ width - 1)))
+        let placed := if low == 0 then field else Expr.shl field low
+        if (w >>> 29) % 4 == 2 then pure placed
+        else
+          let dst ← reg r rd
+          let hole := Expr.lit (BitVec.ofNat 64 ((2 ^ size - 1) - (2 ^ width - 1) * 2 ^ low))
+          pure (Expr.bor (.band dst hole) placed)
       else none
     (a64 ((rd,result) :: r) tail).map (·.atPC (tail.length + 3))
   | _ => none
 
 private def signed8 (b : Nat) : Expr :=
   .lit (if b < 128 then BitVec.ofNat 64 b else -BitVec.ofNat 64 (256 - b))
+
+/-- A 32-bit register-to-register instruction without a prefix: the
+    destination, what it holds after, and whether the recorded
+    comparison survives. MOV copies the low half. AND, OR and XOR work
+    on the low halves, and the low half of the 64-bit result is the
+    32-bit result. -/
+private def alu32 (r : Regs) (op m : Nat) : Option (Nat × Expr × Bool) := do
+  guard (m >= 0xc0)
+  let field := (m >>> 3) % 8
+  let rm := m % 8
+  let (dst, src) := if op &&& 2 == 0 then (rm, field) else (field, rm)
+  let y ← reg r src
+  match op with
+  | 0x89 | 0x8b => some (dst, low32 y, true)
+  | 0x21 | 0x23 => do pure (dst, low32 (.band (← reg r dst) y), false)
+  | 0x09 | 0x0b => do pure (dst, low32 (.bor (← reg r dst) y), false)
+  | 0x31 | 0x33 => do pure (dst, low32 (.bxor (← reg r dst) y), false)
+  | _ => none
 
 /-- SysV x86-64. Only the register form of ALU instructions and the
     address computation of LEA are admitted. LEA does not dereference.
@@ -90,10 +182,27 @@ private def signed8 (b : Nat) : Expr :=
 def x64With (saved : List Nat) (flags : Option (Expr × Expr)) (r : Regs) : List Nat → Option Entry
   | 0xc3 :: rest => do return ⟨← reg r 0, [rest.length], 0⟩
   | 0x48 :: 0x83 :: m :: imm :: tail => do
-    -- CMP r64,signext(imm8).
-    guard (m >= 0xf8)
-    let cmp := (← reg r (m%8),signed8 imm)
-    (x64With saved (some cmp) r tail).map (·.atPC (tail.length + 3))
+    if m >= 0xf8 then
+      -- CMP r64,signext(imm8).
+      let cmp := (← reg r (m%8),signed8 imm)
+      (x64With saved (some cmp) r tail).map (·.atPC (tail.length + 3))
+    else
+      -- OR and AND r64 with a sign-extended imm8.
+      guard (m >= 0xc8 && m < 0xd0 || m >= 0xe0 && m < 0xe8)
+      let dst := m % 8
+      guard ([0,1,2,6,7].contains dst || saved.contains dst)
+      let x ← reg r dst
+      let v := if m < 0xd0 then Expr.bor x (signed8 imm) else Expr.band x (signed8 imm)
+      (x64With saved none ((dst,v) :: r) tail).map (·.atPC (tail.length + 3))
+  | 0x83 :: m :: imm :: tail => do
+    -- OR and AND r32 with a sign-extended imm8. The low half of the
+    -- 64-bit result is the 32-bit result, and the high half is cleared.
+    guard (m >= 0xc8 && m < 0xd0 || m >= 0xe0 && m < 0xe8)
+    let dst := m % 8
+    guard ([0,1,2,6,7].contains dst || saved.contains dst)
+    let x ← reg r dst
+    let v := if m < 0xd0 then Expr.bor x (signed8 imm) else Expr.band x (signed8 imm)
+    (x64With saved none ((dst,low32 v) :: r) tail).map (·.atPC (tail.length + 2))
   | 0x48 :: 0xba :: a :: b :: c :: d :: e :: f :: g :: h :: tail => do
     let lo := a + 256*b + 65536*c + 16777216*d
     let hi := e + 256*f + 65536*g + 16777216*h
@@ -167,6 +276,62 @@ def x64With (saved : List Nat) (flags : Option (Expr × Expr)) (r : Regs) : List
     let neg := Expr.sub (.lit 0) (← reg r 0)
     (x64With saved none ((0,neg) :: r) tail).map (·.atPC (tail.length+2))
   | 0x31 :: 0xc0 :: tail => (x64With saved none ((0,.lit 0) :: r) tail).map (·.atPC (tail.length + 1))
+  | 0x0f :: 0xb7 :: m :: tail => do
+    -- MOVZX r32,r16 keeps the low sixteen bits and leaves the flags.
+    guard (m >= 0xc0)
+    let dst := (m >>> 3) % 8
+    guard ([0,1,2,6,7].contains dst || saved.contains dst)
+    let v := Expr.band (← reg r (m % 8)) (.lit 0xffff)
+    (x64With saved flags ((dst,v) :: r) tail).map (·.atPC (tail.length + 2))
+  | 0xc1 :: m :: n :: tail => do
+    -- SHL and SHR r32,imm8. The count is taken modulo 32, and a count
+    -- of zero, which leaves the register and the flags, is not read.
+    guard (m >= 0xe0 && m < 0xf0 && n % 32 != 0)
+    let dst := m % 8
+    guard ([0,1,2,6,7].contains dst || saved.contains dst)
+    let x ← reg r dst
+    let v := if m < 0xe8 then low32 (.shl x (n % 32)) else Expr.shr (low32 x) (n % 32)
+    (x64With saved none ((dst,v) :: r) tail).map (·.atPC (tail.length + 2))
+  | 0xf7 :: m :: tail => do
+    -- NOT r32 inverts the low half and leaves the flags.
+    guard (m >= 0xd0 && m < 0xd8)
+    let dst := m % 8
+    guard ([0,1,2,6,7].contains dst || saved.contains dst)
+    let v := low32 (.bxor (← reg r dst) (.lit 0xffffffff))
+    (x64With saved flags ((dst,v) :: r) tail).map (·.atPC (tail.length + 1))
+  -- MOV, AND, OR and XOR r32,r32, in both directions.
+  | 0x89 :: m :: tail => do
+    let (dst, v, keep) ← alu32 r 0x89 m
+    guard ([0,1,2,6,7].contains dst || saved.contains dst)
+    (x64With saved (if keep then flags else none) ((dst,v) :: r) tail).map (·.atPC (tail.length + 1))
+  | 0x8b :: m :: tail => do
+    let (dst, v, keep) ← alu32 r 0x8b m
+    guard ([0,1,2,6,7].contains dst || saved.contains dst)
+    (x64With saved (if keep then flags else none) ((dst,v) :: r) tail).map (·.atPC (tail.length + 1))
+  | 0x21 :: m :: tail => do
+    let (dst, v, keep) ← alu32 r 0x21 m
+    guard ([0,1,2,6,7].contains dst || saved.contains dst)
+    (x64With saved (if keep then flags else none) ((dst,v) :: r) tail).map (·.atPC (tail.length + 1))
+  | 0x23 :: m :: tail => do
+    let (dst, v, keep) ← alu32 r 0x23 m
+    guard ([0,1,2,6,7].contains dst || saved.contains dst)
+    (x64With saved (if keep then flags else none) ((dst,v) :: r) tail).map (·.atPC (tail.length + 1))
+  | 0x09 :: m :: tail => do
+    let (dst, v, keep) ← alu32 r 0x09 m
+    guard ([0,1,2,6,7].contains dst || saved.contains dst)
+    (x64With saved (if keep then flags else none) ((dst,v) :: r) tail).map (·.atPC (tail.length + 1))
+  | 0x0b :: m :: tail => do
+    let (dst, v, keep) ← alu32 r 0x0b m
+    guard ([0,1,2,6,7].contains dst || saved.contains dst)
+    (x64With saved (if keep then flags else none) ((dst,v) :: r) tail).map (·.atPC (tail.length + 1))
+  | 0x31 :: m :: tail => do
+    let (dst, v, keep) ← alu32 r 0x31 m
+    guard ([0,1,2,6,7].contains dst || saved.contains dst)
+    (x64With saved (if keep then flags else none) ((dst,v) :: r) tail).map (·.atPC (tail.length + 1))
+  | 0x33 :: m :: tail => do
+    let (dst, v, keep) ← alu32 r 0x33 m
+    guard ([0,1,2,6,7].contains dst || saved.contains dst)
+    (x64With saved (if keep then flags else none) ((dst,v) :: r) tail).map (·.atPC (tail.length + 1))
   | rex :: op :: m :: tail => do
     if rex >= 0xb8 && rex < 0xc0 then
       -- MOV r32,imm32 zero-extends and leaves the flags intact.
@@ -188,6 +353,8 @@ def x64With (saved : List Nat) (flags : Option (Expr × Expr)) (r : Regs) : List
         | 0x89 | 0x8b => some y
         | 0x01 | 0x03 => do pure (Expr.add (← reg r dst) y)
         | 0x21 | 0x23 => do pure (Expr.band (← reg r dst) y)
+        | 0x09 | 0x0b => do pure (Expr.bor (← reg r dst) y)
+        | 0x31 | 0x33 => do pure (Expr.bxor (← reg r dst) y)
         | 0x29 | 0x2b => do pure (Expr.sub (← reg r dst) y)
         | _ => none
       let kept := if op == 0x89 || op == 0x8b then flags else none

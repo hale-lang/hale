@@ -1,0 +1,64 @@
+// Replicate each sample to feed a pair of channels. The receiver
+// strips a leading marker only if an odd number of words arrived.
+type Log { node: Sample = Sample::Empty; }
+type Sample = enum { Empty, More(Int, Log) };
+
+fn push(x: Int, xs: Log) -> Log { return Log { node: Sample::More(x, xs) }; }
+fn pairs(xs: Log) -> Log {
+    return match xs.node {
+        Sample::Empty -> Log { node: Sample::Empty },
+        Sample::More(v, rest) -> push(v, push(v, pairs(rest))),
+    };
+}
+fn parity(xs: Log) -> Int {
+    return match xs.node {
+        Sample::Empty -> 0,
+        Sample::More(v, rest) -> (parity(rest) + 1) & 1,
+    };
+}
+fn measured(xs: Log) -> Int { return parity(pairs(xs)); }
+fn even(xs: Log) -> Int { return 0; }
+fn unpack(xs: Log, n: Int) -> Log {
+    return match xs.node {
+        Sample::Empty -> Log { node: Sample::Empty },
+        Sample::More(v, rest) -> if n == 1 { rest } else { Log { node: Sample::Empty } },
+    };
+}
+fn receive(xs: Log, marker: Int) -> Log {
+    return unpack(push(marker, pairs(xs)), parity(push(marker, pairs(xs))));
+}
+fn samples(xs: Log, marker: Int) -> Log { return pairs(xs); }
+
+group decoders = { receive };
+group counters = { measured };
+claims {
+    received: require refines(all decoders, samples);
+    evenLength: require refines(all counters, even);
+}
+fn head(xs: Log) -> Int {
+    return match xs.node {
+        Sample::Empty -> 0,
+        Sample::More(v, rest) -> v,
+    };
+}
+// Mute a channel on request. Both the channel state and the
+// marker arrive at runtime. A muted channel has no samples.
+fn limit(xs: Log, marker: Int) -> Log {
+    return if marker < 0 { Log { node: Sample::Empty } } else { xs };
+}
+fn controlled(xs: Log, marker: Int) -> Log {
+    return limit(receive(xs, marker), marker);
+}
+fn available(xs: Log, marker: Int) -> Log {
+    return limit(samples(xs, marker), marker);
+}
+group channels = { controlled };
+claims { service: require refines(all channels, available); }
+
+fn main() {
+    let xs = push(4, push(6, Log { node: Sample::Empty }));
+    std::test::assert(head(receive(xs, -1)) == 4, "strip marker");
+    std::test::assert(head(controlled(xs, -1)) == 0, "muted");
+    std::test::assert(head(controlled(xs, 1)) == 4, "live");
+    std::test::assert(head(receive(Log { node: Sample::Empty }, 100)) == 0, "empty");
+}

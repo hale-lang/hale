@@ -11,6 +11,7 @@ use std::{
     process::Command,
 };
 
+mod byte_output;
 mod inferred;
 mod lifecycle;
 mod origin;
@@ -219,11 +220,30 @@ fn inventory_with_origins<'a>(
             };
             if !claim["model"].is_string()
                 || name != expected
+                || claim.get("sequence_bound").is_some()
                 || bound["unit"] != "nonterminal_constructor"
                 || bound["interpretation"] != "unsigned"
                 || !roots.insert(name)
             {
                 return Err(format!("invalid sequence bound for claim {id}"));
+            }
+            if let Some(output) = bound.get("byte_output") {
+                let root = byte_output::validate(output, name, id)?;
+                if claim.get("structural_projection").is_none() || !roots.insert(root) {
+                    return Err(format!("invalid byte output for claim {id}"));
+                }
+            }
+            if let Some(fit) = bound.get("word_fit") {
+                let proof = theorem(fit, "theorem")?;
+                if bound.get("byte_output").is_none()
+                    || *fit != json!({
+                        "theorem": format!("{name}_bytes"), "adapter": format!("{name}_buffer"),
+                        "proves": "each_word_fits_one_byte", "scope": "model"
+                    })
+                    || !roots.insert(proof)
+                {
+                    return Err(format!("invalid word fit for claim {id}"));
+                }
             }
             claim["sequence_bound"] = bound.clone();
         }
@@ -447,7 +467,7 @@ fn inventory_with_origins<'a>(
         }
         if let Some(command) = a.get("command") {
             roots.insert(origins.read(command, "theorem")?);
-            for key in ["prints", "input_frame"] {
+            for key in ["prints", "input_frame", "calls"] {
                 if command.get(key).is_some() {
                     roots.insert(origins.read(command, key)?);
                 }
@@ -1010,8 +1030,10 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     for row in manifest["structural_projections"].as_array().into_iter().flatten() {
         structural::check(row, &rows)?;
     }
+    structural::linked(&manifest["artifact"]["command"], &rows)?;
     structural::observations(&manifest, &lake, dir, &path)?;
     check_callees(&manifest, &rows)?;
+    byte_output::dependencies(&manifest, &rows, &lake, dir, &path)?;
     sampling::check(&manifest, &rows)?;
     sampling::confirm(&manifest, &lake, dir, &path)?;
     wasm_receiver::histories(&manifest, &rows)?;

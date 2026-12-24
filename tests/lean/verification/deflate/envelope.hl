@@ -1,0 +1,186 @@
+// RFC 1950 framing. The four trailer bytes are read from the right
+// so that no payload length, byte count or checksum has to be trusted.
+type Envelope { node: Field = Field::Missing; }
+type Field = enum {
+    Missing, Pending(Int, Int), Invalid, Preset, Body(Octets, Int, Int)
+};
+fn pushBack(p: Envelope, x: Int, window: Int) -> Envelope {
+    return match p.node {
+        Field::Missing -> Envelope { node: Field::Pending(1, x & 255) },
+        Field::Pending(n, w) -> if n == 1 {
+            Envelope { node: Field::Pending(2, w | ((x & 255) << 8)) }
+        } else { if n == 2 {
+            Envelope { node: Field::Pending(3, w | ((x & 255) << 16)) }
+        } else {
+            Envelope {
+                node: Field::Body(Octets { node: Item::End }, w | ((x & 255) << 24), window),
+            }
+        } },
+        Field::Invalid -> Envelope { node: Field::Invalid },
+        Field::Preset -> Envelope { node: Field::Preset },
+        Field::Body(xs, w, size) -> Envelope { node: Field::Body(put(x, xs), w, size) },
+    };
+}
+fn split(xs: Octets, window: Int) -> Envelope {
+    return match xs.node {
+        Item::End -> Envelope { node: Field::Missing },
+        Item::More(x, t) -> pushBack(split(t, window), x, window),
+    };
+}
+// Only validated CMF bytes reach this conversion.
+fn distanceLimit(cmf: Int) -> Int { return power(8 + ((cmf >> 4) & 7)); }
+fn prefix(xs: Octets, phase: Int, cmf: Int) -> Envelope {
+    return match xs.node {
+        Item::End -> Envelope { node: Field::Missing },
+        Item::More(x, t) -> if phase == 0 {
+            if (x & 143) == 8 { prefix(t, 1, x & 255) }
+            else { Envelope { node: Field::Invalid } }
+        } else { if (cmf * 256 + (x & 255)) % 31 == 0 {
+            if (x & 32) == 0 {
+                split(t, distanceLimit(cmf))
+            } else {
+                Envelope { node: Field::Preset }
+            }
+        } else { Envelope { node: Field::Invalid } } },
+    };
+}
+// Independent CM, CINFO and FDICT decisions. Both parsers retain the
+// same divisibility rule, trailer split and window conversion.
+fn fields(xs: Octets, phase: Int, cmf: Int) -> Envelope {
+    return match xs.node {
+        Item::End -> Envelope { node: Field::Missing },
+        Item::More(x, t) -> if phase == 0 {
+            if ((x & 255) & 15) != 8 { Envelope { node: Field::Invalid } }
+            else { if ((x & 255) >> 4) > 7 { Envelope { node: Field::Invalid } }
+                else { fields(t, 1, x & 255) } }
+        } else { if (cmf * 256 + (x & 255)) % 31 == 0 {
+            if (((x & 255) >> 5) & 1) == 1 { Envelope { node: Field::Preset } }
+            else { split(t, distanceLimit(cmf)) }
+        } else { Envelope { node: Field::Invalid } } },
+    };
+}
+
+fn annex(xs: Octets, w: Int) -> Octets {
+    return match xs.node {
+        Item::End -> put((w >> 24) & 255, put((w >> 16) & 255, put((w >> 8) & 255,
+            put(w & 255, Octets { node: Item::End })))),
+        Item::More(x, t) -> put(x, annex(t, w)),
+    };
+}
+fn wrap(xs: Octets, w: Int) -> Octets { return put(120, put(1, annex(xs, w))); }
+fn openFrame(xs: Octets, w: Int) -> Envelope { return prefix(wrap(xs, w), 0, 0); }
+fn contents(xs: Octets, w: Int) -> Envelope {
+    return Envelope { node: Field::Body(xs, w & 4294967295, 32768) };
+}
+
+// Check all eight sizes independently of the power computation.
+fn octetWindow(c: Int) -> Int {
+    return if (c & 7) == 0 { 256 } else { if (c & 7) == 1 { 512 }
+        else { if (c & 7) == 2 { 1024 } else { if (c & 7) == 3 { 2048 }
+            else { if (c & 7) == 4 { 4096 } else { if (c & 7) == 5 { 8192 }
+                else { if (c & 7) == 6 { 16384 } else { 32768 } } } } } } };
+}
+
+fn tabulatedWindow(cmf: Int) -> Int { return octetWindow(cmf >> 4); }
+fn preserved(xs: Octets, w: Int, window: Int) -> Envelope {
+    return split(annex(xs, w), window);
+}
+fn sameWindow(xs: Octets, w: Int, window: Int) -> Envelope {
+    return Envelope { node: Field::Body(xs, w & 4294967295, window) };
+}
+
+fn aStep(a: Int, x: Int) -> Int { return (a + (x & 255)) % 65521; }
+fn bStep(b: Int, a: Int, x: Int) -> Int { return (b + aStep(a, x)) % 65521; }
+fn digest(a: Int, b: Int) -> Int { return ((b << 16) | (a & 65535)) & 4294967295; }
+fn adler(xs: Octets, a: Int, b: Int) -> Int {
+    return match xs.node {
+        Item::End -> digest(a, b),
+        Item::More(x, t) -> adler(t, aStep(a, x), bStep(b, a, x)),
+    };
+}
+fn inspect(xs: Output, w: Int, a: Int, b: Int) -> Output {
+    return match xs.node {
+        ResultCode::End -> if digest(a, b) == w { Output { node: ResultCode::End } }
+        else { Output { node: ResultCode::Checksum } },
+        ResultCode::Length -> Output { node: ResultCode::Length },
+        ResultCode::Short -> Output { node: ResultCode::Short },
+        ResultCode::Header -> Output { node: ResultCode::Header },
+        ResultCode::Reserved -> Output { node: ResultCode::Reserved },
+        ResultCode::Distance -> Output { node: ResultCode::Distance },
+        ResultCode::Full -> Output { node: ResultCode::Full },
+        ResultCode::Trailing -> Output { node: ResultCode::Trailing },
+        ResultCode::Checksum -> Output { node: ResultCode::Checksum },
+        ResultCode::Dictionary -> Output { node: ResultCode::Dictionary },
+        ResultCode::Byte(x, t) -> Output { node: ResultCode::Byte(x,
+            inspect(t, w, aStep(a, x), bStep(b, a, x))) },
+    };
+}
+fn stamped(xs: Octets, a: Int, b: Int) -> Output {
+    return inspect(normalized(xs), adler(xs, a, b) & 4294967295, a, b);
+}
+fn original(xs: Octets, a: Int, b: Int) -> Output { return normalized(xs); }
+fn checkedPrefix(xs: Output, n: Int, w: Int, a: Int, b: Int) -> Output {
+    return inspect(limit(xs, n), w, a, b);
+}
+fn restricted(xs: Output, n: Int, w: Int, a: Int, b: Int) -> Output {
+    return limit(inspect(xs, w, a, b), n);
+}
+
+fn compressed(p: Envelope) -> Octets {
+    return match p.node {
+        Field::Missing -> Octets { node: Item::End },
+        Field::Pending(n, w) -> Octets { node: Item::End },
+        Field::Invalid -> Octets { node: Item::End },
+        Field::Preset -> Octets { node: Item::End },
+        Field::Body(xs, w, window) -> xs,
+    };
+}
+fn trailer(p: Envelope) -> Int {
+    return match p.node {
+        Field::Missing -> 0,
+        Field::Pending(n, w) -> 0,
+        Field::Invalid -> 0,
+        Field::Preset -> 0,
+        Field::Body(xs, w, window) -> w,
+    };
+}
+fn allowance(p: Envelope) -> Int {
+    return match p.node {
+        Field::Missing -> 0,
+        Field::Pending(n, w) -> 0,
+        Field::Invalid -> 0,
+        Field::Preset -> 0,
+        Field::Body(xs, w, window) -> window,
+    };
+}
+fn deliver(p: Envelope, xs: Output) -> Output {
+    return match p.node {
+        Field::Missing -> Output { node: ResultCode::Short },
+        Field::Pending(n, w) -> Output { node: ResultCode::Short },
+        Field::Invalid -> Output { node: ResultCode::Header },
+        Field::Preset -> Output { node: ResultCode::Dictionary },
+        Field::Body(body, w, window) -> xs,
+    };
+}
+fn clippedDelivery(p: Envelope, xs: Output, n: Int) -> Output {
+    return deliver(p, limit(xs, n));
+}
+fn delivery(p: Envelope, xs: Output, n: Int) -> Output { return limit(deliver(p, xs), n); }
+
+fn allBytes(p: Envelope) -> Output {
+    return deliver(
+        p,
+        inspect(expand(framedBlock(compressed(p)), Octets { node: Item::End }, allowance(p)),
+            trailer(p), 1, 0));
+}
+fn readBytes(p: Envelope, n: Int) -> Output {
+    return deliver(
+        p,
+        inspect(windowed(framedBlock(compressed(p)), n, allowance(p)), trailer(p), 1, 0),
+    );
+}
+fn baseline(xs: Octets, n: Int) -> Output { return limit(allBytes(prefix(xs, 0, 0)), n); }
+fn inflate(xs: Octets, n: Int) -> Output { return readBytes(prefix(xs, 0, 0), n); }
+fn compress(xs: Octets) -> Octets { return wrap(encode(xs), adler(xs, 1, 0)); }
+fn frameScalar(xs: Octets, n: Int) -> Output { return baseline(compress(xs), n); }
+fn exchange(xs: Octets, n: Int) -> Output { return inflate(compress(xs), n); }

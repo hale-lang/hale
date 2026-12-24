@@ -2,11 +2,12 @@
 //! signed-word or string output. Keep its computation, layouts and method commits
 //! independent of the linked instruction stream.
 mod native;
+pub(super) mod program;
 use super::*;
 use hale_model::proof::{Command, Print};
 pub(super) use native::literal_addresses;
 const CORE: &str = include_str!("../../../../../../../../lean/Verification/Command.lean");
-const WASM: &str = include_str!("../../../../../../../../lean/Verification/WasmCommand.lean");
+pub(super) const WASM: &str = include_str!("../../../../../../../../lean/Verification/WasmCommand.lean");
 
 fn runtime_symbols() -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
@@ -172,7 +173,13 @@ pub(super) fn emit(
             lean_list(&names)
         )
     } else {
-        native::encode(c, &layout, target, bytes, text)?
+        let formats = match &c.output {
+            Print::Signed(_) => literal_addresses(bytes, b"%lld\n\0")?,
+            Print::Text { input, .. } => {
+                literal_addresses(bytes, format!("{input}\0").as_bytes())?
+            }
+        };
+        native::encode(symbols(c), &formats, &layout, 4096, target, bytes, text)?
     };
     let (answer, arg, observation) = match &c.output {
         Print::Signed(slot) => (

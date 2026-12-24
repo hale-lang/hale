@@ -1,6 +1,8 @@
 //! Reify the ordered evaluation of every resolved structural call.
 //! Its equations are rendered separately in the enclosing module.
+mod calls;
 mod command;
+pub(in crate::verbs::check::lean) use calls::calls;
 use super::super::super::{structural_command, word_transfers};
 use super::{literal, sort, Equations, Op, Proof, Sort, Value};
 use std::fmt::Write;

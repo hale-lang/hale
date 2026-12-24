@@ -912,7 +912,7 @@ pub(super) fn claims(
             // Every member of the group is a method held to its step,
             // returns a word, and takes exactly the reference's inputs.
             if rows.len() != members.len()
-                || members.iter().any(|(f, _)| {
+                || members.iter().any(|(f, _, _)| {
                     !rows.iter().any(|(l, _, inputs, _, _)| {
                         l.id == f.index()
                             && l.out == Out::Word
@@ -1002,7 +1002,7 @@ pub(super) fn claims(
             let mut close = "exact post".to_owned();
             let mut says = String::new();
             if let Some((_, reference, members, claim)) = &group {
-                let index = members.iter().position(|(f, _)| f.index() == id).unwrap();
+                let index = members.iter().position(|(f, _, _)| f.index() == id).unwrap();
                 let code = replay::refinement::word(members[index].1);
                 let spec = replay::refinement::word(reference.1);
                 let words = before.iter().chain(&request).cloned().collect::<Vec<_>>();

@@ -1,0 +1,156 @@
+import "./deflate" as wire {
+    Octets,
+    put,
+    fused,
+    status,
+    totalBytes,
+    wireArea,
+    region,
+    before,
+    rank,
+    shape,
+    usage,
+    assign,
+    search,
+    take,
+    repeated,
+    sizes,
+    countFields,
+    available,
+    validFields,
+    strict,
+    dynScalar,
+    dynDecode,
+    used,
+    legalArea,
+    runField,
+    dictionary,
+    prefixOf,
+    prefixLimit,
+    shorter,
+    occurrences,
+    materialized,
+    requested,
+    materializedWidths,
+    requestedWidths
+};
+
+group units = { wireArea };
+claims {
+    contribution: require refines(all units, region);
+}
+
+group readers = { dynDecode };
+claims {
+    bounded: require refines(all readers, dynScalar);
+}
+
+group budgets = { used };
+group classifiers = { shape };
+group repeats = { repeated };
+group builders = { assign };
+group finders = { search };
+claims {
+    kraft: require refines(all budgets, usage);
+    malformed: require refines(all classifiers, legalArea);
+    checked_runs: require refines(all repeats, runField);
+    canonical_entries: require refines(all builders, dictionary);
+    matched: require refines(all finders, prefixOf);
+}
+
+group checks = { available };
+group sizeReaders = { sizes };
+group widthPrefixes = { take };
+claims {
+    limits: require refines(all checks, validFields);
+    counts: require refines(all sizeReaders, countFields);
+    width_limit: require refines(all widthPrefixes, prefixLimit);
+}
+
+group offsets = { before };
+group ordinals = { rank };
+claims {
+    shorter_area: require refines(all offsets, shorter);
+    earlier_symbols: require refines(all ordinals, occurrences);
+}
+
+group batches = { materialized };
+group matching = { materializedWidths };
+claims {
+    batch_size: require refines(all batches, requested);
+    batch_widths: require refines(all matching, requestedWidths);
+}
+
+fn main() {
+    let end = Octets { };
+    let prior = put(5, end);
+    std::test::assert(materializedWidths(prior, (6 << 4) | 5) == 7, "repeated matching width");
+    std::test::assert(materialized(prior, 138 << 4) == 139, "longest zero repeat");
+    std::test::assert(materialized(prior, (6 << 4) | 7) == 7, "previous width repeat");
+    std::test::assert(status(dynDecode(put(5, end), 0)) == 1, "short header");
+    std::test::assert(status(dynDecode(put(3, end), 0)) == 2, "fixed header");
+    let empty = put(5, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(191,
+            put(38, put(0, end)))))))))))));
+    std::test::assert(status(dynDecode(empty, 4)) == 0, "empty EOB only");
+    let copy = put(13, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(219, put(248,
+            put(255, put(83, put(18, put(45, end)))))))))))))));
+    std::test::assert(status(dynDecode(copy, 4)) == 0, "overlapping distance one");
+    std::test::assert(totalBytes(dynDecode(copy, 4)) == 260, "AAAA");
+    std::test::assert(status(dynDecode(copy, 3)) == 5, "stop inside the copy");
+    std::test::assert(totalBytes(dynDecode(copy, 3)) == 195, "AAA");
+    let across = put(5, put(195, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(143,
+            put(86, put(23, put(3, end))))))))))))));
+    std::test::assert(status(dynDecode(across, 4)) == 0, "repeat 16 crosses alphabets");
+    std::test::assert(totalBytes(dynDecode(across, 4)) == 253, "one literal");
+    let zeroes = put(5, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(79,
+            put(30, put(9, end)))))))))))));
+    std::test::assert(status(dynDecode(zeroes, 4)) == 0, "short zero repeat");
+    let tooMany = put(5, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(255,
+            put(7, end))))))))))));
+    std::test::assert(status(dynDecode(tooMany, 4)) == 2, "repeat past the distance alphabet");
+    let first = put(5, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(2, end))))))))));
+    std::test::assert(status(dynDecode(first, 4)) == 2, "repeat before first length");
+    let noEnd = put(5, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(48, put(242, put(255,
+            put(171, put(1, end)))))))))))));
+    std::test::assert(status(dynDecode(noEnd, 4)) == 2, "missing end symbol");
+    let over = put(5, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(159,
+            put(38, put(9, end)))))))))))));
+    std::test::assert(status(dynDecode(over, 4)) == 2, "oversubscribed literal tree");
+    let incomplete = put(5, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(191,
+            put(22, put(0, end)))))))))))));
+    std::test::assert(status(dynDecode(incomplete, 4)) == 2, "incomplete literal tree");
+    let badDist = put(5, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(191,
+            put(166, put(0, end)))))))))))));
+    std::test::assert(status(dynDecode(badDist, 4)) == 2, "incomplete distance tree");
+    let overIndex = put(5, put(0, put(146, put(0, end))));
+    std::test::assert(status(dynDecode(overIndex, 4)) == 2, "oversubscribed outer tree");
+    let incompleteIndex = put(5, put(0, put(0, put(4, end))));
+    std::test::assert(status(dynDecode(incompleteIndex, 4)) == 2, "incomplete outer tree");
+    let reserved = put(13, put(222, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(191,
+            put(38, put(63, put(97, end))))))))))))));
+    std::test::assert(status(dynDecode(reserved, 4)) == 3, "reserved distance 30");
+    let noHistory = put(13, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(191,
+            put(38, put(25, end)))))))))))));
+    std::test::assert(status(dynDecode(noHistory, 4)) == 4, "missing history");
+    let emptyDist = put(13, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(191,
+            put(38, put(17, end)))))))))))));
+    std::test::assert(status(dynDecode(emptyDist, 4)) == 3, "match in literal-only block");
+    let odd = put(5, put(223, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(191,
+            put(230, put(43, put(0, end))))))))))))));
+    std::test::assert(status(dynDecode(odd, 4)) == 0, "RFC distance count 32");
+    std::test::assert(status(fused(strict(odd), 4)) == 2, "zlib distance count limit");
+}

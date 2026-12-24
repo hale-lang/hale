@@ -1,0 +1,47 @@
+// Stage one outstanding record, then commit two in their original order.
+type Journal { top: Entry = Entry::End; }
+type Entry = enum { End, Record(Int, Journal) };
+type Buffer { head: Page = Page::Ready(Journal { }); }
+type Page = enum { Ready(Journal), Waiting(Int, Journal) };
+fn write(n: Int, j: Journal) -> Journal { return Journal { top: Entry::Record(n, j) }; }
+fn append(p: Buffer, n: Int) -> Buffer {
+    return match p.head {
+        Page::Ready(t) -> Buffer { head: Page::Waiting(n, t) },
+        Page::Waiting(m, t) -> Buffer { head: Page::Ready(write(n, write(m, t))) },
+    };
+}
+fn close(p: Buffer) -> Journal {
+    return match p.head {
+        Page::Ready(t) -> t,
+        Page::Waiting(m, t) -> write(m, t),
+    };
+}
+fn batch(xs: Journal) -> Buffer {
+    return match xs.top {
+        Entry::End -> Buffer { head: Page::Ready(Journal { top: Entry::End }) },
+        Entry::Record(n, xs1) -> append(batch(xs1), n),
+    };
+}
+fn readBack(p: Buffer, n: Int) -> Journal { return close(append(p, n)); }
+fn record(p: Buffer, n: Int) -> Journal { return write(n, close(p)); }
+fn commit(xs: Journal) -> Journal { return close(batch(xs)); }
+fn records(xs: Journal) -> Journal { return xs; }
+fn charges(xs: Journal, rate: Int) -> Int {
+    return match xs.top {
+        Entry::End -> 0,
+        Entry::Record(n, tail) -> n + rate * charges(tail, rate),
+    };
+}
+fn bill(xs: Journal, rate: Int) -> Int { return charges(commit(xs), rate); }
+group debits = { bill };
+group indexes = { commit };
+group inserts = { readBack };
+claims {
+    amount: require refines(all debits, charges);
+    preserve: require refines(all indexes, records);
+    insert: require refines(all inserts, record);
+}
+fn main() {
+    let j = write(1, write(2, write(3, Journal { })));
+    std::test::assert(bill(j, 10) == 321, "journal order");
+}

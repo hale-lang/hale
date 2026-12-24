@@ -25,11 +25,7 @@ mod session;
 mod text;
 mod wasm_scratch;
 mod wasm_service;
-const MEMORY: &str = concat!(
-    include_str!("../../../../../../../lean/Verification/Spans.lean"),
-    "\n",
-    include_str!("../../../../../../../lean/Verification/Memory.lean"),
-);
+const MEMORY: &str = include_str!("../../../../../../../lean/Verification/Memory.lean");
 const STORAGE: &str = include_str!("../../../../../../../lean/Verification/Storage.lean");
 const HEAP: &str = include_str!("../../../../../../../lean/Verification/Heap.lean");
 const NATIVE_HEAP: &str = include_str!("../../../../../../../lean/Verification/NativeHeap.lean");
@@ -38,7 +34,24 @@ const WORD: &str = include_str!("../../../../../../../lean/Verification/Word.lea
 const NATIVE: &str = include_str!("../../../../../../../lean/Verification/Native.lean");
 const SETTER: &str = include_str!("../../../../../../../lean/Verification/Setter.lean");
 const REFERENCE: &str = include_str!("../../../../../../../lean/Verification/Reference.lean");
+const WORD_BITS: &str = include_str!("../../../../../../../lean/Verification/WordBits.lean");
+const WORD_FINITE: &str = include_str!("../../../../../../../lean/Verification/WordFinite.lean");
+
+/// Whether a model body is in the bit fragment: inputs, literals, and,
+/// or, exclusive or, complement and shifts. An entry with such a body
+/// is compared with it wire by wire.
+fn bitwise(t: &hale_model::proof::Term) -> bool {
+    use hale_model::proof::Term;
+    match t {
+        Term::Lit(_) | Term::Arg(_) => true,
+        Term::BitNot(x) => bitwise(x),
+        Term::Shl(x, k) | Term::Shr(x, k) => *k < 64 && bitwise(x),
+        Term::BitAnd(x, y) | Term::BitOr(x, y) | Term::BitXor(x, y) => bitwise(x) && bitwise(y),
+        _ => false,
+    }
+}
 const SCRATCH: &str = include_str!("../../../../../../../lean/Verification/Scratch.lean");
+mod wasm_count;
 const WASM_ENTRY: &str = concat!(
     include_str!("../../../../../../../lean/Verification/WasmModule.lean"),
     "\n",
@@ -51,6 +64,7 @@ const WINDOW: u64 = 128;
 
 #[path = "../native_window.rs"]
 mod native_window;
+mod wasm_keyed;
 use native_window::{window_size, Window};
 
 fn window<'a>(
@@ -242,6 +256,36 @@ fn scratch_reader(target: TargetSpec) -> Option<(&'static str, u32, u32, &'stati
         (TargetArch::X86_64, TargetOs::Linux) => Some(("readSysV", 7, 4, &[6, 2, 1, 8, 9])),
         (TargetArch::Aarch64, TargetOs::MacOs) => Some(("readARM", 0, 31, &[1, 2, 3, 4, 5, 6, 7])),
         _ => None,
+    }
+}
+
+/// Whether a native entry's linked code calls the routine that opens a
+/// subregion. The model marks a counted loop as working in a scratch
+/// subregion, and the compiler also opens one around a block that
+/// returns early, which the model does not mark. The reader is chosen
+/// by what the linked code does. A wrong answer here only chooses a
+/// reader that refuses the entry.
+fn opens_subregion(target: TargetSpec, bytes: &[u8], name: &str, create: &str) -> bool {
+    let (Ok(w), Ok(c)) = (
+        window_size(target, bytes, name, false, 512),
+        window(target, bytes, create, true),
+    ) else {
+        return false;
+    };
+    match target.arch {
+        // BL: 100101 and a 26-bit count of words from this instruction.
+        TargetArch::Aarch64 => w.bytes.chunks_exact(4).enumerate().any(|(i, word)| {
+            let word = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+            let words = i64::from(word & 0x03ff_ffff) << 38 >> 38;
+            word >> 26 == 0b10_0101
+                && (w.address + 4 * i as u64).wrapping_add((words * 4) as u64) == c.address
+        }),
+        // CALL rel32, from the end of the instruction.
+        TargetArch::X86_64 => w.bytes.windows(5).enumerate().any(|(i, b)| {
+            let rel = i64::from(i32::from_le_bytes([b[1], b[2], b[3], b[4]]));
+            b[0] == 0xe8 && (w.address + i as u64 + 5).wrapping_add(rel as u64) == c.address
+        }),
+        TargetArch::Wasm32 => false,
     }
 }
 
@@ -471,10 +515,11 @@ fn ranked_source(
     Ok(source)
 }
 
-pub(super) fn emit(
+pub(super) fn emit<'a>(
     target: TargetSpec,
     path: &Path,
-    model: &ApplicationModel,
+    model: &'a ApplicationModel,
+    checks: &hale_types::proof::Evaluation<'a, '_>,
     table: &ClaimIrTable,
     p: &Projection,
     theorems: &[Theorem],
@@ -487,17 +532,23 @@ pub(super) fn emit(
     let selected = select(model, table, p, theorems, target)?;
     let (states, reads) = heap::select(model, table, theorems, target)?;
     let sessions = session::select(model, table, theorems, target)?;
+    let keyed = if wasm { wasm_keyed::select(model, table, theorems) } else { Vec::new() };
     let strings = text::select(model, p, theorems)?;
+    let counts = if wasm { wasm_count::select(model, table, theorems) } else { Vec::new() };
     let services = if wasm {
         wasm_service::select(model, table, stable)
     } else {
         Vec::new()
     };
     let handlers = handler::select(model, target);
+    let program = command::program::select(checks, table, theorems, target);
     if selected.is_empty()
+        && program.is_none()
+        && counts.is_empty()
         && states.is_empty()
         && reads.is_empty()
         && sessions.is_empty()
+        && keyed.is_empty()
         && services.is_empty()
         && strings.is_empty()
         && (wasm || handlers.is_empty())
@@ -585,6 +636,46 @@ pub(super) fn emit(
     {
         text.push_str(REFERENCE);
     }
+    // The wire comparison is stated over the model's bit certificates,
+    // which a package has only where a claim of its own uses one.
+    let bits_ready = theorems.iter().any(|t| {
+        table
+            .rows
+            .iter()
+            .find(|r| r.ordinal == t.ordinal)
+            .is_some_and(|row| match &row.law {
+                ClaimIr::Proof(q) => hale_types::proof::evaluate(table, model, q)
+                    .is_ok_and(|evidence| evidence.iter().any(replay::uses_bits)),
+                _ => false,
+            })
+    });
+    let by_wires = |f: usize| {
+        let b = &model.analyses.proof_bodies.functions[&model.entities.functions[f].name];
+        bits_ready
+            && b.ranked_value.is_none()
+            && !b.inputs.is_empty()
+            && b.term.as_ref().is_ok_and(bitwise)
+    };
+    // The comparison on every value of the bits read is stated over
+    // the model's typed expressions, which a package has where a claim
+    // of its own is a refinement or uses a bit certificate.
+    let typed_ready = bits_ready
+        || theorems.iter().any(|t| {
+            table
+                .rows
+                .iter()
+                .find(|r| r.ordinal == t.ordinal)
+                .is_some_and(|row| match &row.law {
+                    ClaimIr::Proof(q) => {
+                        matches!(q.predicate, hale_model::proof::Predicate::Refines(_))
+                    }
+                    _ => false,
+                })
+        });
+    let by_values = |f: usize| {
+        let b = &model.analyses.proof_bodies.functions[&model.entities.functions[f].name];
+        typed_ready && b.ranked_value.is_none() && !b.inputs.is_empty() && b.term.is_ok()
+    };
     // Check optimized enclosing entries, including call sites where LLVM
     // eliminated the original call entirely. The claim remains attached to
     // its own subject. The caller gets a full source-to-entry refinement.
@@ -611,6 +702,8 @@ pub(super) fn emit(
         enclosing.insert(f);
     }
     let mut has_countdown = false;
+    // The entries read as scratch entries, for the claims below.
+    let mut scratched = BTreeSet::new();
     for &f in &functions {
         let body = &model.analyses.proof_bodies.functions[&model.entities.functions[f].name];
         if body.ranked_value.is_some() {
@@ -662,7 +755,15 @@ pub(super) fn emit(
         }
         const CREATE: &str = "lotus_arena_create_subregion";
         const RELEASE: &str = "lotus_arena_destroy";
-        if b.scratch {
+        // On a native target an entry is read as a scratch entry where
+        // the model says so, or where its linked code opens a subregion.
+        let scratch = b.scratch
+            || (!wasm
+                && !b.export
+                && scratch_reader(target).is_some()
+                && opens_subregion(target, &bytes, &entry.name, CREATE));
+        if scratch {
+            scratched.insert(f);
             if b.export
                 || (!wasm && scratch_reader(target).is_none_or(|r| arity > r.3.len()))
                 || selected.iter().any(|s| {
@@ -713,7 +814,7 @@ pub(super) fn emit(
                 "`{}`: a native callback has no interpreted linked proof",
                 entry.name
             ));
-        } else if b.scratch {
+        } else if scratch {
             // Read as a tree of events, with the two region calls in it.
             let Some((read, arena, stack, registers)) = scratch_reader(target) else {
                 return Err(format!(
@@ -797,12 +898,88 @@ theorem scratch_{f} :
             };
             // Reduce only the closed decoder. The equality still quantifies
             // over every word in the ABI, including nonlinear products.
+            let mut tactic = format!("  conv => lhs; arg 1; cbv\n{tactic}");
+            if by_values(f) {
+                // An entry and a body that read few input bits between
+                // them are compared on every value of those bits, in
+                // the kernel. Where that comparison is carried out it
+                // decides: the proof above is tried where it is not,
+                // or where it holds and only the step from the typed
+                // body to its rendering here did not go through. Each
+                // verdict is asked for with `decide`, which fails its
+                // alternative on a false one so that the next is tried.
+                // Its error for a false verdict is costly to word and
+                // is never shown: the last alternative only reports.
+                if !text.contains(WORD_FINITE) {
+                    text.push_str(WORD_FINITE);
+                }
+                let body = replay::refinement::word(b.term.as_ref().map_err(|s| s.to_string())?);
+                let at: Vec<_> = (0..arity).map(|i| format!("(ρ ⟨{i}, by decide⟩)")).collect();
+                let rest = tactic
+                    .lines()
+                    .map(|line| format!("    {line}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                tactic = format!(
+                    "  first
+    | have model : ∀ ρ : HaleIR.Inputs {arity}, (fun {vars} : W => {source}) {applied} =
+          HaleIR.eval ρ ({body} : HaleIR.Expr {arity} .word) := by
+        intro ρ
+        simp only [HaleIR.eval] <;> first | rfl | grind | grind [BitVec.eq_of_toInt_eq]
+      have agreed := HaleWord.finite_agree (code := linked_{f})
+        (body := ({body} : HaleIR.Expr {arity} .word)) (by decide +kernel)
+        (fun i : Fin {arity} => [{list}].getD i.val 0)
+      exact agreed.trans (congrArg some (model _).symm)
+    | have _ : HaleWord.unsettled linked_{f} ({body} : HaleIR.Expr {arity} .word) = true := by
+        decide +kernel
+{rest}
+    | have _ : HaleWord.finiteAgree linked_{f} ({body} : HaleIR.Expr {arity} .word) = true := by
+        decide +kernel
+{rest}
+    | fail \"the linked entry is not shown to compute its body: it differs from the body on some value of the input bits they read, or that comparison says nothing and the general proof did not go through\"",
+                    vars = args.join(" "),
+                    applied = at.join(" "),
+                );
+            }
+            if by_wires(f) {
+                // A body of the bit fragment is compared with the
+                // decoded expression on its 64 output wires, in the
+                // kernel. Where the comparison decides, nothing else is
+                // tried. The proof above is tried only where it says
+                // nothing: the reader gave something outside the
+                // fragment, or a wire mentions too many input bits.
+                if !text.contains(WORD_BITS) {
+                    text.push_str(WORD_BITS);
+                }
+                let body = replay::refinement::word(b.term.as_ref().map_err(|s| s.to_string())?);
+                let rest = tactic
+                    .lines()
+                    .map(|line| format!("    {line}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                // A false verdict has to fail its alternative, so that
+                // the next one is tried, and `decide` does: a goal left
+                // open at the end of a `by` is only reported, and the
+                // proof goes on with it admitted. What `decide` would
+                // say of a false verdict is costly to word, since it
+                // computes the verdict a second time and slowly, so
+                // its alternative is never the last: the last one only
+                // reports, and a tampered artifact is refused promptly.
+                tactic = format!(
+                    "  first
+    | exact HaleWord.bits_agree (code := linked_{f}) (body := ({body} : HaleIR.Expr {arity} .word))
+        (by decide +kernel) (fun i : Fin {arity} => [{list}].getD i.val 0)
+    | have _ : HaleWord.undecided linked_{f} ({body} : HaleIR.Expr {arity} .word) = true := by
+        decide +kernel
+{rest}
+    | fail \"the linked entry is not shown to compute its body: the comparison of output bits takes them for different, or it says nothing and the general proof did not go through\""
+                );
+            }
             writeln!(
                 text,
                 "
 theorem refine_{f} : noHost linked_{f} ∧ {forall}run linked_{f} [{list}] = some {source} := by
   refine ⟨by unfold noHost; decide +kernel, ?_⟩{intro}
-  conv => lhs; arg 1; cbv
 {tactic}
 
 theorem invoke_{f} (rt : HaleWord.Runtime) (h : ABI.live .{convention} rt) :
@@ -811,7 +988,7 @@ theorem invoke_{f} (rt : HaleWord.Runtime) (h : ABI.live .{convention} rt) :
                 args.join(" ")
             )
             .unwrap();
-            if b.scratch {
+            if scratch {
                 let vars = args.join(" ");
                 writeln!(
                     text,
@@ -982,7 +1159,7 @@ theorem {label}_cost (step delay : Nat) : within entry_{f} (delay + step * {limi
             Property::Budget(ns,step,delay)=>writeln!(text,"
 theorem {label}_bytes : within entry_{f} {ns} {step} {delay} :=
   within_of_cost entry_{f} {ns} {step} {delay} (by unfold noHost; decide +kernel) (by decide +kernel)"),
-            Property::Termination | Property::NoWait if b.scratch => {
+            Property::Termination | Property::NoWait if scratched.contains(&f) => {
                 record["requires"]=json!("fresh child, successful nonblocking runtime calls");
                 writeln!(text,"
 theorem {label}_bytes (r : Regions) (child : W) (ok : (r.create child).isSome = true) :
@@ -1030,6 +1207,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &mut bindings,
     )?;
     heap::emit_reads(&reads, model, target, &bytes, &mut text, &mut bindings)?;
+    wasm_count::emit(&counts, target, model, &mut text, &mut entries, &mut bindings)?;
     wasm_service::emit(&services, model, lifecycle, inferred_states, &mut text, &mut entries);
     wasm_service::claims(&services, model, table, theorems, &mut text, &mut bindings);
     let (methods, held) =
@@ -1043,10 +1221,13 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &mut text,
         &mut bindings,
     );
+    wasm_keyed::emit(&keyed, &mut text, &mut entries, &mut bindings);
     // Methods that are all open leave nothing to check on the linked
     // file. With no bound claim either, there is no artifact proof to
     // write, as when the program has no such method at all.
-    if entries.is_empty() && bindings.is_empty() && sessions.is_empty() && strings.is_empty() {
+    let unbound =
+        entries.is_empty() && bindings.is_empty() && sessions.is_empty() && strings.is_empty();
+    if unbound && program.is_none() {
         return Ok(None);
     }
     let only_text = bindings.is_empty() && services.is_empty() && methods.is_empty();
@@ -1062,7 +1243,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
             &mut bindings,
         )?;
     }
-    let profile = if !strings.is_empty() {
+    let profile = if unbound {
+        "hale-command-v1"
+    } else if !strings.is_empty() {
         if only_text {
             "hale-string-v1"
         } else {
@@ -1070,7 +1253,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
         }
     } else if !services.is_empty() {
         "hale-receiver-v1"
-    } else if !sessions.is_empty() {
+    } else if !sessions.is_empty() || !keyed.is_empty() {
         "hale-session-v1"
     } else if states.is_empty() && reads.is_empty() {
         "hale-int64-v3"
@@ -1100,6 +1283,33 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &subjects,
         !strings.is_empty(),
     )?;
+    // A command that cannot be followed leaves the other bindings as
+    // they are, with the reason. Alone, it is the package's only linked
+    // evidence, and there is no package without it.
+    let mut open = None;
+    let command = match (command, &program) {
+        (None, Some(source)) => {
+            let machine = !strings.is_empty();
+            let mut proof = String::new();
+            std::mem::swap(&mut proof, &mut text);
+            let kept = proof.clone();
+            match command::program::emit(source, model, target, &bytes, &mut proof, &mut checked, machine) {
+                Ok(info) => {
+                    text = proof;
+                    Some(info)
+                }
+                Err(reason) if unbound => {
+                    return Err(format!("the linked command has no proof: {reason}"))
+                }
+                Err(reason) => {
+                    text = kept;
+                    open = Some(reason);
+                    None
+                }
+            }
+        }
+        (command, _) => command,
+    };
     let sites = model
         .relations
         .calls
@@ -1116,8 +1326,11 @@ theorem {label}_bytes : noHost linked_{f} ∧
         .filter(|t| !bindings.iter().any(|b| b["ordinal"] == t.ordinal))
         .map(|t| t.ordinal)
         .collect::<Vec<_>>();
-    let coverage =
+    let mut coverage =
         json!({"model_only_ordinals":model_only,"call_sites":sites,"whole_program":false});
+    if let Some(reason) = open {
+        coverage["open_command"] = json!(reason);
+    }
     let mut meta = json!({"profile":profile,"target":target.triple,"size":bytes.len(),"sha256":digest,"entries":entries,"bindings":bindings,"coverage":coverage});
     if let Some(info) = command {
         meta["command"] = info;

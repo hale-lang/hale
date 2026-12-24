@@ -1,7 +1,10 @@
 //! A structural projection independent of both executable lowering and
 //! mathematical discovery. Only selected declarations are unfolded.
 mod form;
+pub(super) mod prove;
 mod scope;
+pub(super) mod structure;
+pub(super) mod survey;
 
 use super::{
     sha,
@@ -171,7 +174,13 @@ fn recover(src: &str, rows: &[Value], tower: &Tower, methods: &[String]) -> Resu
     Ok(recovered)
 }
 
-pub(super) fn project(module: &str, roots: &[String], dir: &Path, dump: &str) -> Result<()> {
+pub(super) fn project(
+    module: &str,
+    roots: &[String],
+    dir: &Path,
+    dump: &str,
+    prove: bool,
+) -> Result<()> {
     let rows = read(dump, roots)?;
     let (tower, links) = ownership(&rows)?;
     let methods = rows
@@ -199,13 +208,22 @@ pub(super) fn project(module: &str, roots: &[String], dir: &Path, dump: &str) ->
         }
         declarations.push(record);
     }
-    let report = json!({
+    let mut report = json!({
         "schema":1,"mode":"kernel","module":module,"roots":roots.len(),"typed_roots":typed,
         "proof_reconstructed":false,"structural_roundtrip":true,"expressions_sha256":sha(dump.as_bytes()),
         "hale_sha256":sha(src.as_bytes()),"loci":tower.coverage(&methods),"declarations":declarations
     });
     fs::write(dir.join("main.hl"), src).map_err(|e| e.to_string())?;
-    fs::write(dir.join("coverage.json"), format!("{report:#}\n")).map_err(|e| e.to_string())?;
+    let coverage = dir.join("coverage.json");
+    if prove {
+        // Keep the checked structural result even if the separate candidate
+        // compiler or source comparison is unavailable. Never publish partial
+        // proof results as a successful run.
+        report["index_proofs"] = json!({"status":"incomplete"});
+        fs::write(&coverage, format!("{report:#}\n")).map_err(|e| e.to_string())?;
+        prove::run(module, dir, &recovered, &mut report)?;
+    }
+    fs::write(coverage, format!("{report:#}\n")).map_err(|e| e.to_string())?;
     println!(
         "{}/{} kernel graphs typed, {} preserved as syntax",
         typed,

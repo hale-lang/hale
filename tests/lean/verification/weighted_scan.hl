@@ -1,0 +1,57 @@
+// An audit of a stream of item counts. Both the public price and the
+// position may change at each step. The starting total is private.
+type Orders { node: Line = Line::End; }
+type Line = enum { End, Units(Int, Orders), Advance(Int, Orders) };
+
+fn due(xs: Orders, price: Int, fee: Int, position: Int) -> Int {
+    return match xs.node {
+        Line::End -> 0,
+        Line::Units(n, r) -> n * price + position + due(r, price, fee, position + 1),
+        Line::Advance(p, r) -> fee + due(r, p, fee, position + 1),
+    };
+}
+fn charge(xs: Orders, price: Int, total: Int, fee: Int, position: Int) -> Int {
+    return match xs.node {
+        Line::End -> total,
+        Line::Units(n, r) -> charge(r, price, total + n * price + position, fee, position + 1),
+        Line::Advance(p, r) -> charge(r, p, total + fee, fee, position + 1),
+    };
+}
+fn invoice(xs: Orders, price: Int, fee: Int, position: Int) -> Int {
+    return charge(xs, price, 0, fee, position);
+}
+
+// A product traverses the same data with its own initial value. The
+// unit must be specialized without identifying it with a public input.
+fn ratios(xs: Orders, offset: Int) -> Int {
+    return match xs.node {
+        Line::End -> 1,
+        Line::Units(n, r) -> (n + offset) * ratios(r, offset),
+        Line::Advance(p, r) -> ratios(r, p),
+    };
+}
+fn fold(xs: Orders, acc: Int, offset: Int) -> Int {
+    return match xs.node {
+        Line::End -> acc,
+        Line::Units(n, r) -> fold(r, acc * (n + offset), offset),
+        Line::Advance(p, r) -> fold(r, acc, p),
+    };
+}
+fn scale(xs: Orders, offset: Int) -> Int { return fold(xs, 1, offset); }
+
+group totals = { invoice };
+group factors = { scale };
+claims {
+    charges: require refines(all totals, due);
+    product: require refines(all factors, ratios);
+}
+
+fn main() {
+    let end = Orders { };
+    let last = Orders { node: Line::Units(2, end) };
+    let update = Orders { node: Line::Advance(-3, last) };
+    let orders = Orders { node: Line::Units(4, update) };
+    std::test::assert(invoice(orders, 7, 1, 5) == 35, "new price, same fee");
+    std::test::assert(scale(orders, 7) == -11, "two factors");
+    std::test::assert(scale(end, 0) == 1, "public zero");
+}

@@ -1,0 +1,35 @@
+// Only tickets with complementary marks in both sparse sets pass.
+// The gate code and booking number both come from the caller.
+type Tickets { node: Line = Line::Done; }
+type Line = enum { Done, Next(Int, Tickets) };
+
+fn scan(xs: Tickets, gate: Int) -> Tickets {
+    return match xs.node {
+        Line::Done -> Tickets { node: Line::Done },
+        Line::Next(id, t) -> if (gate & 80) + (id & 85) + (gate & 5) == 85 {
+            Tickets { node: Line::Next(id, scan(t, gate)) }
+        } else { scan(t, gate) },
+    };
+}
+fn matching(xs: Tickets, gate: Int) -> Tickets {
+    return match xs.node {
+        Line::Done -> Tickets { node: Line::Done },
+        Line::Next(id, t) -> if (gate & 85) == ((~id) & 85) {
+            Tickets { node: Line::Next(id, matching(t, gate)) }
+        } else { matching(t, gate) },
+    };
+}
+group readers = { scan };
+claims { admitted: require refines(all readers, matching); }
+fn first(xs: Tickets) -> Int {
+    return match xs.node {
+        Line::Done -> 0,
+        Line::Next(id, t) -> id,
+    };
+}
+fn main() {
+    let xs = Tickets { node: Line::Next(5, Tickets { node: Line::Next(80, Tickets { }) }) };
+    std::test::assert(first(scan(xs, 5)) == 80, "second ticket");
+    std::test::assert(first(scan(xs, 80)) == 5, "first ticket");
+    std::test::assert(first(scan(xs, 81)) == 0, "overlap");
+}

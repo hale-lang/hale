@@ -497,3 +497,365 @@ fn kernel_preserves_scoped_terms_and_rejects_tampering() {
         fs::write(path, original).unwrap();
     }
 }
+
+// Exercise both selection and replay. Each invocation starts a fresh Lean
+// compiler and the second must not execute the first directory's sources.
+fn recover_indices(project: &Path, module: &str, roots: &[&str], expected: &[&str]) -> PathBuf {
+    let dir = scratch(&format!("index-recovery-{module}"));
+    let output = dir.join("app");
+    let mut args = vec!["ingest-lean", "--kernel", "--prove", "--module", module];
+    args.extend(roots);
+    args.extend(["-o", output.to_str().unwrap()]);
+    let (code, out, err) = run(&args, project);
+    assert_eq!(code, 0, "{out} {err}");
+    let coverage = report(&dir);
+    assert_eq!(coverage["typed_roots"], roots.len());
+    assert_eq!(coverage["index_proofs"]["proved"], expected.len());
+    assert_eq!(coverage["proof_reconstructed"], false);
+    let proof = read(&dir, "app/HaleKernelProofs.lean");
+    assert!(proof.starts_with("import Lean\nnamespace HaleKernelProofs\n"));
+    for &name in expected {
+        let r = row(&coverage, name);
+        assert_eq!(r["correspondence"]["corresponds"], true, "{r}");
+        assert_eq!(r["independent_proof"]["verdict"], "holds");
+        assert_eq!(
+            r["correspondence"]["candidate"],
+            r["independent_proof"]["theorem"]
+        );
+        assert!(!proof.contains(name));
+    }
+    let mut check = vec![
+        "ingest-lean",
+        "--check-kernel",
+        output.to_str().unwrap(),
+        "--prove",
+        "--module",
+        module,
+    ];
+    check.extend(roots.iter().rev().copied());
+    let (code, out, err) = run(&check, project);
+    assert_eq!(code, 0, "{out} {err}");
+    dir
+}
+
+#[test]
+fn exact_index_proofs_do_not_consume_word_projections_or_input_proofs() {
+    if lake().is_none() {
+        return;
+    }
+    let p = project("index-module");
+    let names = [
+        "Nat.add_assoc",
+        "Nat.le_refl",
+        "Nat.mul_add",
+        "Fin.val_lt_of_le",
+    ];
+    let dir = recover_indices(&p, "Init", &names, &[names[0], names[1], names[3]]);
+    let report = report(&dir);
+    assert_eq!(row(&report, names[2])["failure_stage"], "projection");
+    assert!(row(&report, names[2]).get("independent_proof").is_none());
+    let output = dir.join("app");
+    let survey = [
+        "ingest-lean",
+        "--survey-kernel",
+        "app/expressions.jsonl",
+        "-o",
+        "survey.jsonl",
+    ];
+    let (code, out, err) = run(&survey, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let rows: Vec<Value> = read(&dir, "survey.jsonl")
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(rows.len(), 4);
+    for r in rows {
+        assert_eq!(r["correspondence"], "unchecked");
+        assert!(r.get("independent_proof").is_none());
+        assert_eq!(r["representation"], "typed");
+        if r["name"] == names[2] {
+            assert_eq!(r["failure_stage"], "projection");
+            // Both factors of n * (m + k) are supported. The refusal
+            // belongs to multiplication itself, including after the sum.
+            assert_eq!(r["reason"], "unsupported term: HMul.hMul");
+            assert_eq!(r["reason"], row(&report, names[2])["reason"]);
+        } else {
+            assert_eq!(r["candidate"], true);
+        }
+    }
+    assert_ne!(run(&survey, &dir).0, 0);
+    // A valid proof at the wrong ordinal must not count for the source.
+    let compile = std::process::Command::new(lake().unwrap())
+        .current_dir(&p)
+        .args(["env", "lean", "-R"])
+        .arg(&output)
+        .arg("-o")
+        .arg(output.join("HaleKernelProofs.olean"))
+        .arg(output.join("HaleKernelProofs.lean"))
+        .status()
+        .unwrap();
+    assert!(compile.success());
+    let rotated = output.join("rotated.json");
+    let comparison = std::process::Command::new(lake().unwrap())
+        .current_dir(&p)
+        .args(["env", "lean", "--run"])
+        .arg(output.join("KernelReplay.lean"))
+        .arg(&output)
+        .arg(&rotated)
+        .args(["Init", "Nat.add_assoc", "Nat.le_refl", "Fin.val_lt_of_le"])
+        .status()
+        .unwrap();
+    assert!(comparison.success());
+    let rows: Vec<Value> = serde_json::from_str(&fs::read_to_string(rotated).unwrap()).unwrap();
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|r| r["corresponds"] == false));
+    // Replaying the bundle regenerates candidates before comparing files.
+    fs::write(output.join("HaleKernelProofs.lean"), "").unwrap();
+    let mut check = vec![
+        "ingest-lean",
+        "--check-kernel",
+        output.to_str().unwrap(),
+        "--prove",
+        "--module",
+        "Init",
+    ];
+    check.extend(names);
+    let (code, out, err) = run(&check, &p);
+    assert_ne!(code, 0, "{out}");
+    assert!(err.contains("HaleKernelProofs.lean"), "{err}");
+}
+
+#[test]
+#[ignore = "requires HALE_RIEMANN_PROJECT pointing at the pinned, built Lake project"]
+fn recover_real_finite_index_statements() {
+    let project =
+        PathBuf::from(std::env::var_os("HALE_RIEMANN_PROJECT").expect("trusted project checkout"));
+    let revision = std::process::Command::new("git")
+        .current_dir(&project)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    assert!(revision.status.success());
+    assert_eq!(
+        String::from_utf8(revision.stdout).unwrap().trim(),
+        "cd181234705059a5719c24808d66945e79a23cab"
+    );
+    let roots = [
+        "New.eq_of_eq_rev",
+        "New.odd_of_eq_rev",
+        "New.Seesaw.ne_rev_of_not_odd",
+        // Meta-level unification declines a domain that the kernel
+        // accepts here. Its statement is outside the index fragment.
+        "New.Data.nonempty_unitarySignFrameY",
+    ];
+    let dir = recover_indices(&project, "Main", &roots, &roots[..3]);
+    let coverage = report(&dir);
+    let other = row(&coverage, roots[3]);
+    assert_eq!(other["status"], "typed");
+    assert_eq!(other["failure_stage"], "projection");
+    let source = read(&dir, "app/HaleKernelProofs.lean");
+    assert!(!source.contains("import Main") && !source.contains("BitVec"));
+    assert_eq!(source.matches("theorem proof_").count(), 3);
+}
+
+#[test]
+fn structural_plans_check_polymorphic_types_and_reject_changed_terms() {
+    let Some(lake) = lake() else { return };
+    let dir = project("structural-plans");
+    let (code, out, err) = run(
+        &[
+            "ingest-lean",
+            "--kernel",
+            "--module",
+            "Init",
+            // Each conversion fits its own budget. Together these used
+            // to exhaust a thread's allowance before the reflexive cases.
+            "Int8.mul_neg",
+            "Int8.neg_mul",
+            "Int16.mul_neg",
+            "Int16.neg_mul",
+            "Int32.mul_neg",
+            "Int32.neg_mul",
+            "Int64.mul_neg",
+            "Int64.neg_mul",
+            "List.nil_append",
+            "List.append_nil",
+            "Nat.add_zero",
+            "Nat.zero_add",
+            "Nat.le_refl",
+            "-o",
+            "app",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = run(
+        &[
+            "ingest-lean",
+            "--plan-structural",
+            "app/expressions.jsonl",
+            "-o",
+            "plans.jsonl",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let replay = |file: &str| {
+        std::process::Command::new(&lake)
+            .current_dir(&dir)
+            .args(["env", "lean", "--run"])
+            .arg(repo().join("lean/Verification/StructuralReplay.lean"))
+            .args(["Init", file, "results.jsonl"])
+            .output()
+            .unwrap()
+    };
+    let res = replay("plans.jsonl");
+    assert!(res.status.success(), "{res:?}");
+    let rows = |file: &str| {
+        read(&dir, file)
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let checked = rows("results.jsonl");
+    assert_eq!(checked.len(), 13);
+    let reversed = read(&dir, "plans.jsonl")
+        .lines()
+        .rev()
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(dir.join("reversed.jsonl"), reversed).unwrap();
+    let res = replay("reversed.jsonl");
+    assert!(res.status.success(), "{res:?}");
+    let mut backwards = rows("results.jsonl");
+    backwards.reverse();
+    assert_eq!(checked, backwards, "a verdict depended on request order");
+    for r in &checked {
+        assert_eq!(r["correspondence"], true);
+        let name = r["name"].as_str().unwrap();
+        assert_ne!(r["recovery"]["status"], "exhausted heartbeats", "{name}");
+        let holds = matches!(name, "List.nil_append" | "Nat.add_zero");
+        assert_eq!(r["recovery"]["status"] == "holds", holds, "{r}");
+    }
+    let plans = rows("plans.jsonl");
+    let original = plans
+        .iter()
+        .find(|r| r["name"] == "List.nil_append")
+        .unwrap();
+    assert!(!original["level_params"].as_array().unwrap().is_empty());
+    let mut bad = original.clone();
+    bad["plan"]["attempts"] = serde_json::json!([{"op":"constant","name":"List.nil_append"}]);
+    fs::write(dir.join("wrong.jsonl"), bad.to_string()).unwrap();
+    assert!(!replay("wrong.jsonl").status.success());
+    let mut changed = original.clone();
+    let root = changed["type"].as_u64().unwrap() as usize;
+    changed["nodes"][root]["name"] = serde_json::json!("different");
+    changed["nodes"][root]["components"] = serde_json::json!(["different"]);
+    fs::write(dir.join("wrong.jsonl"), changed.to_string()).unwrap();
+    assert!(!replay("wrong.jsonl").status.success());
+    let mut forged = plans
+        .iter()
+        .find(|r| r["name"] == "Nat.le_refl")
+        .unwrap()
+        .clone();
+    forged.as_object_mut().unwrap().remove("plan");
+    forged["refusal"] = serde_json::json!("holds");
+    fs::write(dir.join("wrong.jsonl"), forged.to_string()).unwrap();
+    assert!(!replay("wrong.jsonl").status.success());
+}
+
+#[test]
+fn structural_local_proofs_compose_scoped_slots_and_reject_wrong_paths() {
+    let Some(lake) = lake() else { return };
+    let dir = project("structural-local");
+    let cases = [
+        ("imp_self", "iff"),
+        ("ge_iff_le", "iff"),
+        ("List.lt_toArray", "iff"),
+        ("imp_false", "iff"),
+        ("Eq.symm", "chain"),
+        ("Eq.trans", "chain"),
+        ("congrArg", "congr"),
+        ("And.comm", "iff"),
+        ("Or.intro_left", "or"),
+    ];
+    let mut args = vec!["ingest-lean", "--kernel", "--module", "Init"];
+    args.extend(cases.iter().map(|(name, _)| *name));
+    args.extend(["Nat.le_iff_lt_or_eq", "-o", "app"]);
+    let (code, out, err) = run(&args, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = run(
+        &[
+            "ingest-lean",
+            "--plan-structural",
+            "app/expressions.jsonl",
+            "-o",
+            "requests",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let replay = || {
+        std::process::Command::new(&lake)
+            .current_dir(&dir)
+            .args(["env", "lean", "--run"])
+            .arg(repo().join("lean/Verification/StructuralReplay.lean"))
+            .args(["Init", "requests", "answers"])
+            .output()
+            .unwrap()
+    };
+    let first = replay();
+    assert!(first.status.success(), "{first:?}");
+    let rows = |file: &str| {
+        read(&dir, file)
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let checked = rows("answers");
+    let miss = checked
+        .iter()
+        .find(|r| r["name"] == "Nat.le_iff_lt_or_eq")
+        .unwrap();
+    assert_ne!(miss["recovery"]["status"], "holds", "{miss}");
+    assert!(miss["recovery"]["proof"].is_null());
+    assert!(rows("requests")
+        .iter()
+        .any(|r| r["name"] == "Nat.le_iff_lt_or_eq" && r["plan"]["attempts"][0]["op"] == "iff"));
+    for (n, op) in cases {
+        let r = checked.iter().find(|r| r["name"] == n).unwrap();
+        assert_eq!(r["recovery"]["status"], "holds", "{r}");
+        assert_eq!(r["recovery"]["proof"]["op"], op, "{r}");
+        if n == "imp_self" {
+            assert_eq!(r["recovery"]["proof"]["b"]["proof"]["op"], "hyp");
+        }
+        assert_eq!(
+            r["recovery"]["statement_theorems_in_term"],
+            serde_json::json!([]),
+            "{r}"
+        );
+    }
+    let mut wrong = rows("requests")
+        .into_iter()
+        .find(|r| r["name"] == "Eq.trans")
+        .unwrap();
+    wrong["plan"]["attempts"] = serde_json::json!([{"op":"chain","path":[[4,false],[5,true]]}]);
+    fs::write(dir.join("requests"), wrong.to_string()).unwrap();
+    assert!(!replay().status.success());
+    let valid = serde_json::json!({"op":"chain","path":[[4,false],[5,false]]});
+    wrong["plan"]["attempts"] = serde_json::json!([valid, valid, valid]);
+    fs::write(dir.join("requests"), wrong.to_string()).unwrap();
+    assert!(String::from_utf8_lossy(&replay().stderr).contains("too many attempts"));
+    wrong["plan"]["attempts"] = serde_json::json!([valid]);
+    wrong["plan"]["telescope"][4] = serde_json::json!("arg");
+    fs::write(dir.join("requests"), wrong.to_string()).unwrap();
+    assert!(String::from_utf8_lossy(&replay().stderr).contains("invalid equality slot"));
+    wrong["plan"]["telescope"][4] = serde_json::json!("hyp");
+    let mut deep = serde_json::json!({"op":"truth"});
+    for _ in 0..32 {
+        deep = serde_json::json!({"op":"intro","proof":deep});
+    }
+    wrong["plan"]["attempts"] = serde_json::json!([deep]);
+    fs::write(dir.join("requests"), wrong.to_string()).unwrap();
+    assert!(String::from_utf8_lossy(&replay().stderr).contains("instruction depth"));
+}
