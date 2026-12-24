@@ -3993,6 +3993,9 @@ shown to be inside by the comparisons of its path with literals, for a
 word plus a constant, a constant minus a word, or a word under a
 literal mask. Two's complement wrapping is included: `i < 4` alone does
 not bound a signed `i`.
+The words of all steps, written out over the inputs, may have at most
+16,384 operations and leaves between them. A word that is doubled in a
+loop reaches that after eleven rounds, and the routine is then refused.
 
 A selected function's routine is certified under `terminates`, and the
 certificate is refused as `uncertified` when a subscript is not shown
