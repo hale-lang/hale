@@ -32,6 +32,8 @@ crates/hale-cli/tests/fixtures/imported-main-world/aacc/main.hl	a_touches_nothin
 crates/hale-cli/tests/fixtures/imported-main-world/abad/main.hl	a_touches_nothing	bound touching <= 0 on paths from program	Invalid	None
 crates/hale-cli/tests/fixtures/imported-main-world/aparam/main.hl	a_touches_nothing	bound touching <= 0 on paths from program	Invalid	None
 crates/hale-cli/tests/fixtures/imported-main-world/awith/main.hl	a_touches_nothing	bound touching <= 0 on paths from program	Invalid	None
+crates/hale-cli/tests/fixtures/saved_reads/main.hl	high	require ensures(all loops, (result <= 28))	Holds	None
+crates/hale-cli/tests/fixtures/saved_reads/main.hl	low	require ensures(all loops, (result >= 0))	Holds	None
 crates/hale-cli/tests/fixtures/stride/main.hl	channel_bound	require ensures(all rows, forall(height, implies((((0 <= j) && (j < height)) && (height <= 1000000000)), ((5 <= result) && (result < (5 + (height * 3)))))))	Holds	None
 crates/hale-cli/tests/fixtures/strided/main.hl	extrema	require ensures(all shifted, ((result >= 0) && (result <= 384)))	Holds	None
 crates/hale-cli/tests/fixtures/strided/main.hl	same_cell	require ensures(all duplicate, (result == 0))	Holds	None

@@ -181,54 +181,6 @@ fn ordered_call_targets_are_checked_even_for_discarded_and_pure_results() {
 }
 
 #[test]
-fn saved_values_follow_the_store_count_through_nested_calls() {
-    let dir = super::scratch("call-readback");
-    let source = r#"
-fn save(dst: [Int; 6], i: Int, n: Int) -> Int {
-    dst[i + i] = n & 7;
-    return dst[2 * i];
-}
-
-fn sample(dst: [Int; 6], x: Int, y: Int) -> Int {
-    let first = save(dst, 2, x);
-    let other = save(dst, 0, y);
-    let again = dst[4];
-    let last = save(dst, 1, x + y);
-    return first + other + again + last;
-}
-
-group loops = { sample };
-claims {
-    low: require ensures(all loops, result >= 0);
-    high: require ensures(all loops, result <= 28);
-}
-
-fn main() {}
-"#;
-    fs::write(dir.join("main.hl"), source).unwrap();
-    let (code, out, err) = run(
-        &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
-        &dir,
-    );
-    assert_eq!(code, 0, "{out} {err}");
-    let m = manifest(&dir);
-    assert_eq!(m["term_proofs"], json!([0, 1]));
-    let b = &m["buffers"][0];
-    assert_eq!(b["execution"]["calls"]["status"], "proved");
-    assert_eq!(b["store"]["words"][0]["readback_count"], 2);
-    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
-    assert!(proof.contains("Scatter.readbacks source_"));
-    if lake().is_some() {
-        let (code, out, err) = run(
-            &["verify", "main.hl", "--check-lean", "pkg", "--lean-derive"],
-            &dir,
-        );
-        assert_eq!(code, 0, "{out} {err}");
-    }
-    fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
 fn wasm_scratch_and_output_writes_share_one_byte_heap() {
     if lake().is_none()
         || std::process::Command::new("wasm-ld")
@@ -297,4 +249,33 @@ fn main() { }
     assert_eq!(entry["symbol"], "total");
     assert!(entry["regions"]["execution"].is_string());
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn saved_values_follow_the_store_count_through_nested_calls() {
+    let dir = super::scratch("call-readback");
+    let source = include_str!("../../fixtures/saved_reads/main.hl");
+    fs::write(dir.join("main.hl"), source).unwrap();
+    let (code, out, err) = run(&["run", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    assert_eq!(m["term_proofs"], json!([0, 1]));
+    let b = &m["buffers"][0];
+    assert_eq!(b["execution"]["calls"]["status"], "proved");
+    assert_eq!(b["store"]["words"][0]["readback_count"], 2);
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert!(proof.contains("Scatter.readbacks source_"));
+    if lake().is_some() {
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--check-lean", "pkg", "--lean-derive"],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+    }
+    fs::remove_dir_all(dir).unwrap();
 }
