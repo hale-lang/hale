@@ -218,8 +218,8 @@ fn an_entry_in_vector_registers_is_open_with_the_reason() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-/// A tuned build uses VEX instructions for the row, and the entry beside
-/// it keeps its proof.
+/// A build for AVX-512 uses EVEX instructions for the row, and the entry
+/// beside it keeps its proof.
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn a_vector_entry_of_a_tuned_build_leaves_the_rest_of_the_package_proved() {
@@ -227,7 +227,7 @@ fn a_vector_entry_of_a_tuned_build_leaves_the_rest_of_the_package_proved() {
         return;
     }
     let dir = fixture("panel.hl", "linked-panel");
-    let build = ["build", "main.hl", "-o", "app", "--target-cpu", "x86-64-v3"];
+    let build = ["build", "main.hl", "-o", "app", "--target-cpu", "x86-64-v4"];
     let (code, out, err) = run(&build, &dir);
     assert_eq!(code, 0, "{out} {err}");
     let (code, text) = verify(&dir, "app", true);
@@ -546,50 +546,60 @@ fn a_loop_that_became_a_library_call_is_open_beside_the_followed_ones() {
 }
 
 /// Sixteen bytes moved at once within one array, over a place that the
-/// same call reads again.
+/// same call reads again. The baseline x86-64 processor has SSE2 for it
+/// and the portable one AVX. The last two of each row are the store of
+/// the two words and the same store one place too early.
 #[test]
 fn moves_of_two_words_keep_the_order_of_the_words() {
     if lake().is_none() {
         return;
     }
-    // The portable x86-64 processor has AVX, whose forms are not read.
-    let cpu: &[&str] = if cfg!(target_arch = "x86_64") {
-        &["--target-cpu", "x86-64"]
+    type Build = (&'static [&'static str], &'static [u8], &'static [u8]);
+    let builds: &[Build] = if cfg!(target_arch = "x86_64") {
+        &[
+            (
+                &["--target-cpu", "x86-64"],
+                &[0xf3, 0x0f, 0x7f, 0x43, 0x10],
+                &[0xf3, 0x0f, 0x7f, 0x43, 0x08],
+            ),
+            (
+                &["--target-cpu", "portable"],
+                &[0xc5, 0xfa, 0x7f, 0x43, 0x10],
+                &[0xc5, 0xfa, 0x7f, 0x43, 0x08],
+            ),
+        ]
     } else {
-        &[]
+        // str q0,[x19,#16] and stur q0,[x19,#8].
+        &[(
+            &[],
+            &[0x60, 0x06, 0x80, 0x3d, 0x60],
+            &[0x60, 0x82, 0x80, 0x3c, 0x60],
+        )]
     };
-    let dir = linked_for(cpu, "conveyor.hl", "linked-conveyor");
-    let (code, text) = verify(&dir, "app", true);
-    assert_eq!(code, 0, "{text}");
-    let m = manifest(&dir);
-    let advance = row(&m, "advance").clone();
-    assert_eq!(advance["status"], "linked", "{advance}");
-    assert_eq!(row(&m, "mirror")["status"], "linked");
-    // The instruction forms on words, and what the readers refuse.
-    check_examples(&dir, "vector_entries");
-    check_examples(&dir, "choice_forms");
-    let (code, text) = audit(&dir, "app", "graph");
-    assert_eq!(code, 0, "{text}");
-    assert!(text.contains(" 0 flagged"), "{text}");
+    for (n, (cpu, from, to)) in builds.iter().enumerate() {
+        let dir = linked_for(cpu, "conveyor.hl", &format!("linked-conveyor-{n}"));
+        let (code, text) = verify(&dir, "app", true);
+        assert_eq!(code, 0, "{text}");
+        let m = manifest(&dir);
+        let advance = row(&m, "advance").clone();
+        assert_eq!(advance["status"], "linked", "{advance}");
+        assert_eq!(row(&m, "mirror")["status"], "linked");
+        if n == 0 {
+            // The instruction forms on words, and what the readers refuse.
+            check_examples(&dir, "vector_entries");
+            check_examples(&dir, "wide_entries");
+            check_examples(&dir, "choice_forms");
+        }
+        let (code, text) = audit(&dir, "app", "graph");
+        assert_eq!(code, 0, "{text}");
+        assert!(text.contains(" 0 flagged"), "{text}");
 
-    // The two words stored one place too early: movdqu [rbx+8],xmm0 for
-    // [rbx+16], and stur q0,[x19,#8] for str q0,[x19,#16].
-    let mut bytes = fs::read(dir.join("app")).unwrap();
-    let (from, to) = if cfg!(target_arch = "x86_64") {
-        (
-            [0xf3, 0x0f, 0x7f, 0x43, 0x10],
-            [0xf3, 0x0f, 0x7f, 0x43, 0x08],
-        )
-    } else {
-        (
-            [0x60, 0x06, 0x80, 0x3d, 0x60],
-            [0x60, 0x82, 0x80, 0x3c, 0x60],
-        )
-    };
-    patched(&mut bytes, &advance, &from, &to);
-    fs::write(dir.join("early"), bytes).unwrap();
-    let (code, text) = verify(&dir, "early", true);
-    assert_ne!(code, 0, "{text}");
-    assert!(text.contains("artifact proof refused"), "{text}");
-    fs::remove_dir_all(dir).unwrap();
+        let mut bytes = fs::read(dir.join("app")).unwrap();
+        patched(&mut bytes, &advance, from, to);
+        fs::write(dir.join("early"), bytes).unwrap();
+        let (code, text) = verify(&dir, "early", true);
+        assert_ne!(code, 0, "{text}");
+        assert!(text.contains("artifact proof refused"), "{text}");
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

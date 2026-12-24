@@ -37,6 +37,9 @@ structure State where
   -- and high words. A call keeps none of them, and one that is not here
   -- is not read.
   lanes : List (Nat × Term × Term) := []
+  -- The upper halves of the 256-bit registers whose low halves are in
+  -- `lanes`, where they are known.
+  tops : List (Nat × Term × Term) := []
 
 def State.get (s : State) (r : Nat) : Term := (s.regs.lookup r).getD (.arg r)
 def State.put (s : State) (r : Nat) (t : Term) : State := {s with regs := (r,t) :: s.regs}
@@ -357,6 +360,202 @@ def sse (base : Nat) (code : List Nat) (p pre : Nat) (s : State) : Option Next :
     return .go next (s.lane d (if imm % 2 == 1 then y else x) (if imm / 2 % 2 == 1 then v else u))
   | _ => none
 
+/-- The four words of a 256-bit register, or the two of a 128-bit one
+    with zeros above them. -/
+abbrev Quad := Term × Term × Term × Term
+
+def State.quad (s : State) (wide : Bool) (r : Nat) : Option Quad := do
+  let (x,y) ← s.lanes.lookup r
+  if !wide then return (x,y,.lit 0,.lit 0)
+  let (u,v) ← s.tops.lookup r
+  return (x,y,u,v)
+
+/-- A VEX instruction writes the whole register: one on 128 bits clears
+    the upper half. -/
+def State.setQuad (s : State) (r : Nat) (q : Quad) : State :=
+  {s with lanes := (r,q.1,q.2.1) :: s.lanes, tops := (r,q.2.2.1,q.2.2.2) :: s.tops}
+
+/-- Four words from memory, or two, in the order of their addresses. -/
+def State.fetchQuad (s : State) (wide : Bool) (a : Term) (f : State → Quad → State) (pc : Nat) :
+    Option Next :=
+  if !wide then s.fetch2 a (fun s x y => f s (x,y,.lit 0,.lit 0)) pc else
+  match a with
+  | .frame o => do
+    let word (i : Int) : Option Term := do
+      let (n,v) ← s.frame.lookup (o + 8 * i)
+      guard (n == 8)
+      return v
+    return .go pc (f s (← word 0, ← word 1, ← word 2, ← word 3))
+  | a =>
+    let site := s.site
+    some (.emits ((List.range 4).map fun i : Nat => .load (a.offset (8 * i)) 8) pc
+      (f {s with site := site+4, widths := (List.range 4).map (fun i => (site+i,8)) ++ s.widths}
+        (.read site, .read (site+1), .read (site+2), .read (site+3))))
+
+/-- Four words to memory, or two, in the order of their addresses. -/
+def State.storeQuad (s : State) (wide : Bool) (a : Term) (q : Quad) (pc : Nat) : Option Next := do
+  let (x,y,u,v) := q
+  if !wide then return ← s.store2 a x y pc
+  match a with
+  | .frame o =>
+    let .go _ s ← s.store2 (.frame o) x y pc | none
+    s.store2 (.frame (o+16)) u v pc
+  | a =>
+    let seen := s.exposed || x.hasFrame || y.hasFrame || u.hasFrame || v.hasFrame
+    return .emits [.store a 8 x, .store (a.offset 8) 8 y, .store (a.offset 16) 8 u,
+      .store (a.offset 24) 8 v] pc {s with site := s.site+4, exposed := seen}
+
+/-- The AVX and AVX2 instructions that move whole words between memory,
+    the general registers and the parts of a vector register, and the
+    operations on each word. Memory may be misaligned but for the moves
+    that say otherwise: those are read in the frame alone and on 128
+    bits, since the entry RSP is 8 past a multiple of 16 and nothing is
+    known of 32. `pc` is at the prefix. -/
+def vex (base : Nat) (code : List Nat) (pc : Nat) (s : State) : Option Next := do
+  let b0 ← code[pc]?
+  let b1 ← code[pc+1]?
+  let short := b0 == 0xc5
+  let b2 ← if short then some (b1 % 128) else code[pc+2]?
+  let map := if short then 1 else b1 % 32
+  let rex := 4 * (1 - b1 / 128) +
+    (if short then 0 else 8 * (b2 / 128) + 2 * (1 - b1 / 64 % 2) + (1 - b1 / 32 % 2))
+  let w := b2 / 128 == 1
+  let l := 15 - b2 / 8 % 16
+  let wide := b2 / 4 % 2 == 1
+  let pre := b2 % 4
+  let p := if short then pc+2 else pc+3
+  let op ← code[p]?
+  if map == 1 && op == 0x77 then
+    -- VZEROUPPER clears the upper half of every register.
+    guard (!wide && pre == 0 && l == 0)
+    return .go (p+1) {s with tops := (List.range 16).map fun r => (r,.lit 0,.lit 0)}
+  let tail := if map == 3 || (map == 1 && (op == 0x70 || op == 0xc6)) then 1 else 0
+  let (d,operand,next) ← modrm base code (p+1) rex tail s
+  let imm := (code[next]?).getD 0
+  let next := next + tail
+  let bit (n : Nat) : Bool := imm / 2^n % 2 == 1
+  -- The operand as four words, or two, wherever it is.
+  let with_ (f : State → Quad → State) : Option Next :=
+    match operand with
+    | .mem a => s.fetchQuad wide a f next
+    | .reg r => do return .go next (f s (← s.quad wide r))
+  if map == 2 then
+    -- VPBROADCASTQ.
+    guard (op == 0x59 && pre == 1 && l == 0 && !w)
+    let all (s : State) (x : Term) : State :=
+      s.setQuad d (if wide then (x,x,x,x) else (x,x,.lit 0,.lit 0))
+    match operand with
+    | .mem a => return ← s.fetch a 8 all next
+    | .reg r =>
+      let (x,_) ← s.lanes.lookup r
+      return .go next (all s x)
+  if map == 3 then
+    guard (pre == 1 && wide)
+    if op == 0x00 || op == 0x01 then
+      -- VPERMQ and VPERMPD: each word is one of the four.
+      guard (w && l == 0)
+      return ← with_ fun s (x,y,u,v) =>
+        let pick (n : Nat) : Term :=
+          if bit (n+1) then (if bit n then v else u) else if bit n then y else x
+        s.setQuad d (pick 0, pick 2, pick 4, pick 6)
+    guard !w
+    if op == 0x19 || op == 0x39 then
+      -- VEXTRACTF128 and VEXTRACTI128: one half to memory or a register.
+      guard (l == 0)
+      let (x,y,u,v) ← s.quad true d
+      let (x,y) := if bit 0 then (u,v) else (x,y)
+      match operand with
+      | .mem a => return ← s.store2 a x y next
+      | .reg r => return .go next (s.setQuad r (x,y,.lit 0,.lit 0))
+    -- VINSERTF128 and VINSERTI128: one half from memory or a register.
+    guard (op == 0x18 || op == 0x38)
+    let (x,y,u,v) ← s.quad (!bit 0) l
+    let put (s : State) (m n : Term) : State := s.setQuad d (if bit 0 then (x,y,m,n) else (m,n,u,v))
+    match operand with
+    | .mem a => return ← s.fetch2 a put next
+    | .reg r =>
+      let (m,n) ← s.lanes.lookup r
+      return .go next (put s m n)
+  guard (map == 1)
+  let free := (pre ≤ 1 && (op == 0x10 || op == 0x11)) || (pre == 2 && (op == 0x6f || op == 0x7f))
+  let held := (pre ≤ 1 && (op == 0x28 || op == 0x29)) || (pre == 1 && (op == 0x6f || op == 0x7f))
+  if free || held then
+    let aligned := match operand with
+      | .mem (.frame o) => !wide && (o - 8) % 16 == 0
+      | .mem _ => false
+      | .reg _ => true
+    guard (l == 0 && (free || aligned))
+    if op == 0x11 || op == 0x29 || op == 0x7f then
+      let q ← s.quad wide d
+      match operand with
+      | .mem a => return ← s.storeQuad wide a q next
+      | .reg r => return .go next (s.setQuad r q)
+    return ← with_ fun s q => s.setQuad d q
+  if (pre == 2 && op == 0x7e) || (pre == 1 && [0x6e,0x7e,0xd6].contains op) ||
+      (pre ≤ 1 && [0x12,0x13,0x16,0x17].contains op) then
+    -- Moves of one word. None has a 256-bit form.
+    guard !wide
+    let low (s : State) (r : Nat) (x : Term) : State := s.setQuad r (x,.lit 0,.lit 0,.lit 0)
+    if op == 0x12 || op == 0x16 then
+      -- VMOVLPS and VMOVHPS from memory, VMOVHLPS and VMOVLHPS. The
+      -- other word is the second with_s.
+      let (x,y) ← s.lanes.lookup l
+      let put (s : State) (v : Term) : State :=
+        s.setQuad d (if op == 0x12 then (v,y,.lit 0,.lit 0) else (x,v,.lit 0,.lit 0))
+      match operand with
+      | .mem a => return ← s.fetch a 8 put next
+      | .reg r =>
+        guard (pre == 0)
+        let (u,v) ← s.lanes.lookup r
+        return .go next (put s (if op == 0x12 then v else u))
+    guard (l == 0)
+    if op == 0x6e then
+      let .reg r := operand | none
+      guard (r != 4)
+      return .go next (low s d (if w then s.get r else (s.get r).low32))
+    if op == 0x7e && pre == 2 then
+      match operand with
+      | .mem a => return ← s.fetch a 8 (fun s x => low s d x) next
+      | .reg r =>
+        let (x,_) ← s.lanes.lookup r
+        return .go next (low s d x)
+    let (x,y) ← s.lanes.lookup d
+    match operand with
+    | .mem a =>
+      guard (op != 0x7e)
+      return ← s.store a 8 (if op == 0x17 then y else x) next
+    | .reg r =>
+      if op == 0xd6 then return .go next (low s r x)
+      guard (op == 0x7e && r != 4)
+      return .go next (s.put r (if w then x else x.low32))
+  guard (pre == 1 || (pre == 0 && [0x54,0x56,0x57].contains op))
+  if op == 0x70 then
+    -- VPSHUFD that moves whole words, in each half by itself.
+    guard (l == 0 && [0x44,0x4e,0xe4,0xee].contains imm)
+    return ← with_ fun s (x,y,u,v) =>
+      let first := imm % 16 == 4
+      let second := imm / 16 == 4
+      s.setQuad d (if first then x else y, if second then x else y,
+        if first then u else v, if second then u else v)
+  if (op == 0xef || op == 0x57) && (match operand with | .reg r => r == l | _ => false) then
+    return .go next (s.setQuad d (.lit 0,.lit 0,.lit 0,.lit 0))
+  let (x,y,u,v) ← s.quad wide l
+  let each (f : Term → Term → Term) : Option Next := with_ fun s (a,b,c,e) =>
+    s.setQuad d (if wide then (f x a, f y b, f u c, f v e) else (f x a, f y b, .lit 0, .lit 0))
+  match op with
+  | 0x54 | 0xdb => each .band
+  | 0x56 | 0xeb => each .bor
+  | 0x57 | 0xef => each .bxor
+  | 0xd4 => each .add
+  | 0xfb => each .sub
+  | 0x6c => with_ fun s (a,_,c,_) => s.setQuad d (x,a,u,c)
+  | 0x6d => with_ fun s (_,b,_,e) => s.setQuad d (y,b,v,e)
+  | 0xc6 =>
+    -- VSHUFPD.
+    with_ fun s (a,b,c,e) => s.setQuad d (if bit 0 then y else x, if bit 1 then b else a,
+      if bit 2 && wide then v else u, if bit 3 && wide then e else c)
+  | _ => none
+
 /-- One of two words, by an x86 condition on the recorded comparison:
     the unsigned orders of a subtraction, equal, not equal and the signed
     orders of a whole-word compare. -/
@@ -404,7 +603,7 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let told := s.exposed || args.any Term.hasFrame
     let kept := if quiet.contains target && !told then s.frame else []
     return .emit e (pc+5)
-      {s with regs, frame := kept, flags := none, site := s.site+1, exposed := told, lanes := []}
+      {s with regs, frame := kept, flags := none, site := s.site+1, exposed := told, lanes := [], tops := []}
   if b0 == 0xeb then
     return .go (← inside code ((pc + 2 : Nat) + signed (← code[pc+1]?) 8)) s
   if b0 == 0xe9 then
@@ -432,6 +631,8 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let t ← s.unsigned (if b0 < 0x74 then .lt else .le)
     let target ← inside code ((pc + 2 : Nat) + signed (← code[pc+1]?) 8)
     return if b0 % 2 == 0 then .fork t target (pc+2) s else .fork t (pc+2) target s
+  if b0 == 0xc5 || (b0 == 0xc4 && ((← code[pc+1]?) % 32 != 2 || code[pc+3]? == some 0x59)) then
+    return ← vex base code pc s
   if b0 == 0xc4 then
     -- ANDN r64,r64,r64, the VEX form: the third operand with the bits
     -- of the second cleared. It is followed where the second is the
@@ -916,7 +1117,7 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let told := s.exposed || args.any Term.hasFrame
     let kept := if quiet.contains target && !told then s.frame else []
     return .emit e (pc+4)
-      {s with regs, frame := kept, flags := none, site := s.site+1, exposed := told, lanes := []}
+      {s with regs, frame := kept, flags := none, site := s.site+1, exposed := told, lanes := [], tops := []}
   if w >>> 26 == 0x05 then
     let near : Int := (pc : Int) + 4 * signed (w % 2^26) 26
     if 0 ≤ near && near < code.length then return .go near.toNat s

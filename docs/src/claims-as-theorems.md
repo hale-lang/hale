@@ -1117,12 +1117,12 @@ to them.
 Change one store in the binary and the proof is refused, although the
 source has not changed. A row with status `open` says why an entry was
 not followed, and the claims about the source stand without it.
-Compilers move two words at once in a vector register, and such copies
-are followed: `conveyor.hl` in `tests/lean/verification` shifts words
-within one array that way. Vector arithmetic on parts of a word and the
-wider registers of a tuned x86-64 build are not. For x86-64, add
-`--target-cpu portable` to the build so that the code does not depend
-on the machine that built it.
+Compilers move two or four words at once in a vector register, and such
+copies are followed: `conveyor.hl` in `tests/lean/verification` shifts
+words within one array that way. Vector arithmetic on parts of a word
+is not, and neither are the AVX-512 instructions a tuned build may use.
+For x86-64, add `--target-cpu portable` to the build so that the code
+does not depend on the machine that built it.
 
 Hale does not check a fixed array's subscript when the program runs. A
 subscript past the end reads or writes whatever lies there. `bounds_F`

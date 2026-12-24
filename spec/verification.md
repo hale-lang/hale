@@ -7454,9 +7454,14 @@ a call, and one that has not been written since is not read. An x86-64
 form that faults on a misaligned address is followed only in the
 entry's own frame, where the address is known. An ARM64 entry that
 writes V8 to V15 is refused, since their low halves belong to the
-caller. Operations on narrower lanes, vector multiplication and shifts,
-constants loaded from beside the code, and VEX and EVEX instructions on
-vectors are not followed.
+caller. A 256-bit AVX register is read as four words, by the same moves
+and operations and by those that broadcast a word, permute the four or
+move one half in or out. An AVX instruction on 128 bits clears the upper
+half, as `VZEROUPPER` does for every register, and an SSE instruction
+leaves it. An aligned move of 32 bytes to or from memory is not
+followed, since nothing is known of an address modulo 32. Operations on
+narrower lanes, vector multiplication and shifts, constants loaded from
+beside the code, and EVEX instructions are not followed.
 
 A choice between two values may also be computed. On x86-64 the
 readers follow SETcc into a register that was cleared before the
