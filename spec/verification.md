@@ -7480,15 +7480,17 @@ replay inventory.
 tree has this shape. It takes the returned word as an expression over
 the argument registers, and refuses a word that a load or a call
 returned, an address, a register the function lost across a call, and
-a choice made on less than a whole word.
+a choice made on an order of less than a whole word.
 
 The tree may branch between the creation and the release. A branch
 makes no event, so every path through it has to end in the release of
 what the creation returned and a return, and the word returned is the
-choice on the branch's test, each path's word under it. A test of less
-than a whole word, and a path that returns without the release or
-releases another word, are refused. The x86-64 compiler builds a chain
-of early returns this way, where the ARM64 one selects.
+choice on the branch's test, each path's word under it. An equality of
+fewer than eight bytes is read as the equality of the two operands
+masked to those bytes (`Test.whole`). An order on less than a whole
+word, and a path that returns without the release or releases another
+word, are refused. The x86-64 compiler builds a chain of early returns
+this way, where the ARM64 one selects.
 
 `Scratch.balanced` connects a run to the subregion contract
 `HaleWord.Regions`. `HaleTrace.regions` replays a run's region calls
@@ -7532,6 +7534,150 @@ register shifted left by up to three bits, `LSL` by one to three, and
 `MUL`. A term of the tree can be a wrapping product. The record
 analysis of the next section still refuses a product stored to a state
 word.
+
+### Plain entries, tables in the image and callers
+
+`rateCard` in `tests/lean/verification/rate_card.hl` returns one of
+sixteen packed words by a band number: a base charge and, twenty bits
+up, a mask. `cardBase` and `cardMask` take the two fields apart, and
+`charge` adds to the base the bits of a second argument that the mask
+lets through. Both compilers inline the card into each of the three,
+keep the chain of sixteen equalities as bounds on the band and two
+tables of seven words in the image's read-only data, and build
+`charge` inside a scratch subregion. Four things were missing for
+such code.
+
+**A plain entry.** The word reader follows straight-line code and a
+few selects. On Linux x86-64 and macOS ARM64 an entry that it does not
+follow is given a second reading by the trace reader, which knows
+branches and more instruction forms. Such an entry owes that it makes
+no event:
+
+```lean
+def HaleTrace.Pure (sp : Nat) (regs : List Nat) (t : Tree) (f : List W → Option W) : Prop :=
+  ∀ e : Env, (t.run sp e 0 fun _ => 8) = ([], .ret) ∧
+    (t.value sp e 0 fun _ => 8) = f (regs.map e.reg)
+```
+
+Every run of the tree returns with no call, load or store, and the
+word it returns is `f` of the argument registers, whatever the other
+registers hold. `HaleTrace.plain` is the check: a tree of returns and
+of branches on whole-word tests or on equalities of fewer bytes, with
+the word returned as a choice on the tests. `plain_checked` is its
+soundness. Every private entry on those two targets whose arguments
+arrive in registers gets both readings, the word reader's first:
+
+```lean
+theorem pure_F : entry_F.isSome = true ∨
+    HaleTrace.Pure sp regs tree_F (run (HaleTrace.plain regs tree_F))
+```
+
+and `linked_F` is the word reader's expression where there is one and
+the tree's elsewhere. The manifest names the theorem as the entry's
+`execution` and the argument registers as `registers`. An entry in a
+scratch subregion keeps the obligation of the section above.
+
+**A call of a function of the model.** The trace reader stopped at
+every call but the two region routines. It now follows a direct call
+to a free function of the model into the callee's code and back: on
+x86-64 the return address is pushed and `RET` pops it, on ARM64 `BL`
+leaves it in X30 and `RET` goes there. Such a call makes no event, so
+the tree is of the caller and its callees together, read from one
+window of the file that spans them (at most 4096 bytes), and the
+obligation above is about all of that code. The generator finds the
+callees from the entry's direct call targets, a few levels down, by
+their symbols, and the manifest lists them as `follows`. A callee
+that returns anywhere but to the address after its call is not read
+as returning: the reading goes where the processor would, or stops. A
+call to anything else stays an event, as it was.
+
+**A table in the image.** A load from the image's read-only data is
+not an event where the reader can say which word it is. The bytes are
+given to the reader beside the code: for every address the code forms
+(`ADRP` and what completes it, a RIP-relative `LEA`), up to 256 bytes
+of the file from that address, from a segment that is mapped without
+write permission. They are part of the artifact under proof exactly as
+the instruction bytes are. The reader keeps the tests taken on the way
+to each instruction with how they came out (`State.facts`). A load of
+eight bytes at such an address plus eight times a word is read where
+a test on the path bounds that word, or its sum with a constant, as
+an unsigned word below at most 64: the value is the choice among the
+table's words on the index (`State.entry`). An x86-64 compiler bounds
+`c - 265` and then loads at `table - 8 * 265 + 8 * c`, which is the
+same table from its start. The last word of the choice stands for an
+index past the bound, which no run that reaches the load has. A load
+the tables do not cover, or with no bound on the path, is an event as
+before, so the entry is refused.
+
+**The caller's arena.** An entry in a scratch subregion that calls a
+function of the model hands the runtime its caller's arena first
+(`lotus_set_caller_arena`), between the two region calls, and the
+compiler leaves that call in place when it inlines the callee. Its
+obligation is `HaleTrace.ScratchSet`: three calls and no other event,
+the creation and the hand-over each on the arena the caller passed,
+and the release of what the creation returned. `bracketSet` is the
+check and `bracketSet_checked` its soundness. The manifest lists the
+third routine in `regions.targets` and says what is assumed of it in
+`regions.requires`: that it changes no region.
+
+**By cases of one input.** `charge` reads six bits of the band and
+eight of the reading under a mask that depends on the band, which is
+more than the comparison of the section before last enumerates. With
+the band given, both the linked expression and the body come down to
+the same small text. `HaleIR.Finite.staged i x y` gives input `i`
+each value of the bits the two read of it (at most twelve), evaluates
+in both what then reads no input (`fix`, `fold`), and asks that what
+is left be the same text up to the order of the operands of a sum, a
+product, a bitwise operation or an equality (`same`). Nothing else is
+enumerated.
+
+```lean
+theorem HaleWord.staged_agree {n : Nat} {code : Option Expr} {body : HaleIR.Expr n .word}
+    (h : stagedAgree code body = true) (ρ : Inputs n) :
+    run code (List.ofFn ρ) = some (HaleIR.eval ρ body)
+```
+
+`refine_F` tries it where the comparison on every value says nothing
+because the two read too many bits, before the proof the entry had.
+
+The model equation of a reference claim (`c_N_fM_model`) and of these
+comparisons is now proved by unfolding a choice on a comparison to an
+`if` on that comparison (`HaleIR.eval_choose_lt`, `_le`, `_eq`), which
+is the text the source function has. The case split it used before
+gave up on a body of some thirty nested choices.
+
+The trace readers gained the forms this code uses. On x86-64: `SHL`
+and `SHR` of a register by a literal; `AND` with a literal, `SHR` by
+one, `INC` and `DEC` on the low byte of a register; `ADD`, `OR`, `SUB`
+and `CMP` of a register with a 32-bit literal; `ADD` of a negative
+8-bit literal; `SHLX`; and the conditional jumps with a 32-bit
+displacement. On ARM64: `MOVK`; `AND`, `ORR` and `EOR` of a register
+shifted by a constant; `UBFX`; `BFM`; `ADD` and `SUB` of a register
+shifted left by more than three bits; the 32-bit `ADD` and `SUB` of a
+literal; and `LSLV` and `LSRV`. A shift by a register is read where
+the amount shows a mask on its low six bits, as the choice among the
+shifts by the mask's submasks.
+
+Both claims of `rate_card.hl` are bound on Linux x86-64 and macOS
+ARM64, and `charge`, which encloses both call sites, is proved against
+its body. A table word changed in the linked file is refused, and so
+is the bound of a table load raised by one. The followed call is
+checked on compiled code in `tests/lean/verification/near-calls.lean`
+on every host; no fixture in the tree has a compiler keep such a call
+yet. The same file has the x86-64 table load with a constant taken off
+the index, from compiled code, with its bound raised by one as the
+case that differs.
+
+Proved, for one artifact: the obligations above, and that the entry
+computes its body. Assumed: the reading of each instruction; that the
+image's non-writable segments hold at run time the bytes the file has
+for them; where the arguments arrive; and for the hand-over, the
+convention and the contract named in `regions.requires`. Not covered:
+a call through a register or to a routine of the runtime other than
+the three named, a load of fewer than eight bytes from a table or
+with an index the path does not bound, a table of more than 64 words,
+a callee further than 4096 bytes from its caller, and what is left
+of two expressions when it is not the same text.
 
 ### Array entries in caller memory
 

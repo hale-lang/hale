@@ -185,3 +185,94 @@ pub(crate) fn window_size<'a>(
         bytes: data,
     })
 }
+
+/// The name of the private function defined at exactly `address`, as
+/// the source names it.
+pub(crate) fn symbol_at(target: TargetSpec, bytes: &[u8], address: u64) -> Option<String> {
+    let (file, _) = artifact(target, bytes, "").ok()?;
+    let mut names = file.symbols().filter(|s| {
+        s.address() == address
+            && s.is_definition()
+            && s.kind() == object::SymbolKind::Text
+            && s.is_local()
+    });
+    let name = names.next()?.name().ok()?.to_owned();
+    if names.next().is_some() {
+        return None;
+    }
+    Some(match target.os {
+        TargetOs::MacOs => name.strip_prefix('_')?.to_owned(),
+        _ => name,
+    })
+}
+
+/// The code of several private functions as one window: from the start
+/// of the first to the end of the last, with everything between them,
+/// and the address of each. They have to lie in one piece of code no
+/// longer than `limit`, in the executable, non-writable mapping. Each
+/// function is held to the checks of `window_size` by itself first.
+pub(crate) fn span<'a>(
+    target: TargetSpec,
+    bytes: &'a [u8],
+    names: &[&str],
+    limit: u64,
+) -> Result<(Window<'a>, Vec<u64>), String> {
+    let mut parts = Vec::new();
+    for name in names {
+        let w = window_size(target, bytes, name, false, limit)?;
+        parts.push((w.address, w.offset, w.bytes.len() as u64));
+    }
+    let low = parts.iter().map(|p| p.0).min().ok_or("no function")?;
+    let high = parts.iter().map(|p| p.0 + p.2).max().ok_or("no function")?;
+    let size = high - low;
+    if size > limit {
+        return Err("the functions are too far apart to read as one piece of code".into());
+    }
+    // The lowest function's place in the file is the window's, and the
+    // window has to be the file's bytes from there on: every function
+    // sits at its own offset inside it.
+    let first = parts.iter().find(|p| p.0 == low).ok_or("no function")?;
+    let offset = first.1;
+    let end = offset.checked_add(size).ok_or("invalid window")?;
+    let data = bytes
+        .get(offset as usize..end as usize)
+        .ok_or("truncated window")?;
+    for (address, at, length) in &parts {
+        if at.checked_sub(offset) != Some(address - low)
+            || data
+                .get((address - low) as usize..(address - low + length) as usize)
+                .is_none()
+        {
+            return Err("the functions are not one piece of the file".into());
+        }
+    }
+    let (file, _) = artifact(target, bytes, "")?;
+    let mut mappings = 0;
+    for segment in file.segments() {
+        if let Some(mapped) = segment.data_range(low, size).map_err(|e| e.to_string())? {
+            let exec = match segment.flags() {
+                object::SegmentFlags::Elf { p_flags } => p_flags & 3 == 1,
+                object::SegmentFlags::MachO { initprot, .. } => initprot & 6 == 4,
+                _ => false,
+            };
+            let mapped_offset = low
+                .checked_sub(segment.address())
+                .and_then(|d| segment.file_range().0.checked_add(d));
+            if !exec || mapped_offset != Some(offset) || mapped != data {
+                return Err("window does not match the executable, non-writable mapping".into());
+            }
+            mappings += 1;
+        }
+    }
+    if mappings != 1 {
+        return Err("expected one executable mapping for the window".into());
+    }
+    Ok((
+        Window {
+            address: low,
+            offset,
+            bytes: data,
+        },
+        parts.iter().map(|p| p.0).collect(),
+    ))
+}

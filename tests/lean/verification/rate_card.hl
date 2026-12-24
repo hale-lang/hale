@@ -1,0 +1,93 @@
+// A rate card: sixteen bands, 16 to 31. Each has a base charge and a
+// mask for the low bits of a meter reading that are added to it. One
+// word holds both: base | (mask << 20).
+fn rateCard(raw: Int) -> Int {
+    let c = raw & 63;
+    if c < 16 { return 0; }
+    if c > 31 { return 0; }
+    if c < 24 {
+        if c == 16 { return 1048581; }
+        if c == 17 { return 1048583; }
+        if c == 18 { return 3145738; }
+        if c == 19 { return 3145744; }
+        if c == 20 { return 7340052; }
+        if c == 21 { return 7340061; }
+        if c == 22 { return 15728679; }
+        return 15728695;
+    }
+    if c == 24 { return 32505928; }
+    if c == 25 { return 32505962; }
+    if c == 26 { return 66060426; }
+    if c == 27 { return 66060491; }
+    if c == 28 { return 133169421; }
+    if c == 29 { return 133169549; }
+    if c == 30 { return 267387406; }
+    return 267387664;
+}
+
+fn cardBase(raw: Int) -> Int {
+    return rateCard(raw) & 65535;
+}
+
+fn cardMask(raw: Int) -> Int {
+    return (rateCard(raw) >> 20) & 4095;
+}
+
+// The card as it is published: the base of each band, and its mask.
+fn listedBase(raw: Int) -> Int {
+    let c = raw & 63;
+    if c < 16 { return 0; }
+    if c > 31 { return 0; }
+    if c == 16 { return 5; }
+    if c == 17 { return 7; }
+    if c == 18 { return 10; }
+    if c == 19 { return 16; }
+    if c == 20 { return 20; }
+    if c == 21 { return 29; }
+    if c == 22 { return 39; }
+    if c == 23 { return 55; }
+    if c == 24 { return 72; }
+    if c == 25 { return 106; }
+    if c == 26 { return 138; }
+    if c == 27 { return 203; }
+    if c == 28 { return 269; }
+    if c == 29 { return 397; }
+    if c == 30 { return 526; }
+    return 784;
+}
+
+fn listedMask(raw: Int) -> Int {
+    let c = raw & 63;
+    if c < 16 { return 0; }
+    if c > 31 { return 0; }
+    if c <= 17 { return 1; }
+    if c <= 19 { return 3; }
+    if c <= 21 { return 7; }
+    if c <= 23 { return 15; }
+    if c <= 25 { return 31; }
+    if c <= 27 { return 63; }
+    if c <= 29 { return 127; }
+    return 255;
+}
+
+// A charge: the band's base and the bits of the reading its mask takes.
+// A band off the card charges nothing.
+fn charge(raw: Int, reading: Int) -> Int {
+    let base = cardBase(raw);
+    if base == 0 { return 0; }
+    return base + (reading & cardMask(raw));
+}
+
+group bases = { cardBase };
+group masks = { cardMask };
+claims {
+    baseListed: require refines(all bases, listedBase);
+    maskListed: require refines(all masks, listedMask);
+}
+
+fn main() {
+    std::test::assert(charge(16, 7) == 5 + 1, "first band takes one bit");
+    std::test::assert(charge(31, 1023) == 784 + 255, "last band takes eight bits");
+    std::test::assert(charge(15, 9) == 0, "below the card");
+    std::test::assert(charge(32, 9) == 0, "above the card");
+}

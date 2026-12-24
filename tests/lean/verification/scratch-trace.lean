@@ -87,8 +87,11 @@ example : arm (patch armFive 20 nop) = none := by decide +kernel
 example : arm (patch armFive 24 nop) = none := by decide +kernel
 -- The argument is saved after the first call, when X1 is no longer it.
 example : arm (patch (patch armFive 8 nop) 16 [0x33,0x08,0x01,0x8b]) = none := by decide +kernel
--- A shift by four bits is outside the reader.
-example : arm (patch armFive 16 [0x73,0x12,0x13,0x8b]) = none := by decide +kernel
+-- A shift by four bits is the shift, added.
+example : arm (patch armFive 16 [0x73,0x12,0x13,0x8b]) =
+    some (.add (.input 0) (.shl (.input 0) 4)) := by decide +kernel
+-- An arithmetic shift of the second operand is outside the reader.
+example : arm (patch armFive 16 [0x73,0x12,0x93,0x8b]) = none := by decide +kernel
 -- A shift by one is three times the argument.
 example : arm (patch armFive 16 [0x73,0x06,0x13,0x8b]) =
     some (.add (.input 0) (.add (.input 0) (.input 0))) := by decide +kernel
@@ -144,8 +147,12 @@ example : returns (readARM 0 [] [0x20,0xfc,0x40,0xd3,0xc0,0x03,0x5f,0xd6]) =
     some (.shr (.arg 1) 0) := by decide +kernel
 example : returns (readARM 0 [] [0x20,0xfc,0x45,0xd3,0xc0,0x03,0x5f,0xd6]) =
     some (.shr (.arg 1) 5) := by decide +kernel
--- A field taken from the middle of a word, ubfx x0,x1,#4,#8, is not followed.
-example : returns (readARM 0 [] [0x20,0x2c,0x44,0xd3,0xc0,0x03,0x5f,0xd6]) = none := by
+-- A field taken from the middle of a word, ubfx x0,x1,#4,#8, is the
+-- shift and a mask of its width. The same field sign-extended,
+-- sbfx x0,x1,#4,#8, is not followed.
+example : returns (readARM 0 [] [0x20,0x2c,0x44,0xd3,0xc0,0x03,0x5f,0xd6]) =
+    some (.band (.shr (.arg 1) 4) (.lit 255)) := by decide +kernel
+example : returns (readARM 0 [] [0x20,0x2c,0x44,0x93,0xc0,0x03,0x5f,0xd6]) = none := by
   decide +kernel
 -- add x0,x1,x2,lsl #3; ret. A right shift of the same register is not followed.
 example : returns (readARM 0 [] [0x20,0x0c,0x02,0x8b,0xc0,0x03,0x5f,0xd6]) =
