@@ -219,10 +219,18 @@ fn plan(model: &ApplicationModel, id: FunctionId, depth: usize) -> Result<Plan, 
         format!("method_{id}"),
         format!("prepare_{id}"),
         format!("reply_{id}"),
+        format!("request_{id}"),
+        format!("resume_{id}"),
+        format!("capture_{id}"),
     ]);
     // The two ways the model composes a step. A package has them only
     // where it has a composed step.
-    for rule in ["HaleCore.Retry.throughChild", "HaleCore.Retry.throughSelf"] {
+    for rule in [
+        "HaleCore.Retry.throughChild",
+        "HaleCore.Retry.throughSelf",
+        "HaleIR.runWrites",
+        "HaleIR.write",
+    ] {
         if !unfold.iter().any(|u| u == rule) {
             unfold.push(rule.to_owned());
         }

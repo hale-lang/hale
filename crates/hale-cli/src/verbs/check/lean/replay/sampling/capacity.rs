@@ -117,11 +117,11 @@ impl Index {
     pub(in crate::verbs::check::lean) fn attach(&self, law: &mut Law<'_>) -> bool {
         let Law {
             ordinal,
+            refinement,
             slot,
             inputs,
             members,
             reference,
-            refines_witness,
             proof,
             row,
             ..
@@ -167,7 +167,7 @@ impl Index {
 set_option linter.unusedSimpArgs false in
 theorem {name} : HaleIR.Sampling.Capacity
     (@HaleIR.Sampling.sample {inputs} {reference} ⟨{slot}, by decide⟩) ({lo}) ({hi}) {count} := by
-  refine HaleIR.Sampling.bounded {refines_witness} ⟨{id}, {body}⟩ (by decide +kernel) rfl ?_ (by decide +kernel)
+  refine HaleIR.Sampling.bounded {refinement} ⟨{id}, {body}⟩ (by decide +kernel) rfl ?_ (by decide +kernel)
   intro ρ
   have h := c_{range} {args}
   have _source := {claim}

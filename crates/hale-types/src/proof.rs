@@ -12,6 +12,7 @@ pub mod formula;
 pub mod index;
 pub mod proposition;
 mod history;
+pub(crate) mod lifecycle;
 pub(crate) mod meaning;
 pub mod method;
 mod progress;
@@ -19,6 +20,7 @@ mod quantity;
 pub(crate) mod subject;
 mod saturate;
 mod state;
+pub mod projection;
 pub mod structural;
 mod sweep;
 mod text;
@@ -106,7 +108,7 @@ pub(crate) fn derive(
                 _ => None,
             })
             .collect(),
-    );
+    ).with_imports(renames, typed);
     // A routing-only claim needs payload sources without enabling any
     // structural, arithmetic or state proof search.
     let sites = if terms || senders {
@@ -137,6 +139,11 @@ pub(crate) fn derive(
                 let projection_issue = evaluator.issue.take();
                 let straight_line = term.is_ok() && straight_line(f);
                 let scratch = evaluator.scratch;
+                if terms && term.is_ok() && !scratch {
+                    if let Some(code) = evaluator.routine(f, typed) {
+                        facts.routines.insert(f.name.name.clone(), code);
+                    }
+                }
                 let ranked_value = if terms && term.is_err() && !scratch {
                     evaluator.ranked_value(f)
                 } else {
@@ -640,6 +647,14 @@ pub enum Evidence<'a> {
     Index(index::Candidate),
     Structural(Box<structural::Proof<'a>>),
     Position(Box<index::word::Proof>),
+    Projection(Box<projection::Projection<'a>>),
+    /// Projected outcome variables follow the entry words and binders.
+    Invocation {
+        function: hale_model::FunctionId,
+        method: &'a hale_model::proof::Method,
+        inputs: usize,
+        post: Condition<usize>,
+    },
     Refinement {
         group: GroupId,
         inputs: usize,
@@ -880,6 +895,12 @@ fn evaluate_row<'a>(batch: &Evaluation<'a, '_>, q: &Goal) -> Result<Vec<Evidence
                         return Err(Invalid(format!("different parameter counts for `{name}` and `{label}`")));
                     }
                     equivalence(name, inputs, actual, expected.clone())?;
+                    if let Some(step) = subject::get(m, *member) {
+                        let (_, method) = step?;
+                        let post = Condition::Compare(hale_model::proof::Compare::Eq,
+                            Term::Arg(inputs + method.fields.len()), expected.clone());
+                        evidence.push(Evidence::Invocation { function: f, method, inputs, post });
+                    }
                     entries.push((f, actual, None));
                 }
                 // The group table in the package is in FunctionId order.
@@ -892,8 +913,8 @@ fn evaluate_row<'a>(batch: &Evaluation<'a, '_>, q: &Goal) -> Result<Vec<Evidence
                     entries,
                 })
             })();
-            match fast_refines {
-                Ok(ev) => evidence.push(ev),
+            let comparison = match fast_refines {
+                Ok(ev) => ev,
                 Err(e)
                     if !search
                         || reference.projection_issue.is_some()
@@ -964,14 +985,21 @@ fn evaluate_row<'a>(batch: &Evaluation<'a, '_>, q: &Goal) -> Result<Vec<Evidence
                     };
                     entries.sort_by_key(|(f, ..)| f.index());
                     entries.dedup_by_key(|(f, ..)| f.index());
-                    evidence.push(Evidence::Refinement {
+                    Evidence::Refinement {
                         group: q.groups[0].group.expect("resolved before evaluation"),
                         inputs: reference.inputs.len(),
                         reference: (id, expected_term),
                         entries,
-                    });
+                    }
+                }
+            };
+            if let Evidence::Refinement { entries, .. } = &comparison {
+                let roots = std::iter::once(id).chain(entries.iter().map(|(f, ..)| *f));
+                if let Some(p) = projection::collect(m, roots) {
+                    evidence.push(Evidence::Projection(Box::new(p)));
                 }
             }
+            evidence.push(comparison);
         }
         Equivalent => {
             let ([a], [b]) = (&xs[..], &groups[1][..]) else {
@@ -1212,7 +1240,8 @@ fn evaluate_row<'a>(batch: &Evaluation<'a, '_>, q: &Goal) -> Result<Vec<Evidence
                 }
                 if let Some(step) = subject::get(m, *x) {
                     let (name, step) = step?;
-                    evidence.push(subject::contract(name, step, &q.predicate)?);
+                    let EntityRef::Function(id) = *x else { unreachable!() };
+                    evidence.push(subject::contract(name, id, step, &q.predicate)?);
                     continue;
                 }
                 let (name, b) = free(m, *x)?;

@@ -143,8 +143,20 @@ def summarize(results, backend):
                if site["enclosing_theorem"] is None]
     methods = [m for r in rows for m in r.get("receivers", [])]
     retries = [m for r in rows for m in (r.get("idempotency") or [])]
-    statuses = [m["status"] for m in retries if m.get("source") != "composition"]
-    callers = [m["status"] for m in retries if m.get("source") == "composition"]
+    inferred = [m for r in rows for m in (r.get("inferred_repetition") or [])]
+
+    def counts(methods, callers=False):
+        statuses = [m["status"] for m in methods
+                    if (m.get("source") == "composition") == callers]
+        keys = ("proved", "unresolved") if callers else ("proved", "refuted", "assumed", "unresolved")
+        return {k: statuses.count(k) for k in keys}
+
+    # Physical storage and event delivery each require their own
+    # contract. Neither adds a claim or a linked proof to the totals.
+    stores = [m["storage"] for m in retries + inferred if m.get("storage")]
+    projected = [m for r in rows for m in (r.get("method_projections") or [])]
+    views = [m for m in projected if m.get("retry")]
+    direct = [m["direct_repetition"] for m in projected if m.get("direct_repetition")]
     # A template proof recognizes a fixed instruction sequence. An
     # interpreted one derives its model from the instructions.
     evidence = {k: sum(r.get("evidence", {}).get(k, 0) for r in rows)
@@ -157,9 +169,24 @@ def summarize(results, backend):
                 replayed_term_roots=sum(r["replayed_term_roots"] or 0 for r in rows),
                 execution_theorems=sum(len(r["executions"] or []) for r in rows),
                 skipped_executions=sum(len(r["skipped_executions"] or []) for r in rows),
-                idempotency={k: statuses.count(k) for k in
-                             ("proved", "refuted", "assumed", "unresolved")},
-                composed_callers={k: callers.count(k) for k in ("proved", "unresolved")},
+                idempotency=counts(retries),
+                composed_callers=counts(retries, callers=True),
+                inferred_repetition=counts(inferred),
+                inferred_callers=counts(inferred, callers=True),
+                retry_correspondences=len(views),
+                direct_caller_checks=counts(direct),
+                invocation_histories=(sum(bool(m["retry"].get("invocations")) for m in views)
+                                      + sum(r["status"] == "proved" for r in direct)),
+                lost_acknowledgements=(sum(bool(m["retry"].get("lost_retry")) for m in views)
+                                       + sum(bool(r.get("lost_retry")) for r in direct)),
+                conditional_private_histories=sum(
+                    m["retry"].get("history", {}).get("internal", {}).get("status") == "conditional"
+                    for m in views),
+                conditional_functional_histories=sum(
+                    m["retry"].get("history", {}).get("status") == "conditional" for m in views),
+                conditional_stores=sum(s["status"] == "conditional" for s in stores),
+                conditional_histories=sum(s.get("history", {}).get("status") == "conditional"
+                                          for s in stores),
                 linked_proofs_by_evidence=evidence,
                 receiver_methods=len(methods),
                 storage_proofs=sum(bool(m["storage"]) for m in methods),
