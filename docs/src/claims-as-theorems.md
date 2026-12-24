@@ -885,6 +885,29 @@ The other writer's recovery law and the reader comparison still hold.
 The claims cover these fields after alignment. They leave stream
 parsing, capacity checks and the surrounding zlib format open.
 
+The same four claims are checked on the linked code. Build the program
+and add `--lean-artifact`:
+
+```sh
+hale build tests/lean/verification/lengths.hl -o lengths.bin
+hale verify tests/lean/verification/lengths.hl --lean lengths --lean-derive \
+    --lean-artifact lengths.bin --check-lean lengths
+```
+
+The compiler does not keep the shape of this code. `bytes` builds its
+word from two bytes and their complements in the source, and on x86-64
+it is a zero-extension, a shift, an or and one exclusive or with
+`0xffff0000`. So `Artifact.lean` does not try to rewrite one into the
+other. It reads the instructions into an expression, gives each of its
+64 output bits as a small circuit over the input bits, does the same
+for the source body, and compares the two circuits as functions.
+`HaleWord.bits_agree` then says the linked entry returns, on every
+input, what the model's evaluator gives for the body. Change one bit
+of a constant in the linked function and the comparison fails, and
+with it the artifact proof. This works on Linux x86-64 and macOS ARM64
+today, for functions made of masks, constant shifts, or, exclusive or
+and complement.
+
 ## Checking precision loss
 
 ```sh
@@ -1188,28 +1211,6 @@ and 1 have model proofs with empty `bindings`. Ordinals 2 through 5
 also have native artifact evidence for the record. The artifact does
 not bind the array proof. A backend must still identify the actual
 input layouts and arithmetic and establish any external contracts.
-The same four claims are checked on the linked code. Build the program
-and add `--lean-artifact`:
-
-```sh
-hale build tests/lean/verification/lengths.hl -o lengths.bin
-hale verify tests/lean/verification/lengths.hl --lean lengths --lean-derive \
-    --lean-artifact lengths.bin --check-lean lengths
-```
-
-The compiler does not keep the shape of this code. `bytes` builds its
-word from two bytes and their complements in the source, and on x86-64
-it is a zero-extension, a shift, an or and one exclusive or with
-`0xffff0000`. So `Artifact.lean` does not try to rewrite one into the
-other. It reads the instructions into an expression, gives each of its
-64 output bits as a small circuit over the input bits, does the same
-for the source body, and compares the two circuits as functions.
-`HaleWord.bits_agree` then says the linked entry returns, on every
-input, what the model's evaluator gives for the body. Change one bit
-of a constant in the linked function and the comparison fails, and
-with it the artifact proof. This works on Linux x86-64 and macOS ARM64
-today, for functions made of masks, constant shifts, or, exclusive or
-and complement.
 
 ## Checking a decoder with a finite input field
 
