@@ -7036,7 +7036,8 @@ model leaves the command out.
   arguments must match in order, and the result must be the source
   function's at that word. The function is then run without the words
   that matched no argument, so one that still reads such a word is
-  refused.
+  refused. When a linked call can stand for several source calls, one
+  that leaves out fewer words is preferred.
 * `reference_outcome` names the source theorem for the claim's
   reference. `command_reference` equates the printed word with it, and
   `command_prints` states `HaleIR.PrintsWord` for the reference word.

@@ -360,12 +360,11 @@ fn relation(text: &mut String, source: &Source<'_>, ns: &str, linked: &BTreeMap<
     writeln!(
         text,
         "/-- The call was this one: it went to the function's linked address
-    with the call's arguments, and has to return its value. A word that is
-    the same in every source call may be absent, since the compiler
-    can build it into the function (`passed`). The result is compared at that word. -/
-def answers (t : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) :
-    (Σ A : Type, Request A) →
-      Option (List (Option Nat) × (Option Nat → HaleCommand.Heap → Bool))"
+    with the call's arguments, except for `omitted` words that are the
+    same in every source call (`passed`). The answer is the check that it
+    returned the call's value. -/
+def answers (t : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) (omitted : Nat) :
+    (Σ A : Type, Request A) → Option Returns"
     )
     .unwrap();
     let holds = |s: &Sort, heap: &str, value: &str, place: &str| match s {
@@ -403,21 +402,33 @@ def answers (t : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) :
         writeln!(
             text,
             "  | ⟨_,.r{i}{xs}⟩ => match t == {address} with
-    | true => matched args (passed [{checks}] args.tail) fun v next => {}
+    | true => match passed omitted [{checks}] args.tail with
+      | true => some fun v next => {}
+      | false => none
     | false => none",
             holds(&f.result, "next", &format!("(f{i}{xs})"), "v")
         )
         .unwrap();
     }
-    let addresses = json!(linked.values().collect::<Vec<_>>());
+    let table = linked
+        .iter()
+        .map(|(i, address)| {
+            let f = &program.functions[*i];
+            format!("({address},{},{})", f.inputs.len(), words(f).count())
+        })
+        .collect::<Vec<_>>()
+        .join(",");
     writeln!(
         text,
-        "/-- A call of a source function is one the source command makes. -/
+        "/-- A call of a source function is one the source command makes. The
+    table has each linked address with the number of its arguments and
+    how many of them are words. -/
 def fromSource (t : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) :
-    Option (List (Option Nat) × (Option Nat → HaleCommand.Heap → Bool)) :=
-  match ({addresses} : List Nat).contains t with
-  | true => commandCalls.findSome? (answers t args h)
-  | false => some (args,fun _ _ => true)
+    List (List (Option Nat) × Returns) :=
+  match ([{table}] : List (Nat × Nat × Nat)).lookup t with
+  | some (arity,words) =>
+    ways (fun omitted => commandCalls.filterMap (answers t args h omitted)) args arity (words+1) 0
+  | none => [(args,fun _ _ => true)]
 end {ns}"
     )
     .unwrap();
