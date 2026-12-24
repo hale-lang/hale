@@ -17,10 +17,10 @@ pub(super) fn statements(m: &Value) -> Result<String, String> {
         .filter(|o| matches!(o["law"]["predicate"].as_str(), Some("ensures" | "theorem")))
         .filter_map(|o| o["ordinal"].as_u64())
         .collect();
-    let mut groups = BTreeMap::<_, (bool, Vec<String>)>::new();
+    let mut groups = BTreeMap::<_, Vec<String>>::new();
     for binding in rows(a, "bindings")? {
         let id = ordinal(binding)?;
-        let (required, members) = groups.entry(id).or_default();
+        let members = groups.entry(id).or_default();
         // Keep every proposed slot, even one whose entry was deleted.
         // Lean independently finds the compiled result declarations.
         let word = binding["function"].as_u64().and_then(|f| {
@@ -32,7 +32,6 @@ pub(super) fn statements(m: &Value) -> Result<String, String> {
             if e["invocation"] != format!("invoke_{f}") {
                 return None;
             }
-            *required |= values.contains(&id);
             if entries.next().is_some()
                 || !e["symbol"].is_string()
                 || e["symbol"] != binding["symbol"]
@@ -50,7 +49,9 @@ pub(super) fn statements(m: &Value) -> Result<String, String> {
         });
     }
     let mut lean = format!("{CHECK}\nrun_meta HaleResultAudit.check [\n");
-    for (id, (required, members)) in groups {
+    for (id, members) in groups {
+        // A missing entry cannot turn off the obligation it must discharge.
+        let required = values.contains(&id);
         writeln!(lean, "  ({id}, {required}, [{}]),", members.join(", ")).unwrap();
     }
     lean.push_str("]\n");

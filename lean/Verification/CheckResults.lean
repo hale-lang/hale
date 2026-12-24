@@ -102,6 +102,14 @@ private def checkGroup (claim : Name) (members : List (Name × Nat × Nat)) : Me
     unless Kernel.isDefEqGuarded env {} goal actual do
       throwError "linked postcondition mismatch for {claim}"
 
+-- Method contracts and quantity arithmetic have their own execution
+-- models. Identify them from the imported claim, never from a proposed
+-- entry, observation label or proof name.
+private def wordClaim (claim : Name) : MetaM Bool := do
+  let refs := (← getConstInfo claim).type.getUsedConstants
+  return !refs.contains `HaleIR.Quantity.ExactArithmetic &&
+    !refs.any (fun name => name.toString.startsWith "Functional.invoke_")
+
 -- Use the declarations that were actually compiled, including ones
 -- omitted from the manifest. No binding at all stays model-only.
 def check (rows : List (Nat × Bool × List (Option (Name × Nat × Nat)))) : MetaM Unit := do
@@ -113,7 +121,7 @@ def check (rows : List (Nat × Bool × List (Option (Name × Nat × Nat)))) : Me
     let claim := Name.mkSimple s!"c_{n}"
     let results := decls.filter fun ci =>
       ci.name.toString == s!"{claim}_bytes" || ci.name.toString.startsWith s!"{claim}_f"
-    if required || !results.isEmpty then
+    if !results.isEmpty || (required && (← wordClaim claim)) then
       let members := proposals.filterMap id
       unless !members.isEmpty && results.size == proposals.length && members.length == proposals.length &&
           members.all (fun (root, _, _) => results.any (·.name == root)) do

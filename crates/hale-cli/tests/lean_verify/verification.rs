@@ -368,14 +368,21 @@ fn audit_results(
     } else {
         assert_eq!(code, 0, "{out} {err}");
         let report: serde_json::Value = serde_json::from_slice(&fs::read(coverage).unwrap()).unwrap();
-        let count = m["artifact"]["bindings"]
+        let bound = m["artifact"]["bindings"]
             .as_array()
             .unwrap()
             .iter()
             .map(|b| b["ordinal"].as_u64().unwrap())
-            .collect::<std::collections::BTreeSet<_>>()
-            .len();
-        assert_eq!(report["package"]["linked_claims"], count);
+            .collect::<std::collections::BTreeSet<_>>();
+        let model_only: Vec<_> = m["theorems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["ordinal"].as_u64().unwrap())
+            .filter(|n| !bound.contains(n))
+            .collect();
+        assert_eq!(report["package"]["linked_claims"], bound.len());
+        assert_eq!(report["package"]["model_only_ordinals"], serde_json::json!(model_only));
     }
 }
 
@@ -2204,6 +2211,24 @@ fn an_unbound_caller_keeps_the_callee_and_the_full_claim_inventory() {
         let mut ordinals: Vec<_> = bindings.iter().map(|b| b["ordinal"].as_u64().unwrap()).collect();
         ordinals.sort_unstable();
         assert_eq!(ordinals, if wasm { vec![0, 1, 2, 2] } else { vec![0] });
+        if !wasm && lake().is_some() {
+            audit_results(&dir, module, &m, "unbound", None);
+            // The caller has no linked entry. Borrowing the callee's
+            // invocation cannot turn "forwarded" into a linked result.
+            let mut forged = m.clone();
+            let caller = serde_json::json!({
+                "ordinal": 1, "function": 2, "symbol": sites[0]["caller"],
+                "theorem": a["entries"][0]["invocation"]
+            });
+            forged["artifact"]["bindings"].as_array_mut().unwrap().push(caller);
+            audit_results(
+                &dir,
+                module,
+                &forged,
+                "borrowed",
+                Some("incorrect linked result group for c_1"),
+            );
+        }
         if wasm && lake().is_some() {
             let mut reordered = m.clone();
             let links = reordered["artifact"]["bindings"].as_array_mut().unwrap();
