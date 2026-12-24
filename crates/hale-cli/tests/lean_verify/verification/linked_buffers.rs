@@ -573,3 +573,41 @@ fn a_command_without_a_proof_leaves_the_linked_entry_in_place() {
     assert!(text.contains(" 0 flagged"), "{text}");
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// An array entry and a native method in one package. The theories of
+/// both have a memory, a cell and a path of their own.
+#[test]
+fn an_array_entry_and_a_native_method_share_one_package() {
+    if lake().is_none() {
+        return;
+    }
+    let read = |name: &str| fs::read_to_string(repo().join("tests/lean").join(name)).unwrap();
+    let settlement = read("verification/settlement.hl");
+    // The claims of a program are those of its main locus.
+    let (page, _) = settlement.split_once("claims {").unwrap();
+    let dial = read("regressions/wasm-dial.hl");
+    let ours = "    claims {\n        owed: require ensures(all postings, result >= 0);\n";
+    assert_eq!(dial.matches("    claims {\n").count(), 1);
+    let source = format!("{page}{}", dial.replace("    claims {\n", ours));
+    let dir = fixture("settlement.hl", "linked-beside-method");
+    fs::write(dir.join("main.hl"), source).unwrap();
+    let mut args = vec!["build", "main.hl", "-o", "app"];
+    args.extend(tuning(true));
+    let (code, out, err) = run(&args, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, text) = verify(&dir, "app", true);
+    assert_eq!(code, 0, "{text}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(row(&m, "settle")["status"], "linked", "{a}");
+    let methods = a["methods"].as_array().unwrap();
+    assert!(
+        methods.iter().any(|r| r["status"] == "linked"),
+        "{methods:?}"
+    );
+    assert!(!a["bindings"].as_array().unwrap().is_empty(), "{a}");
+    let (code, text) = audit(&dir, "app", "graph");
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains(" 0 flagged"), "{text}");
+    fs::remove_dir_all(dir).unwrap();
+}

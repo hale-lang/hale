@@ -2,7 +2,7 @@
    `LinkedBuffer`, and the theorem that joins the two sides. The
    parameters arrive in registers: an array as its address and a scalar
    as its word. Nothing is assumed about how two arrays lie. -/
-namespace HaleTrace
+namespace HaleTrace.Arrays
 open HaleIR HaleIR.Buffer HaleIR.Buffer.Source HaleIR.Buffer.LittleEndian
 
 /-- A flag of a source expression, with its comparisons on terms. -/
@@ -322,14 +322,14 @@ theorem element_address {base i : W} (ok : 0 ≤ i.toInt) :
 
 variable {reg : Nat → W} {m : Heap}
 
-def Env.On {n : Nat} (env : Fin n → Term) (ρ : HaleIR.Inputs n) (s : Path) (reg : Nat → W)
+def _root_.HaleTrace.Env.On {n : Nat} (env : Fin n → Term) (ρ : HaleIR.Inputs n) (s : Path) (reg : Nat → W)
     (m : Heap) : Prop := ∀ i, (env i).within s.reads.length = true ∧ s.word reg m (env i) = ρ i
 
-theorem Env.On.keep {n : Nat} {env : Fin n → Term} {ρ : HaleIR.Inputs n} {s u : Path}
+theorem _root_.HaleTrace.Env.On.keep {n : Nat} {env : Fin n → Term} {ρ : HaleIR.Inputs n} {s u : Path}
     (h : Env.On env ρ s reg m) (ext : Extends s.reads u.reads) : Env.On env ρ u reg m :=
   fun i => ⟨within_mono ext.length (h i).1, (Path.word_keep ext m (h i).1).trans (h i).2⟩
 
-theorem Env.On.extend {n : Nat} {env : Fin n → Term} {ρ : HaleIR.Inputs n} {s : Path}
+theorem _root_.HaleTrace.Env.On.extend {n : Nat} {env : Fin n → Term} {ρ : HaleIR.Inputs n} {s : Path}
     (h : Env.On env ρ s reg m) {t : Term} {x : W} (small : t.within s.reads.length = true)
     (eq : s.word reg m t = x) : Env.On (Program.extend env t) (Program.extend ρ x) s reg m := by
   intro i
@@ -633,4 +633,4 @@ theorem returns {s : Shape} {r : Routine s} (h : inBounds r = true) : Returns r 
     exact ⟨y, after, run⟩
   · cases h
 
-end HaleTrace
+end HaleTrace.Arrays

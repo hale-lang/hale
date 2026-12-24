@@ -256,11 +256,11 @@ def array_window_{id} : List Nat := {code}
 def array_tree_{id} : HaleTrace.Tree := HaleTrace.{follow} {address} [] {quiet} array_window_{id}
 
 /-- The linked entry of `{name}` carries out `source_{id}`. The premises
-    are in `HaleTrace.Carries`: the runtime calls return and change no
+    are in `HaleTrace.Arrays.Carries`: the runtime calls return and change no
     byte of a declared array. -/
 theorem carries_{id} :
-    HaleTrace.Carries {quiet} {stack} {regs} source_{id} array_tree_{id} :=
-  HaleTrace.settled_carries (by
+    HaleTrace.Arrays.Carries {quiet} {stack} {regs} source_{id} array_tree_{id} :=
+  HaleTrace.Arrays.settled_carries (by
     first
     | decide +kernel
     | fail \"the linked entry of `{name}` is not shown to carry out its routine\") {stack}",

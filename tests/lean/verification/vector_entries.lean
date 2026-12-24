@@ -1,5 +1,5 @@
 import Artifact
-open HaleTrace
+open HaleTrace HaleTrace.Arrays
 
 /-! Instructions on 128-bit registers, on words. `x` and `y` arrive in
     the first two argument registers and are put into the halves of one
