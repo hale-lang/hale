@@ -9,6 +9,16 @@
    them to a processor. -/
 namespace HaleTrace
 
+structure CallFrame where
+  base : Nat
+  code : List Nat
+  retPc : Nat
+  sp : Int
+  saved : List (Int × Term)
+  frame : List (Int × Nat × Term)
+  exposed : Bool
+  keptRegs : List (Nat × Term)
+
 structure State where
   regs : List (Nat × Term) := []
   sp : Int := 0
@@ -58,6 +68,12 @@ structure State where
   -- The upper halves of the 256-bit registers whose low halves are in
   -- `lanes`, where they are known.
   tops : List (Nat × Term × Term) := []
+  -- Verified immutable 64-bit constant words from non-writable image sections.
+  rodata : List (Int × Nat) := []
+  -- Verified private intra-image helper routines `(base, code)`.
+  helpers : List (Int × List Nat) := []
+  -- Active intra-image helper call stack (bounded depth).
+  callStack : List CallFrame := []
 
 def State.get (s : State) (r : Nat) : Term := (s.regs.lookup r).getD (.arg r)
 def State.put (s : State) (r : Nat) (t : Term) : State := {s with regs := (r,t) :: s.regs}
@@ -77,6 +93,38 @@ def Term.wide (t : Term) : Term :=
 def Term.flipped : Term → Term
   | .lit n => .lit (n % 2^64 ^^^ 2^63)
   | t => .bxor t (.lit (2^63))
+
+/-- Arithmetic right shift of a 64-bit word by `k` bits. -/
+def Term.ashr (t : Term) (k : Nat) : Term :=
+  if k == 0 then t
+  else if 64 ≤ k then .pick 8 .lt t (.lit 0) (.lit (2^64 - 1)) (.lit 0)
+  else .plus (.shr t.flipped k) (-(2^(63 - k) : Int))
+
+/-- Lane-wise select by the sign bit (bit 63) of `mask` (`BLENDVPD` / `VBLENDVPD`). -/
+def Term.blend (mask yes no : Term) : Term :=
+  match mask with
+  | .pick bytes rel a b (.lit t) (.lit 0) =>
+    if 2^63 ≤ t % 2^64 then .pick bytes rel a b yes no
+    else .pick 8 .lt mask (.lit 0) yes no
+  | .pick bytes rel a b (.lit 0) (.lit f) =>
+    if 2^63 ≤ f % 2^64 then .pick bytes rel a b no yes
+    else .pick 8 .lt mask (.lit 0) yes no
+  | _ => .pick 8 .lt mask (.lit 0) yes no
+
+/-- Bitwise select `(onOne & mask) | (onZero & ~mask)`, collapsing all-ones lane masks. -/
+def Term.bitSelect (mask onOne onZero : Term) : Term :=
+  match mask with
+  | .pick bytes rel a b (.lit t) (.lit 0) =>
+    if t % 2^64 == 2^64 - 1 then .pick bytes rel a b onOne onZero
+    else .bor (.band onOne mask) (.band onZero (.bxor mask (.lit (2^64 - 1))))
+  | .pick bytes rel a b (.lit 0) (.lit f) =>
+    if f % 2^64 == 2^64 - 1 then .pick bytes rel a b onZero onOne
+    else .bor (.band onOne mask) (.band onZero (.bxor mask (.lit (2^64 - 1))))
+  | .lit m =>
+    if m % 2^64 == 2^64 - 1 then onOne
+    else if m % 2^64 == 0 then onZero
+    else .bor (.band onOne mask) (.band onZero (.bxor mask (.lit (2^64 - 1))))
+  | _ => .bor (.band onOne mask) (.band onZero (.bxor mask (.lit (2^64 - 1))))
 
 /-- The flags of a subtraction `a - b`, which are a comparison's. -/
 def State.subtracted (s : State) (c : Test) : State :=
@@ -152,6 +200,7 @@ def modrm (base : Nat) (code : List Nat) (p rex tail : Nat) (s : State) :
 
 inductive Next where
   | go (pc : Nat) (s : State)
+  | jump (base : Nat) (code : List Nat) (pc : Nat) (s : State)
   | emit (e : Event) (pc : Nat) (s : State)
   | emit2 (first second : Event) (pc : Nat) (s : State)
   | emits (es : List Event) (pc : Nat) (s : State)
@@ -216,13 +265,7 @@ def State.below (s : State) (c : Term) : Option (Term × Int × Nat) :=
 
 /-- A load of a word from a table in the read-only data, at an index
     the path keeps inside the table: the word at that index, as a
-    choice among the table's words. The address is a place in the image
-    and eight times a word, with a displacement or none, and the path
-    bounds that word or its sum with a constant, which is then the
-    index and moves the table's start by eight times the constant.
-    Every execution that reaches the load has passed the test that
-    bounds the index, so the last word of the choice, which stands for
-    an index past the bound, is never the one taken. -/
+    choice among the table's words. -/
 def State.entry (s : State) (a : Term) (bytes : Nat) : Option Term := do
   guard (bytes == 8)
   let (a, d) := match a with
@@ -237,14 +280,19 @@ def State.entry (s : State) (a : Term) (bytes : Nat) : Option Term := do
   return ((List.range m).zip rows).foldr
     (fun (k, w) rest => .pick 8 .eq i (.lit k) (.lit w) rest) (.lit 0)
 
-/-- A load. The frame answers from what this function stored there, and
-    a table in the read-only data from its words. -/
+/-- A load. The frame answers from what this function stored there,
+    direct image constants from verified `rodata`, and bounded table
+    loads from `tables`. -/
 def State.load (s : State) (a : Term) (bytes r : Nat) (pc : Nat) : Option Next :=
   match a with
   | .frame o => do
     let (n,v) ← s.frame.lookup o
     guard (n == bytes)
     return .go pc (s.put r v)
+  | .image addr => do
+    guard (bytes == 8)
+    let w ← s.rodata.lookup addr
+    return .go pc (s.put r (.lit w))
   | a =>
     match s.entry a bytes with
     | some v => some (.go pc (s.put r v))
@@ -260,6 +308,10 @@ def State.fetch (s : State) (a : Term) (bytes : Nat) (f : State → Term → Sta
     let (n,v) ← s.frame.lookup o
     guard (n == bytes)
     return .go pc (f s v)
+  | .image addr => do
+    guard (bytes == 8)
+    let w ← s.rodata.lookup addr
+    return .go pc (f s (.lit w))
   | a => some (.emit (.load a bytes) pc
       (f {s with site := s.site+1, widths := (s.site,bytes) :: s.widths} (.read s.site)))
 
@@ -297,14 +349,17 @@ def Term.narrow (v : Term) (bytes : Nat) : Option Term :=
 /-- A store. Memory keeps `bytes` bytes of the value and no more, and
     a load of the same width zero-extends them. -/
 def State.store (s : State) (a : Term) (bytes : Nat) (v : Term) (pc : Nat) : Option Next := do
-  let v ← v.narrow bytes
   match a with
   | .frame o =>
-    guard (o ≥ s.sp && o + bytes ≤ 0)
+    let v := match v with
+      | .lit n => if bytes ≥ 8 then .lit n else .lit (n % 2^(8*bytes))
+      | v => if bytes ≥ 8 then v else .band v (.lit (2^(8*bytes) - 1))
+    guard (1 ≤ bytes && o ≥ s.sp && o + bytes ≤ 0)
     guard (s.saved.all fun e => o + bytes ≤ e.1 || e.1 + 8 ≤ o)
-    guard (s.frame.all fun e => e.1 == o || o + bytes ≤ e.1 || e.1 + e.2.1 ≤ o)
-    return .go pc {s with frame := (o,bytes,v) :: s.frame.filter fun e => e.1 != o}
+    let nonOverlap := s.frame.filter fun e => o + bytes ≤ e.1 || e.1 + e.2.1 ≤ o
+    return .go pc {s with frame := (o,bytes,v) :: nonOverlap}
   | a =>
+    let v ← v.narrow bytes
     let seen := s.exposed || v.hasFrame
     return .emit (.store a bytes v) pc {s with site := s.site+1, exposed := seen}
 
@@ -318,6 +373,10 @@ def State.fetch2 (s : State) (a : Term) (f : State → Term → Term → State) 
     let (m,y) ← s.frame.lookup (o+8)
     guard (n == 8 && m == 8)
     return .go pc (f s x y)
+  | .image addr => do
+    let x ← s.rodata.lookup addr
+    let y ← s.rodata.lookup (addr + 8)
+    return .go pc (f s (.lit x) (.lit y))
   | a => some (.emit2 (.load a 8) (.load (a.offset 8) 8) pc
       (f {s with site := s.site+2, widths := (s.site+1,8) :: (s.site,8) :: s.widths}
         (.read s.site) (.read (s.site+1))))
@@ -373,10 +432,71 @@ def sse (base : Nat) (code : List Nat) (p pre : Nat) (s : State) : Option Next :
   let p := if rex == 0 then p else p+1
   guard (code[p]? == some 0x0f)
   let op ← code[p+1]?
+  if op == 0x38 || op == 0x3a then
+    guard (pre == 1)
+    let op2 ← code[p+2]?
+    let tail := if op == 0x3a then 1 else 0
+    let (d, operand, next) ← modrm base code (p+3) rex tail s
+    let aligned := match operand with
+      | .mem (.frame o) => (o - 8) % 16 == 0
+      | .mem (.image addr) => addr % 16 == 0
+      | .mem _ => false
+      | .reg _ => true
+    let imm := (code[next]?).getD 0
+    let next := next + tail
+    if op == 0x3a && op2 == 0x16 then
+      -- PEXTRQ r/m64, xmm, imm8.
+      guard (rex ≥ 0x48)
+      let (x, y) ← s.lanes.lookup d
+      let val := if imm % 2 == 1 then y else x
+      match operand with
+      | .mem a => return ← s.store a 8 val next
+      | .reg r =>
+        guard (r != 4)
+        return .go next (s.put r val)
+    if op == 0x3a && op2 == 0x22 then
+      -- PINSRQ xmm, r/m64, imm8.
+      guard (rex ≥ 0x48)
+      let (x, y) ← s.lanes.lookup d
+      let put (s : State) (v : Term) : State :=
+        s.lane d (if imm % 2 == 1 then x else v) (if imm % 2 == 1 then v else y)
+      match operand with
+      | .mem a => return ← s.fetch a 8 put next
+      | .reg r =>
+        guard (r != 4)
+        return .go next (put s (s.get r))
+    guard (aligned == true)
+    let (x, y) ← s.lanes.lookup d
+    let with2 (f : State → Term → Term → State) : Option Next :=
+      match operand with
+      | .mem a => s.fetch2 a f next
+      | .reg r => do
+        let (u, v) ← s.lanes.lookup r
+        return .go next (f s u v)
+    let out ← (
+      if op == 0x38 then
+        match op2 with
+        | 0x28 => with2 fun s u v => s.lane d (.mul x.wide u.wide) (.mul y.wide v.wide)
+        | 0x29 => with2 fun s u v =>
+            s.lane d (.pick 8 .eq x u (.lit (2^64 - 1)) (.lit 0))
+              (.pick 8 .eq y v (.lit (2^64 - 1)) (.lit 0))
+        | 0x37 => with2 fun s u v =>
+            s.lane d (.pick 8 .lt u x (.lit (2^64 - 1)) (.lit 0))
+              (.pick 8 .lt v y (.lit (2^64 - 1)) (.lit 0))
+        | 0x15 => do
+            let (mx, my) ← s.lanes.lookup 0
+            with2 fun s u v => s.lane d (Term.blend mx u x) (Term.blend my v y)
+        | _ => none
+      else if op2 == 0x0d then
+        with2 fun s u v =>
+          s.lane d (if imm % 2 == 1 then u else x) (if (imm / 2) % 2 == 1 then v else y)
+      else none)
+    return out
   let tail := if op == 0x70 || op == 0x73 || op == 0xc6 then 1 else 0
   let (d,operand,next) ← modrm base code (p+2) rex tail s
   let aligned := match operand with
     | .mem (.frame o) => (o - 8) % 16 == 0
+    | .mem (.image addr) => addr % 16 == 0
     | .mem _ => false
     | .reg _ => true
   let imm := (code[next]?).getD 0
@@ -403,7 +523,7 @@ def sse (base : Nat) (code : List Nat) (p pre : Nat) (s : State) : Option Next :
     | .reg r =>
       let (x,_) ← s.lanes.lookup r
       return .go next (s.lane d x (.lit 0))
-  guard (pre == 1 || (pre == 0 && [0x16,0x17,0x54,0x56,0x57].contains op))
+  guard (pre == 1 || (pre == 0 && [0x12,0x13,0x16,0x17,0x54,0x56,0x57].contains op))
   if op == 0xd6 then
     let (x,_) ← s.lanes.lookup d
     match operand with
@@ -421,41 +541,63 @@ def sse (base : Nat) (code : List Nat) (p pre : Nat) (s : State) : Option Next :
     guard (r != 4)
     let (x,_) ← s.lanes.lookup d
     return .go next (s.put r (if rex ≥ 0x48 then x else x.low32))
-  if op == 0x16 || op == 0x17 then
-    -- MOVHPS and MOVHPD: the high word and memory. MOVLHPS takes the
-    -- low word of its operand.
+  if [0x12, 0x13, 0x16, 0x17].contains op then
+    -- MOVLPS, MOVLPD, MOVHPS and MOVHPD: one half and memory.
+    -- MOVHLPS (0x12) and MOVLHPS (0x16) with pre == 0 move a half from a register.
     let (x,y) ← s.lanes.lookup d
     match operand with
     | .mem a =>
+      if op == 0x13 then return ← s.store a 8 x next
       if op == 0x17 then return ← s.store a 8 y next
+      if op == 0x12 then return ← s.fetch a 8 (fun s v => s.lane d v y) next
       return ← s.fetch a 8 (fun s v => s.lane d x v) next
     | .reg r =>
-      guard (op == 0x16 && pre == 0)
-      let (v,_) ← s.lanes.lookup r
-      return .go next (s.lane d x v)
-  -- What follows works on registers.
-  let .reg r := operand | none
-  if (op == 0xef || op == 0x57) && r == d then return .go next (s.lane d (.lit 0) (.lit 0))
-  let (u,v) ← s.lanes.lookup r
+      guard ((op == 0x12 || op == 0x16) && pre == 0)
+      let (u,v) ← s.lanes.lookup r
+      return .go next (if op == 0x12 then s.lane d v y else s.lane d x u)
+  if op == 0x73 then
+    -- PSRLQ /2 and PSLLQ /6 by immediate.
+    let .reg r := operand | none
+    guard (d == 2 || d == 6)
+    let (u, v) ← s.lanes.lookup r
+    let sh (t : Term) : Term := if imm ≥ 64 then .lit 0 else if d == 2 then .shr t imm else .shl t imm
+    return .go next (s.lane r (sh u) (sh v))
+  if (op == 0xef || op == 0x57) && (match operand with | .reg r => r == d | _ => false) then
+    return .go next (s.lane d (.lit 0) (.lit 0))
+  guard aligned
+  let with2 (f : State → Term → Term → State) : Option Next :=
+    match operand with
+    | .mem a => s.fetch2 a f next
+    | .reg r => do
+      let (u, v) ← s.lanes.lookup r
+      return .go next (f s u v)
   if op == 0x70 then
     -- PSHUFD that moves whole words.
-    let pick : Nat → Option Term := fun
+    let pick (u v : Term) : Nat → Option Term := fun
       | 4 => some u
       | 14 => some v
       | _ => none
-    return .go next (s.lane d (← pick (imm % 16)) (← pick (imm / 16)))
+    match operand with
+    | .reg r =>
+      let (u, v) ← s.lanes.lookup r
+      return .go next (s.lane d (← pick u v (imm % 16)) (← pick u v (imm / 16)))
+    | .mem a =>
+      guard ((imm % 16 == 4 || imm % 16 == 14) && (imm / 16 == 4 || imm / 16 == 14))
+      return ← s.fetch2 a (fun s u v =>
+        s.lane d (if imm % 16 == 4 then u else v) (if imm / 16 == 4 then u else v)) next
   let (x,y) ← s.lanes.lookup d
   match op with
-  | 0x54 | 0xdb => return .go next (s.lane d (.band x u) (.band y v))
-  | 0x56 | 0xeb => return .go next (s.lane d (.bor x u) (.bor y v))
-  | 0x57 | 0xef => return .go next (s.lane d (.bxor x u) (.bxor y v))
-  | 0xd4 => return .go next (s.lane d (.add x u) (.add y v))
-  | 0xfb => return .go next (s.lane d (.sub x u) (.sub y v))
-  | 0x6c => return .go next (s.lane d x u)
-  | 0x6d => return .go next (s.lane d y v)
+  | 0x54 | 0xdb => with2 fun s u v => s.lane d (.band x u) (.band y v)
+  | 0x56 | 0xeb => with2 fun s u v => s.lane d (.bor x u) (.bor y v)
+  | 0x57 | 0xef => with2 fun s u v => s.lane d (.bxor x u) (.bxor y v)
+  | 0xd4 => with2 fun s u v => s.lane d (.add x u) (.add y v)
+  | 0xfb => with2 fun s u v => s.lane d (.sub x u) (.sub y v)
+  | 0xf4 => with2 fun s u v => s.lane d (.mul x.low32 u.low32) (.mul y.low32 v.low32)
+  | 0x6c => with2 fun s u _ => s.lane d x u
+  | 0x6d => with2 fun s _ v => s.lane d y v
   | 0xc6 =>
     -- SHUFPD.
-    return .go next (s.lane d (if imm % 2 == 1 then y else x) (if imm / 2 % 2 == 1 then v else u))
+    with2 fun s u v => s.lane d (if imm % 2 == 1 then y else x) (if imm / 2 % 2 == 1 then v else u)
   | _ => none
 
 /-- The four words of a 256-bit register, or the two of a 128-bit one
@@ -483,6 +625,10 @@ def State.fetchQuad (s : State) (wide : Bool) (a : Term) (f : State → Quad →
       let (n,v) ← s.frame.lookup (o + 8 * i)
       guard (n == 8)
       return v
+    return .go pc (f s (← word 0, ← word 1, ← word 2, ← word 3))
+  | .image addr => do
+    let word (i : Int) : Option Term := do
+      return .lit (← s.rodata.lookup (addr + 8 * i))
     return .go pc (f s (← word 0, ← word 1, ← word 2, ← word 3))
   | a =>
     let site := s.site
@@ -527,7 +673,7 @@ def vex (base : Nat) (code : List Nat) (pc : Nat) (s : State) : Option Next := d
     -- VZEROUPPER clears the upper half of every register.
     guard (!wide && pre == 0 && l == 0)
     return .go (p+1) {s with tops := (List.range 16).map fun r => (r,.lit 0,.lit 0)}
-  let tail := if map == 3 || (map == 1 && (op == 0x70 || op == 0xc6)) then 1 else 0
+  let tail := if map == 3 || (map == 1 && (op == 0x70 || op == 0x73 || op == 0xc6)) then 1 else 0
   let (d,operand,next) ← modrm base code (p+1) rex tail s
   let imm := (code[next]?).getD 0
   let next := next + tail
@@ -538,17 +684,104 @@ def vex (base : Nat) (code : List Nat) (pc : Nat) (s : State) : Option Next := d
     | .mem a => s.fetchQuad wide a f next
     | .reg r => do return .go next (f s (← s.quad wide r))
   if map == 2 then
-    -- VPBROADCASTQ.
-    guard (op == 0x59 && pre == 1 && l == 0 && !w)
-    let all (s : State) (x : Term) : State :=
-      s.setQuad d (if wide then (x,x,x,x) else (x,x,.lit 0,.lit 0))
-    match operand with
-    | .mem a => return ← s.fetch a 8 all next
-    | .reg r =>
-      let (x,_) ← s.lanes.lookup r
-      return .go next (all s x)
+    guard (pre == 1)
+    if op == 0x59 || (op == 0x19 && wide) then
+      -- VPBROADCASTQ and VBROADCASTSD ymm.
+      guard (l == 0 && !w)
+      let all (s : State) (x : Term) : State :=
+        s.setQuad d (if wide then (x,x,x,x) else (x,x,.lit 0,.lit 0))
+      match operand with
+      | .mem a => return ← s.fetch a 8 all next
+      | .reg r =>
+        let (x,_) ← s.lanes.lookup r
+        return .go next (all s x)
+    let (x,y,u,v) ← s.quad wide l
+    let each2 (f : Term → Term → Term) : Option Next := with_ fun s (a,b,c,e) =>
+      s.setQuad d (if wide then (f x a, f y b, f u c, f v e) else (f x a, f y b, .lit 0, .lit 0))
+    if !w && op == 0x28 then
+      -- VPMULDQ: signed 32-bit low halves to 64-bit products.
+      return ← each2 fun lhs rhs => .mul lhs.wide rhs.wide
+    if !w && op == 0x29 then
+      -- VPCMPEQQ.
+      return ← each2 fun lhs rhs => .pick 8 .eq lhs rhs (.lit (2^64 - 1)) (.lit 0)
+    if !w && op == 0x37 then
+      -- VPCMPGTQ: all ones where lhs >s rhs (rhs <s lhs).
+      return ← each2 fun lhs rhs => .pick 8 .lt rhs lhs (.lit (2^64 - 1)) (.lit 0)
+    if w && (op == 0x45 || op == 0x47) then
+      -- VPSRLVQ / VPSLLVQ with constant per-lane counts.
+      let vshift (val cnt : Term) : Option Term :=
+        match cnt with
+        | .lit k => some (if k ≥ 64 then .lit 0 else if op == 0x45 then .shr val k else .shl val k)
+        | _ => none
+      match operand with
+      | .reg r =>
+        let (a,b,c,e) ← s.quad wide r
+        let r0 ← vshift x a
+        let r1 ← vshift y b
+        if wide then
+          return .go next (s.setQuad d (r0, r1, ← vshift u c, ← vshift v e))
+        return .go next (s.setQuad d (r0, r1, .lit 0, .lit 0))
+      | .mem (.image addr) =>
+        let c0 ← s.rodata.lookup addr
+        let c1 ← s.rodata.lookup (addr + 8)
+        let sh (val : Term) (k : Nat) : Term :=
+          if k ≥ 64 then .lit 0 else if op == 0x45 then .shr val k else .shl val k
+        if wide then
+          let c2 ← s.rodata.lookup (addr + 16)
+          let c3 ← s.rodata.lookup (addr + 24)
+          return .go next (s.setQuad d (sh x c0, sh y c1, sh u c2, sh v c3))
+        return .go next (s.setQuad d (sh x c0, sh y c1, .lit 0, .lit 0))
+      | .mem _ => return ← none
+    return ← none
   if map == 3 then
-    guard (pre == 1 && wide)
+    guard (pre == 1)
+    if op == 0x16 then
+      -- VPEXTRQ r/m64, xmm, imm8.
+      guard (!wide && w && l == 0)
+      let (x, y) ← s.lanes.lookup d
+      let val := if bit 0 then y else x
+      match operand with
+      | .mem a => return ← s.store a 8 val next
+      | .reg r =>
+        guard (r != 4)
+        return .go next (s.put r val)
+    if op == 0x22 then
+      -- VPINSRQ xmm1, xmm2, r/m64, imm8.
+      guard (!wide && w)
+      let (x, y) ← s.lanes.lookup l
+      let put (s : State) (v : Term) : State :=
+        s.setQuad d (if bit 0 then (x, v, .lit 0, .lit 0) else (v, y, .lit 0, .lit 0))
+      match operand with
+      | .mem a => return ← s.fetch a 8 put next
+      | .reg r =>
+        guard (r != 4)
+        return .go next (put s (s.get r))
+    if op == 0x4b then
+      -- VBLENDVPD: select operand where mask sign-bit is 1, else l.
+      guard (!w && imm % 16 == 0)
+      let (mx, my, mu, mv) ← s.quad wide (imm / 16)
+      let (x, y, u, v) ← s.quad wide l
+      return ← with_ fun s (a, b, c, e) =>
+        s.setQuad d (if wide then
+          (Term.blend mx a x, Term.blend my b y, Term.blend mu c u, Term.blend mv e v)
+        else (Term.blend mx a x, Term.blend my b y, .lit 0, .lit 0))
+    if op == 0x0d then
+      -- VBLENDPD.
+      guard !w
+      let (x, y, u, v) ← s.quad wide l
+      return ← with_ fun s (a, b, c, e) =>
+        s.setQuad d (if bit 0 then a else x, if bit 1 then b else y,
+          if wide then (if bit 2 then c else u) else .lit 0,
+          if wide then (if bit 3 then e else v) else .lit 0)
+    if op == 0x02 then
+      -- VPBLENDD where pairs of 32-bit dwords move whole 64-bit words.
+      guard (!w && bit 0 == bit 1 && bit 2 == bit 3 && (!wide || (bit 4 == bit 5 && bit 6 == bit 7)))
+      let (x, y, u, v) ← s.quad wide l
+      return ← with_ fun s (a, b, c, e) =>
+        s.setQuad d (if bit 0 then a else x, if bit 2 then b else y,
+          if wide then (if bit 4 then c else u) else .lit 0,
+          if wide then (if bit 6 then e else v) else .lit 0)
+    guard wide
     if op == 0x00 || op == 0x01 then
       -- VPERMQ and VPERMPD: each word is one of the four.
       guard (w && l == 0)
@@ -580,6 +813,7 @@ def vex (base : Nat) (code : List Nat) (pc : Nat) (s : State) : Option Next := d
   if free || held then
     let aligned := match operand with
       | .mem (.frame o) => !wide && (o - 8) % 16 == 0
+      | .mem (.image addr) => (!wide && addr % 16 == 0) || (wide && addr % 32 == 0)
       | .mem _ => false
       | .reg _ => true
     guard (l == 0 && (free || aligned))
@@ -635,6 +869,13 @@ def vex (base : Nat) (code : List Nat) (pc : Nat) (s : State) : Option Next := d
       let second := imm / 16 == 4
       s.setQuad d (if first then x else y, if second then x else y,
         if first then u else v, if second then u else v)
+  if op == 0x73 then
+    -- VPSRLQ /2 and VPSLLQ /6 by immediate (destination is `l`, source is `operand`).
+    let .reg r := operand | none
+    guard (!w && (d == 2 || d == 6))
+    let (a,b,c,e) ← s.quad wide r
+    let sh (t : Term) : Term := if imm ≥ 64 then .lit 0 else if d == 2 then .shr t imm else .shl t imm
+    return .go next (s.setQuad l (if wide then (sh a, sh b, sh c, sh e) else (sh a, sh b, .lit 0, .lit 0)))
   if (op == 0xef || op == 0x57) && (match operand with | .reg r => r == l | _ => false) then
     return .go next (s.setQuad d (.lit 0,.lit 0,.lit 0,.lit 0))
   let (x,y,u,v) ← s.quad wide l
@@ -646,6 +887,7 @@ def vex (base : Nat) (code : List Nat) (pc : Nat) (s : State) : Option Next := d
   | 0x57 | 0xef => each .bxor
   | 0xd4 => each .add
   | 0xfb => each .sub
+  | 0xf4 => each fun lhs rhs => .mul lhs.low32 rhs.low32
   | 0x6c => with_ fun s (a,_,c,_) => s.setQuad d (x,a,u,c)
   | 0x6d => with_ fun s (_,b,_,e) => s.setQuad d (y,b,v,e)
   | 0xc6 =>
@@ -674,13 +916,27 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
   if b0 == 0x66 then return ← sse base code (pc+1) 1 s
   if b0 == 0xf3 then return ← sse base code (pc+1) 0xf3 s
   if b0 == 0xc3 then
-    -- RET pops the word at RSP and goes there. Where that word is the
-    -- address after a followed call, reading goes on at it.
+    -- RET pops the word at RSP and goes there when returning from a `near`
+    -- call, or unwinds `callStack` when returning from a separate helper window.
     if let some (8, .image a) := s.frame.lookup s.sp then
       if s.sp < 0 then
         return .go (← inside code (a - (base : Int))) (s.raise (s.sp + 8))
-    return .done (if s.sp == 0 && preserved.all (fun r => s.get r == .arg r) then .ret (s.get 0)
-      else .stuck pc)
+    let depth := s.callStack.length
+    match s.callStack with
+    | [] =>
+      return .done (if s.sp == 0 && preserved.all (fun r => s.get r == .arg r) then .ret (s.get 0)
+        else .stuck pc)
+    | cf :: rest =>
+      let tag := 10000 + (depth - 1) * 64
+      guard (s.sp == 0 && preserved.all (fun r => s.get r == .arg (tag + r)))
+      let retVal := s.get 0
+      let regs := (0, retVal) ::
+        cf.keptRegs ++
+        ([1,2,6,7,8,9,10,11].map fun r => (r, Term.fresh (64 * s.site + r)))
+      return .jump cf.base cf.code cf.retPc
+        {s with regs, sp := cf.sp, saved := cf.saved, frame := cf.frame, exposed := cf.exposed,
+                flags := none, carry := none, lanes := [], tops := [],
+                callStack := rest}
   if b0 == 0x90 then return .go (pc+1) s
   if b0 == 0xe8 then
     let target : Int := ((base + pc + 5 : Nat) : Int) + signed (← le32 code (pc+1)) 32
@@ -698,6 +954,21 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       | some (8, v) => v
       | _ => Term.fresh (64 * s.site + 40)
     let args := [7,6,2,1,8,9].map s.get ++ [seventh]
+    if let some calleeCode := s.helpers.lookup target then
+      guard (!s.exposed && !args.any Term.hasFrame && s.callStack.length < 4 && target ≥ 0)
+      let sRaised := s.raise s.sp
+      let depth := s.callStack.length
+      let tag := 10000 + depth * 64
+      let cf : CallFrame := {
+        base := base, code := code, retPc := pc + 5, sp := sRaised.sp,
+        saved := sRaised.saved, frame := sRaised.frame, exposed := sRaised.exposed,
+        keptRegs := preserved.map fun r => (r, s.get r)
+      }
+      let calleeRegs := ([7,6,2,1,8,9,0,10,11].map fun r => (r, s.get r)) ++
+        (preserved.map fun r => (r, .arg (tag + r)))
+      return .jump target.toNat calleeCode 0
+        {s with regs := calleeRegs, sp := 0, saved := [], frame := [], flags := none,
+                carry := none, lanes := [], tops := [], callStack := cf :: s.callStack}
     let escapes := args.any fun | .frame _ => true | _ => false
     let s := s.raise s.sp
     let live := s.frame
@@ -753,7 +1024,8 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       if c.bytes == 8 && 12 ≤ cc then some (if cc < 14 then Rel.lt else Rel.le) else none
     let c := {c with rel}
     return if cc % 2 == 0 then .fork c target (pc+6) s else .fork c (pc+6) target s
-  if b0 == 0xc5 || (b0 == 0xc4 && ((← code[pc+1]?) % 32 != 2 || code[pc+3]? == some 0x59)) then
+  if b0 == 0xc5 || (b0 == 0xc4 && ((← code[pc+1]?) % 32 != 2 ||
+      [0x19, 0x28, 0x29, 0x37, 0x45, 0x47, 0x59].contains ((code[pc+3]?).getD 0))) then
     return ← vex base code pc s
   if b0 == 0xc4 && code[pc+3]? == some 0xf7 then
     -- SHLX r64,r64,r64, the VEX form: the second operand shifted left
@@ -790,33 +1062,24 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
   let op ← code[p]?
   let wide := rex ≥ 0x48
   if op == 0xc1 || op == 0xd1 then
-    -- A shift of a register by a literal, or by one in the short form.
-    let m ← code[p+1]?
-    guard (m / 64 == 3)
-    let r := m % 8 + 8 * (rex % 2)
+    -- SHL (/4), SHR (/5) and SAR (/7) of a 32-bit or 64-bit register.
+    let tail := if op == 0xc1 then 1 else 0
+    let (reg, operand, next) ← modrm base code (p+1) rex tail s
+    let .reg r := operand | none
     guard (r != 4)
+    let rawImm ← if op == 0xc1 then code[next]? else some 1
+    guard (0 < rawImm && rawImm < (if wide then 64 else 32))
+    let amt := rawImm
     let x := s.get r
-    let (k, next) ← if op == 0xc1 then (code[p+2]?).map fun k => (k, p+3) else some (1, p+2)
-    match m / 8 % 8 with
-    | 7 =>
-      -- SAR r64,63: all ones where the register is negative, zero
-      -- where it is not.
-      guard (wide && k == 63)
-      return .go next
-        {s.put r (.pick 8 .lt x (.lit 0) (.lit (2^64-1)) (.lit 0)) with flags := none}
-    | 4 =>
-      -- SHL by less than the operand size. A 32-bit result has
-      -- nothing above its low half. What a shift leaves in the flags
-      -- is not recorded.
-      guard (0 < k && k < (if wide then 64 else 32))
-      let v := Term.shl x k
-      return .go next {s.put r (if wide then v else v.low32) with flags := none}
-    | 5 =>
-      -- SHR by less than the operand size, of the whole register or
-      -- of its low half.
-      guard (0 < k && k < (if wide then 64 else 32))
-      return .go next {s.put r (.shr (if wide then x else x.low32) k) with flags := none}
-    | _ => none
+    let v ← match reg % 8 with
+      | 4 => some (if wide then Term.shl x amt else (Term.shl x amt).low32)
+      | 5 => some (Term.shr (if wide then x else x.low32) amt)
+      | 7 =>
+        if wide then
+          some (if amt == 63 then .pick 8 .lt x (.lit 0) (.lit (2^64-1)) (.lit 0) else x.ashr amt)
+        else some (x.wide.ashr amt).low32
+      | _ => none
+    return .go (next + tail) {s.put r v with flags := none}
   if 0x50 ≤ op && op < 0x58 then
     let r := op-0x50 + 8*(rex%2)
     guard (r != 4)
@@ -888,42 +1151,37 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       return ← s.probe a 1 imm (next+1)
     guard (reg % 8 == 0)
     return ← s.store a 1 (.lit imm) (next+1)
-  if op == 0x25 || (op == 0x81 && (code[p+1]?).any fun m => m / 64 == 3 && m / 8 % 8 == 4) then
-    -- AND of a register with imm32, in the short form for RAX and the
-    -- general one. A 64-bit operand size sign-extends the literal, and
-    -- only a non-negative one is read there. The flags are those of the
-    -- result against zero.
-    let (r, at_) ← if op == 0x25 then some (0, p+1)
-      else (code[p+1]?).map fun m => (m % 8 + 8 * (rex % 2), p+2)
-    let imm ← le32 code at_
-    guard (r != 4 && (!wide || imm < 2^31))
-    let v := Term.band (s.get r) (.lit imm)
-    return .go (at_+4) {s.put r v with flags := some ⟨if wide then 8 else 4, v, .lit 0, .eq⟩}
-  if op == 0x3d || op == 0x05 ||
-      (op == 0x81 && (code[p+1]?).any fun m => m / 64 == 3 && [0, 1, 5, 7].contains (m / 8 % 8)) then
-    -- ADD, OR, SUB and CMP of a register with imm32, in the short
-    -- forms for RAX (ADD and CMP) and the general one. A 64-bit
-    -- operand size sign-extends the literal. CMP is read on both
-    -- sizes and leaves the comparison of the register with the
-    -- literal, as SUB does. The others are read on whole registers,
-    -- OR with a non-negative literal.
-    let (r, kind, at_) ← if op == 0x81 then
-        (code[p+1]?).map fun m => (m % 8 + 8 * (rex % 2), m / 8 % 8, p+2)
-      else some (0, if op == 0x3d then 7 else 0, p+1)
+  if [0x05, 0x0d, 0x25, 0x2d, 0x35, 0x3d].contains op ||
+      (op == 0x81 && (code[p+1]?).any fun m => m / 64 == 3 && [0, 1, 4, 5, 6, 7].contains (m / 8 % 8)) then
+    -- ADD, OR, AND, SUB, XOR and CMP of a register with sign-extended imm32.
+    let (r, kind, at_) ← if op != 0x81 then
+      let k := match op with
+        | 0x05 => 0 | 0x0d => 1 | 0x25 => 4 | 0x2d => 5 | 0x35 => 6 | _ => 7
+      some (0, k, p+1)
+    else (code[p+1]?).map fun m => (m % 8 + 8 * (rex % 2), m / 8 % 8, p+2)
     let imm ← le32 code at_
     guard (r != 4)
+    let bytes := if wide then 8 else 4
+    let litVal := if wide then (if imm < 2^31 then imm else 2^64 - 2^32 + imm) else imm
+    let sImm := signed imm 32
     let x := s.get r
-    let whole := if wide && imm ≥ 2^31 then 2^64 - 2^32 + imm else imm
-    if kind == 7 then
-      return .go (at_+4) (s.subtracted ⟨if wide then 8 else 4, x, .lit whole, .eq⟩)
-    guard wide
-    if kind == 1 then
-      guard (imm < 2^31)
-      let v := Term.bor x (.lit imm)
-      return .go (at_+4) {s.put r v with flags := some ⟨8, v, .lit 0, .eq⟩}
-    let d : Int := if imm < 2^31 then imm else (imm : Int) - 2^32
-    if kind == 0 then return .go (at_+4) {s.put r (x.offset d) with flags := none}
-    return .go (at_+4) ((s.put r (x.offset (-d))).subtracted ⟨8, x, .lit whole, .eq⟩)
+    match kind with
+    | 0 =>
+      let v := if wide then x.offset sImm else (Term.add x (.lit imm)).low32
+      return .go (at_+4) {s.put r v with flags := none}
+    | 5 =>
+      if wide then
+        return .go (at_+4) ((s.put r (x.offset (-sImm))).subtracted ⟨8, x, .lit litVal, .eq⟩)
+      return .go (at_+4) {s.put r (Term.sub x (.lit imm)).low32 with flags := none}
+    | 7 =>
+      return .go (at_+4) (s.subtracted ⟨bytes, x, .lit litVal, .eq⟩)
+    | 4 =>
+      let v := Term.band x (.lit litVal)
+      return .go (at_+4) {s.put r v with flags := some ⟨bytes, v, .lit 0, .eq⟩}
+    | _ =>
+      let raw := if kind == 1 then Term.bor x (.lit litVal) else .bxor x (.lit litVal)
+      let v := if wide then raw else raw.low32
+      return .go (at_+4) {s.put r v with flags := some ⟨bytes, v, .lit 0, .eq⟩}
   if op == 0x83 then
     let (reg,operand,next) ← modrm base code (p+1) rex 1 s
     let imm ← code[next]?
@@ -939,23 +1197,24 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       let imm := if imm < 128 then imm else 2^64 - 256 + imm
       return .go (next+1) (s.subtracted ⟨bytes, s.get r, .lit imm, .eq⟩)
     | .reg r, 6 =>
-      -- XOR with imm8, sign-extended, on whole words.
-      guard (r != 4 && wide)
-      let v := Term.bxor (s.get r) (.lit (if imm < 128 then imm else 2^64 - 256 + imm))
-      return .go (next+1) {s.put r v with flags := some ⟨8, v, .lit 0, .eq⟩}
+      -- XOR with imm8, sign-extended.
+      guard (r != 4)
+      let mask := if imm < 128 then imm else (if wide then 2^64 else 2^32) - 256 + imm
+      let v := Term.bxor (s.get r) (.lit mask)
+      let v := if wide then v else v.low32
+      return .go (next+1) {s.put r v with flags := some ⟨bytes, v, .lit 0, .eq⟩}
     | .reg r, 4 =>
-      -- AND with imm8, which is sign-extended to the operand size. A
-      -- 32-bit result has nothing above its low half either way. AND
-      -- and OR clear the carry and the overflow and leave the flags
-      -- of their result against zero.
+      -- AND with imm8, which is sign-extended to the operand size.
       guard (r != 4)
       let mask := if imm < 128 then imm else (if wide then 2^64 else 2^32) - 256 + imm
       let v := Term.band (s.get r) (.lit mask)
+      let v := if wide then v else v.low32
       return .go (next+1) {s.put r v with flags := some ⟨bytes, v, .lit 0, .eq⟩}
     | .reg r, 1 =>
-      -- OR with a non-negative imm8.
-      guard (r != 4 && imm < 128)
-      let v := Term.bor (s.get r) (.lit imm)
+      -- OR with sign-extended imm8.
+      guard (r != 4)
+      let mask := if imm < 128 then imm else (if wide then 2^64 else 2^32) - 256 + imm
+      let v := Term.bor (s.get r) (.lit mask)
       let v := if wide then v else v.low32
       return .go (next+1) {s.put r v with flags := some ⟨bytes, v, .lit 0, .eq⟩}
     | .reg 4, 5 =>
@@ -965,17 +1224,19 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       guard (wide && imm < 128 && imm % 8 == 0 && s.sp + imm ≤ 0)
       return .go (next+1) {s.raise (s.sp + imm) with flags := none}
     | .reg r, 0 =>
-      -- ADD of an imm8, sign-extended, to a whole register. SUB and
-      -- the forms on a word in memory take a non-negative one.
-      guard (wide && r != 4)
-      let d : Int := if imm < 128 then imm else (imm : Int) - 256
-      return .go (next+1) {s.put r ((s.get r).offset d) with flags := none}
+      -- ADD of sign-extended imm8 to a 64-bit or 32-bit register.
+      guard (r != 4)
+      let v := if wide then (s.get r).offset (signed imm 8)
+        else (Term.add (s.get r) (.lit (if imm < 128 then imm else 2^32 - 256 + imm))).low32
+      return .go (next+1) {s.put r v with flags := none}
     | .reg r, 5 =>
-      -- SUB leaves the flags of comparing what the register held with
-      -- the literal.
-      guard (wide && imm < 128)
-      let x := s.get r
-      return .go (next+1) ((s.put r (x.offset (-(imm : Int)))).subtracted ⟨8, x, .lit imm, .eq⟩)
+      -- SUB leaves the flags of comparing what the register held with the literal.
+      if wide then
+        let x := s.get r
+        let litImm := if imm < 128 then imm else 2^64 - 256 + imm
+        return .go (next+1) ((s.put r (x.offset (-signed imm 8))).subtracted ⟨8, x, .lit litImm, .eq⟩)
+      let d := if imm < 128 then imm else 2^32 - 256 + imm
+      return .go (next+1) {s.put r (Term.sub (s.get r) (.lit d)).low32 with flags := none}
     | .mem a, 0 =>
       guard (wide && imm < 128)
       return ← s.modify a (·.offset imm) (next+1)
@@ -989,8 +1250,12 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     -- half of the destination is cleared.
     let (reg,operand,next) ← modrm base code (p+1) rex 0 s
     if let .mem a := operand then
+      if op == 0x89 then
+        let .frame _ := a | none
+        guard (reg != 4)
+        return ← s.store a 4 (s.get reg) next
       -- The same with the source a doubleword in memory. A store of a
-      -- register's low half is not followed.
+      -- register's low half outside the frame is not followed.
       guard (reg != 4 && op % 4 == 3)
       return ← s.fetch a 4 (fun s y =>
         if op == 0x8b then s.put reg y else
@@ -1024,14 +1289,21 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let sum := Term.add (s.get b) ((s.get index).doubled (sib / 64))
     if m / 64 == 0 then return .go (p+3) (s.put reg sum.low32)
     return .go (p+4) (s.put reg (sum.offset (signed (← code[p+3]?) 8)).low32)
-  if op == 0x0f && [0x10,0x11,0x16,0x17,0x28,0x29,0x54,0x56,0x57].contains ((code[p+1]?).getD 0) then
+  if op == 0x0f && [0x10,0x11,0x12,0x13,0x16,0x17,0x28,0x29,0x54,0x56,0x57].contains ((code[p+1]?).getD 0) then
     return ← sse base code pc 0 s
-  if op == 0x0f && code[p+1]? == some 0xb6 then
-    -- MOVZX r,m8 clears everything above the byte.
+  if op == 0x0f && (code[p+1]? == some 0xb6 || code[p+1]? == some 0xb7) then
+    -- MOVZX r, r/m8 and r/m16 clear everything above the byte or halfword.
+    let byteOp := code[p+1]? == some 0xb6
     let (reg,operand,next) ← modrm base code (p+2) rex 0 s
-    let .mem a := operand | none
     guard (reg != 4)
-    return ← s.load a 1 reg next
+    match operand with
+    | .mem a => return ← s.load a (if byteOp then 1 else 2) reg next
+    | .reg r =>
+      if byteOp && rex == 0 && 4 ≤ r && r < 8 then
+        -- AH, CH, DH and BH are bits 15..8 of RAX, RCX, RDX and RBX.
+        return .go next (s.put reg (.band (.shr (s.get (r - 4)) 8) (.lit 255)))
+      guard (r != 4)
+      return .go next (s.put reg (.band (s.get r) (.lit (if byteOp then 255 else 65535))))
   if op == 0x0f && (code[p+1]?).any (· / 16 == 9) then
     -- SETcc r8 writes the low byte alone. It is read where the register
     -- holds zero, which makes the register the byte. Without REX the
@@ -1058,21 +1330,36 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let .mem a := operand | none
     guard (reg % 8 == 0)
     return ← s.store a 4 (.lit (← le32 code next)) (next+4)
-  -- Everything below has a 64-bit operand size.
-  guard wide
   if op == 0x0f then
     let cc ← code[p+1]?
     let (reg,operand,next) ← modrm base code (p+2) rex 0 s
-    let .reg r := operand | none
-    guard (r != 4 && reg != 4)
+    guard (reg != 4)
+    let bytes := if wide then 8 else 4
+    let wrap := if wide then id else Term.low32
     if cc == 0xaf then
-      -- IMUL r64,r64 keeps the low word of the product. What it leaves
-      -- in the flags is not a comparison.
-      return .go next {s.put reg (.mul (s.get reg) (s.get r)) with flags := none}
-    -- CMOVcc r64,r64.
+      -- IMUL r,r/m keeps the low word (or low 32 bits, zero-extended) of the product.
+      match operand with
+      | .reg r =>
+        guard (r != 4)
+        return .go next {s.put reg (wrap (.mul (wrap (s.get reg)) (wrap (s.get r)))) with flags := none}
+      | .mem a =>
+        return ← s.fetch a bytes (fun s v =>
+          {s.put reg (wrap (.mul (wrap (s.get reg)) v)) with flags := none}) next
+    -- CMOVcc r,r/m.
     guard (cc / 16 == 4)
-    let v ← s.choice (cc % 16) (s.get r) (s.get reg)
-    return .go next (s.put reg v)
+    match operand with
+    | .reg r =>
+      guard (r != 4)
+      let v ← s.choice (cc % 16) (wrap (s.get r)) (wrap (s.get reg))
+      return .go next (s.put reg v)
+    | .mem a =>
+      let _ ← s.choice (cc % 16) (.lit 0) (.lit 0)
+      return ← s.fetch a bytes (fun s mval =>
+        match s.choice (cc % 16) mval (wrap (s.get reg)) with
+        | some v => s.put reg v
+        | none => s) next
+  -- Everything below has a 64-bit operand size.
+  guard wide
   if op == 0xff then
     -- INC and DEC of a whole register or word.
     let (reg,operand,next) ← modrm base code (p+1) rex 0 s
@@ -1164,6 +1451,30 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
   | 0x2b, .reg r =>
     guard (r != 4 && reg != 4)
     return .go next {s.put reg (.sub (s.get reg) (s.get r)) with flags := none}
+  | 0x31, .reg r =>
+    guard (r != 4 && reg != 4)
+    let v := if r == reg then Term.lit 0 else .bxor (s.get r) (s.get reg)
+    return .go next {s.put r v with flags := some ⟨8, v, .lit 0, .eq⟩}
+  | 0x33, .reg r =>
+    guard (r != 4 && reg != 4)
+    let v := if r == reg then Term.lit 0 else .bxor (s.get reg) (s.get r)
+    return .go next {s.put reg v with flags := some ⟨8, v, .lit 0, .eq⟩}
+  | 0x03, .mem a =>
+    guard (reg != 4)
+    return ← s.fetch a 8 (fun s v => {s.put reg (.add (s.get reg) v) with flags := none}) next
+  | 0x2b, .mem a =>
+    guard (reg != 4)
+    return ← s.fetch a 8 (fun s v => {s.put reg (.sub (s.get reg) v) with flags := none}) next
+  | 0x23, .mem a =>
+    guard (reg != 4)
+    return ← s.fetch a 8 (fun s y =>
+      let v := Term.band (s.get reg) y
+      {s.put reg v with flags := some ⟨8, v, .lit 0, .eq⟩}) next
+  | 0x0b, .mem a =>
+    guard (reg != 4)
+    return ← s.fetch a 8 (fun s y =>
+      let v := Term.bor (s.get reg) y
+      {s.put reg v with flags := some ⟨8, v, .lit 0, .eq⟩}) next
   | 0x39, .mem a =>
     -- CMP of a word in memory with a register, and the reverse.
     guard (reg != 4)
@@ -1254,8 +1565,12 @@ def simd (w pc : Nat) (s : State) : Option Next := do
     let (x,y) ← s.lanes.lookup rn
     return .go pc (s.put rd (if w &&& 0xfffffc00 == 0x4e183c00 then y else x))
   guard (own rd)
-  -- MOVI Vd.2D,#0.
-  if w &&& 0xffffffe0 == 0x6f00e400 then return .go pc (s.lane rd (.lit 0) (.lit 0))
+  -- MOVI Vd.2D,#imm64 (each bit of the 8-bit mask expands to a full 0xff byte).
+  if w &&& 0xfff8fc00 == 0x6f00e400 then
+    let mask8 := ((w >>> 16) % 8) * 32 + ((w >>> 5) % 32)
+    let imm64 := (List.range 8).foldl
+      (fun acc i => if (mask8 >>> i) % 2 == 1 then acc + 255 * 256^i else acc) 0
+    return .go pc (s.lane rd (.lit imm64) (.lit imm64))
   -- FMOV Dd,Xn, DUP Vd.2D,Xn and INS Vd.D[i],Xn.
   let from_ := if rn == 31 then Term.lit 0 else s.get rn
   match w &&& 0xfffffc00 with
@@ -1269,7 +1584,7 @@ def simd (w pc : Nat) (s : State) : Option Next := do
     return .go pc (s.lane rd x from_)
   | _ => pure ()
   let (x,y) ← s.lanes.lookup rn
-  -- DUP Vd.2D,Vn.D[i], ADDP Dd,Vn.2D and INS Vd.D[i],Vn.D[j].
+  -- DUP Vd.2D,Vn.D[i], ADDP Dd,Vn.2D, INS Vd.D[i],Vn.D[j] and comparisons against #0.
   match w &&& 0xfffffc00 with
   | 0x4e080400 => return .go pc (s.lane rd x x)
   | 0x4e180400 => return .go pc (s.lane rd y y)
@@ -1286,6 +1601,40 @@ def simd (w pc : Nat) (s : State) : Option Next := do
   | 0x6e184400 =>
     let (u,_) ← s.lanes.lookup rd
     return .go pc (s.lane rd u y)
+  | 0x4ee08800 =>
+    return .go pc (s.lane rd (.pick 8 .lt (.lit 0) x (.lit (2^64-1)) (.lit 0))
+      (.pick 8 .lt (.lit 0) y (.lit (2^64-1)) (.lit 0)))
+  | 0x6ee08800 =>
+    return .go pc (s.lane rd (.pick 8 .le (.lit 0) x (.lit (2^64-1)) (.lit 0))
+      (.pick 8 .le (.lit 0) y (.lit (2^64-1)) (.lit 0)))
+  | 0x4ee09800 =>
+    return .go pc (s.lane rd (.pick 8 .eq x (.lit 0) (.lit (2^64-1)) (.lit 0))
+      (.pick 8 .eq y (.lit 0) (.lit (2^64-1)) (.lit 0)))
+  | 0x6ee09800 =>
+    return .go pc (s.lane rd (.pick 8 .le x (.lit 0) (.lit (2^64-1)) (.lit 0))
+      (.pick 8 .le y (.lit 0) (.lit (2^64-1)) (.lit 0)))
+  | 0x4ee0a800 =>
+    return .go pc (s.lane rd (.pick 8 .lt x (.lit 0) (.lit (2^64-1)) (.lit 0))
+      (.pick 8 .lt y (.lit 0) (.lit (2^64-1)) (.lit 0)))
+  | _ => pure ()
+  -- Immediate shifts on Vd.2D: USHR, SSHR, USRA, SSRA and SHL.
+  let rsh := 128 - ((w >>> 16) % 128)
+  let lsh := ((w >>> 16) % 128) - 64
+  match w &&& 0xffc0fc00 with
+  | 0x6f400400 =>
+    let f (t : Term) : Term := if rsh ≥ 64 then .lit 0 else .shr t rsh
+    return .go pc (s.lane rd (f x) (f y))
+  | 0x4f400400 =>
+    return .go pc (s.lane rd (x.ashr rsh) (y.ashr rsh))
+  | 0x6f401400 =>
+    let (dx, dy) ← s.lanes.lookup rd
+    let f (t : Term) : Term := if rsh ≥ 64 then .lit 0 else .shr t rsh
+    return .go pc (s.lane rd (.add dx (f x)) (.add dy (f y)))
+  | 0x4f401400 =>
+    let (dx, dy) ← s.lanes.lookup rd
+    return .go pc (s.lane rd (.add dx (x.ashr rsh)) (.add dy (y.ashr rsh)))
+  | 0x4f405400 =>
+    return .go pc (s.lane rd (.shl x lsh) (.shl y lsh))
   | _ => pure ()
   let (u,v) ← s.lanes.lookup rm
   match w &&& 0xffe0fc00 with
@@ -1294,6 +1643,32 @@ def simd (w pc : Nat) (s : State) : Option Next := do
   | 0x4ea01c00 =>
     return .go pc (if rn == rm then s.lane rd x y else s.lane rd (.bor x u) (.bor y v))
   | 0x6e201c00 => return .go pc (s.lane rd (.bxor x u) (.bxor y v))
+  -- BSL, BIT and BIF on 16 bytes.
+  | 0x6e601c00 =>
+    let (dx, dy) ← s.lanes.lookup rd
+    return .go pc (s.lane rd (Term.bitSelect dx x u) (Term.bitSelect dy y v))
+  | 0x6ea01c00 =>
+    let (dx, dy) ← s.lanes.lookup rd
+    return .go pc (s.lane rd (Term.bitSelect u x dx) (Term.bitSelect v y dy))
+  | 0x6ee01c00 =>
+    let (dx, dy) ← s.lanes.lookup rd
+    return .go pc (s.lane rd (Term.bitSelect u dx x) (Term.bitSelect v dy y))
+  -- CMGT, CMGE, CMHI, CMHS and CMEQ on Vd.2D.
+  | 0x4ee03400 =>
+    return .go pc (s.lane rd (.pick 8 .lt u x (.lit (2^64-1)) (.lit 0))
+      (.pick 8 .lt v y (.lit (2^64-1)) (.lit 0)))
+  | 0x4ee03c00 =>
+    return .go pc (s.lane rd (.pick 8 .le u x (.lit (2^64-1)) (.lit 0))
+      (.pick 8 .le v y (.lit (2^64-1)) (.lit 0)))
+  | 0x6ee03400 =>
+    return .go pc (s.lane rd (.pick 8 .lt u.flipped x.flipped (.lit (2^64-1)) (.lit 0))
+      (.pick 8 .lt v.flipped y.flipped (.lit (2^64-1)) (.lit 0)))
+  | 0x6ee03c00 =>
+    return .go pc (s.lane rd (.pick 8 .le u.flipped x.flipped (.lit (2^64-1)) (.lit 0))
+      (.pick 8 .le v.flipped y.flipped (.lit (2^64-1)) (.lit 0)))
+  | 0x6ee08c00 =>
+    return .go pc (s.lane rd (.pick 8 .eq x u (.lit (2^64-1)) (.lit 0))
+      (.pick 8 .eq y v (.lit (2^64-1)) (.lit 0)))
   -- ADD, SUB, ZIP1, ZIP2 on two words, and EXT by eight bytes.
   | 0x4ee08400 => return .go pc (s.lane rd (.add x u) (.add y v))
   | 0x6ee08400 => return .go pc (s.lane rd (.sub x u) (.sub y v))
@@ -1321,12 +1696,27 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
   let rd := w % 32
   let rn := (w >>> 5) % 32
   if w == 0xd65f03c0 then
-    -- RET through X30. Where X30 holds the address after a followed
-    -- call, reading goes on at it.
+    -- RET through X30: return within a single window for `near` calls,
+    -- or unwind `callStack` for separate helper windows.
     if let .image a := s.get 30 then
       return .go (← inside code (a - (base : Int))) s
-    return .done (if s.sp == 0 && (30 :: preserved).all (fun r => s.get r == .arg r)
-      then .ret (s.get 0) else .stuck pc)
+    let depth := s.callStack.length
+    match s.callStack with
+    | [] =>
+      return .done (if s.sp == 0 && (30 :: preserved).all (fun r => s.get r == .arg r)
+        then .ret (s.get 0) else .stuck pc)
+    | cf :: rest =>
+      let tag := 10000 + (depth - 1) * 64
+      guard (s.sp == 0 && (30 :: preserved).all (fun r => s.get r == .arg (tag + r)))
+      let retVal := s.get 0
+      let regs := (0, retVal) ::
+        cf.keptRegs ++
+        ((List.range 18).map fun i => (i+1, Term.fresh (64 * s.site + i + 1))) ++
+        [(30, Term.fresh (64 * s.site + 30))]
+      return .jump cf.base cf.code cf.retPc
+        {s with regs, sp := cf.sp, saved := cf.saved, frame := cf.frame, exposed := cf.exposed,
+                flags := none, carry := none, lanes := [], tops := [],
+                callStack := rest}
   if w == 0xd503201f then return .go (pc+4) s
   if w >>> 26 == 0x25 then
     -- BL. X0 to X6 carry the arguments. SP is 16-byte aligned.
@@ -1338,6 +1728,21 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       return .go there (s.put 30 (.image ((base + pc + 4 : Nat) : Int)))
     guard (s.sp % 16 == 0)
     let args := [0,1,2,3,4,5,6].map s.get
+    if let some calleeCode := s.helpers.lookup target then
+      guard (!s.exposed && !args.any Term.hasFrame && s.callStack.length < 4 && target ≥ 0)
+      let sRaised := s.raise s.sp
+      let depth := s.callStack.length
+      let tag := 10000 + depth * 64
+      let cf : CallFrame := {
+        base := base, code := code, retPc := pc + 4, sp := sRaised.sp,
+        saved := sRaised.saved, frame := sRaised.frame, exposed := sRaised.exposed,
+        keptRegs := preserved.map fun r => (r, s.get r)
+      }
+      let calleeRegs := ((List.range 19).map fun r => (r, s.get r)) ++
+        ((30 :: preserved).map fun r => (r, .arg (tag + r)))
+      return .jump target.toNat calleeCode 0
+        {s with regs := calleeRegs, sp := 0, saved := [], frame := [], flags := none,
+                carry := none, lanes := [], tops := [], callStack := cf :: s.callStack}
     let escapes := args.any fun | .frame _ => true | _ => false
     let s := s.raise s.sp
     let e := Event.call target args (if escapes then s.frame else [])
@@ -1384,15 +1789,37 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     | 12 => return .fork {c with rel := .le} (pc+4) target s
     | 13 => return .fork {c with rel := .le} target (pc+4) s
     | _ => none
-  if w &&& 0xffe00000 == 0x8b000000 || w &&& 0xffe00000 == 0xcb000000 then
-    -- ADD and SUB Xd,Xn,Xm, with Xm as it is or shifted left. A shift
-    -- by up to three bits is Xm added to itself that often, and a
-    -- longer one is the shift.
+  if w &&& 0xff200000 == 0x8b000000 || w &&& 0xff200000 == 0xcb000000 then
+    -- Shifted-register ADD and SUB Xd,Xn,Xm,{LSL|LSR|ASR} #amount.
     let rm := (w >>> 16) % 32
+    let shift := (w >>> 22) % 4
     let amount := (w >>> 10) % 64
-    guard (rd != 31 && rn != 31 && rm != 31)
-    let m := if amount ≤ 3 then (s.get rm).doubled amount else .shl (s.get rm) amount
+    guard (rd != 31 && rn != 31 && rm != 31 && shift < 3)
+    let rx := s.get rm
+    let m := if shift == 0 then
+        if amount ≤ 3 then rx.doubled amount else .shl rx amount
+      else if shift == 1 then .shr rx amount
+      else rx.ashr amount
     let v := if w >>> 30 == 2 then Term.add (s.get rn) m else .sub (s.get rn) m
+    return .go (pc+4) (s.put rd v)
+  if w &&& 0xffe00000 == 0x8b200000 || w &&& 0xffe00000 == 0xcb200000 then
+    -- Extended-register ADD and SUB Xd,Xn,Rm,{UXTB..SXTX} {#amount}.
+    let rm := (w >>> 16) % 32
+    let option := (w >>> 13) % 8
+    let amount := (w >>> 10) % 8
+    guard (rd != 31 && rn != 31 && amount ≤ 4)
+    let raw := if rm == 31 then Term.lit 0 else s.get rm
+    let ext := match option with
+      | 0 => Term.band raw (.lit 0xff)
+      | 1 => Term.band raw (.lit 0xffff)
+      | 2 => raw.low32
+      | 3 => raw
+      | 4 => .plus (.bxor (.band raw (.lit 0xff)) (.lit 0x80)) (-0x80)
+      | 5 => .plus (.bxor (.band raw (.lit 0xffff)) (.lit 0x8000)) (-0x8000)
+      | 6 => raw.wide
+      | _ => raw
+    let scaled := if amount == 0 then ext else .shl ext amount
+    let v := if w >>> 30 == 2 then Term.add (s.get rn) scaled else .sub (s.get rn) scaled
     return .go (pc+4) (s.put rd v)
   if w &&& 0xffe0fc00 == 0x8aa0fc00 then
     -- BIC Xd,Xn,Xn,ASR #63: Xn where it is not negative, zero where
@@ -1401,35 +1828,74 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     guard (rd != 31 && rn != 31 && rm == rn)
     let x := s.get rn
     return .go (pc+4) (s.put rd (.pick 8 .lt x (.lit 0) (.lit 0) x))
-  if [0x9b000000, 0x9b200000, 0x9ba00000].contains (w &&& 0xffe08000) then
-    -- MADD Xd,Xn,Xm,Xa, and SMADDL and UMADDL Xd,Wn,Wm,Xa, which
-    -- sign-extend and zero-extend the two halves they multiply. MUL,
-    -- SMULL and UMULL add the zero register.
+  if w &&& 0x1f000000 == 0x0a000000 then
+    -- Shifted-register AND, ORR, EOR, ANDS and their inverted-Xm forms BIC, ORN, EON, BICS.
+    let rm := (w >>> 16) % 32
+    let whole := w >>> 31 == 1
+    let opc := (w >>> 29) % 4
+    let shift := (w >>> 22) % 4
+    let inv := (w >>> 21) % 2 == 1
+    let amount := (w >>> 10) % 64
+    guard (shift < 3 && (whole || amount < 32))
+    let x := if rn == 31 then Term.lit 0 else s.get rn
+    let y0 := if rm == 31 then Term.lit 0 else s.get rm
+    let y1 := if whole then y0 else y0.low32
+    let y2 := if amount == 0 then y1
+      else if shift == 0 then (if whole then Term.shl y1 amount else (Term.shl y1 amount).low32)
+      else if shift == 1 then Term.shr y1 amount
+      else (if whole then y1.ashr amount else (y1.wide.ashr amount).low32)
+    let y := if inv then .bxor y2 (.lit (if whole then 2^64 - 1 else 2^32 - 1)) else y2
+    let v :=
+      if rn == 31 then
+        if opc == 1 || opc == 2 then y else .lit 0
+      else if opc == 1 then Term.bor x y
+      else if opc == 2 then .bxor x y
+      else .band x y
+    let v := if whole then v else v.low32
+    if opc == 3 then
+      let c : Test := ⟨if whole then 8 else 4, v, .lit 0, .eq⟩
+      return .go (pc+4) (if rd == 31 then {s with flags := some c}
+        else {s.put rd v with flags := some c})
+    guard (rd != 31)
+    return .go (pc+4) (s.put rd v)
+  if [0x9b000000, 0x9b200000, 0x9ba00000].contains (w &&& 0xffe00000) then
+    -- MADD/MSUB Xd,Xn,Xm,Xa, and SMADDL/SMSUBL and UMADDL/UMSUBL Xd,Wn,Wm,Xa.
     let rm := (w >>> 16) % 32
     let ra := (w >>> 10) % 32
+    let sub := (w >>> 15) % 2 == 1
     guard (rd != 31 && rn != 31 && rm != 31)
     let half := (w >>> 21) % 2 == 1
     let extend := if !half then id else if (w >>> 23) % 2 == 1 then Term.low32 else Term.wide
     let v := Term.mul (extend (s.get rn)) (extend (s.get rm))
-    return .go (pc+4) (s.put rd (if ra == 31 then v else .add (s.get ra) v))
+    let out := if sub then Term.sub (if ra == 31 then .lit 0 else s.get ra) v
+      else if ra == 31 then v else .add (s.get ra) v
+    return .go (pc+4) (s.put rd out)
   if w &&& 0xffc0fc00 == 0xd340fc00 then
     -- LSR Xd,Xn,#n, which is UBFM with immr = n and imms = 63.
     guard (rd != 31 && rn != 31)
     return .go (pc+4) (s.put rd (.shr (s.get rn) ((w >>> 16) % 64)))
-  if w &&& 0xffc00000 == 0xd3400000 && (w >>> 16) % 64 ≤ (w >>> 10) % 64 then
-    -- UBFX Xd,Xn,#lsb,#width, which is UBFM with immr = lsb and
-    -- imms = lsb + width - 1: the field moved to the low end.
-    let lsb := (w >>> 16) % 64
-    let width := (w >>> 10) % 64 + 1 - lsb
+  if w &&& 0xffc0fc00 == 0x9340fc00 then
+    -- ASR Xd,Xn,#n, which is SBFM with immr = n and imms = 63.
     guard (rd != 31 && rn != 31)
-    return .go (pc+4) (s.put rd (.band (.shr (s.get rn) lsb) (.lit (2^width - 1))))
-  if w &&& 0xffc00000 == 0xd3400000 then
-    -- LSL Xd,Xn,#n for n from one to three, which is UBFM with
-    -- immr = 64 - n and imms = 63 - n.
+    return .go (pc+4) (s.put rd ((s.get rn).ashr ((w >>> 16) % 64)))
+  if w &&& 0xffc00000 == 0xd3400000 || w &&& 0xffc00000 == 0x53000000 then
+    -- General 64-bit and 32-bit UBFM (LSL, LSR, UBFX and UBFIZ).
+    let whole := w >>> 31 == 1
+    let size := if whole then 64 else 32
     let immr := (w >>> 16) % 64
     let imms := (w >>> 10) % 64
-    guard (rd != 31 && rn != 31 && imms + 1 == immr && 61 ≤ immr)
-    return .go (pc+4) (s.put rd ((s.get rn).doubled (64 - immr)))
+    guard (rd != 31 && rn != 31 && immr < size && imms < size)
+    if whole && imms + 1 == immr && 61 ≤ immr then
+      return .go (pc+4) (s.put rd ((s.get rn).doubled (64 - immr)))
+    let src := if whole then s.get rn else (s.get rn).low32
+    if imms ≥ immr then
+      let width := imms - immr + 1
+      let shifted := if immr == 0 then src else .shr src immr
+      let res := if width == 64 then shifted else .band shifted (.lit (2^width - 1))
+      return .go (pc+4) (s.put rd res)
+    let masked := Term.band src (.lit (2^(imms + 1) - 1))
+    let placed := Term.shl masked (size - immr)
+    return .go (pc+4) (s.put rd (if whole then placed else placed.low32))
   if w &&& 0x3fe00800 == 0x1a800000 && w &&& 0xc0000400 != 0 then
     -- CSEL Xd,Xn,Xm: Xn where the recorded comparison holds as the
     -- condition says, Xm elsewhere. Register 31 is the zero register.
@@ -1635,31 +2101,16 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let page : Int := (((base + pc) / 4096 * 4096 : Nat) : Int)
     return .go (pc+4) (s.put rd (.image (page + 4096 * signed off 21)))
   if w &&& 0xff800000 == 0xad000000 then
-    -- STP and LDP Qt1,Qt2,[Xn,#imm]: four words, the lowest first. The
-    -- stack is not reached this way.
+    -- STP and LDP Qt1,Qt2,[Xn|SP,#imm]: four words, the lowest first.
     let rt2 := (w >>> 10) % 32
-    guard (rn != 31)
-    let a := (s.get rn).offset (16 * field w 15 7)
-    let pair : Option Next :=
-      match a with
-      | .frame _ => none
-      | a =>
-        let at_ := fun i : Nat => a.offset (8 * i)
-        if (w >>> 22) % 2 == 1 then
-          if rd != rt2 && [rd,rt2].all fun r => r < 8 || 16 ≤ r then
-            let k := s.site
-            let widths := [(k+3,8),(k+2,8),(k+1,8),(k,8)] ++ s.widths
-            let s := {s with site := k+4, widths}
-            some (.emits ((List.range 4).map fun i => .load (at_ i) 8) (pc+4)
-              ((s.lane rd (.read k) (.read (k+1))).lane rt2 (.read (k+2)) (.read (k+3))))
-          else none
-        else do
-          let (x,y) ← s.lanes.lookup rd
-          let (u,v) ← s.lanes.lookup rt2
-          some (.emits [.store (at_ 0) 8 x, .store (at_ 1) 8 y, .store (at_ 2) 8 u,
-              .store (at_ 3) 8 v] (pc+4)
-            {s with site := s.site+4, exposed := s.exposed || [x,y,u,v].any Term.hasFrame})
-    return ← pair
+    let baseAddr := if rn == 31 then Term.frame s.sp else s.get rn
+    let a := baseAddr.offset (16 * field w 15 7)
+    if (w >>> 22) % 2 == 1 then
+      guard (rd != rt2 && [rd,rt2].all fun r => r < 8 || 16 ≤ r)
+      return ← s.fetchQuad true a (fun s (x,y,u,v) => (s.lane rd x y).lane rt2 u v) (pc+4)
+    let (x,y) ← s.lanes.lookup rd
+    let (u,v) ← s.lanes.lookup rt2
+    return ← s.storeQuad true a (x,y,u,v) (pc+4)
   if w &&& 0xff800000 == 0xa9000000 && rn != 31 then
     -- STP and LDP Xt1,Xt2,[Xn,#imm]: two words through a register, the
     -- first at the lower address. The stack is not reached this way.
@@ -1684,18 +2135,29 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
             {s with site := s.site+2})
     return ← pair
   if w &&& 0xff800000 == 0xa9000000 then
-    -- STP and LDP Xt1,Xt2,[SP,#imm]: the registers this function saves.
+    -- STP and LDP Xt1,Xt2,[SP,#imm]: the registers this function saves,
+    -- or a pair of local spill words in the frame.
     let rt2 := (w >>> 10) % 32
-    guard (rn == 31 && rd != 31 && rt2 != 31 && rd != rt2)
+    guard (rn == 31)
     let o := s.sp + 8 * field w 15 7
     if (w >>> 22) % 2 == 1 then
-      let a ← s.saved.lookup o
-      let b ← s.saved.lookup (o+8)
-      return .go (pc+4) ((s.put rd a).put rt2 b)
-    guard (o ≥ s.sp && o + 16 ≤ 0)
-    guard (s.frame.all fun e => o + 16 ≤ e.1 || e.1 + e.2.1 ≤ o)
-    let rest := s.saved.filter fun e => e.1 != o && e.1 != o+8
-    return .go (pc+4) {s with saved := (o, s.get rd) :: (o+8, s.get rt2) :: rest}
+      guard (rd != 31 && rt2 != 31 && rd != rt2)
+      if let (some a, some b) := (s.saved.lookup o, s.saved.lookup (o+8)) then
+        return .go (pc+4) ((s.put rd a).put rt2 b)
+      return ← s.fetch2 (.frame o) (fun s a b => (s.put rd a).put rt2 b) (pc+4)
+    let entryArg (r : Nat) : Term :=
+      let depth := s.callStack.length
+      if depth == 0 then .arg r else .arg (10000 + (depth - 1) * 64 + r)
+    if rd != 31 && rt2 != 31 && rd != rt2 &&
+        (30 :: preserved).contains rd && (30 :: preserved).contains rt2 &&
+        s.get rd == entryArg rd && s.get rt2 == entryArg rt2 then
+      guard (o ≥ s.sp && o + 16 ≤ 0)
+      guard (s.frame.all fun e => o + 16 ≤ e.1 || e.1 + e.2.1 ≤ o)
+      let rest := s.saved.filter fun e => e.1 != o && e.1 != o+8
+      return .go (pc+4) {s with saved := (o, s.get rd) :: (o+8, s.get rt2) :: rest}
+    let v1 := if rd == 31 then .lit 0 else s.get rd
+    let v2 := if rt2 == 31 then .lit 0 else s.get rt2
+    return ← s.store2 (.frame o) v1 v2 (pc+4)
   if w &&& 0x3f000000 == 0x39000000 then
     -- LDRB, LDR, STRB and STR with an unsigned scaled offset.
     let size := w >>> 30
@@ -1713,29 +2175,31 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
 
 end Arm
 
-def explore (step : Nat → State → Option Next) : Nat → Nat → State → Tree
-  | 0, pc, _ => .stuck pc
-  | fuel+1, pc, s =>
-    match step pc s with
+def explore (stepFn : Nat → List Nat → Nat → State → Option Next) :
+    Nat → List Nat → Nat → Nat → State → Tree
+  | _, _, 0, pc, _ => .stuck pc
+  | curBase, curCode, fuel+1, pc, s =>
+    match stepFn curBase curCode pc s with
     | none => .stuck pc
-    | some (.go pc' s') => explore step fuel pc' s'
-    | some (.emit e pc' s') => .step e (explore step fuel pc' s')
-    | some (.emit2 e1 e2 pc' s') => .step e1 (.step e2 (explore step fuel pc' s'))
-    | some (.emits es pc' s') => es.foldr .step (explore step fuel pc' s')
+    | some (.go pc' s') => explore stepFn curBase curCode fuel pc' s'
+    | some (.jump base' code' pc' s') => explore stepFn base' code' fuel pc' s'
+    | some (.emit e pc' s') => .step e (explore stepFn curBase curCode fuel pc' s')
+    | some (.emit2 e1 e2 pc' s') => .step e1 (.step e2 (explore stepFn curBase curCode fuel pc' s'))
+    | some (.emits es pc' s') => es.foldr .step (explore stepFn curBase curCode fuel pc' s')
     | some (.fork c yes no s') =>
       -- Each side goes on knowing how the test came out.
-      .branch c (explore step fuel yes {s' with facts := (c, true) :: s'.facts})
-        (explore step fuel no {s' with facts := (c, false) :: s'.facts})
+      .branch c (explore stepFn curBase curCode fuel yes {s' with facts := (c, true) :: s'.facts})
+        (explore stepFn curBase curCode fuel no {s' with facts := (c, false) :: s'.facts})
     | some (.done t) => t
 
 /-- The tree of the code at `base` on System V x86-64. A call to one of
     `noreturn` ends its path. -/
 def readSysV (base : Nat) (noreturn : List Int) (code : List Nat) : Tree :=
-  explore (step base noreturn [] code) 256 0 {}
+  explore (fun b c => step b noreturn [] c) base code 256 0 {}
 
 /-- The same on AArch64. -/
 def readARM (base : Nat) (noreturn : List Int) (code : List Nat) : Tree :=
-  explore (Arm.step base noreturn [] code) 256 0 {}
+  explore (fun b c => Arm.step b noreturn [] c) base code 256 0 {}
 
 /-- The tree of the function at `start` within the code at `base` on
     System V x86-64, where a direct call to one of `near`, functions of
@@ -1745,12 +2209,12 @@ def readARM (base : Nat) (noreturn : List Int) (code : List Nat) : Tree :=
     is of the functions together with the data they read. -/
 def readSysVNear (base : Nat) (near : List Int) (tables : List (Int × Nat × Nat))
     (code : List Nat) (start : Nat) : Tree :=
-  explore (step base [] [] code) 512 start {near, tables}
+  explore (fun b c => step b [] [] c) base code 512 start {near, tables}
 
 /-- The same on AArch64. -/
 def readARMNear (base : Nat) (near : List Int) (tables : List (Int × Nat × Nat))
     (code : List Nat) (start : Nat) : Tree :=
-  explore (Arm.step base [] [] code) 512 start {near, tables}
+  explore (fun b c => Arm.step b [] [] c) base code 512 start {near, tables}
 
 /-- The tree of the code at `base` on System V x86-64, where the
     routines in `quiet` are known to take their arguments in
@@ -1759,16 +2223,30 @@ def readARMNear (base : Nat) (near : List Int) (tables : List (Int × Nat × Nat
     stored to memory. That is the calling convention, and it is taken
     on trust with the rest of this reading. -/
 def followSysV (base : Nat) (noreturn quiet : List Int) (code : List Nat) : Tree :=
-  explore (step base noreturn quiet code) 256 0 {}
+  explore (fun b c => step b noreturn quiet c) base code 256 0 {}
 
 /-- The same on AArch64. -/
 def followARM (base : Nat) (noreturn quiet : List Int) (code : List Nat) : Tree :=
-  explore (Arm.step base noreturn quiet code) 256 0 {}
+  explore (fun b c => Arm.step b noreturn quiet c) base code 256 0 {}
+
+/-- System V x86-64 reader supplied with verified immutable `rodata` words
+    and verified intra-image private helper windows. -/
+def followSysVExt (base : Nat) (noreturn quiet : List Int)
+    (rodata : List (Int × Nat)) (helpers : List (Int × List Nat))
+    (code : List Nat) : Tree :=
+  explore (fun b c => step b noreturn quiet c) base code 1024 0 {rodata, helpers}
+
+/-- AArch64 reader supplied with verified immutable `rodata` words
+    and verified intra-image private helper windows. -/
+def followARMExt (base : Nat) (noreturn quiet : List Int)
+    (rodata : List (Int × Nat)) (helpers : List (Int × List Nat))
+    (code : List Nat) : Tree :=
+  explore (fun b c => Arm.step b noreturn quiet c) base code 1024 0 {rodata, helpers}
 
 /-- `followSysV` where SETcc is read on any register, for a function
     that returns a flag in a byte: only the low byte of what it returns
     is the flag, and `Tree.low8` is the tree a reader then looks at. -/
 def followSysVBytes (base : Nat) (noreturn quiet : List Int) (code : List Nat) : Tree :=
-  explore (step base noreturn quiet code) 256 0 {bytewise := true}
+  explore (fun b c => step b noreturn quiet c) base code 256 0 {bytewise := true}
 
 end HaleTrace
