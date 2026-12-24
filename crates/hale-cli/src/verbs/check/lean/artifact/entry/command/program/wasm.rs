@@ -184,10 +184,11 @@ fn input_frame(text: &mut String, program: &Program, family: usize, ordinal: u32
             "  | c{tag}{args}{hypotheses} =>
     simp only [image] at h
     cases h with
-    | @node n _ q _ _ wrapper label slots =>
-{slots}      simp [{reads}]"
+    | @node n _ q _ _ wrapper label slots =>"
         )
         .unwrap();
+        cases.push_str(&slots);
+        writeln!(cases, "      simp [{reads}]").unwrap();
     }
     writeln!(
         text,

@@ -6827,6 +6827,11 @@ reader follows the export wrapper, `main(0,0)`, and reached direct
 calls, including typed returns and dispatch through `br_table`. The
 Wasm file itself supplies the instruction stream.
 
+Arena handles stay opaque across locals and nested calls, including
+subregion creation. A routine can pass a handle to another routine or
+an arena service. Using it as a number, condition, address or return
+value fails the check. An ordinary integer cannot stand in for a handle.
+
 * `input_frame` names `command_input`. It relates the decoder in each
   direct call's pre-call memory to the family's constructor tags,
   pointers and word slots in live blocks.

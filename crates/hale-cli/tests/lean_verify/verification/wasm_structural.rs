@@ -43,13 +43,21 @@ fn verify(dir: &Path) -> (i32, String, String) {
 // Observe the exported result itself. The usual Node launcher does
 // not translate this i32 into a process exit status.
 fn execute(dir: &Path, word: i64, status: i32) {
+    check_export(dir, &format!("{word}\n{status}\n"));
+}
+
+fn check_export(dir: &Path, expected: &str) {
     let js = r#"
 const mod = new WebAssembly.Module(require("fs").readFileSync("app.wasm"));
 const app = new WebAssembly.Instance(mod, {env: {printf(fmt, arg) {
     const memory = app.exports.memory.buffer;
     const format = Buffer.from(memory,fmt,6).toString();
-    if (format !== "%lld\n\0") throw Error("unexpected print");
-    console.log(new DataView(memory).getBigInt64(arg,true).toString());
+    if (format === "%lld\n\0") {
+        console.log(new DataView(memory).getBigInt64(arg,true).toString());
+    } else {
+        const bytes = Buffer.from(memory,fmt);
+        console.log("diagnostic",bytes.subarray(0,bytes.indexOf(0)).toString().trim());
+    }
     return 0;
 }}});
 console.log(app.exports.main(0,0));
@@ -67,7 +75,7 @@ console.log(app.exports.main(0,0));
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
-    assert_eq!(result.stdout, format!("{word}\n{status}\n").as_bytes());
+    assert_eq!(result.stdout, expected.as_bytes());
 }
 
 fn accepts(dir: &Path, word: i64) {
@@ -175,6 +183,34 @@ fn structural_entry_rejects_different_data_with_the_same_print() {
     accepts(&dir, -13);
     let file = dir.join("app.wasm");
     let original = fs::read(&file).unwrap();
+
+    // In measure's recursive leaf, return the weight only for arena
+    // address 16. Shorten the padded destroy call and keep the value
+    // on the stack across it so the body and section sizes are intact.
+    // The old reader mistook the root arena ID for this address.
+    let mut bytes = original.clone();
+    let i = bytes
+        .windows(18)
+        .rposition(|w| {
+            w[..6] == [0x20, 1, 0x29, 0, 4, 0x21]
+                && w[7] == 0x20
+                && w[9] == 0x10
+                && w[11..] == [0x80, 0x80, 0x80, 0, 0x20, w[6], 0x0f]
+        })
+        .unwrap();
+    let child = bytes[i + 8];
+    let destroy = bytes[i + 10] & 0x7f;
+    bytes[i..i + 18].copy_from_slice(&[
+        0x42, 0, 0x20, 1, 0x29, 0, 4, // zero and the leaf word
+        0x20, 0, 0x41, 16, 0x47, 0x1b, // arena != 16, select
+        0x20, child, 0x10, destroy, 0x0f, // destroy, return
+    ]);
+    fs::write(&file, bytes).unwrap();
+    check_export(
+        &dir,
+        "diagnostic ASSERTION FAILED: %s\ndiagnostic (%lld earlier assertion(s) passed)\n1\n",
+    );
+    rejects(&dir);
 
     // The same signed word is printed. Change only main's return
     // from local.get to i32.const 1 after restoring the stack.

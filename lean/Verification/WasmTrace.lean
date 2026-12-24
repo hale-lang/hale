@@ -38,6 +38,9 @@ private def arenaCalls : List (List Nat × List Nat × Bool) := [
 
 private inductive Value where
   | ptr (v : Term)
+  -- An arena is an opaque i32. It can move through locals and calls
+  -- but cannot be an address, operand, condition or routine result.
+  | arena (v : Term)
   | word (v : Term)
   | flag (test : Test) (invert : Bool)
 
@@ -46,13 +49,14 @@ private def Value.ty : Value → Nat
   | _ => 127
 
 private def Value.term : Value → Option Term
-  | .word t | .ptr t => some t
+  | .word t | .ptr t | .arena t => some t
   | .flag .. => none
 
 private structure Machine where
   pc : Nat
   result : Result := .unit
   structural : Bool := false
+  arenaCreate : Option Nat := none
   locals : List Value
   stack : List Value := []
   labels : List Nat := []
@@ -234,7 +238,9 @@ private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Opti
     let xs := s.stack.drop k.args.length
     let stack := match k.result with
       | .unit => xs
-      | .ptr => .ptr (.result s.site) :: xs
+      | .ptr =>
+        let v := Term.result s.site
+        (if s.arenaCreate == some a then Value.arena v else .ptr v) :: xs
       | .word => .word (.result s.site) :: xs
     let ts ← args.mapM Value.term
     let exposed := ts.any fun v => match v with | .frame _ => true | _ => false
@@ -332,11 +338,15 @@ private def follow (b : Bytes) (stop : Nat) (targets : Calls) : Nat → Machine 
         (follow b stop targets fuel fallback)
     | some (.fork c y n) => .branch c (follow b stop targets fuel y) (follow b stop targets fuel n)
 
-def structuralBody (b : Bytes) (f : Nat) : Option Tree := do
+def structuralBody (b : Bytes) (f : Nat) (arenas : List Nat) (create : Option Nat) :
+    Option Tree := do
   let m ← openModule b
   let call ← typed m f
   let body ← m.bodies[f-m.imported]?
   let initial ← start b body call.args
-  return follow b body.hi [] 512 {initial with result := call.result, structural := true}
+  let locals := initial.locals.zipIdx.map fun (v,i) =>
+    if arenas.contains i then Value.arena (.arg i) else v
+  return follow b body.hi [] 512 {initial with
+    result := call.result, structural := true, locals, arenaCreate := create}
 
 end HaleWasm.Trace

@@ -5,16 +5,38 @@ namespace HaleWasm.Trace
 open HaleTrace hiding W
 open HaleWord (W)
 
+-- Invoke transports both i32 and i64 arguments in 64-bit slots. In
+-- i32 slots only, bit 32 distinguishes an opaque arena from every
+-- Wasm integer. Only the runtime consumes or creates these handles.
+private def arenaTag : W := BitVec.ofNat 64 (2^32)
+
+private def serveArena (s : Storage) (role : Role) (xs : List W) : Option (W × Storage) := do
+  let a :: rest := xs | none
+  guard (2^32 ≤ a.toNat && a.toNat < 2^33)
+  let (v,h) ← serve s role ((a-arenaTag) :: rest)
+  match role with
+  | .create => return (arenaTag+v,h)
+  | _ => return (v,h)
+
 def execute (b : Bytes) (services : List (Int × Role)) : Nat → Invoke
   | 0,_,_,_ => none
   | depth+1,f,xs,s => do
-    if let some role := services.lookup f then return ← serve s role xs
+    if let some role := services.lookup f then return ← serveArena s role xs
     guard (f ≥ 0)
     let signature ← typed (← openModule b) f.toNat
     guard (xs.length == signature.args.length)
-    for (x,k) in xs.zip signature.args do
-      guard (k == 126 || x.toNat < 2^32)
-    let t ← structuralBody b f.toNat
+    -- Follow the actual argument positions. A helper may take its
+    -- arena after a data pointer, and a word can have any bit pattern.
+    let mut arenas := []
+    for (x,k) in xs.zip signature.args, i in [0:xs.length] do
+      if k == 127 && x.toNat ≥ 2^32 then
+        guard (x.toNat < 2^33)
+        arenas := i :: arenas
+    let create := services.findSome? fun (id,role) =>
+      match role with
+      | .create => some id.toNat
+      | _ => none
+    let t ← structuralBody b f.toNat arenas create
     let e : Env := ⟨(fun i => xs[i]?.getD 0), fun _ => 0, fun _ => 0⟩
     let (x,out) ← driveTo (execute b services depth) (fun _ v h _ => some (v,h))
       t e 0 (fun _ => 8) s []
@@ -58,7 +80,7 @@ private def extraCall (d : Driver) (rt : List (Int × Role)) (note : Option Nat)
     Trace.reserve heap 16 size align
   else do
     guard (sig.result == .word && sig.args == List.replicate arity 127 && xs.all fun v => v < 2^32)
-    Trace.execute d.module.bytes rt 128 f (16 :: xs.map (BitVec.ofNat 64)) heap
+    Trace.execute d.module.bytes rt 128 f ((Trace.arenaTag+16) :: xs.map (BitVec.ofNat 64)) heap
   guard (v.2.live == [16])
   return ({s with stack := v.1.toNat :: rest},v.2)
 
