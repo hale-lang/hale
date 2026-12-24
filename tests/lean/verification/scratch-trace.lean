@@ -142,11 +142,14 @@ example : returns (readARM 0 [] [0x20,0x0c,0x02,0x8b,0xc0,0x03,0x5f,0xd6]) =
 example : returns (readARM 0 [] [0x20,0x0c,0x42,0x8b,0xc0,0x03,0x5f,0xd6]) = none := by
   decide +kernel
 
--- mul x0,x1,x2; ret, and imul rax,rsi; ret. A product with a fourth
--- register added to it is not followed.
+-- mul x0,x1,x2; ret, and imul rax,rsi; ret. madd x0,x1,x2,x3 adds a
+-- fourth register to the product. msub, which subtracts the product
+-- from it, is not followed.
 example : returns (readARM 0 [] [0x20,0x7c,0x02,0x9b,0xc0,0x03,0x5f,0xd6]) =
     some (.mul (.arg 1) (.arg 2)) := by decide +kernel
-example : returns (readARM 0 [] [0x20,0x0c,0x02,0x9b,0xc0,0x03,0x5f,0xd6]) = none := by
+example : returns (readARM 0 [] [0x20,0x0c,0x02,0x9b,0xc0,0x03,0x5f,0xd6]) =
+    some (.add (.arg 3) (.mul (.arg 1) (.arg 2))) := by decide +kernel
+example : returns (readARM 0 [] [0x20,0x8c,0x02,0x9b,0xc0,0x03,0x5f,0xd6]) = none := by
   decide +kernel
 example : returns (readSysV 0 [] [0x48,0x0f,0xaf,0xc6,0xc3]) =
     some (.mul (.arg 0) (.arg 6)) := by decide +kernel

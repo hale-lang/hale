@@ -213,3 +213,25 @@ fn an_entry_in_vector_registers_is_open_with_the_reason() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// A tuned build uses VEX instructions for the row, and the entry beside
+/// it keeps its proof.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn a_vector_entry_of_a_tuned_build_leaves_the_rest_of_the_package_proved() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = fixture("panel.hl", "linked-panel");
+    let build = ["build", "main.hl", "-o", "app", "--target-cpu", "x86-64-v3"];
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, text) = verify(&dir, "app", true);
+    assert_eq!(code, 0, "{text}");
+    let m = manifest(&dir);
+    assert_eq!(row(&m, "light")["status"], "open");
+    let reason = row(&m, "light")["reason"].as_str().unwrap();
+    assert!(reason.contains("vector registers"), "{reason}");
+    assert_eq!(row(&m, "needle")["status"], "linked");
+    fs::remove_dir_all(dir).unwrap();
+}

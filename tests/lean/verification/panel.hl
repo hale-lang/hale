@@ -1,0 +1,38 @@
+// A gauge panel: one entry lights a whole row at a masked level, which
+// a tuned build does in a vector register. The other moves one needle.
+fn level(raw: Int) -> Int {
+    return raw & 127;
+}
+
+fn light(row: [Int; 8], raw: Int) -> Int {
+    let shown = level(raw);
+    row[0] = shown;
+    row[1] = shown;
+    row[2] = shown;
+    row[3] = shown;
+    row[4] = shown;
+    row[5] = shown;
+    row[6] = shown;
+    row[7] = shown;
+    return shown;
+}
+
+fn needle(row: [Int; 8], raw: Int) -> Int {
+    row[6] = level(raw);
+    return row[6];
+}
+
+group levels = { level };
+group gauges = { light, needle };
+claims {
+    masked: require ensures(all levels, result >= 0 && result <= 127);
+    shown: require ensures(all gauges, result >= 0 && result <= 127);
+}
+
+fn main() {
+    let mut row = [1, 2, 3, 4, 5, 6, 7, 8];
+    std::test::assert(needle(row, 300) == 44, "one needle");
+    std::test::assert(row[6] == 44 && row[5] == 6 && row[7] == 8, "and no neighbour");
+    std::test::assert(light(row, 130) == 2, "the whole row");
+    std::test::assert(row[0] == 2 && row[6] == 2 && row[7] == 2, "every word of it");
+}
