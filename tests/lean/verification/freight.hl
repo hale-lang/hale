@@ -1,0 +1,59 @@
+// A freight route priced in two passes against the one-pass rule. The
+// first pass applies the contract to every leg and drops the notes. The
+// second adds the legs up. No leg is code, and nothing here is a stack.
+type Route { leg: Leg = Leg::Depot; }
+type Leg = enum { Depot, Haul(Int, Int, Route), Refund(Int, Route), Note(Route) };
+
+fn surcharge(load: Int) -> Int {
+    return if load > 40 { load * 2 } else { load };
+}
+
+fn priced(r: Route) -> Route {
+    return match r.leg {
+        Leg::Depot -> Route { leg: Leg::Depot },
+        Leg::Haul(km, load, rest) -> Route { leg: Leg::Haul(km, surcharge(load), priced(rest)) },
+        Leg::Refund(n, rest) -> Route { leg: Leg::Refund(n, priced(rest)) },
+        Leg::Note(rest) -> priced(rest),
+    };
+}
+
+fn total(r: Route) -> Int {
+    return match r.leg {
+        Leg::Depot -> 0,
+        Leg::Haul(km, load, rest) -> km * load + total(rest),
+        Leg::Refund(n, rest) -> total(rest) - n,
+        Leg::Note(rest) -> total(rest),
+    };
+}
+
+fn invoice(r: Route) -> Int {
+    return total(priced(r));
+}
+
+fn quoted(r: Route) -> Int {
+    return match r.leg {
+        Leg::Depot -> 0,
+        Leg::Haul(km, load, rest) -> km * surcharge(load) + quoted(rest),
+        Leg::Refund(n, rest) -> quoted(rest) - n,
+        Leg::Note(rest) -> quoted(rest),
+    };
+}
+
+group invoices = { invoice };
+claims {
+    as_quoted: require refines(all invoices, quoted);
+}
+
+fn main() {
+    let short = Route { leg: Leg::Refund(1200, Route { leg: Leg::Depot }) };
+    let route = Route {
+        leg: Leg::Haul(
+            7,
+            50,
+            Route { leg: Leg::Note(Route { leg: Leg::Haul(3, 12, short) }) },
+        ),
+    };
+    std::test::assert(invoice(short) == 0 - 1200, "a refund alone");
+    std::test::assert(invoice(route) == quoted(route), "the route");
+    println(invoice(route));
+}

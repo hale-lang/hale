@@ -167,6 +167,62 @@ pub(super) fn check(row: &Value, declarations: &BTreeMap<String, Decl>) -> Resul
     Ok(())
 }
 
+/// A command that lists its source calls claims three things about one
+/// linked run: what it printed, that the printed word is the claim's
+/// own outcome, and that the source makes the listed calls. Each has to
+/// be about this run and this source, so follow the direct uses.
+pub(super) fn linked(command: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(), String> {
+    if command.get("calls").is_none() {
+        return Ok(());
+    }
+    let id = ordinal(command)?;
+    let ns = format!("HaleIR.Equations{id}.");
+    let uses = |name: &str, statement: &[&str], proof: &[&str]| {
+        let d = declarations
+            .get(name)
+            .ok_or_else(|| format!("missing command dependency `{name}`"))?;
+        let stated = statement.iter().all(|x| d.type_uses.contains(*x));
+        let proved = proof.iter().all(|x| d.proof_uses.contains(*x));
+        if stated && proved {
+            Ok(())
+        } else {
+            Err(format!("linked command dependency mismatch for {name}"))
+        }
+    };
+    let run = theorem(command, "theorem")?;
+    let prints = theorem(command, "prints")?;
+    let calls = theorem(command, "calls")?;
+    let name = |x: &str| format!("{ns}{x}");
+    let [source, program, list, word] =
+        ["source", "command", "commandCalls", "sourcePrinted"].map(name);
+    uses(run, &["targetCommand", "sourceCommand"], &[])?;
+    uses("sourceCommand", &[], &[&word])?;
+    // The linked calls are compared with the list the source is proved
+    // to make, inside the run itself.
+    uses("targetCommand", &[], &["commandProgram", "commandImage"])?;
+    uses("commandProgram", &[], &[&name("fromSource")])?;
+    uses(&name("fromSource"), &[], &[&list])?;
+    uses(
+        calls,
+        &["HaleIR.Structural.Command.Traced", &source, &program, &list, &word],
+        &[],
+    )?;
+    uses(prints, &["HaleIR.PrintsWord", "targetCommand"], &[run])?;
+    if command.get("reference_outcome").is_some() {
+        let outcome = theorem(command, "reference_outcome")?;
+        if outcome != format!("c_{id}_outcome") {
+            return Err(format!("linked command cites a foreign outcome {outcome}"));
+        }
+        uses(prints, &["referencePrinted"], &["command_reference"])?;
+        uses(
+            "command_reference",
+            &["referencePrinted", &word],
+            &[outcome, calls],
+        )?;
+    }
+    Ok(())
+}
+
 /// Verify the exact observations of each selected structural entry.
 /// Inventory has checked the canonical names. Use only numbers from
 /// these rows to construct the imported constants.
