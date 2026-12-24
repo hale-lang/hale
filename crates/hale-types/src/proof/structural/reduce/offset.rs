@@ -9,30 +9,41 @@ pub(super) fn derive(ir: &Program, implementation: usize, reference: usize) -> O
         return None;
     };
     let call = |i| Apply(i, (0..inputs.len()).map(Slot).collect());
+    let params: Vec<_> = inputs
+        .iter()
+        .copied()
+        .enumerate()
+        .skip(1)
+        .map(|(i, t)| (t, Slot(i)))
+        .collect();
+    let mut fuel = 131072;
+    let check = |lemma: &mut Lemma, fuel: &mut usize| -> Option<bool> {
+        Some(
+            induct_using(ir, *family, lemma, fuel, true, |_, _, _| Ok(None)).ok()?
+                && lemma.guarded.iter().any(|g| {
+                    !g.offsets.is_empty()
+                        || g.structure.uses_alignment()
+                        || matches!(g.recovery, Some(Recovery::Fields(..)))
+                }),
+        )
+    };
     let mut lemma = Lemma {
         left: call(implementation),
         right: call(reference),
-        params: inputs
-            .iter()
-            .copied()
-            .enumerate()
-            .skip(1)
-            .map(|(i, t)| (t, Slot(i)))
-            .collect(),
+        params: params.clone(),
         guarded: vec![],
         bits: vec![],
     };
-    let mut fuel = 131072;
-    if !induct_using(ir, *family, &mut lemma, &mut fuel, true, |_, _, _| Ok(None)).ok()?
-        || !lemma.guarded.iter().any(|g| {
-            !g.offsets.is_empty()
-                || g.structure.uses_alignment()
-                || matches!(g.recovery, Some(Recovery::Fields(..)))
-        })
-    {
-        return None;
+    if check(&mut lemma, &mut fuel)? {
+        return Some(Derivation::Direct(lemma));
     }
-    Some(Derivation::Direct(lemma))
+    let mut unfolded = normal(ir, implementation, reference, &mut fuel).ok()?;
+    if (unfolded.left != lemma.left || unfolded.right != lemma.right)
+        && check(&mut unfolded, &mut fuel)?
+    {
+        return Some(Derivation::Direct(unfolded));
+    }
+    None
 }
 
 fn shifted(test: &Condition<usize>) -> Option<Offset> {
@@ -62,10 +73,30 @@ fn shifted(test: &Condition<usize>) -> Option<Offset> {
     }
 }
 
+fn normalize_condition(
+    cond: &mut Condition<usize>,
+    used: &mut Vec<Offset>,
+    fuel: &mut usize,
+) -> Option<()> {
+    match cond {
+        Condition::Bool(_) => Some(()),
+        Condition::Compare(_, a, b) => {
+            normalize(a, used, fuel)?;
+            normalize(b, used, fuel)
+        }
+        Condition::Not(p) => normalize_condition(p, used, fuel),
+        Condition::And(a, b) | Condition::Or(a, b) | Condition::Implies(a, b) => {
+            normalize_condition(a, used, fuel)?;
+            normalize_condition(b, used, fuel)
+        }
+    }
+}
+
 fn normalize(value: &mut Term, used: &mut Vec<Offset>, fuel: &mut usize) -> Option<()> {
     let Term::If(test, yes, no) = value else {
         return Some(());
     };
+    normalize_condition(test, used, fuel)?;
     normalize(yes, used, fuel)?;
     normalize(no, used, fuel)?;
     let Some(step) = shifted(test) else {

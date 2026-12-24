@@ -296,15 +296,16 @@ fn wasm_runtime_keys_use_the_whole_word_and_a_private_ledger() {
     let (code, out, err) = prove(&dir);
     assert_eq!(code, 0, "{out} {err}");
     let main = fs::read_to_string(dir.join("pkg/Main.lean")).unwrap();
-    for (n, name, predicate) in [
-        (0, "routed", "no_silent_loss(topic Requests)"),
-        (1, "replies", "no_silent_loss(topic Replies)"),
-        (2, "once", "exactly_once(topic Requests, topic Replies, id, session)"),
+    for (n, name, predicate, statement) in [
+        (0, "routed", "no_silent_loss(topic Requests)", "HaleCore.Claim.holds _root_.model (.noSilentLoss _root_.HaleTopics.Requests)"),
+        (1, "replies", "no_silent_loss(topic Replies)", "HaleCore.Claim.holds _root_.model (.noSilentLoss _root_.HaleTopics.Replies)"),
+        (2, "once", "exactly_once(topic Requests, topic Replies, id, session)", "HaleHistory.Keyed.Checked _root_.HaleSessionRules.Requests.Replies.id.session"),
     ] {
         assert!(main.contains(&format!(
-            "{name}: require {predicate};\n```\n-/\ntheorem HaleClaims.Demo.{name} : type_of% @_root_.c_{n} := @_root_.c_{n}"
+            "{name}: require {predicate};\n```\n-/\ntheorem HaleClaims.Demo.{name} : {statement} := @_root_.c_{n}"
         )), "{main}");
     }
+    check_public_type(&dir, "Demo.once", 2, &["HaleHistory.Keyed.Checked", "HaleSessionRules.Requests.Replies.id.session"]);
     assert_eq!(main.matches("theorem HaleLinked.").count(), 1);
     assert!(main.contains("theorem HaleLinked.Demo.once.c_2_bytes : type_of% @_root_.c_2_bytes := @_root_.c_2_bytes"));
     let a = &manifest(&dir)["artifact"];

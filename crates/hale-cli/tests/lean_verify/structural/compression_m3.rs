@@ -1,0 +1,489 @@
+//! Milestone 3 target-independent compression verification:
+//! RFC 1951 packed/computed tables, bounded sliding-window invariants,
+//! single-pass online Adler-32 frame decoding, multi-distance periodic
+//! overlapping copies, unrelated domains, negative mutations, and audits.
+use super::{check, deflate_entry, deflate_library, fs, lake, repo, run, scratch, Command, Path};
+use serde_json::{json, Value};
+
+fn project(dir: &Path, src: &str, derive: bool, count: usize, proved: &[usize]) -> Value {
+    fs::write(dir.join("main.hl"), src).unwrap();
+    let mut args = vec!["verify", "main.hl", "--lean", "pkg"];
+    if derive {
+        args.push("--lean-derive");
+    }
+    let (status, out, err) = run(&args, dir);
+    assert_eq!(status, i32::from(proved.len() != count), "{out} {err}");
+    let m: Value =
+        serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
+    assert_eq!(
+        m.get("term_proofs").cloned().unwrap_or(json!([])),
+        json!(proved)
+    );
+    assert_eq!(
+        m["not_emitted"].as_array().map_or(0, Vec::len),
+        count - proved.len()
+    );
+    m
+}
+
+fn copy_deflate(dir: &Path) {
+    let base = repo().join("tests/lean/verification/deflate");
+    let dst = dir.join("deflate");
+    if !dst.exists() {
+        fs::create_dir(&dst).unwrap();
+    }
+    for entry in fs::read_dir(base).unwrap() {
+        let file = entry.unwrap();
+        fs::copy(file.path(), dst.join(file.file_name())).unwrap();
+    }
+}
+
+fn audit_clean(dir: &Path, pkg_name: &str, out_name: &str, expected_claims: u64) {
+    if lake().is_none() {
+        return;
+    }
+    let out_dir = dir.join(out_name);
+    if out_dir.exists() {
+        fs::remove_dir_all(&out_dir).unwrap();
+    }
+    let (code, out, err) = run(
+        &[
+            "ingest-lean",
+            "--fold-imports",
+            "--package",
+            pkg_name,
+            "-o",
+            out_name,
+        ],
+        dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(out.contains("0 flagged"), "audit flagged items: {out}");
+    let cov: Value =
+        serde_json::from_slice(&fs::read(out_dir.join("coverage.json")).unwrap()).unwrap();
+    assert_eq!(cov["package"]["open_ordinals"], json!([]), "{cov}");
+    assert_eq!(cov["package"]["claims"], expected_claims, "{cov}");
+    assert_eq!(cov["package"]["model_theorems"], expected_claims, "{cov}");
+}
+
+#[test]
+fn rfc_tables_match_explicit_specification_and_packed_lookups_on_both_targets() {
+    let dir = scratch("m3-rfc-tables");
+    let src = format!("{}\n{}", deflate_library(), deflate_entry("rfc_tables"));
+    let all = [0, 1, 2, 3, 4, 5, 6];
+    project(&dir, &src, false, 7, &all);
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem c_6_projection"));
+    audit_clean(&dir, "pkg", "audit", 7);
+
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+
+    let (w_code, w_out, w_err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "--lean",
+            "pkg-wasm",
+            "--lean-derive",
+        ],
+        &dir,
+    );
+    assert_eq!(w_code, 0, "{w_out} {w_err}");
+    let wasm_manifest: Value =
+        serde_json::from_slice(&fs::read(dir.join("pkg-wasm/MANIFEST.json")).unwrap()).unwrap();
+    assert_eq!(wasm_manifest["term_proofs"], json!(all));
+
+    if let Some(lake) = lake() {
+        let tampered = proof.replacen("rfl", "exact False.elim ?_", 1);
+        assert_ne!(tampered, proof);
+        fs::write(dir.join("Tampered.lean"), tampered).unwrap();
+        let res = Command::new(lake)
+            .current_dir(dir.join("pkg"))
+            .args(["env", "lean", "../Tampered.lean"])
+            .output()
+            .unwrap();
+        assert!(!res.status.success(), "forged table proof replayed");
+    }
+
+    // Mutations across length base/extra/mask, reserved codes, and distance base/extra/mask.
+    for (from, to, lost) in [
+        ("if c == 265 { return 1114123; }", "if c == 265 { return 1114124; }", &[1usize][..]),
+        ("if c == 265 { return 1114123; }", "if c == 265 { return 3276811; }", &[0, 2][..]),
+        ("if c == 285 { 0 }", "if c == 285 { 5 }", &[0, 2][..]),
+        (
+            "if c >= 30 { return 0; }\n    if c < 16 {",
+            "if c >= 31 { return 0; }\n    if c < 16 {",
+            &[3, 4, 5][..],
+        ),
+        ("if (e & 8) == 0 { 1 } else { 256 }", "if (e & 8) == 0 { 1 } else { 128 }", &[6][..]),
+    ] {
+        let bad = src.replacen(from, to, 1);
+        assert_ne!(bad, src, "{from}");
+        let kept: Vec<usize> = all
+            .iter()
+            .copied()
+            .filter(|i| !lost.contains(i))
+            .collect();
+        let m = project(&dir, &bad, true, 7, &kept);
+        assert!(
+            m["not_emitted"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| matches!(r["verdict"].as_str(), Some("violated" | "uncertified"))),
+            "{from}: {m}"
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn sliding_window_and_single_pass_decoder_preserve_bounds_and_malformed_precedence() {
+    let dir = scratch("m3-sliding-window");
+    copy_deflate(&dir);
+    let src =
+        fs::read_to_string(repo().join("tests/lean/verification/sliding_window.hl")).unwrap();
+    let all: Vec<usize> = (0..20).collect();
+
+    // Without `--lean-derive`, multi-helper folds and backward synthesis remain gated.
+    fs::write(dir.join("main.hl"), &src).unwrap();
+    let (plain_code, _, _) = run(&["verify", "main.hl", "--lean", "plain"], &dir);
+    assert_eq!(plain_code, 1);
+
+    let proof = check(&dir, &src);
+    assert!(proof.contains("namespace Cut_fold_"));
+    assert!(proof.contains("theorem c_0_capacity_bytes"));
+    assert!(proof.contains("theorem c_5_capacity_bytes"));
+    assert!(proof.contains("theorem c_18_capacity_bytes"));
+    assert!(proof.contains("theorem c_19_capacity_bytes"));
+    audit_clean(&dir, "pkg", "audit", 20);
+
+    let (run_code, run_out, run_err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(run_code, 0, "{run_out} {run_err}");
+
+    let (w_code, w_out, w_err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "--lean",
+            "pkg-wasm",
+            "--lean-derive",
+        ],
+        &dir,
+    );
+    assert_eq!(w_code, 0, "{w_out} {w_err}");
+    let m: Value =
+        serde_json::from_slice(&fs::read(dir.join("pkg-wasm/MANIFEST.json")).unwrap()).unwrap();
+    assert_eq!(m["term_proofs"], json!(all));
+    for ord in [0u64, 3, 5, 17, 18, 19] {
+        let row = m["sequence_bounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["ordinal"] == ord)
+            .unwrap();
+        assert_eq!(
+            row["word_fit"]["theorem"],
+            format!("c_{ord}_capacity_bytes")
+        );
+    }
+
+    if let Some(lake) = lake() {
+        let step_line = proof
+            .lines()
+            .find(|l| l.starts_with("theorem step_rule "))
+            .unwrap();
+        let (lhs, _) = step_line.split_once(" = ").unwrap();
+        let rhs_var = lhs.split_whitespace().nth(2).unwrap().trim_start_matches('(');
+        let forged = format!("{lhs} = {rhs_var} := by");
+        assert_ne!(forged, step_line);
+        fs::write(dir.join("ForgedFold.lean"), proof.replacen(step_line, &forged, 1)).unwrap();
+        let res = Command::new(lake)
+            .current_dir(dir.join("pkg"))
+            .args(["env", "lean", "../ForgedFold.lean"])
+            .output()
+            .unwrap();
+        assert!(!res.status.success(), "forged fold step replayed");
+    }
+
+    let keep_except = |drop: &[usize]| -> Vec<usize> {
+        all.iter()
+            .copied()
+            .filter(|i| !drop.contains(i))
+            .collect()
+    };
+
+    // 1. Off-by-one window retention (`w - 2 == 0`).
+    let off_by_one = src.replacen("if w - 1 == 0 {", "if w - 2 == 0 {", 1);
+    assert_ne!(off_by_one, src);
+    project(
+        &dir,
+        &off_by_one,
+        true,
+        20,
+        &keep_except(&[1, 4, 5, 6, 7, 9, 14, 18, 19]),
+    );
+
+    // 2. Widening negotiated window check (`d >= window` rejects valid boundary copies).
+    let narrow_win = src.replacen("if d > window {", "if d >= window {", 1);
+    assert_ne!(narrow_win, src);
+    let m_narrow = project(&dir, &narrow_win, true, 20, &keep_except(&[3, 5]));
+    assert_eq!(m_narrow["not_emitted"][0]["verdict"], "violated");
+
+    // 3. Swapping Distance vs Full precedence in single-pass checked decoder.
+    let bad_prec = src.replacen(
+        "                        aStep(a, x),\n                        bStep(b, a, x),\n                    ),\n                ),\n            }\n        },\n        Action::Copy(d, t) -> if d > window {\n            Output { node: ResultCode::Distance }",
+        "                        aStep(a, x),\n                        bStep(b, a, x),\n                    ),\n                ),\n            }\n        },\n        Action::Copy(d, t) -> if room == 0 {\n            Output { node: ResultCode::Full }\n        } else if d > window {\n            Output { node: ResultCode::Distance }",
+        1,
+    );
+    assert_ne!(bad_prec, src);
+    let m_prec = project(&dir, &bad_prec, true, 20, &keep_except(&[12, 13, 14, 18, 19]));
+    assert!(
+        m_prec["not_emitted"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| matches!(r["verdict"].as_str(), Some("violated" | "uncertified"))),
+        "{m_prec}"
+    );
+
+    // 4. Corrupting online Adler-32 seed in `checkedWindowed`.
+    let bad_adler = src.replacen(
+        "streamCheckedWindow(s, n, Octets { node: Item::End }, window, w, 1, 0)",
+        "streamCheckedWindow(s, n, Octets { node: Item::End }, window, w, 0, 0)",
+        1,
+    );
+    assert_ne!(bad_adler, src);
+    let m_adler = project(&dir, &bad_adler, true, 20, &keep_except(&[13, 14, 18, 19]));
+    assert_eq!(m_adler["not_emitted"][0]["verdict"], "violated");
+
+    // 5. Widening byte mask on `windowBytes` drops `c_0_capacity_bytes` (`word_fit`).
+    let wide_byte = src
+        .replacen("Item::More(x & 255, windowBytes", "Item::More(x & 511, windowBytes", 1)
+        .replacen("limitOctets(octets(h), w)", "limitOctets(wideOctets(h), w)", 1)
+        .replacen(
+            "fn windowBytesSpec(",
+            "fn wideOctets(h: Octets) -> Octets {\n    return match h.node {\n        Item::End -> Octets { node: Item::End },\n        Item::More(x, t) -> put(x & 511, wideOctets(t)),\n    };\n}\nfn windowBytesSpec(",
+            1,
+        );
+    let m_wide = project(&dir, &wide_byte, true, 20, &all);
+    let row0 = m_wide["sequence_bounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["ordinal"] == 0)
+        .unwrap();
+    assert!(
+        row0.get("word_fit").is_none(),
+        "9-bit window cells must not receive 1-byte word_fit: {row0}"
+    );
+
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn periodic_overlapping_codec_verifies_multi_stage_matches_and_round_trips() {
+    let dir = scratch("m3-overlap-codec");
+    copy_deflate(&dir);
+    let src =
+        fs::read_to_string(repo().join("tests/lean/verification/overlap_codec.hl")).unwrap();
+    let all: Vec<usize> = (0..20).collect();
+    let keep_except = |drop: &[usize]| -> Vec<usize> {
+        all.iter()
+            .copied()
+            .filter(|i| !drop.contains(i))
+            .collect()
+    };
+
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem c_18_capacity_bytes"));
+    assert!(proof.contains("theorem c_19_capacity_bytes"));
+    audit_clean(&dir, "pkg", "audit", 20);
+
+    let (w_code, w_out, w_err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "--lean",
+            "pkg-wasm",
+            "--lean-derive",
+        ],
+        &dir,
+    );
+    assert_eq!(w_code, 0, "{w_out} {w_err}");
+    let m: Value =
+        serde_json::from_slice(&fs::read(dir.join("pkg-wasm/MANIFEST.json")).unwrap()).unwrap();
+    assert_eq!(m["term_proofs"], json!(all));
+    for ord in [17u64, 18, 19] {
+        let row = m["sequence_bounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["ordinal"] == ord)
+            .unwrap();
+        assert_eq!(
+            row["word_fit"]["theorem"],
+            format!("c_{ord}_capacity_bytes")
+        );
+    }
+
+    let (run_code, run_out, run_err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(run_code, 0, "{run_out} {run_err}");
+
+    // Negative mutations on periodic distance-2 overlap, extra length bit,
+    // extra distance bit, and coalescer state transitions.
+    for (from, to, missing, bad_ord, expected_verdict) in [
+        (
+            "copies(4, 2,",
+            "copies(4, 1,",
+            &[10usize, 11, 18, 19][..],
+            11u64,
+            "violated",
+        ),
+        (
+            "seven(9, bit(0,",
+            "seven(9, bit(1,",
+            &[10, 18, 19][..],
+            10,
+            "uncertified",
+        ),
+        (
+            "seven(4, bit(0, bit(0, bit(1, bit(0, bit(0, bit(0,",
+            "seven(4, bit(0, bit(0, bit(1, bit(0, bit(0, bit(1,",
+            &[10, 18, 19][..],
+            10,
+            "uncertified",
+        ),
+        (
+            "MatchBatch::PeriodTwoSix(a, b, t)",
+            "MatchBatch::PeriodTwoSix(b, a, t)",
+            &[7, 8, 11, 18, 19][..],
+            7,
+            "violated",
+        ),
+    ] {
+        let bad = src.replacen(from, to, 1);
+        assert_ne!(bad, src, "{from}");
+        let m_bad = project(&dir, &bad, true, 20, &keep_except(missing));
+        assert!(
+            m_bad["not_emitted"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["ordinal"] == bad_ord && r["verdict"] == expected_verdict),
+            "{from}: {m_bad}"
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn unrelated_ring_telemetry_and_packet_bursts_check_new_rules_and_reject_forgeries() {
+    let dir = scratch("m3-unrelated");
+
+    // 1. Multi-stage framed packet bursts (4 sequential emission stages).
+    let bursts =
+        fs::read_to_string(repo().join("tests/lean/verification/packet_bursts.hl")).unwrap();
+    let burst_proof = check(&dir, &bursts);
+    assert!(
+        burst_proof.contains("private theorem stage_"),
+        "expected staged lemma emission: {burst_proof}"
+    );
+    assert!(
+        burst_proof.matches("(stage_").count() >= 7,
+        "expected >=4 chained stage applications on TriadFrame: {burst_proof}"
+    );
+    if let Some(lake) = lake() {
+        let c3_arm = burst_proof
+            .lines()
+            .find(|l| l.trim_start().starts_with("| c3 ") && l.contains("=> exact (stage_"))
+            .unwrap();
+        assert_eq!(
+            c3_arm.matches("(stage_").count(),
+            4,
+            "expected 4 chained stage applications on TriadFrame: {c3_arm}"
+        );
+        let first_stage = c3_arm
+            .split("(stage_")
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap();
+        let last_stage = c3_arm
+            .split("(stage_")
+            .nth(4)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap();
+        let tampered = burst_proof.replacen(
+            &format!("(stage_{first_stage} "),
+            &format!("(stage_{last_stage} "),
+            1,
+        );
+        assert_ne!(tampered, burst_proof);
+        fs::write(dir.join("TamperedStage.lean"), tampered).unwrap();
+        let res = Command::new(lake)
+            .current_dir(dir.join("pkg"))
+            .args(["env", "lean", "../TamperedStage.lean"])
+            .output()
+            .unwrap();
+        assert!(!res.status.success(), "mismatched stage application replayed");
+    }
+    audit_clean(&dir, "pkg", "audit-bursts", 1);
+    let (b_code, b_out, b_err) = run(&["run", "main.hl"], &dir);
+    assert_eq!(b_code, 0, "{b_out} {b_err}");
+
+    let bad_nibble = bursts.replacen("emitCell(x & 15, rest)", "emitCell(x & 31, rest)", 1);
+    project(&dir, &bad_nibble, true, 1, &[]);
+
+    // 2. Bounded-horizon sensor ring telemetry + rolling modular seal.
+    let ring =
+        fs::read_to_string(repo().join("tests/lean/verification/ring_telemetry.hl")).unwrap();
+    let ring_all: Vec<usize> = (0..11).collect();
+    let ring_proof = check(&dir, &ring);
+    assert!(ring_proof.contains("namespace Cut_fold_"));
+    assert!(ring_proof.contains("theorem c_0_capacity_bytes"));
+    assert!(ring_proof.contains("theorem c_10_capacity_bytes"));
+    audit_clean(&dir, "pkg", "audit-ring", 11);
+    let (r_code, r_out, r_err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(r_code, 0, "{r_out} {r_err}");
+
+    let bad_seal = ring.replacen(
+        "streamRingSealed(\n        ev,\n        quota,\n        Readings { node: SampleCell::Empty },\n        horizon,\n        expected,\n        7,\n    )",
+        "streamRingSealed(\n        ev,\n        quota,\n        Readings { node: SampleCell::Empty },\n        horizon,\n        expected,\n        8,\n    )",
+        1,
+    );
+    assert_ne!(bad_seal, ring);
+    let m_seal = project(&dir, &bad_seal, true, 11, &[0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    assert!(
+        m_seal["not_emitted"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| matches!(r["verdict"].as_str(), Some("violated" | "uncertified"))),
+        "{m_seal}"
+    );
+    project(&dir, &ring, true, 11, &ring_all);
+    let bad_lag = ring.replacen("if lag > rem {", "if lag >= rem {", 1);
+    assert_ne!(bad_lag, ring);
+    let m_lag = project(&dir, &bad_lag, true, 11, &[0, 1, 5, 7, 8, 9]);
+    assert!(
+        m_lag["not_emitted"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| matches!(r["verdict"].as_str(), Some("violated" | "uncertified"))),
+        "{m_lag}"
+    );
+
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -19,7 +19,79 @@ fn definition(dump: &Dump, name: &str) -> bool {
         .is_some_and(|d| d.module == "Proofs" && d.kind == "def" && d.body_present == Some(true))
 }
 
+fn linked(manifest: &Value, dump: &Dump) -> Result<(), String> {
+    let artifact = &manifest["artifact"];
+    let command = &artifact["command"];
+    if command["theorem"] != "command_rendered"
+        && command.get("sampling").is_none()
+        && command["observation"] != "ordered_sampled_lines"
+    {
+        return Ok(());
+    }
+    let name = theorem(command, "sampling")?;
+    let row = manifest["sampling"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|r| r["theorem"] == name))
+        .ok_or("missing linked sampling observation")?;
+    let out = &row["output"];
+    let sweep = theorem(out, "command")?;
+    let source = &out["source"];
+    let index = command["function"]
+        .as_u64()
+        .ok_or("missing rendering entry")? as usize;
+    if !artifact["target"]
+        .as_str()
+        .is_some_and(|t| t.starts_with("wasm32"))
+        || source["status"] != "checked"
+        || *command != crate::verbs::lean_evidence::sampling::linked(index, row)
+        || !artifact["entries"]
+            .as_array()
+            .is_some_and(|xs| xs.iter().any(|x| x["function"] == out["member"]))
+    {
+        return Err("linked sampling contract mismatch".into());
+    }
+    let root = dump
+        .get("command_rendered")
+        .ok_or("missing linked sampling theorem")?;
+    let machine = dump
+        .get("renderedMachine")
+        .ok_or("missing linked sampling machine")?;
+    let inputs = [
+        theorem(source, "theorem")?,
+        theorem(out, "theorem")?,
+        theorem(&out["trace"], "theorem")?,
+    ];
+    let expected = [
+        "HaleWasm.Raster.Corresponds",
+        "renderedMachine",
+        sweep,
+        theorem(source, "entry")?,
+        inputs[1],
+    ];
+    let supplied = root
+        .bindings
+        .iter()
+        .filter(|b| b.consumer == "HaleWasm.Raster.certified" && !b.provider.contains('.'))
+        .map(|b| b.provider.as_str());
+    if root.module != "Artifact"
+        || !root.theorem()
+        || root.body_present != Some(true)
+        || !expected.iter().all(|d| root.type_uses.contains(*d))
+        || !supplied.eq(inputs)
+        || machine.module != "Artifact"
+        || machine.kind != "def"
+        || machine.body_present != Some(true)
+        || !["HaleWasm.Raster.readCommand", "artifactBytes", sweep]
+            .iter()
+            .all(|d| machine.proof_uses.contains(*d))
+    {
+        return Err("linked sampling dependency mismatch".into());
+    }
+    Ok(())
+}
+
 pub(super) fn check(manifest: &Value, dump: &Dump) -> Result<(), String> {
+    linked(manifest, dump)?;
     let Some(rows) = manifest["sampling"].as_array() else {
         return Ok(());
     };

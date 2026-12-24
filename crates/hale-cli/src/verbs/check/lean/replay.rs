@@ -14,10 +14,19 @@ pub(crate) fn expr(t: &Term, changed: Option<usize>) -> String {
 }
 
 fn render_expr(t: &Term, changed: Option<usize>, literal: fn(i64) -> String) -> String {
-    let child = |x| render_expr(x, changed, literal);
+    named_word(t, &|i| parameter(i, changed), literal)
+}
+
+fn parameter(i: usize, changed: Option<usize>) -> String {
+    if Some(i) == changed { "other".into() } else { format!("x{i}") }
+}
+
+// Use the same operations, literal representation and signed comparisons
+// for positional proof roots and the public definitions in Main.
+pub(super) fn named_word(t: &Term, arg: &dyn Fn(usize) -> String, literal: fn(i64) -> String) -> String {
+    let child = |x| named_word(x, arg, literal);
     match t {
-        Term::Arg(i) if Some(*i) == changed => "other".into(),
-        Term::Arg(i) => format!("x{i}"),
+        Term::Arg(i) => arg(*i),
         Term::Lit(k) => literal(*k),
         Term::Neg(x) => format!("(-{})", child(x)),
         Term::BitNot(x) => format!("({} ^^^ {})",child(x),literal(-1)),
@@ -30,7 +39,7 @@ fn render_expr(t: &Term, changed: Option<usize>, literal: fn(i64) -> String) -> 
         Term::Sub(x, y) => format!("({} - {})", child(x), child(y)),
         Term::If(p, x, y) => format!(
             "(if {} then {} else {})",
-            render_condition(p, changed, literal),
+            named_condition(p, arg, literal),
             child(x),
             child(y)
         ),
@@ -45,18 +54,18 @@ fn render_expr(t: &Term, changed: Option<usize>, literal: fn(i64) -> String) -> 
 }
 
 pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String {
-    render_condition(c, changed, |k| format!("({k} : BitVec 64)"))
+    named_condition(c, &|i| parameter(i, changed), |k| format!("({k} : BitVec 64)"))
 }
 
 // Keep the word representation the same inside and outside guards.
 // Structural rewrites need exact literal syntax on both sides.
-fn render_condition(c: &Condition<usize>, changed: Option<usize>, literal: fn(i64) -> String) -> String {
-    let sub = |p| render_condition(p, changed, literal);
+pub(super) fn named_condition(c: &Condition<usize>, arg: &dyn Fn(usize) -> String, literal: fn(i64) -> String) -> String {
+    let sub = |p| named_condition(p, arg, literal);
     match c {
         Condition::Bool(b) => if *b { "True" } else { "False" }.into(),
         Condition::Compare(op, a, b) => {
-            let x = render_expr(a, changed, literal);
-            let y = render_expr(b, changed, literal);
+            let x = named_word(a, arg, literal);
+            let y = named_word(b, arg, literal);
             match op {
                 Compare::Eq => format!("({x} = {y})"),
                 Compare::Ne => format!("({x} ≠ {y})"),

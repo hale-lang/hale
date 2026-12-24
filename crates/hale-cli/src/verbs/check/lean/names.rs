@@ -7,12 +7,18 @@ use hale_syntax::{
 };
 use std::fmt::Write;
 
+mod readable;
+
 struct Claim<'a> {
     path: String,
     source: &'a str,
+    statement: Option<String>,
 }
 
-pub(super) struct Names<'a>(BTreeMap<u32, Claim<'a>>);
+pub(super) struct Names<'a> {
+    claims: BTreeMap<u32, Claim<'a>>,
+    definitions: BTreeMap<String, String>,
+}
 
 fn spelling(snap: &Snapshot, span: Span) -> Option<&str> {
     let (base, path, _) = snap
@@ -86,14 +92,24 @@ impl<'a> Names<'a> {
             };
             let path = path.join(".");
             *counts.entry(path.clone()).or_insert(0) += 1;
-            names.insert(row.ordinal, Claim { path, source });
+            names.insert(
+                row.ordinal,
+                Claim {
+                    path,
+                    source,
+                    statement: None,
+                },
+            );
         }
         for (n, c) in &mut names {
             if counts[&c.path] > 1 {
                 write!(c.path, ".«law {n}»").unwrap();
             }
         }
-        Self(names)
+        Self {
+            claims: names,
+            definitions: BTreeMap::new(),
+        }
     }
 
     fn declare(
@@ -105,14 +121,20 @@ impl<'a> Names<'a> {
         root: &str,
         suffix: &str,
     ) {
-        let Some(c) = self.0.get(&n) else { return };
+        let Some(c) = self.claims.get(&n) else { return };
         // Even a Hale line comment can open or close a Lean block comment.
         let source = c.source.replace("/-", "/ -").replace("-/", "- /");
         // Keep implicit binders, the actual slice and all hypotheses of the
         // original root, including any conditions on linked observations.
         // A claim or linked name can end in the very same identifier.
         // Lean resolves a bare reference there as a recursive call.
-        writeln!(out, "\n/-- {kind} (`{root}`).\n```hale\n{source}\n```\n-/\ntheorem {namespace}.{}{suffix} : type_of% @_root_.{root} := @_root_.{root}", c.path).unwrap();
+        let fallback = format!("type_of% @_root_.{root}");
+        let statement = if namespace == "HaleClaims" {
+            c.statement.as_deref().unwrap_or(&fallback)
+        } else {
+            &fallback
+        };
+        writeln!(out, "\n/-- {kind} (`{root}`).\n```hale\n{source}\n```\n-/\ntheorem {namespace}.{}{suffix} : {statement} := @_root_.{root}", c.path).unwrap();
     }
 
     pub(super) fn model(&self, out: &mut String, n: u32) {

@@ -3401,6 +3401,36 @@ Both layers count toward the 64-use limit on expanded proofs.
 `journal_fold.hl` batches adjacent records and recovers their order
 before computing a charge at an arbitrary rate.
 
+When a constructor case requires rewriting several independent subterms
+(such as bounded history trimming together with a guarded window lookup),
+the opt-in `FoldSteps` derivation composes up to four independently
+proved universal helper equations across both sides of the constructor
+cases, provided at least one outer endpoint pattern-matches the primary
+structural input, each helper's left-hand side is a composed
+producer-consumer application (`f(g(...), ...)`), and each helper
+strictly eliminates its head symbol or peels an un-recreated wrapper
+argument without cyclic rewrite heads. Each
+helper equation is re-proved without assuming the outer goal and emitted
+in its own `Cut_fold_` namespace, charging one plus its own auxiliary
+inductions toward the same 64-use ceiling. Similarly, `Staged` sequential
+producer/consumer decomposition peels up to seven nested suffix cuts (up
+to eight sequential emission stages per constructor arm) under a bounded
+524,288-unit normalization allowance, replaying each quantified stage
+lemma in order from the child hypothesis outward (`packet_bursts.hl`,
+`overlap_codec.hl`).
+
+In `tests/lean/verification/sliding_window.hl`, `FoldSteps`, signed
+subtraction interval propagation and backward congruence synthesis prove
+a bounded-window single-pass zlib/DEFLATE decoder (`inflateSinglePass`,
+fusing `room` output limiting, `window`-bounded sliding history and
+online Adler-32 accumulation) equivalent to `frameSpec` over arbitrary
+wire inputs, with `c_0_capacity_bytes` on the retained window and
+`c_19_capacity_bytes` on the decoded output. `ring_telemetry.hl` checks
+the same bounded-horizon ring and single-pass rolling modular seal rules
+in an unrelated sensor telemetry domain, and `rfc_tables.hl` checks the
+shared RFC 1951 §3.2.5 length/distance helpers and single-word packed
+lookup tables against explicit specification tables.
+
 In `tests/lean/verification/distance_writer.hl` a pending suffix of
 zero to three equal input words becomes one literal and a length-three
 copy at distance one on the fourth identical word. A mismatch flushes
@@ -3824,7 +3854,11 @@ no restriction on the original inputs.
 The checker splits on tests and uses equality of affine expressions over
 the word ring and implications between signed comparisons on a path.
 It also closes a matrix of possible signed orderings over at most 24
-terms by intersection and composition until stable. Only established
+terms by intersection and composition until stable, and propagates
+non-wrapping signed integer intervals across equalities, inequalities,
+endpoint disequalities and constant additions or subtractions (`x ± k`)
+only after checking that `lo <= hi` and neither shifted endpoint wraps
+64-bit signed arithmetic. Only established
 equalities allow substitution into a polynomial over wrapping words.
 The polynomial pass bounds degree at 16, live monomials at 128 and work
 at 4096 units. It never assumes addition or multiplication preserves
@@ -5396,12 +5430,28 @@ evaluating `check` on the stated rows.
 ```
 
 After `import Main`, use `#check HaleClaims.Demo.once` for the claim
-named `once` in `main locus Demo`. Its doc comment gives the Hale
-statement. The theorem takes its exact type from the checked ordinal
-with `type_of% @_root_.c_2`, including all premises. A library alias or
-constitution name also qualifies its claims. An open claim has no
-theorem. A replayed recovery witness has a separate name such as
-`HaleCounterexamples.Demo.once`.
+named `once` in `main locus Demo`. A library alias or constitution
+name also qualifies its claims. Each declaration retains the Hale
+statement as documentation and uses the original ordinal as its proof.
+An open claim has no theorem. A recovery counterexample has a separate
+name such as `HaleCounterexamples.Demo.once`.
+
+For a free function's signed word postcondition, `Main.lean` can name
+the projected expression with a transparent `HaleFunctions` abbreviation.
+The public type keeps the input and universal binder order, the group
+conjunction and the signed comparisons on wrapping 64-bit words. Only
+`result` occurrences become applications. Expanding them must recover
+each checked condition exactly. An unsupported member or an ambiguous
+name keeps the whole original type via `type_of% @_root_.c_N`.
+
+A topic's `no_silent_loss` uses `HaleCore.Claim.holds` on the same
+model with a transparent name for the topic index. A keyed session
+uses the full `HaleHistory.Keyed.Checked` or `Identified` predicate.
+The name of its projected rule records both topics and the key field.
+It abbreviates `HaleHistory.Keyed.direct`. Those source labels add no
+premises about dispatch or storage. In particular, the recovery
+equivalence still requires retention and atomic commit for a guarantee
+across restart. Lean checks each displayed type against its ordinal.
 
 A linked binding gets its own name, for example
 `HaleLinked.Demo.once.c_2_bytes`. Its type retains the observation and
@@ -5733,6 +5783,18 @@ This includes roots already selected in another role. Its dependencies
 may include model and derivation proofs from other modules. Module
 ownership alone does not check the meaning of an artifact theorem
 or establish which executable supplied its bytes.
+
+For a linked scalar `refines` group, the importer checks the complete
+set of member IDs against `groupFns` in the imported `HaleIR.Refines`
+law. A binding must identify one matching entry and use the model law
+and that member's refinement directly. Its `HaleReference.Computes`
+type must name the exact `run linked_F` and agree with the reference
+expression in the law. The imported reference ID must match the
+reported ID. The member and reference spellings are cross-checked
+against the entry and the claim operand within the manifest.
+Binding order is immaterial. A group without any bindings remains
+model-only. This check does not infer a link from equal return values
+or establish equivalence of other observations.
 
 The package report counts each claim ordinal once, even with several
 bindings. `open_ordinals` lists claims without a model theorem, with
@@ -8678,6 +8740,25 @@ order, and for which the model has a theorem that ties the invocation
 to the step the method is held to. Any other ordinal keeps its
 model theorem, is listed in `coverage.model_only_ordinals`, and
 refuses nothing.
+
+For each bound invocation claim, package ingestion compares the complete
+set of `Functional.invoke_M` occurrences in the imported model statement
+with the method IDs in its bindings. Each ID needs a unique entry.
+Native entries require a linked step. Wasm can prove an invocation
+directly without a separate step. A step required by a repetition
+proof still has to be present. The linked theorem must use the model
+claim directly and, for a refinement, the reference member proof.
+On native targets the audit follows the method tree, the claim relation,
+`handles_M` and its reply definition. On Wasm it checks the service tree,
+locations, invocation dependency and word or record premise. The reported
+observation must agree. This checks the assignment of existing proofs
+to methods. It supplies no additional evidence about physical layouts,
+external effects or the source-to-model translation.
+
+For a native state-only invocation, the step equality uses the same
+absent response as the model (`none` for an optional word or `()` for
+an empty record). The linked postcondition observes only the commit.
+There is no claim about a returned word.
 
 `tests/lean/verification/settings.hl` has four such claims. `prior`
 holds the seam `Panel::commit` to the reference `previous_level`.

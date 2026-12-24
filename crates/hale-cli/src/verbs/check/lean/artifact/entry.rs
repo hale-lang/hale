@@ -615,6 +615,7 @@ pub(super) fn emit<'a>(
     stable: &std::collections::BTreeSet<hale_model::FunctionId>,
     lifecycle: &[serde_json::Value],
     inferred_states: &[serde_json::Value],
+    sampled: &[serde_json::Value],
 ) -> Result<Option<(String, serde_json::Value)>, String> {
     let wasm = target.arch == TargetArch::Wasm32;
     let selected = select(model, table, p, theorems, target)?;
@@ -677,6 +678,7 @@ pub(super) fn emit<'a>(
             include_str!("../../../../../../../lean/Verification/Storage.lean"))
     };
     let mut text = format!("import Proofs\n\n{WORD}\n{memory}\n{HEAP}\n");
+    let render = wasm && sampled.iter().any(|row| row["output"]["source"]["status"] == "checked");
     if wasm {
         if !bytes.starts_with(b"\0asm\x01\0\0\0") {
             return Err("expected a Wasm v1 module".into());
@@ -692,6 +694,9 @@ pub(super) fn emit<'a>(
             write!(text, "{b:02x}").unwrap();
         }
         text.push_str("⟩\n");
+        if render {
+            command::render::machine(&mut text);
+        }
     } else {
         text.push_str(NATIVE);
         text.push_str(NATIVE_HEAP);
@@ -934,6 +939,9 @@ pub(super) fn emit<'a>(
             } else if !b.export && !b.scratch {
                 value = format!("({value}).orElse (fun _ => HaleWasm.branchValue artifactBytes {name} {arity})");
             }
+            if render && !b.export && !b.scratch {
+                value = format!("({value}).orElse (fun _ => HaleWasm.Raster.member artifactBytes {name} {arity})");
+            }
             format!("def entry_{f} : Option HaleWord.Entry := {code}\ndef linked_{f} : Option HaleWord.Expr := {value}")
         } else if b.export {
             // select() leaves these unbound on native targets.
@@ -1125,6 +1133,7 @@ theorem pure_{f} : entry_{f}.isSome = true ∨
             } else {
                 replay::expr(b.term.as_ref().map_err(|s| s.to_string())?, None)
             };
+            let select;
             let tactic = if b.ranked_value.is_some() {
                 "  simp only [HaleControl.constant_exit, HaleControl.mask_exit]
   simp [run, Expr.eval, Cmp.select, List.getD]
@@ -1132,10 +1141,14 @@ theorem pure_{f} : entry_{f}.isSome = true ∨
             } else if source.contains("HaleControl.repeatAdd") {
                 "  simp only [HaleControl.repeatAdd_eq]\n  conv => lhs; simp only [run, Expr.eval, Cmp.select, Option.bind_eq_bind, Option.pure_def, Option.bind_some, List.getD, List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some]\n  apply congrArg some\n  simp [BitVec.mul_comm, BitVec.add_comm] <;> grind"
             } else if source.contains("(if ") {
-                "  conv => lhs; simp only [run, Expr.eval, Cmp.select, Option.bind_eq_bind, Option.pure_def, Option.bind_some, List.getD, List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some]
-  all_goals
-    apply congrArg some
-    (repeat' split) <;> first | rfl | (apply BitVec.eq_of_toInt_eq; omega) | grind"
+                let reduce = "  conv => lhs; simp only [run, Expr.eval, Cmp.select, Option.bind_eq_bind, Option.pure_def, Option.bind_some, List.getD, List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some]";
+                let finish = if render {
+                    command::render::SELECT
+                } else {
+                    "    (repeat' split) <;> first | rfl | (apply BitVec.eq_of_toInt_eq; omega) | grind"
+                };
+                select = format!("{reduce}\n  all_goals\n    apply congrArg some\n{finish}");
+                &select
             } else {
                 "  simp [run, Expr.eval, Cmp.select, List.getD] <;> grind"
             };
@@ -1572,6 +1585,15 @@ theorem {label}_bytes : noHost linked_{f} ∧
                 }
                 Err(reason) => {
                     text = kept;
+                    open = Some(reason);
+                    None
+                }
+            }
+        }
+        (None, None) if wasm && sampled.iter().any(|r| r.get("output").is_some()) => {
+            match command::render::emit(model, sampled, &subjects, &mut checked, &mut text) {
+                Ok(info) => Some(info),
+                Err(reason) => {
                     open = Some(reason);
                     None
                 }

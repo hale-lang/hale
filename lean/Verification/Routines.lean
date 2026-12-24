@@ -356,7 +356,8 @@ def vex (c : Code) (code : List Nat) (pc : Nat) (s : State) : Option Move := do
       return ← c.loadLanes a n (4*reg) next s
     guard (b2 == 0x11 || b2 == 0x29)
     return ← storeLanes a n (4*reg) next s
-  guard (b0 == 0xc4 && b1%32 == 2 && code[3]? == some 0xf7)
+  guard (b0 == 0xc4 && b1%32 == 2)
+  let op ← code[3]?
   let b2 ← code[2]?
   guard (b2/128 == 1 && b2/4%2 == 0)
   let rex := (if b1/128 == 0 then 4 else 0) + (if b1/64%2 == 0 then 2 else 0) +
@@ -364,6 +365,14 @@ def vex (c : Code) (code : List Nat) (pc : Nat) (s : State) : Option Move := do
   let (reg,operand,next) ← modrm base code 4 rex 0 s
   let x ← named s operand 8
   let n := 15 - b2/8%16
+  if op == 0xf6 then
+    -- MULX: RDX times the operand, the low half in one register and
+    -- the high half in the other. The high half stays if they are one.
+    guard (b2%4 == 3 && n != 4 && reg != 4)
+    let a := s.get 2
+    let (e,t,s') := work s .umulHigh a x
+    return .all [e] next ((s'.put n (.mul a x)).put reg t)
+  guard (op == 0xf7)
   let o ← match b2%4 with | 1 => some Op.shl | 2 => some .sar | 3 => some .shr | _ => none
   guard (n != 4)
   match finish s true o x (lowByte (s.get n)) reg next false with

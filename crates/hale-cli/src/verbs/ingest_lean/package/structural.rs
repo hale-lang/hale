@@ -387,7 +387,13 @@ pub(super) fn linked(
 /// Verify the exact observations of each selected structural entry.
 /// Inventory has checked the canonical names. Use only numbers from
 /// these rows to construct the imported constants.
-pub(super) fn observations(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<(), String> {
+pub(super) fn observations(
+    m: &Value,
+    declarations: &BTreeMap<String, Decl>,
+    lake: &Path,
+    dir: &Path,
+    out: &Path,
+) -> Result<(), String> {
     let mut checks = String::new();
     for row in m["structural_projections"].as_array().into_iter().flatten() {
         let id = ordinal(row)?;
@@ -447,12 +453,24 @@ example : HaleIR.PrintsWord HaleWasm.stdout HaleWasm.status (fun _ : Unit => Tru
         )
         .unwrap();
     }
-    if checks.is_empty() {
+    let references = super::origin::references(m, declarations)?;
+    if checks.is_empty() && references.is_empty() {
         return Ok(());
     }
     let helper = out.join("CheckStructural.lean");
-    const CHECK: &str = include_str!("../../../../../../lean/Verification/CheckStructural.lean");
-    std::fs::write(&helper, format!("{CHECK}\n{checks}")).map_err(|e| e.to_string())?;
+    // A scalar-only package need not define the structural command vocabulary.
+    let header = if checks.is_empty() {
+        "import Main\nimport Lean"
+    } else {
+        include_str!("../../../../../../lean/Verification/CheckStructural.lean")
+    };
+    if !references.is_empty() {
+        checks.push_str(include_str!(
+            "../../../../../../lean/Verification/CheckReference.lean"
+        ));
+        checks.push_str(&references);
+    }
+    std::fs::write(&helper, format!("{header}\n{checks}")).map_err(|e| e.to_string())?;
     let status = Command::new(lake)
         .current_dir(dir)
         .args(["env", "lean"])
@@ -460,9 +478,11 @@ example : HaleIR.PrintsWord HaleWasm.stdout HaleWasm.status (fun _ : Unit => Tru
         .status()
         .map_err(|e| e.to_string())?;
     if !status.success() {
-        return Err(
-            "could not confirm structural observations against the imported package".into(),
-        );
+        return Err(if references.is_empty() {
+            "could not confirm structural observations against the imported package".into()
+        } else {
+            "could not confirm linked reference or structural observations against the imported package".into()
+        });
     }
     Ok(())
 }

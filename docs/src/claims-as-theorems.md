@@ -68,6 +68,34 @@ topology artifact, the digest of HaleCore (`core_version`), the
 `ANALYSIS_SEMANTICS_VERSION` the denotation was written for, and for
 each theorem the law row's ordinal, name, and source span.
 
+## Reading a claim in Lean
+
+After building the package for `tests/lean/verification/contracts.hl`,
+open `Main.lean` or check the claim from another module.
+
+```lean
+import Main
+#check HaleClaims.Demo.bounds
+#print HaleFunctions.larger
+```
+
+The theorem quantifies over `x` and `y`. Both comparisons use the
+signed value of `HaleFunctions.larger x y`. The transparent definition
+shows the projected branch over `BitVec 64` words. The theorem uses
+`c_2` directly, so Lean checks that the readable type means the same
+thing as the proof’s type.
+
+In the package for `tests/lean/regressions/wasm-runtime-keys.hl`,
+`#check HaleClaims.Demo.once` shows `HaleHistory.Keyed.Checked`
+applied to `HaleSessionRules.Requests.Replies.id.session`. Print that
+rule to see the direct key projection. The checked predicate includes
+the behavior of other keys and the conditions for recovery. The topic
+names describe the source of that projection. Checking the linked
+handler and establishing the storage assumptions are separate steps.
+
+Where a public type cannot faithfully use source names, its declaration
+keeps the ordinal’s exact type. The doc comment still shows the claim.
+
 ## Translating arithmetic and claims from Lean
 
 Run the following commands inside a trusted Lake project with its modules
@@ -534,13 +562,22 @@ covers the nonempty group in `Model.lean`, then checks equal returns
 under the same input assignment. The compiler still supplies the
 mapping from source definitions to expressions.
 
-With `--lean-artifact` the claim is also checked on the linked file.
-For each member `F` of the group, `c_N_bytes` in `Artifact.lean` is
-`HaleReference.Computes (run linked_F) spec`: on every argument list
-the linked function returns what the reference's body evaluates to.
-The reference itself is not looked for in the file, since the
-optimizer may have removed it. Change the member's machine code or the
-reference's source and the package stops building.
+When the target supports every member, `--lean-artifact` also checks
+the linked functions. In `Artifact.lean`, look for `c_N_bytes` for a
+single member or `c_N_fF_bytes` for member `F` of a larger group.
+Each theorem states `HaleReference.Computes (run linked_F) spec`.
+For every input assignment the linked function returns what the
+reference body evaluates to. The optimizer may remove the reference
+itself. If a member lacks target support, the group retains its
+model proof and gets no scalar binding.
+
+For example, in `tests/lean/verification/refinement.hl`, `folded` and
+`scale` both implement `triple`. They share the model claim `agreed`.
+Run `hale ingest-lean --package pkg --artifact app -o audit` on a
+linked package. In `audit/coverage.json`, the claim has one row and
+two bindings. Reordering the bindings is fine. Swapping their proof
+names or dropping one member fails the audit. Use `--lean-check` to
+check that the package still matches your Hale source.
 
 `MANIFEST.json` lists the typed requirements in `obligations`, the
 emitted term ordinals in `term_proofs` and refusals in `not_emitted`.
@@ -646,6 +683,38 @@ This rule requires a valid tape for successful draws, line writes
 that commit atomically and a host that stops on the first error.
 A refusal can change host state. Partial byte writes and the concrete
 error behavior of the runtime require separate evidence.
+
+To check the linked Wasm32 command as well, build the same source
+with the same target and supply the emitted module.
+
+```sh
+src=tests/lean/verification/rays.hl
+hale build "$src" --target wasm32 --lean-derive -o rays.wasm
+hale verify "$src" --target wasm32 --lean-derive --lean rays-linked \
+  --lean-artifact rays.wasm --check-lean rays-linked
+hale ingest-lean --fold-imports --package rays-linked --artifact rays.wasm -o rays-linked-audit
+```
+
+`command_rendered` checks the exported wrapper, both loop backedges,
+the inlined computation, signed decimal stores and calls, teardown and
+exit code zero. Each accepted draw slot contributes once. The checker
+compares its contribution with the reference at every position and
+every possible answer. This permits a different addition order while
+preserving the full sequence of bounded draws and written lines.
+The proofs of the two private functions still quantify over all word
+inputs, including those outside the image.
+
+This command profile accepts two nonempty rectangular ranges, inlined
+independent summands and a single signed line per cell. It assumes a
+validated module, the linked runtime symbols and their contracts,
+a fresh instance calling `main(0,0)` with zeroed BSS and available
+stack, no reentry or other writes to observed storage, successful
+bounded draws and faithful line output.
+The generator law and the behavior of failing host calls remain open
+at the linked boundary. The convergence result still requires the
+source distribution and exact recombination assumptions. This build
+uses scalar integer instructions. The reader rejects floating point
+arithmetic, SIMD and parallel dispatch in the observed computation.
 
 The proof in `c_0_sampling_0_frames` reads the signed totals directly
 from the lines in the trace. Each new frame starts with the host state
@@ -2184,7 +2253,38 @@ The reference expands the match and then limits the result. The fused
 copy stops early. The proof compares the entire prefix and the final
 status for every history and requested span. The capacity argument
 has zero-based index 2, so its separate root is `c_0_capacity_arg2`.
-This operation assumes a parsed match and a 32 KiB window.
+This standalone operation assumes a parsed match and a 32 KiB window.
+
+To drop the fixed 32 KiB history assumption, replace the two-pass
+Adler-32 inspection with a single-pass online decoder, check the RFC
+1951 §3.2.5 code tables against explicit specifications and packed
+single-word lookups, and extend compressor round trips to multi-distance
+periodic overlapping matches (`length > distance` at `distance >= 2`,
+including extra length and distance bits), run
+
+```sh
+hale verify tests/lean/verification/rfc_tables.hl --lean tables --lean-derive --check-lean tables
+hale verify tests/lean/verification/sliding_window.hl --lean window --lean-derive --check-lean window
+hale verify tests/lean/verification/overlap_codec.hl --lean overlap --lean-derive --check-lean overlap
+```
+
+In `sliding_window.hl`, `windowCap` proves `c_0_capacity` and
+`c_0_capacity_bytes` (`word_fit`) on the retained `window`-bounded slice,
+`trimLaw` and `loadLaw` prove push-and-trim retention and in-window
+lookup agreement against unbounded history across all negotiated CINFO
+windows (`256..=32768`), `boundedCopyRun` proves direct overlapping
+copy-run execution with bounded history, and `singlePassFrame` proves
+the single-pass online Adler-32 + bounded-window frame decoder
+`inflateSinglePass` equivalent to `frameSpec` over arbitrary wire inputs
+(including malformed headers, block trees, distances, trailers and exact
+`Distance > Full > Checksum` precedence) with `c_19_capacity_bytes`. In
+`overlap_codec.hl`, `compactOverlap` coalesces both distance-one repeats
+and distance-two periodic self-overlapping runs (`ABABAB`) and round-trips
+through both `baseline` and `inflateSinglePass` to `observed(xs, n)` with
+`c_19_capacity_bytes`. For unrelated uses of the same multi-helper fold,
+signed-offset interval and multi-stage rules, see
+`tests/lean/verification/ring_telemetry.hl` and
+`tests/lean/verification/packet_bursts.hl`.
 
 The same rule checks `tests/lean/verification/playlist.hl`. Its two
 independent inputs are a stream of actions and an album. Pausing keeps
@@ -2861,6 +2961,17 @@ model, and its ordinal is in `coverage.model_only_ordinals`. What the
 theorem is about is one run of one method. It does not follow the
 claim through the method's callers or through the dispatch that
 reaches it.
+
+For an example with two methods, look at `calibration` in
+`tests/lean/regressions/wasm-knob.hl`. Both `Board.tune` and
+`Knob.replace` return the previous reading plus two. The audit checks
+which method each proof covers, even though the returned words agree.
+Swapping the two bindings' proof names, dropping one of them, or
+calling a word result a receipt fails `hale ingest-lean --package`.
+A group the target cannot fully bind keeps its source theorem.
+For a native method that updates state without returning a value,
+`method-commit` covers just that update. The proof makes no promise
+about a reply.
 
 None of this needs an annotation. `tests/lean/regressions/wasm-dial.hl`
 has a handler over a child's method and no `@idempotent` anywhere. Its

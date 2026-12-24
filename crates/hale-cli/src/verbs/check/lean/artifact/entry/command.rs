@@ -3,33 +3,13 @@
 //! independent of the linked instruction stream.
 mod native;
 pub(super) mod program;
+pub(super) mod render;
 use super::*;
+use crate::verbs::lean_evidence::runtime_symbols;
 use hale_model::proof::{Command, Print};
 pub(super) use native::literal_addresses;
 const CORE: &str = include_str!("../../../../../../../../lean/Verification/Command.lean");
 pub(super) const WASM: &str = include_str!("../../../../../../../../lean/Verification/WasmCommand.lean");
-
-fn runtime_symbols() -> BTreeMap<String, String> {
-    let mut map = BTreeMap::new();
-    for (s, role) in [
-        ("lotus_env_init", "env"),
-        ("lotus_arena_create_labeled", "create"),
-        ("lotus_arena_create_subregion", "subregion"),
-        ("lotus_arena_destroy", "destroy"),
-        ("lotus_bus_queue_create", "makeQueue"),
-        ("lotus_bus_set_queue", "setQueue"),
-        ("lotus_bus_queue_destroy", "closeQueue"),
-        ("lotus_set_caller_arena", "setter"),
-        ("lotus_bus_wait_abort_all", "quiet"),
-        ("lotus_bus_router_destroy", "quiet"),
-        ("lotus_bus_quarantine_self", "quarantine"),
-        ("lotus_test_failed", "test"),
-        ("memset", "zero"),
-    ] {
-        map.insert(s.to_owned(), role.to_owned());
-    }
-    map
-}
 
 fn symbols(c: &Command) -> BTreeMap<String, String> {
     let mut map = runtime_symbols();
@@ -84,11 +64,7 @@ pub(super) fn wasm_heap(text: &mut String) -> String {
             text.push_str(lib);
         }
     }
-    let names = runtime_symbols()
-        .into_iter()
-        .map(|(s, r)| format!("({},.{r})", lean_list(s.as_bytes())))
-        .collect::<Vec<_>>();
-    lean_list(&names)
+    crate::verbs::lean_evidence::wasm_services()
 }
 
 pub(super) fn emit(

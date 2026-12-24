@@ -144,6 +144,17 @@ pub struct Rewrite {
     pub proof: Derivation,
 }
 
+/// One independently proved universal equation used while reducing
+/// constructor cases of an outer structural induction.
+#[derive(Debug)]
+pub struct FoldStep {
+    pub entry: usize,
+    pub reference: usize,
+    pub left: Value,
+    pub right: Value,
+    pub proof: Derivation,
+}
+
 /// A consumer commutes with each builder at the indicated argument.
 #[derive(Debug)]
 pub struct Transport {
@@ -169,6 +180,12 @@ pub enum Derivation {
     /// A separately proved equation used while reducing the constructor
     /// cases of a second induction. Neither induction assumes the claim.
     Fold { family: usize, helper: Box<Lemma>, outer: Box<Lemma> },
+    /// One or more independently proved universal equations applied inside
+    /// the constructor cases of an outer induction.
+    FoldSteps {
+        steps: Vec<FoldStep>,
+        outer: Box<Lemma>,
+    },
     Measure(Measure),
     /// Rewriting through case equations can leave conversion steps
     /// between consecutive equalities. Replay checks those too.
@@ -201,6 +218,10 @@ impl Derivation {
     fn extra_inductions(&self) -> usize {
         match self {
             Self::Fold { .. } | Self::FoldPrefixes { .. } | Self::Compose(_) => 1,
+            Self::FoldSteps { steps, .. } => steps
+                .iter()
+                .map(|step| 1 + step.proof.extra_inductions())
+                .sum(),
             Self::Transport(plan) => plan.helpers.len(),
             // The step summaries, extension and empty-cursor equation
             // precede the induction comparing the two allowances.
@@ -232,6 +253,9 @@ impl Derivation {
             Self::Guard(g) => !g.offsets.is_empty(),
             Self::Direct(l) | Self::Split { lemma: l, .. } => uses(l),
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
+            Self::FoldSteps { steps, outer } => {
+                uses(outer) || steps.iter().any(|s| s.proof.uses_offsets())
+            }
             Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => {
                 steps.iter().any(|s| s.proof.uses_offsets())
             }
@@ -248,6 +272,9 @@ impl Derivation {
             Self::Modular(_) | Self::Transport(_) | Self::Supply(_) => false,
             Self::Guard(_) => true,
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
+            Self::FoldSteps { steps, outer } => {
+                uses(outer) || steps.iter().any(|s| s.proof.uses_bits())
+            }
             Self::Direct(l) | Self::Split { lemma: l, .. } | Self::Precompose { outer: l, .. } => {
                 uses(l)
             }

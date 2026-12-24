@@ -143,6 +143,51 @@ fn wasm_reference_projects_all_four_members_in_model_order() {
             e["symbol"] == "folded"
         );
     }
+
+    // The imported model fixes the group, even when the manifest
+    // changes the order or drops a member before folding the imports.
+    let audit = |m: &serde_json::Value, dst| {
+        fs::write(dir.join("pkg/MANIFEST.json"), m.to_string()).unwrap();
+        run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "--artifact",
+                "app.wasm",
+                "-o",
+                dst,
+            ],
+            &dir,
+        )
+    };
+    let mut reordered = package.clone();
+    reordered["artifact"]["bindings"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    let (code, out, err) = audit(&reordered, "reordered");
+    assert_eq!(code, 0, "{out} {err}");
+    let mut partial = reordered.clone();
+    partial["artifact"]["bindings"]
+        .as_array_mut()
+        .unwrap()
+        .pop()
+        .unwrap();
+    let mut wrong = reordered;
+    for row in wrong["artifact"]["bindings"].as_array_mut().unwrap() {
+        row["reference_function"] = entries[0]["function"].clone();
+    }
+    for (m, dst, reason) in [
+        (partial, "partial", "incomplete or incorrect linked group"),
+        (wrong, "wrong", "wrong reference function"),
+    ] {
+        let (code, out, err) = audit(&m, dst);
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(format!("{out}{err}").contains(reason), "{out} {err}");
+        assert!(!dir.join(dst).join("coverage.json").exists());
+    }
 }
 
 #[test]

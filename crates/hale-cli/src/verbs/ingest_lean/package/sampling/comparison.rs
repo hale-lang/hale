@@ -222,6 +222,20 @@ pub(in crate::verbs::ingest_lean::package) fn confirm(
     }
     for row in rows {
         compare(row, &mut checks)?;
+        if manifest["artifact"]["command"]["sampling"] == row["theorem"] {
+            // A dependency edge to artifactBytes could be just its size.
+            // Check the full application against the independently bound
+            // input, canonical services, draw name and this exact sweep.
+            let (id, slot) = (nat(row, "ordinal")?, nat(row, "slot")?);
+            let sweep = format!("sweep_{id}_{slot}");
+            let reader = crate::verbs::lean_evidence::sampling::reader(id, slot);
+            writeln!(
+                checks,
+                "example : HaleWasm.Raster.Corresponds {sweep}_source {sweep}
+    c_{id}_sampling_{slot}_output ({reader}) := command_rendered"
+            )
+            .unwrap();
+        }
     }
     checks.push_str("\nend SamplingInventory\n");
     let helper = out.join("SamplingInventory.lean");

@@ -1178,7 +1178,16 @@ pub(super) fn claims(
             let all = before.iter().chain(&arrive).cloned().collect::<Vec<_>>();
             let result = format!("x{}", inputs + d);
             let (reply, model_reply, observation) = match l.out {
-                Out::Nothing => ("_".to_owned(), "_".to_owned(), "method-commit"),
+                // The observation ignores the reply. The step equation
+                // still needs the value used by the invocation theorem.
+                Out::Nothing => {
+                    let absent = if l.functional && method.reply_fields.is_some() {
+                        "()"
+                    } else {
+                        "none"
+                    };
+                    ("_".to_owned(), absent.to_owned(), "method-commit")
+                }
                 Out::Word => (
                     format!(".word {result}"),
                     format!("some {result}"),
