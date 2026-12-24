@@ -41,6 +41,10 @@ pub(in super::super) struct Source<'a> {
     proof: Box<Proof<'a>>,
 }
 
+pub(in super::super) fn returns_data(source: &Source<'_>) -> bool {
+    wasm::returned::supports(&source.proof)
+}
+
 /// The first certified claim whose equations describe the command, one
 /// that relates the printed word to its reference when there is one.
 /// `checks` is the evaluation that certified the source theorems, so a

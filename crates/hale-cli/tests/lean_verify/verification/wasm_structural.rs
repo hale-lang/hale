@@ -538,18 +538,23 @@ fn main() {{
         }
     }
 }
-#[test]
-fn wasm_window_reads_overlapping_copies_and_a_nested_bit_tape() {
-    if !available() {
-        return;
-    }
-    let dir = scratch("wasm-window");
+fn window_modules(tag: &str) -> PathBuf {
+    let dir = scratch(tag);
     let modules = dir.join("deflate");
     fs::create_dir(&modules).unwrap();
     for entry in fs::read_dir(repo().join("tests/lean/verification/deflate")).unwrap() {
         let file = entry.unwrap();
         fs::copy(file.path(), modules.join(file.file_name())).unwrap();
     }
+    dir
+}
+
+#[test]
+fn wasm_window_reads_overlapping_copies_and_a_nested_bit_tape() {
+    if !available() {
+        return;
+    }
+    let dir = window_modules("wasm-window");
     // The second copy reads the first one. The tape occurs only inside
     // a boundary, which the expander does not include in the result.
     fs::write(
@@ -568,4 +573,48 @@ fn main() {
     )
     .unwrap();
     returned_command(&dir, 0, 0, &[0]);
+    check_examples(&dir, "wasm-returned");
+}
+#[test]
+fn wasm_checks_a_folded_error_at_its_only_observer() {
+    if !available() {
+        return;
+    }
+    let dir = window_modules("wasm-window-error");
+    let src = r#"import "./deflate" as wire { Octets, Item, status, fullCopy, fusedCopy, copyOutcome };
+group distances = { fullCopy, fusedCopy };
+claims { distance: require refines(all distances, copyOutcome); }
+fn main() {
+    let history = Octets { node: Item::More(65, Octets { node: Item::End }) };
+    println(status(fusedCopy(history, 2, 1, 0)));
+}
+"#;
+    let path = dir.join("main.hl");
+    fs::write(&path, src).unwrap();
+    // A distance beyond the window takes precedence over zero room.
+    // The optimizer can fold the whole producer into main.
+    returned_command(&dir, 4, 0, &[0]);
+    assert!(manifest(&dir)["artifact"]["command"]["consumer_if_inlined"].is_number());
+
+    // Build a different error and have the observer hide the change.
+    // With the original equations the incoming tag must still match.
+    let shared = dir.join("deflate/shared.hl");
+    let original = fs::read_to_string(&shared).unwrap();
+    let changed = original.replace("ResultCode::Header -> 2,", "ResultCode::Header -> 4,");
+    assert_ne!(original, changed);
+    fs::write(&shared, changed).unwrap();
+    fs::write(
+        &path,
+        r#"import "./deflate" as wire { Output, ResultCode, status };
+fn main() {
+    println(status(Output { node: ResultCode::Header }));
+}
+"#,
+    )
+    .unwrap();
+    build(&dir);
+    execute(&dir, 4, 0);
+    fs::write(shared, original).unwrap();
+    fs::write(path, src).unwrap();
+    rejects_returned(&dir);
 }

@@ -111,7 +111,7 @@ private def immediate (b : Bytes) (op p : Nat) : Option (Nat × Nat) := do
 private def operand (structural : Bool) (b : Bytes) (op p : Nat) : Option (Nat × Nat) :=
   -- The two unsigned byte loads have identical memory operands.
   if structural && op == 0x31 then immediate b 0x2d p
-  else if structural && [0x46,0x54,0x56,0x58,0x83,0x84,0x85,0x88,0xa7].contains op then some (0,p)
+  else if structural && [0x46,0x54,0x56,0x58,0x5a,0x81,0x82,0x83,0x84,0x85,0x88,0xa7,0xad].contains op then some (0,p)
   else immediate b op p
 
 private def blockEnd (structural : Bool) (b : Bytes) (pc stop depth : Nat) : Nat → Option Nat
@@ -268,6 +268,15 @@ private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Opti
   if op == 0x45 then
     let (c,inv) ← asTest s y
     return .go {t with stack := .flag c (!inv) :: ys}
+  if s.structural && op == 0xad then
+    let z ← match y with
+      | .ptr x => some x.low32
+      | .flag c inv =>
+        let yes := Term.lit (if inv then 0 else 1)
+        let no := Term.lit (if inv then 1 else 0)
+        some (.pick c.bytes c.rel c.a c.b yes no)
+      | _ => none
+    return .go {t with stack := .word z :: ys}
   if s.structural && op == 0xa7 then
     let .word v := y | none
     return .go {t with stack := .ptr v.low32 :: ys}
@@ -322,9 +331,14 @@ private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Opti
       return .go {t with stack := rest, frame := (off,8,v) :: keep}
     return .emit (.store (base.offset a) 8 v) {t with site := s.site+1, stack := rest}
   let .word u :: rest := ys | none
-  if s.structural && [0x54,0x56,0x58,0x83,0x84,0x85,0x88].contains op then
+  -- As in the native command reader, negative indices name internal
+  -- arithmetic. A Wasm call reads an unsigned function index.
+  if s.structural && (op == 0x81 || op == 0x82) then
+    return .emit (.call (-(op : Int)) [u,v] [])
+      {t with site := s.site+1, stack := .word (.result s.site) :: rest}
+  if s.structural && [0x54,0x56,0x58,0x5a,0x83,0x84,0x85,0x88].contains op then
     let z ← match op with
-      | 0x54 | 0x56 | 0x58 => comparison (op-1) u.flipped v.flipped
+      | 0x54 | 0x56 | 0x58 | 0x5a => comparison (op-1) u.flipped v.flipped
       | 0x83 => some (Value.word (.band u v))
       | 0x84 => some (Value.word (.bor u v))
       | 0x85 => some (Value.word (.bxor u v))

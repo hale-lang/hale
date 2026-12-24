@@ -30,11 +30,21 @@ structure Invocation where
 
 abbrev Inspector := Option (Invocation → Bool)
 
+-- Both Wasm remainders trap at zero. Unlike signed division, the
+-- signed remainder of the minimum integer by minus one is defined.
+private def arithmetic (op : Nat) (xs : List W) : Option W := do
+  let [x,y] := xs | none
+  guard (y != 0)
+  match op with
+  | 0x81 => return x.srem y
+  | 0x82 => return x % y
+  | _ => none
+
 def executeWith (b : Bytes) (services : List (Int × Role)) (inspectCall : Inspector) : Nat → Invoke
   | 0,_,_,_ => none
   | depth+1,f,xs,s => do
+    if f < 0 then return (← arithmetic (-f).toNat xs,s)
     if let some role := services.lookup f then return ← serveArena s role xs
-    guard (f ≥ 0)
     let signature ← typed (← openModule b) f.toNat
     guard (xs.length == signature.args.length)
     -- Follow the actual argument positions. A helper may take its
@@ -215,17 +225,23 @@ private def runHeap (check : Trace.Inspector) (d : Driver) (rt : List (Int × Ro
       let dst := arms[i]?.getD last
       guard (dst < s.depth)
       return ← runHeap check d rt test q stop {s with stack := [], skip := dst+1} heap log fuel
-    if check.isSome && (op == 0x46 || op == 0x1b) then
+    if check.isSome && [0x1b,0x46,0x47,0x53,0x56,0x57].contains op then
       if s.skip > 0 then return ← runHeap check d rt test (p+1) stop s heap log fuel
       let x :: y :: rest := s.stack | none
-      guard (x < 2^32 && y < queue)
-      let stack ← if op == 0x46 then do
-          guard (y < 2^32)
-          pure ((if x == y then 1 else 0) :: rest)
-        else do
+      guard (x < queue && y < queue)
+      let stack ← if op == 0x1b then do
           let z :: tail := rest | none
-          guard (z < queue)
+          guard (x < 2^32 && z < queue)
           pure ((if x == 0 then y else z) :: tail)
+        else do
+          let cond ← match op with
+            | 0x46 | 0x47 => do
+              guard (x < 2^32 && y < 2^32)
+              pure ((x == y) == (op == 0x46))
+            | 0x53 => some ((BitVec.ofNat 64 y).slt (BitVec.ofNat 64 x))
+            | 0x56 => some (decide (y > x))
+            | _ => some ((BitVec.ofNat 64 y).sle (BitVec.ofNat 64 x))
+          pure ((if cond then 1 else 0) :: rest)
       return ← runHeap check d rt test (p+1) stop {s with stack} heap log fuel
     let (a,q) ← decodeArg b op (p+1)
     if op == 16 && s.skip == 0 then

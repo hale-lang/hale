@@ -2,6 +2,7 @@
 //! Compare every linked call of a source function on the incoming and
 //! outgoing heaps. Keep the closed observation distinct from the law.
 use super::*;
+use hale_model::proof::structural::Value;
 use hale_types::proof::structural::families;
 
 pub(in super::super) fn supports(p: &Proof<'_>) -> bool {
@@ -16,6 +17,24 @@ fn image(sort: &Sort, x: &str) -> String {
         Sort::Word => format!(".word {x}"),
         Sort::Data(k) => format!("Family{k}.image {x}"),
     }
+}
+
+// If every producer disappeared, a call of the outer observer can
+// witness the entire returned value instead. It must take that one
+// value directly from a member of this claim. Lean also checks that
+// there is exactly one such request in the source trace.
+fn consumer(p: &Proof<'_>) -> Option<usize> {
+    let Value::Apply(i, args) = &p.program.command.as_ref()?.printed else {
+        return None;
+    };
+    let [Value::Apply(producer, _)] = args.as_slice() else {
+        return None;
+    };
+    let f = &p.program.functions[*i];
+    (matches!(f.inputs.as_slice(), [Sort::Data(_)])
+        && f.result == Sort::Word
+        && p.entries.iter().any(|(_, j, _)| j == producer))
+    .then_some(*i)
 }
 
 pub(super) fn emit(
@@ -48,7 +67,15 @@ pub(super) fn emit(
     let mut data = vec![];
     for &i in order {
         let f = &program.functions[i];
-        let label = lean_list(f.name.as_bytes());
+        // One byte list per symbol. Flattening every mangled library
+        // name into one expression can exceed Lean's recursion budget.
+        let label = format!("WasmCommand.sourceName{i}");
+        writeln!(
+            text,
+            "def sourceName{i} : List Nat := {}",
+            lean_list(f.name.as_bytes())
+        )
+        .unwrap();
         if matches!(f.result, Sort::Data(_)) {
             data.push(label.clone());
         }
@@ -80,16 +107,15 @@ def answers (c : Trace.Invocation) : (Σ A : Type, Request A) → Bool"
             })
             .collect::<Vec<_>>();
         let out = image(&f.result, &format!("(f{i}{xs})"));
-        let label = lean_list(f.name.as_bytes());
         writeln!(
             text,
-            "  | ⟨_,.r{i}{xs}⟩ => HaleWasm.privateIndex artifactBytes {label} == some c.index &&
+            "  | ⟨_,.r{i}{xs}⟩ => HaleWasm.privateIndex artifactBytes WasmCommand.sourceName{i} == some c.index &&
     Heap.answers c {} ({out})",
             lean_list(&slots)
         )
         .unwrap();
     }
-    let row = json!({
+    let mut row = json!({
         "function": main, "symbol":"main", "ordinal": n,
         "theorem":"command_checked", "input_frame":"command_input",
         "prints":"command_prints", "calls":"command_calls", "returned_values":true,
@@ -99,6 +125,16 @@ def answers (c : Trace.Invocation) : (Σ A : Type, Request A) → Bool"
         "requires":"validated Wasm32, fresh instance, faithful names and runtime contracts, separate stack and runtime storage, sufficient memory, successful arena calls with aligned monotone fresh addresses as in Trace.reserve, correct handle slots and no extra effects",
         "host":"printf renders the checked signed argument in decimal with one newline and no other output"
     });
+    let mut boundary = format!("HaleWasm.Heap.indices artifactBytes {}", lean_list(&data));
+    if let Some(i) = consumer(p) {
+        row["consumer_if_inlined"] = json!(i);
+        boundary = format!(
+            "let producers := {boundary}
+  if producers.isEmpty && (commandCalls.countP fun | ⟨_,.r{i} _⟩ => true | _ => false) == 1 then
+    HaleWasm.Heap.indices artifactBytes [WasmCommand.sourceName{i}]
+  else producers"
+        );
+    }
     let label = crate::verbs::lean_evidence::label("wasm_return", &row);
     writeln!(
         text,
@@ -113,7 +149,9 @@ end WasmCommand
 
 open HaleWasm HaleIR.Equations{n} in
 def sourceCommand : HaleCommand.Result := ⟨.signed sourcePrinted.toNat,[],0,0⟩
-def {label} := HaleWasm.Heap.indices artifactBytes {}
+open HaleIR.Equations{n} in
+def {label} :=
+  {boundary}
 def targetCommand := HaleWasm.Heap.returned {label} WasmCommand.report
 
 theorem command_input {{s : HaleWasm.Trace.Storage}} {{fuel p}} {{x : HaleWasm.Heap.Image}}
@@ -141,8 +179,7 @@ theorem command_prints :
   (HaleWasm.prints HaleIR.Equations{n}.sourcePrinted command_checked rfl rfl).transfer
     (fun _ _ => command_reference)
 ",
-        lean_list(&labels),
-        lean_list(&data)
+        lean_list(&labels)
     )
     .unwrap();
     checked.insert(main, "command_checked".into());

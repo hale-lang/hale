@@ -273,7 +273,11 @@ pub(super) fn linked(
             &["HaleWasm.Heap.located_stored"],
         )?;
         let label = crate::verbs::lean_evidence::label("wasm_return", command);
-        uses(&label, &[], &["HaleWasm.Heap.indices", "artifactBytes"])?;
+        let mut evidence = vec!["HaleWasm.Heap.indices", "artifactBytes"];
+        if command.get("consumer_if_inlined").is_some() {
+            evidence.push(&list);
+        }
+        uses(&label, &[], &evidence)?;
         uses(
             "targetCommand",
             &[],
