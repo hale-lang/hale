@@ -2,6 +2,8 @@
 -- theorem of Proofs.lean is checked when it does.
 import Proofs
 
+abbrev HaleTopics.Orders : HaleCore.Topic := 1
+
 /-- Hale model claim (`c_0`).
 ```hale
 sharded: cover keys(topic Orders in 0..=3): delivered_to(exactly_one shards);
@@ -14,7 +16,7 @@ theorem HaleClaims.Shop.sharded : type_of% @_root_.c_0 := @_root_.c_0
 lossless: require no_silent_loss(topic Orders);
 ```
 -/
-theorem HaleClaims.Shop.lossless : type_of% @_root_.c_1 := @_root_.c_1
+theorem HaleClaims.Shop.lossless : HaleCore.Claim.holds _root_.model (.noSilentLoss _root_.HaleTopics.Orders) := @_root_.c_1
 
 /-- Hale model claim (`c_2`).
 ```hale

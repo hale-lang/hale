@@ -1,0 +1,10 @@
+fn theorem(x1: Int, by: Int) -> Int { return x1 + by; }
+fn combine(x1: Int, by: Int) -> Int { return by + x1; }
+fn shadow(BitVec: Int) -> Int { return BitVec; }
+group sums = { theorem, combine };
+group copies = { shadow };
+claims {
+    c_0: require ensures(all sums, result == x1 + by);
+    copies_input: require ensures(all copies, result == BitVec);
+}
+fn main() { }
