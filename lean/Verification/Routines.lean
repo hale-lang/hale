@@ -270,7 +270,7 @@ def passing (s : State) (keep : Nat) (more : List Term) (n : Option Next) : Opti
     | _ => s.saved.lookup (s.sp+8*(i : Int))
   -- What lies past the last known word is left out.
   let count := (List.range stackArguments).foldl (fun n i => if (slot i).isSome then i+1 else n) 0
-  let words := more ++ (List.range count).map fun i => (slot i).getD (.fresh (64*s.site+40))
+  let words := more ++ (List.range count).map fun i => (slot i).getD (.fresh (64*s.site+40+i))
   match n with
   | some (.emit (.call t args passed) p next) =>
     guard (!words.any Term.hasFrame)
