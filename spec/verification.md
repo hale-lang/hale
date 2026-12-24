@@ -8295,11 +8295,57 @@ reason: the method keeps its model evidence, the linked check says
 nothing of it, and nothing is refused on its account. Read today: a
 method with no rejection whose reply is nothing or one integer, on a
 receiver whose signed fields are its own words, and a caller the model
-composes a step for over such a method. Open: a method that can fail,
-which writes its result through a pointer, a method of its own that
-replies a record, a record inside a request record, a child of a
-child, and a seam the compiler folded into its caller, which has no
-body of its own to read.
+composes a step for over such a method, and on macOS ARM64 a method
+that can fail and replies nothing or one integer. Open: a method that
+can fail on Linux x86-64, a method of its own that replies a record, a
+record inside a request record, a child of a child, and a seam the
+compiler folded into its caller, which has no body of its own to
+read. A method that can fail has no `repeats_N` yet.
+
+A method that can fail does not return its result. It returns whether
+it failed, and writes its reply and the error's number through
+pointers the caller hands it after its arguments: the reply's slot,
+unless it replies nothing, then the error's, which is four bytes. The
+analysis records a store of a slot's width at exactly the slot's
+address, and what such a method owes is `Answers` with the slots:
+
+```lean
+def HaleTrace.Sends (p : Pointer) (self sp : Nat) (allocs : List Int) (scope : List Cell)
+    (regs : List Nat) (givens : List (Nat × Int)) (outs : List (Nat × Pointer)) (t : Tree)
+    (F : List W → List W) (G : List W → Reply W) (H : List W → List W) : Prop :=
+  ∀ (e : Env) (m0 m' : Mem), Sep p (e.reg self) m0 scope →
+    Apart p (e.reg self) m0 scope e givens → Clear p (e.reg self) m0 scope e givens outs →
+    Lives p (e.reg self) m0 scope allocs (slotsOf e outs)
+      (fun b => ∃ g ∈ givens, b = givenAt e g) m0 (t.run sp e 0 fun _ => 8).1 m' →
+    state p (e.reg self) m0 m' scope =
+      F (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs (withSlots givens outs)) ∧
+    (∀ c ∈ scope, ∀ fl, c.through = some fl →
+      m'.pointer p (e.reg self + BitVec.ofInt 64 fl) =
+        m0.pointer p (e.reg self + BitVec.ofInt 64 fl)) ∧
+    (G (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs (withSlots givens outs))).delivered
+      m' (t.value sp e 0 fun _ => 8) ∧
+    ∀ (i : Nat) (o : Nat × Pointer), outs[i]? = some o →
+      m'.pointer o.2 (e.reg o.1) =
+        (H (state p (e.reg self) m0 m0 scope ++
+          inputs e m0 regs (withSlots givens outs))).getD i 0 &&& mask o.2.bytes
+```
+
+Each slot holds at return the low bytes of the word `H` gives for it.
+A slot's word at entry is one of the inputs, after the given words,
+because a slot the method leaves alone holds what it held. The model's
+step of such a method is `HaleRetry.guarded reject_N commit_N`: a
+rejection leaves the state and names its error, and otherwise the
+update runs. `handles_N` is `Sends` with `F` the state of that step,
+`G` the word 1 where the step is an error and 0 where it is not, and
+`H` the reply in the reply's slot where the step succeeds, the error's
+number in the error's slot where it fails, and each slot's word at
+entry where the method has nothing to put there. The error's number is
+the position of its variant in the enum, which the entry lists under
+`errors`. `Clear` is what the caller owes for the slots: each shares
+no byte with a state word, with one of the receiver's pointers, with a
+given word or with another slot. Read on macOS ARM64. On Linux x86-64
+the flag comes back in a byte register, which that reader does not
+follow yet, so such a method is open there.
 
 A method in a read shape whose instructions the readers do not follow,
 or whose linked body does not agree with its step, refuses the

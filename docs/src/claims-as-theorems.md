@@ -2831,9 +2831,18 @@ claims select for the check to read.
 step. `"status": "linked"` names the theorems. `"status": "open"`
 gives a reason, and means the linked check says nothing of that
 method: it keeps what the model proved, and the rest of the package is
-checked as usual. Open today are a method that can fail and a method
-of its own that replies a record. `tests/lean/verification/store.hl`
-has five methods that are linked and three that are open.
+checked as usual. Open today are a method of its own that replies a
+record and, on Linux x86-64, a method that can fail.
+
+A method that can fail returns whether it failed, and writes its reply
+and the error's number through pointers the caller hands it. On macOS
+ARM64 its linked body is held to the model's guarded step:
+`handles_N` is `HaleTrace.Sends`, which says what the method leaves in
+the state, the flag it returns, and what each of the caller's slots
+holds at return. In `tests/lean/verification/store.hl`, `remove` is
+such a method. The same file has five plain methods that are linked on
+both targets and two, `create` and `put`, that reply a record and are
+open.
 
 `tests/lean/verification/tally.hl` has methods that compute: `add`
 counts up and adds its argument to a total, `raise` keeps the larger of

@@ -125,3 +125,29 @@ example : respond .eight 0 [] [] scope [] [(1, 0)]
     (.step (.load (.arg 1) 4)
       (.step (.store (.plus (.arg 0) 8) 8 (.read 0)) (.ret (.lit 0)))) = none := by
   decide +kernel
+
+/-! A method that can fail does not return its result. It returns
+whether it failed and writes the error's number, four bytes, through
+a pointer the caller hands it: here the one in register 2. -/
+
+/-- Clear the word, unless it is zero already: then fail with error 3. -/
+private def remove : Tree :=
+  .step (.load (.plus (.arg 0) 8) 8)
+    (.branch ⟨8, .read 0, .lit 0, .eq⟩
+      (.step (.store (.arg 2) 4 (.lit 3)) (.ret (.lit 1)))
+      (.step (.store (.plus (.arg 0) 8) 8 (.lit 0)) (.ret (.lit 0))))
+
+-- The state, the flag and the slot are each a choice by the test. The
+-- slot's word at entry is the input after the arguments, and it is
+-- what the slot holds where the method succeeds.
+example : dispatch .eight 0 [] [] scope [] [] [(2, .four)] remove =
+    some ([.pick .eq (.state 0) (.lit 0) (.state 0) (.lit 0)],
+      .word (.pick .eq (.state 0) (.lit 0) (.lit 1) (.lit 0)),
+      [.pick .eq (.state 0) (.lit 0) (.lit 3) (.arg 0)]) := by
+  decide +kernel
+
+-- A store of another width through the slot is refused,
+example : dispatch .eight 0 [] [] scope [] [] [(2, .eight)] remove = none := by decide +kernel
+
+-- and so is a store through a pointer that is no slot.
+example : dispatch .eight 0 [] [] scope [] [] [] remove = none := by decide +kernel

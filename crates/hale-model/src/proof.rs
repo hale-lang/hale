@@ -190,6 +190,9 @@ pub struct Rejection {
     pub guard: Condition<usize>,
     /// Canonical error type and nullary constructor.
     pub variant: String,
+    /// The constructor's position in its enum, which is the number a
+    /// compiled method stores for it.
+    pub index: usize,
 }
 
 /// A pure request adapter followed by one resolved method and a pure

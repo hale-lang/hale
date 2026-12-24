@@ -858,7 +858,7 @@ def entry_{f} : Option HaleWord.Entry := linked_{f}.map fun x => ⟨x, [], 0⟩
     entry and whatever the two calls return. -/
 theorem scratch_{f} :
     HaleTrace.Scratch {create} {release} {arena} {stack} {regs} tree_{f} (run linked_{f}) :=
-  HaleTrace.bracket_checked (by decide +kernel) {stack}",
+  HaleTrace.bracket_checked (by first | decide +kernel | fail \"the linked entry is not a creation in the arena it was given, then on every path the release of that subregion and a return\") {stack}",
                 lean_list(w.bytes),
                 w.address,
             )
@@ -987,7 +987,7 @@ theorem scratch_{f} :
                 text,
                 "
 theorem refine_{f} : noHost linked_{f} ∧ {forall}run linked_{f} [{list}] = some {source} := by
-  refine ⟨by unfold noHost; decide +kernel, ?_⟩{intro}
+  refine ⟨by unfold noHost; first | decide +kernel | fail \"the linked entry was not read, or it reaches a host call\", ?_⟩{intro}
 {tactic}
 
 theorem invoke_{f} (rt : HaleWord.Runtime) (h : ABI.live .{convention} rt) :
@@ -1149,24 +1149,24 @@ theorem {label}_bytes : {all}∃ x{r} : W, run linked_{f} [{list}] = some x{r} �
                     text,
                     "
 theorem {label}_bytes : claim_{n}.holds {md} ∧ noHost linked_{f} :=
-  ⟨c_{n}, by unfold noHost; decide +kernel⟩"
+  ⟨c_{n}, by unfold noHost; first | decide +kernel | fail \"the linked entry was not read, or it reaches a host call\"⟩"
                 )
             }
             Property::Secure=>writeln!(text,"
 theorem {label}_bytes : secure entry_{f} :=
-  secure_of_quiet entry_{f} (by unfold noHost; decide +kernel)"),
+  secure_of_quiet entry_{f} (by unfold noHost; first | decide +kernel | fail \"the linked entry was not read, or it reaches a host call\")"),
             Property::Steps(limit) => {
                 record["cost_theorem"] = json!(format!("{label}_cost"));
                 writeln!(text,"
 theorem {label}_bytes : boundedSteps entry_{f} {limit} :=
-  within_of_cost entry_{f} {limit} 1 0 (by unfold noHost; decide +kernel) (by decide +kernel)
+  within_of_cost entry_{f} {limit} 1 0 (by unfold noHost; first | decide +kernel | fail \"the linked entry was not read, or it reaches a host call\") (by decide +kernel)
 
 theorem {label}_cost (step delay : Nat) : within entry_{f} (delay + step * {limit}) step delay :=
   within_of_steps {label}_bytes step delay")
             }
             Property::Budget(ns,step,delay)=>writeln!(text,"
 theorem {label}_bytes : within entry_{f} {ns} {step} {delay} :=
-  within_of_cost entry_{f} {ns} {step} {delay} (by unfold noHost; decide +kernel) (by decide +kernel)"),
+  within_of_cost entry_{f} {ns} {step} {delay} (by unfold noHost; first | decide +kernel | fail \"the linked entry was not read, or it reaches a host call\") (by decide +kernel)"),
             Property::Termination | Property::NoWait if scratched.contains(&f) => {
                 record["requires"]=json!("fresh child, successful nonblocking runtime calls");
                 writeln!(text,"
@@ -1185,7 +1185,7 @@ theorem {label}_bytes (r : Regions) (child : W) (ok : (r.create child).isSome = 
 theorem {label}_bytes : noHost linked_{f} ∧
     ∀ (rt : HaleWord.Runtime), ABI.live .{abi} rt → ∀ xs : List W, xs.length = {arity} →
       ∃ y, invoke .{abi} {arity} linked_{f} rt (ABI.pack .{abi} rt xs) = some y := by
-  have h : noHost linked_{f} := by unfold noHost; decide +kernel
+  have h : noHost linked_{f} := by unfold noHost; first | decide +kernel | fail \"the linked entry was not read, or it reaches a host call\"
   refine ⟨h, ?_⟩
   intro rt live xs n
   rw [invoke_live linked_{f} rt xs live n]
