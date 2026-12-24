@@ -62,16 +62,15 @@ pub(super) fn base(text: &mut String) {
 
 /// The Lean a record method's linked proof stands on: the same, and
 /// the ownership layout its second theorem is stated over.
-pub(super) fn prelude(text: &mut String) {
+pub(super) fn prelude(text: &mut String, model: &ApplicationModel) {
     session::readers(text);
     base(text);
     let owned = include_str!("../../../../../../../../lean/Verification/Owned.lean");
     if !text.contains(owned) {
-        let handles = include_str!("../../../../../../../../lean/HaleCore/Language/Handles.lean");
-        let regions = include_str!("../../../../../../../../lean/HaleCore/Language/Regions.lean");
-        // Artifact imports Proofs, which already imports HaleCore.
-        text.push_str(handles.strip_prefix("import HaleCore.Semantics\n").unwrap());
-        text.push_str(regions.strip_prefix("import Language.Handles\n").unwrap());
+        use crate::verbs::check::lean::replay::buffer;
+        if buffer::selected(model).is_empty() {
+            buffer::ownership(text);
+        }
         text.push_str(owned);
     }
 }
@@ -326,7 +325,7 @@ pub(super) fn emit(
     } else {
         (".four", 4)
     };
-    prelude(text);
+    prelude(text, model);
     let native = if let Some(decode) = decode {
         let (panic, mut targets) = routines(target, bytes)?;
         let calls = lean_list(&targets.values().copied().collect::<Vec<_>>());

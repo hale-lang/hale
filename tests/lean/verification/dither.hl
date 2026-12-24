@@ -1,0 +1,19 @@
+// Clear two nonadjacent control bits after a data-dependent bias.
+// Observe both the signed residual and the separate offset.
+fn offset(noise: Int) -> Int { return noise & 3; }
+fn residual(x: Int, noise: Int) -> Int {
+    let value = (x & 63) - 32;
+    let adjusted = value + offset(noise);
+    return value - (adjusted & -11);
+}
+group adjustments = { offset };
+group sensors = { residual };
+claims {
+    bounded: require ensures(all adjustments, result >= 0 && result <= 3);
+    error: require ensures(all sensors, result >= -3 && result <= 10);
+}
+fn main() {
+    std::test::assert(residual(33, 3) == -3, "add the full bias");
+    std::test::assert(residual(42, 0) == 10, "clear both bits");
+    std::test::assert(residual(31, 0) == 10, "negative input");
+}

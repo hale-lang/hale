@@ -3834,6 +3834,367 @@ including signed extremes, can refute other universal statements.
 No finite sample proves one. Lean receives the original conditional
 expressions, signed `BitVec.toInt` comparisons and explicit binders.
 
+A closed conjunction of signed inequalities can also use inclusive
+integer intervals. This search uses at most 512 nodes of the substituted
+goal. The checker takes a nonnegative literal mask as an upper bound,
+computes sums and differences, and checks all four corners of each
+product. Every arithmetic bound must fit signed 64-bit words. A mask
+observes only the selected bits of its operand, which can itself wrap.
+
+To bound a difference more tightly, the checker can pair sums or
+differences, factor out an identical multiplicand on either side,
+and cancel identical terms. For masks of the same word, a subset of
+the original mask loses exactly the bits in the set difference.
+For masks retaining the sign bit, the complement bounds the nonnegative
+discarded part. A bound on the original word then gives a signed bound
+on the kept part. In a comparison `x - (y & mask)` the compiler can add
+that discarded part to a separately checked bound on `x - y`. For
+`y = x + bias` the difference before masking is the negated bias.
+The bias itself can depend on other inputs. A power-of-two step and a
+half-step positive bias thus describe nearest rounding with ties toward
+positive infinity. The general rules also support nonadjacent bits.
+
+These are word identities. Before using the tighter bound the checker
+also establishes that subtracting the two independently bounded
+results cannot wrap. The generated `signed_C_M_D` lemma for a tightened
+top-level difference states the integer bound and equality of the
+integer difference to the interpreted word subtraction. Its indices
+identify the claim ordinal, member position and distinct difference.
+Each `HaleIR.Range` application checks the original operands. The interval
+calculation and the choice of cancellation steps need no trust.
+Failure to find such a derivation gives no evidence against the claim.
+
+A result-only `ensures` contract may also select a function with
+one or more fixed `[Int; N]` inputs and optional scalar `Int` arguments.
+Extents must be integer literals. This projection admits statically
+resolved calls with explicit arguments, direct array parameter forwarding,
+immutable reads, local integer updates and finite literal ranges under
+the existing expansion budget. A subscript must be closed after local
+substitution and range expansion. Dynamic subscripts, branching access
+paths, opaque callees and unsupported operations leave the dependent
+computation open.
+
+The model's `Buffer` records each parameter's extent or scalar kind,
+the positional input slots, each projected load, and the
+returned typed expression over the slots. Repeated reads of the same
+parameter and element share one slot. Every subscript keeps its closed
+word expression, including those of unused reads. `HaleIR.Buffer.loaded`
+checks that its interpreted signed value is nonnegative and strictly
+within the declared extent and that the chosen slot denotes that
+parameter and index. `Bounded` covers every one of the eight byte offsets
+within the array. A literal range records loads after expansion. A
+count-independent rate in a symbolic repeated addition uses its fixed
+read footprint once, even when the dynamic count is zero. No read
+multiplicity or timing claim follows. `HaleIR.Buffer.Ensures` states the result contract
+and unchanged memory for every read-only invocation. The generated
+proof specializes a universal word theorem to values supplied by the
+buffer view. It allows overlapping read-only arrays.
+
+For each projected array function F in a selected group,
+`MANIFEST.json.buffers` records its signature, footprint, number of
+loads, `bounds_F` root, and the assumptions for its ownership conclusion.
+The fixed-array access proof remains available independently of a
+failed result bound. Ingestion checks these roots separately from
+claim ordinals. Logical bounds require no runtime contract. Ownership
+requires a layout for every declared word, using `WordAt` in the
+current arena generation, and permission for the caller, including
+a loan if the holder is foreign. The theorem derives per-byte
+reachability and liveness and identifies the owner for private storage.
+The extraction of the signature and expressions from checked syntax
+remains trusted. Read-only proofs also trust call substitution and
+range expansion. The runtime must bind the views, byte decoder and
+permissions to actual allocations.
+
+A fixed-array function may assign with `=` to distinct elements of
+one array parameter. Each subscript must be closed after substituting
+actual arguments and literal range indices. The destination parameter
+must be unread before the first write. Later array reads must use that
+parameter at a previously written subscript. Every right-hand side
+must depend only on pre-state slots. These restrictions avoid treating
+potentially aliased views as distinct. Repeated destinations, stores
+in an input-dependent loop and dependencies on a prior write require
+further evidence and leave the corresponding contract open. Local
+copies and output aliases are never silently substituted for the
+caller's array.
+
+The application model records an `Assignment` with its parameter,
+ordered list of stores and raw return expression. Each store has a
+subscript expression, value over pre-state slots, subsequent read
+indices and one extra post-state slot. For a single store the Lean
+transition `Assignment.run` writes eight bytes into
+the supplied memory and decodes that word from the resulting memory.
+`store_F` checks the slot, every later read index, and the equality
+of the interpreted return with the expression used for result
+reasoning. The proof of `Assignment.Safe` covers byte bounds without
+premises. For any view with a round-trip word codec it gives the
+written value and confines changes to the specified eight bytes.
+Given layout, exclusive permission on the destination and separation
+from the input allocations, it derives ownership and preservation of
+all input bytes. Aliased arrays retain the byte write bound and
+result even when the separation premise is unavailable. These
+conditions and the independent store root are recorded in
+`buffers[].store`. The byte codec, layout and projection of the
+source actions still need binding to the actual implementation.
+
+For this fragment `bytes_F` specializes the same transition to the
+little-endian `HaleMemory` used by linked implementations. Its exact
+premise is `base.toNat + 8 * N ≤ 2^64` for every declared array,
+including the destination. It derives the shared `readLE` value for
+each input slot, the `replace` update with the assigned word's
+`octets`, the subsequent `readLE` of that value and preservation
+outside the destination span. This theorem constructs the codec and
+requires no user-supplied byte conversion axiom. It uses natural
+addresses in the target heap and proves agreement with the modular
+application addresses under that extent premise. A concrete target
+may need a tighter address limit, allocation facts and code evidence.
+
+For a writing function the optional `execution_F` theorem relates an
+ordered source routine to this projected transition. The compiler
+retains local bindings, original scalar arguments, resolved calls,
+subscript expressions and array actions before substituting into
+the result. Array parameters of callees identify their entry
+parameter positions. `HaleIR.Buffer.Source.execute` evaluates each
+index in its current frame, checks bounds, reads or updates the
+current byte memory and passes that memory across calls. Literal ranges
+retain their endpoints and inclusion flag. The interpreter supplies the
+indices in order and requires exhaustion before continuing. Pure tails
+use `HaleIR.Program`. The shared `RefinesBy` relation compares the
+whole return and post-state pair for every view, round-trip codec and
+input memory, including the possibility of a failed access. It also
+specializes to the same `HaleMemory` observation as `bytes_F`.
+
+The `buffers[].execution` row records a separate proof or an open
+projection. An unavailable callee, an input-dependent range, a store
+after a readback, or more than 128 ordered operations leaves this
+extra projection open. Independent arithmetic and footprint proofs
+remain available. Selecting the checked declarations, resolving
+parameter ports and copying the loop body into the source routine
+remain trusted. The proof checks evaluation of those steps and calls,
+including argument substitution, against the actual projected values
+and effects.
+
+With `--lean-derive`, `buffers[].execution.calls` can name an additional
+`buffer_calls_F` theorem for a writing function with calls. It includes
+`execution_F` and checks a separate ordered list of caller and callee
+IDs against `source_F`. A call enters the selected function for its
+body and resumes in its original caller. Repeated calls, discarded
+results and calls in pure suffixes retain their positions. Pure
+suffixes use the same `Program.Calls` predicate as scalar routines.
+Every pair must occur in the direct typed sites and the full model
+edges. Lean derives a call step on that model and on every model
+successfully derived from those lower rows.
+
+The list is a traversal of the supplied code, independent of the
+return and memory observation. The compiler still resolves each source
+occurrence to a declaration, specializes its array ports and supplies
+the callee body. The lower rows establish membership of the direct
+pair and do not encode occurrence order. Ingestion checks the root's
+dependency on the same ordered execution. It gives this theorem no
+additional model claim or linked credit. A missing direct pair leaves
+the call binding open. A skipped or disabled derivation omits it.
+In both cases the other buffer guarantees remain available.
+
+With multiple stores, `HaleIR.Buffer.Scatter.Program` commits each
+word in source order. The proof checks the modular distances between
+word offsets in both directions, so even wraparound overlap is
+excluded. Each pair consumes a unit of projection work. Every read
+of an assigned value must select its own post-state slot. Distinctness
+ensures the value survives all later writes. The generated `store_F`
+proves all word bounds and the return expression over the final
+memory. The corresponding `bytes_F` proves the shared sequence of
+`HaleMemory.replace` updates, every decoded word and equality of
+pre- and post-state bytes outside the union of the spans, including
+gaps between words. These symbols are local to the function.
+`buffers[].store.words` lists slot numbers in write order along with
+the actual array indices and read counts.
+
+When a proved array contract uses an exact signed comparison of the
+entire returned difference, `transfer_C_M` exposes the two operands as
+`HaleIR.Expr` terms over the same input slots. It proves their signed
+integer difference lies in the discovered inclusive interval. This
+theorem cannot be obtained from two separate claims about the outputs.
+A difference nested in another expression is insufficient to bound
+the whole return value.
+
+`HaleIR.Buffer.Transfer` gives two independent composition rules.
+For a returned word, a signed interval on the right operand minus the
+reported result adds to the source interval on left minus right.
+A failed outcome has a reason and gives no numeric guarantee.
+For a call with a byte write footprint excluding the input allocations,
+the layout establishes preservation of all declared input bytes and
+equality of the input environments even on failure. Scratch and output
+bytes may have changed. The preservation rule needs no value contract.
+Even after a failed call, rerunning the right operand in post-call memory
+returns a value within the original interval relative to the pre-call
+reference. This fallback theorem requires only layout and preservation.
+The value rule needs no write permission. `Store` discharges the frame
+premise for a single word destination with a valid output index, a
+private live slot, an allocation distinct from each input, permission
+and a write bound on its eight bytes. The host must identify any
+externally returned result with its actual observation, such as
+`Output.word` decoded after the call.
+
+`MANIFEST.json.external_transfers` records the source interval,
+the conditional result and preservation assumptions and the absence
+of a failure value guarantee. The optional single-word frame rule
+lists its own placement, permission, separation and write premises.
+Ingestion audits the roots without crediting an external implementation
+or target binding. For a writing function, the right operand must
+also equal the actual expression stored. The generated
+`Assignment.Transfer` relates the pre-state reference to the decoded
+post-state word. Under the external frame contract it covers the word
+rewritten by the source after a failure. The codec assumption for
+these observations is separate from the external result and
+preservation assumptions. The manifest keeps the pure recomputation
+in `fallback` and its decoded store in `written.fallback`, so an
+unknown codec leaves the pure guarantee available.
+
+For an assigned comparison, `transfer_C_M` proves
+`HaleIR.Buffer.LittleEndian.Transfer`. Its `source` field contains
+the abstract computation and external contracts. Its `projection`
+field relates each pre-state load, including repeats, to the exact
+`readLE` used at the evaluated source subscript, and the store to
+the updated heap. Its `outcome` field proves the actual return is
+the reference minus the decoded post-state destination word and
+bounds that signed mathematical difference. It derives the owner
+and input frame for a valid placement. The external result rule
+uses that decoded word. If the device fails, a valid input layout
+and the write contract suffice to bound the word observed after
+rerunning the source.
+These little-endian observations all require the extent premise
+stated above. The manifest lists the additional ownership and
+fallback premises separately in the transfer's `little_endian` row.
+
+For multiple stores the compiler checks each explicit difference between
+a pre-state expression and a post-state word in the return expression.
+A component report names one reference per written slot.
+`HaleIR.Buffer.Scatter.Transfer.declared` checks that the projected return
+expression contains a comparison for every reported slot and that all
+its comparisons use structurally identical pre-state references. This
+includes comparisons inside guards and zero-weight terms, even if their
+own bounds could not be proved. Conflicting references leave just that
+slot unresolved. Other components and scalar claims remain independent.
+If a development package predates the `Transfer.declared` check,
+regenerate its scatter proofs before auditing component coverage.
+Each reported comparison also needs a signed error proof for that same
+reference and assigned value. No component interval follows from an aggregate
+bound alone. A `HaleIR.Buffer.Scatter.Transfer` root proves the
+component intervals against decoded words of the same final heap.
+Its `device` rule substitutes one external call, with one optional
+failure reason and one post-call heap. On success it reads each
+reported destination from that heap and adds the device's own signed
+error interval for that word. Failure carries no error guarantee.
+Preservation and source fallback still require an input layout and
+a frame. The source's `externalFrame` rule can discharge the latter
+for a private, separate output under the placement premises if all
+external writes stay within the destination spans. It works on partial
+writes and failure too.
+
+For a scatter, `Program.iterate` applies the same source update to the
+previous byte heap any finite number of times. With the same view,
+`Projected.repeatFrame` preserves every byte outside the written spans
+for all iteration counts. This conclusion needs no placement premise.
+`Projected.repeatInputs` also preserves the complete input bytes and
+the values used by the computation under the extent and placement
+premises. `Transfer.repeated` then identifies every reported word on the
+next call with its first value and checks its error against the original
+reference. These statements concern calls with the same scalar inputs
+and no intervening transitions. Repeated *external* calls still need
+the device and frame contracts on each invocation.
+
+If the ordered execution and component transfer are both available,
+`trajectory_F` composes them. Its `observe` field runs the actual
+`Source.Routine` on the memory returned by every previous invocation.
+After any number of prior calls it proves the next return, updated heap
+and unchanged bytes outside the writes. For each reported component it
+also proves the decoded value and signed error under the placement
+premises. The optional `trajectory` entry in the transfer names this
+theorem and the ordered execution root. Ingestion checks their function
+indices and includes both bodies. An open execution removes this joint
+root while leaving independent component and frame proofs intact.
+
+The `transfer_buffer_F` root is attached to the function. It remains
+available if an aggregate return contract is unresolved or refuted.
+It carries `origin: "buffer"` and has no claim ordinal. A transfer
+with `scope: "written_components"` lists each proved
+`slot`, destination `index` and signed `error` in `components`.
+`complete` is checked against the ordered list of all written slots.
+Any missing slots appear in `unresolved_slots`. This measures coverage
+of the writes, independent of the aggregate claim and excluding gaps.
+If there are no such proofs the package omits that transfer. Ingestion
+checks that the observations and missing slots partition the listed
+writes. Before reporting coverage, ingestion imports the built package
+and checks the type of the transfer and any attached trajectory against
+the actual observation list and completeness bit. Kernel reduction
+compares the argument widths, input slots, load count, destination port,
+ordered indices, readback counts and each signed interval endpoint.
+Changing both manifest tables cannot substitute a different destination.
+
+For scalar transfers, the reader recovers the operands from the proved
+computation or the assignment’s expanded return value. It checks the
+interval against the transfer theorem and compares direct declaration
+identities so equal buffer shapes cannot stand in for one another.
+The report and reader share the same conditional requirements for the
+codec, layout, ownership, external calls and fallback. Dropping a frame
+premise or changing a conditional status stops coverage generation.
+The binding of an external device to its post-call heap and source
+extraction still need separate evidence.
+
+**Status-returning device calls and local recovery**
+
+For example, in `tests/lean/verification/accelerated_layer.hl`, a C
+function receives an opaque handle and three packed scalar words. A
+nonzero reply runs the ordinary rounded layer on the heap left by the
+device. The caller returns the original status in either case. The C
+ABI for this path uses `Int` arguments and result. The fixed arrays
+stay in Hale.
+
+With `--lean-derive`, an optional `dispatches` array under a component
+transfer records each such caller. The compiler projects a call binding,
+a guard comparing the reply with a literal success status, one local
+fallback on inequality, and the returned reply. The fallback receives
+the unchanged parameter prefix, and the remaining scalar parameter is
+the first C argument. The other arguments are exactly the fallback's
+ordered input footprint. The compiler checks scalar and indexed reads,
+argument widths and both resolved declarations, including imports.
+A different protocol or missing call binding leaves the ordinary
+execution and component proofs available.
+
+`dispatch_O_E_F` ties the caller O to the distinct external E and local
+fallback F, the typed call edges and the fallback's ordered trajectory.
+The `HaleIR.Buffer.Scatter.Dispatched` theorem uses a host relation
+indexed by the selected function, actual words, initial heap, status
+and resulting heap. It preserves separate conclusions.
+
+- For any observed call and fitting array extents, execution returns
+  the observed status and exactly the device heap on success or the
+  fallback update of that heap on failure.
+- On success, each decoded result differs from the reference by the
+  sum of the certified local interval and the assumed device error
+  interval relative to the local word. A status alone gives no bound.
+- If the host writes only the listed output words on every outcome,
+  the final heap preserves bytes outside these words. With layout,
+  live private output and separate input allocations this also gives
+  input preservation and ownership. On failure the same premises
+  recover the original local error bounds even after a partial write.
+  No accuracy contract for the failed computation is needed.
+- The `repeated` field covers any finite sequence of actual dispatch
+  executions with the same scalar inputs, handle and buffer bases.
+  Success and failure can alternate. The frame contract must hold at
+  every reachable heap. This preserves the bytes outside the written
+  words throughout the sequence. Under the placement premises each
+  call still reads the original input words, so subsequent comparisons
+  use the initial reference. Each successful device result still needs
+  its own error contract.
+
+Ingestion checks the immediate trajectory and execution dependencies
+and compares the dispatch, ordered reads, extents and success status to
+the imported theorem. The model assumes no termination of the host
+call. Source extraction, linking the selected C implementation, mapping
+the handle to the right allocation and relating its actual status and
+heap to the host contract remain external obligations. The conditional
+root contributes no additional model claim or linked evidence.
+
 For an uncertified proof claim, the diagnostic records the first
 obligation that still blocks the proof. In bounded case search this is
 the first failed leaf of the unsuccessful derivation, with assumptions

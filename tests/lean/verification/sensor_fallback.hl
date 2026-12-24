@@ -1,0 +1,18 @@
+@ffi("c") fn meter(key: Int, value: Int) -> Int;
+fn sample(xs: [Int; 1], dst: [Int; 3]) -> Int {
+    let data = xs[0];
+    let x = data & 255;
+    dst[0] = data & 252;
+    dst[2] = data & 240;
+    return (x - dst[0]) + (x - dst[2]);
+}
+fn observe(xs: [Int; 1], dst: [Int; 3], key: Int) -> Int {
+    let reply = meter(key, xs[0]);
+    if reply != 7 { sample(xs, dst); }
+    return reply;
+}
+group sensors = { sample };
+claims {
+    lower: require ensures(all sensors, result >= 0);
+}
+fn main() { }

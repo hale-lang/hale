@@ -435,6 +435,106 @@ impl MeasuredBody {
     }
 }
 
+/// One independent element assignment.
+#[derive(Clone, Debug)]
+pub struct WordStore {
+    /// Closed word expression selecting the destination element.
+    pub index: Term,
+    /// Word assigned, expressed over the pre-state slots of this buffer.
+    pub value: Term,
+    /// Subsequent subscript expressions, each checked against the
+    /// destination index. Repeated reads remain distinct here.
+    pub readback: Vec<Term>,
+}
+
+/// Terminal writes to distinct elements of a single parameter.
+#[derive(Clone, Debug)]
+pub struct Assignment {
+    /// Zero-based position of the destination in the outer signature.
+    pub port: usize,
+    /// One or more writes, in execution order.
+    pub stores: Vec<WordStore>,
+    /// Return expression before substituting the post-state slots,
+    /// one for each written word in execution order.
+    pub result: Term,
+}
+
+/// Ordered operations before substituting local bindings, evaluating
+/// subscript expressions, or replacing mutable reads by result slots.
+#[derive(Clone, Debug)]
+pub struct BufferSource {
+    /// Scalar parameter positions. Array operands retain their entry ports.
+    pub params: Vec<usize>,
+    /// Bindings, calls and memory actions in execution order.
+    pub steps: Vec<BufferStep>,
+    /// Return expression over the final local environment.
+    pub result: Term,
+}
+
+/// One action of an ordered array routine.
+#[derive(Clone, Debug)]
+pub enum BufferStep {
+    /// Establish a literal range with its original endpoint convention.
+    Range(i64, i64, bool),
+    /// Consume and bind the next index supplied by the iterator.
+    Iteration,
+    /// Require exhaustion before leaving this range.
+    Done,
+    /// Evaluate the expression in the current frame and bind its value.
+    Save(Term),
+    /// Read the element at the evaluated index in the current memory.
+    Load(usize, Term),
+    /// Store one word at the evaluated destination in the current memory.
+    Store(usize, Term, Term),
+    /// Invoke a resolved callee using the given scalar arguments and
+    /// the same array allocations. Bind the reply in the caller.
+    Call(String, Vec<Term>, Box<BufferSource>),
+}
+
+impl BufferStep {
+    /// Does executing the step append a word to the current environment?
+    pub fn binds(&self) -> bool {
+        matches!(self, Self::Iteration | Self::Load(..) | Self::Save(_) | Self::Call(..))
+    }
+}
+
+/// Resolved status-returning C invocation. On any other status the
+/// caller runs the fallback on its original array and scalar ports.
+#[derive(Clone, Debug)]
+pub struct DeviceCall {
+    /// Canonical external symbol.
+    pub external: String,
+    /// Canonical source fallback.
+    pub fallback: String,
+    /// Final wrapper parameter, passed first to the device.
+    pub handle: usize,
+    /// Subsequent arguments in exact order.
+    pub reads: Vec<(usize, Option<usize>)>,
+    /// The only status for which the source fallback is skipped.
+    pub success: i64,
+}
+
+/// A word computation over the finite footprint of fixed arrays.
+#[derive(Clone, Debug)]
+pub struct Buffer {
+    /// Signature in declaration order. Scalars have no array extent.
+    pub widths: Vec<Option<usize>>,
+    /// Each slot is an input parameter and optionally a word index.
+    /// Repeated reads share slots. Unused reads remain in the footprint.
+    pub reads: Vec<(usize, Option<usize>)>,
+    /// Each load, including repeats. Parameter, closed index expression,
+    /// and slot in the read footprint.
+    pub loads: Vec<(usize, Term, usize)>,
+    /// Each subsequent load of a written location shares its
+    /// corresponding post-state slot.
+    pub assignment: Option<Assignment>,
+    /// For mutable arrays, an independently recorded ordered execution,
+    /// or the reason its projection to this buffer remains open.
+    pub source: Option<Result<BufferSource, &'static str>>,
+    /// Positional expression, with post-state reads substituted.
+    pub value: Term,
+}
+
 /// A finite rectangular sweep that prints one zero-seeded reduction
 /// per coordinate, consuming one fresh word at each update.
 #[derive(Clone, Debug)]
@@ -491,6 +591,10 @@ pub struct SampledCommand {
 
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
+    /// Conditional external calls indexed by the enclosing free function.
+    pub devices: std::collections::BTreeMap<String, DeviceCall>,
+    /// Fixed-array projections indexed by canonical function name.
+    pub buffers: std::collections::BTreeMap<String, Result<Buffer, &'static str>>,
     /// Ordered source steps of explicitly declared run hooks.
     pub lifecycles: std::collections::BTreeMap<crate::FunctionId, lifecycle::Trace>,
     /// Sequenced bodies over the same slots and expressions as the word model.

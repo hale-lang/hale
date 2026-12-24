@@ -12,6 +12,8 @@ use std::{
 };
 
 mod byte_output;
+mod components;
+mod device;
 mod inferred;
 mod lifecycle;
 mod origin;
@@ -103,6 +105,39 @@ fn tally(evidence: &mut [usize; 3], record: &Value) {
     evidence[slot] += 1;
 }
 
+// Only the proof term establishes a bound. Check that the report
+// partitions the actual destination slots before exposing coverage.
+fn component_coverage(row: &Value, indices: &[u64]) -> Result<(), String> {
+    let mut reports = rows(row, "components")?.iter().peekable();
+    if reports.peek().is_none() || row["scope"] != "written_components"
+        || row.get("source_error").is_some()
+    {
+        return Err("invalid vector transfer scope".into());
+    }
+    let mut missing = Vec::new();
+    for (slot, index) in indices.iter().enumerate() {
+        let Some(entry) = reports.next_if(|r| r["slot"] == slot) else {
+            missing.push(slot);
+            continue;
+        };
+        if entry["index"] != *index {
+            return Err(format!("incorrect component destination at slot {slot}"));
+        }
+        let [lo, hi] = rows(entry, "error")? else {
+            return Err(format!("missing error interval at slot {slot}"));
+        };
+        if !matches!((lo.as_i64(), hi.as_i64()), (Some(a), Some(b)) if a <= b) {
+            return Err(format!("invalid signed error interval at slot {slot}"));
+        }
+    }
+    if reports.next().is_some() || row["complete"] != missing.is_empty()
+        || row["unresolved_slots"] != json!(missing)
+    {
+        return Err("inconsistent component coverage".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
     inventory_with_origins(m, &mut origin::Roots::default())
@@ -114,6 +149,7 @@ fn inventory_with_origins<'a>(
 ) -> Result<(BTreeSet<&'a str>, Value), String> {
     let mut roots = BTreeSet::new();
     let mut claims = BTreeMap::new();
+    let mut vectors = BTreeMap::new();
     let mut linked = BTreeSet::new();
     for (key, emitted) in [("theorems", true), ("not_emitted", false)] {
         for row in rows(m, key)? {
@@ -149,6 +185,129 @@ fn inventory_with_origins<'a>(
             }
             if claims.insert(id, claim).is_some() {
                 return Err(format!("duplicate claim ordinal {id}"));
+            }
+        }
+    }
+    if m.get("buffers").is_some() {
+        for row in rows(m, "buffers")? {
+            let id = row["function"].as_u64().ok_or("invalid buffer function id")?;
+            let name = theorem(row, "theorem")?;
+            if name != format!("bounds_{id}") || !roots.insert(name) {
+                return Err(format!("invalid buffer root for function {id}"));
+            }
+            if let Some(execution) = row.get("execution") {
+                if row.get("store").is_none() {
+                    return Err(format!("missing assignment for execution {id}"));
+                }
+                match execution["status"].as_str() {
+                    Some("proved") => {
+                        let root = theorem(execution, "theorem")?;
+                        if root != format!("execution_{id}") || !roots.insert(root) {
+                            return Err(format!("invalid ordered execution for function {id}"));
+                        }
+                    }
+                    Some("open") if execution.get("theorem").is_none() => {}
+                    _ => return Err(format!("invalid execution status for function {id}")),
+                }
+                if let Some(calls) = execution.get("calls") {
+                    if execution["status"] != "proved"
+                        || m["derivation"]["theorem"] != "derivation_checked"
+                        || !m["files"]["Lower.lean"].is_string()
+                    {
+                        return Err(format!("missing execution or typed rows for function {id}"));
+                    }
+                    match calls["status"].as_str() {
+                        Some("proved") => {
+                            let root = theorem(calls, "theorem")?;
+                            if root != format!("buffer_calls_{id}") || !roots.insert(root) {
+                                return Err(format!("invalid call binding for function {id}"));
+                            }
+                        }
+                        Some("open") if calls.get("theorem").is_none() && calls["reason"].is_string() => {}
+                        _ => return Err(format!("invalid call binding status for function {id}")),
+                    }
+                }
+            }
+            if let Some(store) = row.get("store") {
+                if store.get("words").is_some() {
+                    let mut indices = Vec::new();
+                    let mut offsets = BTreeSet::new();
+                    for (slot, word) in rows(store, "words")?.iter().enumerate() {
+                        let index = word["index"].as_u64().ok_or("invalid output index")?;
+                        if word["slot"] != slot || !offsets.insert(index.wrapping_mul(8)) {
+                            return Err(format!("invalid word {slot} for function {id}"));
+                        }
+                        indices.push(index);
+                    }
+                    if indices.len() < 2 {
+                        return Err(format!("missing output words for function {id}"));
+                    }
+                    vectors.insert(id, indices);
+                }
+                let root = theorem(store, "theorem")?;
+                if root != format!("store_{id}") || !roots.insert(root) {
+                    return Err(format!("invalid store root for function {id}"));
+                }
+                let root = theorem(&store["little_endian"], "theorem")?;
+                if root != format!("bytes_{id}") || !roots.insert(root) {
+                    return Err(format!("invalid byte memory root for function {id}"));
+                }
+            }
+        }
+    }
+    if m.get("external_transfers").is_some() {
+        for row in rows(m, "external_transfers")? {
+            let function = row["function"].as_u64().ok_or("invalid transfer function")?;
+            let name = theorem(row, "theorem")?;
+            if !roots.contains(format!("bounds_{function}").as_str()) || !roots.insert(name) {
+                return Err(format!("invalid transfer root for function {function}"));
+            }
+            if let Some(indices) = vectors.get(&function) {
+                if row["origin"] != "buffer" || row.get("ordinal").is_some()
+                    || row.get("member").is_some() || name != format!("transfer_buffer_{function}")
+                {
+                    return Err(format!("invalid component transfer for function {function}"));
+                }
+                component_coverage(row, indices)?;
+                if let Some(run) = row.get("trajectory") {
+                    let ordered = theorem(run, "execution")?;
+                    let root = theorem(run, "theorem")?;
+                    if ordered != format!("execution_{function}")
+                        || !roots.contains(ordered)
+                        || root != format!("trajectory_{function}")
+                        || !roots.insert(root)
+                    {
+                        return Err(format!(
+                            "invalid repeated execution for function {function}"
+                        ));
+                    }
+                }
+            } else {
+                if row.get("trajectory").is_some() {
+                    return Err(format!("missing component stores for function {function}"));
+                }
+                let id = ordinal(row)?;
+                let member = row["member"].as_u64().ok_or("invalid transfer member")?;
+                if !claims.get(&id).is_some_and(|c| !c["model"].is_null())
+                    || name != format!("transfer_{id}_{member}") || row.get("components").is_some()
+                    || row["scope"] == "written_components" || row.get("origin").is_some()
+                {
+                    return Err(format!("invalid transfer root for claim {id}"));
+                }
+            }
+            if let Some(written) = row.get("written") {
+                let root = theorem(written, "theorem")?;
+                if root != format!("store_{function}") || !roots.contains(root) {
+                    return Err(format!("missing store evidence for transfer {name}"));
+                }
+                let bytes = theorem(&row["little_endian"], "theorem")?;
+                if bytes != format!("bytes_{function}") || !roots.contains(bytes) {
+                    return Err(format!("missing byte projection for transfer {name}"));
+                }
+            } else if row.get("little_endian").is_some()
+                || roots.contains(format!("store_{function}").as_str())
+            {
+                return Err(format!("missing written result for transfer {name}"));
             }
         }
     }
@@ -760,6 +919,7 @@ fn inventory_with_origins<'a>(
             }
         }
     }
+    device::inventory(m, &mut roots)?;
     inferred::inventory(m, &mut roots)?;
     lifecycle::inventory(m, &mut roots)?;
     if roots.is_empty() {
@@ -777,6 +937,7 @@ fn inventory_with_origins<'a>(
     let mut summary = json!({
         "claims":claims.len(),"model_theorems":claims.len()-open.len(),
         "linked_claims":linked.len(),"open_ordinals":open,"model_only_ordinals":model_only,
+        "buffers":m["buffers"],"external_transfers":m["external_transfers"],
         "claim_rows":claims.into_values().collect::<Vec<_>>(),
         "evidence":{"template":evidence[0],"instruction_semantics":evidence[1],"unknown":evidence[2]},
         "theorem_roots":roots.len(),"target":a["target"],"artifact_sha256":a["sha256"],
@@ -797,6 +958,19 @@ fn inventory_with_origins<'a>(
 /// constants before walking dependencies or folding imported modules.
 /// The transitive cone of a caller can contain several valid leaves.
 fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(), String> {
+    device::check_callees(m, declarations)?;
+    for row in m["buffers"].as_array().into_iter().flatten() {
+        let execution = &row["execution"];
+        if let Some(name) = execution["calls"]["theorem"].as_str() {
+            let expected = theorem(execution, "theorem")?;
+            let proof = declarations.get(name).ok_or_else(|| format!("missing theorem `{name}`"))?;
+            let direct = proof.proof_uses.iter().filter(|dep| dep.strip_prefix("execution_")
+                .is_some_and(|id| id.parse::<u64>().is_ok()));
+            if !direct.map(String::as_str).eq([expected]) {
+                return Err(format!("ordered execution dependency mismatch for {name}"));
+            }
+        }
+    }
     for row in m["method_projections"].as_array().into_iter().flatten() {
         let name = theorem(row, "theorem")?;
         let proof = declarations.get(name).ok_or_else(|| format!("missing theorem `{name}`"))?;
@@ -1011,6 +1185,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     }
     check_files(dir, &manifest)?;
     check_inventory(&manifest, &lake, dir, &path)?;
+    components::check(&manifest, &lake, dir, &path)?;
     if !Command::new(&lake)
         .current_dir(dir)
         .args(["env", "lean", "--run"])
@@ -1034,6 +1209,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     structural::observations(&manifest, &lake, dir, &path)?;
     check_callees(&manifest, &rows)?;
     byte_output::dependencies(&manifest, &rows, &lake, dir, &path)?;
+    components::links(&manifest, &rows)?;
     sampling::check(&manifest, &rows)?;
     sampling::confirm(&manifest, &lake, dir, &path)?;
     wasm_receiver::histories(&manifest, &rows)?;
@@ -1074,6 +1250,82 @@ fn wasm_input(target: &Value, bytes: &[u8]) -> Result<Option<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn array_safety_and_transfer_are_independent_of_target_evidence() {
+        let mut m = json!({
+            "theorems":[{"ordinal":2, "theorem":"c_2"}], "not_emitted": [],
+            "buffers":[{"function":7, "theorem":"bounds_7"}],
+            "external_transfers":[{"ordinal":2, "member":1, "function":7,
+                "theorem":"transfer_2_1", "success":{"status":"conditional"}}]
+        });
+        let (roots, summary) = inventory(&m).unwrap();
+        assert_eq!(roots, BTreeSet::from(["bounds_7", "c_2", "transfer_2_1"]));
+        assert_eq!(summary["linked_claims"], 0);
+        assert_eq!(summary["external_transfers"], m["external_transfers"]);
+        for key in ["ordinal", "member", "function"] {
+            let mut wrong = m.clone();
+            wrong["external_transfers"][0][key] = json!(9);
+            assert!(inventory(&wrong).is_err());
+        }
+        m["external_transfers"][0]["written"] = json!({"theorem":"store_7"});
+        assert!(inventory(&m).is_err());
+        m["buffers"][0]["store"] = json!({"theorem":"store_7"});
+        assert!(inventory(&m).is_err());
+        m["buffers"][0]["store"]["little_endian"] = json!({"theorem":"bytes_7"});
+        assert!(inventory(&m).is_err());
+        m["external_transfers"][0]["little_endian"] = json!({"theorem":"bytes_7"});
+        let roots = inventory(&m).unwrap().0;
+        assert!(roots.contains("store_7") && roots.contains("bytes_7"));
+        let mut ordered = m.clone();
+        ordered["buffers"][0]["execution"] = json!({"status":"proved", "theorem":"execution_7"});
+        assert!(inventory(&ordered).unwrap().0.contains("execution_7"));
+        ordered["buffers"][0]["execution"]["theorem"] = json!("execution_6");
+        assert!(inventory(&ordered).is_err());
+        ordered["buffers"][0]["execution"]["status"] = json!("open");
+        assert!(inventory(&ordered).is_err());
+        ordered["buffers"][0]["execution"] = json!({"status":"open","reason":"needs loop invariant"});
+        assert!(!inventory(&ordered).unwrap().0.contains("execution_7"));
+        let mut missing = m.clone();
+        let transfer = missing["external_transfers"][0].as_object_mut().unwrap();
+        transfer.remove("little_endian");
+        transfer.remove("written");
+        assert!(inventory(&missing).is_err());
+        m["buffers"][0]["store"]["theorem"] = json!("store_8");
+        assert!(inventory(&m).is_err());
+        m["buffers"] = json!([]);
+        assert!(inventory(&m).is_err());
+    }
+
+    #[test]
+    fn buffer_calls_require_the_same_execution_and_derived_lower_rows() {
+        let mut m = json!({
+            "theorems":[], "not_emitted":[],
+            "buffers":[{"function":7, "theorem":"bounds_7",
+                "store":{"theorem":"store_7", "little_endian":{"theorem":"bytes_7"}},
+                "execution":{"status":"proved", "theorem":"execution_7",
+                    "calls":{"status":"proved", "theorem":"buffer_calls_7"}}}]
+        });
+        assert!(inventory(&m).is_err());
+        m["derivation"] = json!({"theorem":"derivation_checked","runs":[]});
+        m["files"] = json!({"Derivation.lean":"sha","Lower.lean":"sha"});
+        let (roots, summary) = inventory(&m).unwrap();
+        assert!(roots.contains("buffer_calls_7"));
+        assert_eq!(summary["model_theorems"], 0);
+        assert_eq!(summary["linked_claims"], 0);
+        assert_eq!(summary["buffers"], m["buffers"]);
+        let mut wrong = m.clone();
+        wrong["buffers"][0]["execution"]["calls"]["theorem"] = json!("buffer_calls_8");
+        assert!(inventory(&wrong).is_err());
+        wrong["buffers"][0]["execution"]["calls"]["status"] = json!("open");
+        assert!(inventory(&wrong).is_err());
+        let calls = json!({"status":"open","reason":"missing direct typed call site"});
+        m["buffers"][0]["execution"]["calls"] = calls.clone();
+        let roots = inventory(&m).unwrap().0;
+        assert!(roots.contains("execution_7") && !roots.contains("buffer_calls_7"));
+        m["buffers"][0]["execution"] = json!({"status":"open","calls":calls});
+        assert!(inventory(&m).is_err());
+    }
 
     #[test]
     fn sampling_inventory_records_each_slot_once_under_a_proved_claim() {
@@ -1206,6 +1458,52 @@ mod tests {
         m["sampling"][0]["ordinal"] = json!(0);
         m["sampling"][0]["theorem"] = json!("c_0_sampling_1");
         assert!(inventory(&m).is_err());
+    }
+
+    #[test]
+    fn written_components_must_match_the_stores_and_report_missing_slots() {
+        let m = json!({
+            "theorems":[{"ordinal":2, "theorem":"c_2"}], "not_emitted": [],
+            "buffers":[{"function":7, "theorem":"bounds_7",
+                "store":{"theorem":"store_7", "little_endian":{"theorem":"bytes_7"},
+                    "words":[{"slot":0,"index":5}, {"slot":1,"index":3}]}}],
+            "external_transfers":[{"origin":"buffer", "function":7,
+                "theorem":"transfer_buffer_7", "written":{"theorem":"store_7"},
+                "little_endian":{"theorem":"bytes_7"}, "scope":"written_components",
+                "components":[{"slot":1,"index":3,"error":[-7,2]}],
+                "complete":false,"unresolved_slots":[0]}]
+        });
+        assert_eq!(inventory(&m).unwrap().1["linked_claims"], 0);
+        let mut joined = m.clone();
+        joined["external_transfers"][0]["trajectory"] =
+            json!({"execution":"execution_7","theorem":"trajectory_7"});
+        assert!(inventory(&joined).is_err());
+        joined["buffers"][0]["execution"] = json!({"status":"proved","theorem":"execution_7"});
+        assert!(inventory(&joined).unwrap().0.contains("trajectory_7"));
+        for (key, bad) in [("execution", "execution_8"), ("theorem", "trajectory_8")] {
+            let mut wrong = joined.clone();
+            wrong["external_transfers"][0]["trajectory"][key] = json!(bad);
+            assert!(inventory(&wrong).is_err());
+        }
+        for (key, bad) in [
+            ("ordinal", json!(2)),
+            ("origin", json!("claim")),
+            ("complete", json!(true)),
+            ("unresolved_slots", json!([])),
+            ("components", json!([{"slot":1,"index":5,"error":[-7,2]}])),
+            ("components", json!([{"slot":1,"index":3,"error":[2,-7]}])),
+            ("scope", json!("returned_value")),
+        ] {
+            let mut wrong = m.clone();
+            wrong["external_transfers"][0][key] = bad;
+            assert!(inventory(&wrong).is_err());
+        }
+        let mut missing = m.clone();
+        missing["buffers"][0]["store"].as_object_mut().unwrap().remove("words");
+        assert!(inventory(&missing).is_err());
+        let mut duplicate = m.clone();
+        duplicate["buffers"][0]["store"]["words"][0]["index"] = json!(3);
+        assert!(inventory(&duplicate).is_err());
     }
 
     #[test]
