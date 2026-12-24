@@ -1,0 +1,31 @@
+// Charges on two accounts of a ledger page, posted to a page of the
+// caller's choice. That can be a fresh page, the page the amounts are
+// read from, or the page of rates.
+fn charge(amount: Int, rate: Int) -> Int {
+    return (amount & 4095) * (rate & 15);
+}
+
+fn settle(page: [Int; 6], rates: [Int; 6], posted: [Int; 6], reserve: Int) -> Int {
+    let first = charge(page[0], rates[1]);
+    let second = charge(page[2], rates[4]);
+    posted[3] = first + (reserve & 7);
+    posted[5] = second;
+    return posted[3] + posted[5];
+}
+
+group postings = { settle };
+claims {
+    owed: require ensures(all postings, result >= 0);
+}
+
+fn main() {
+    let page = [100, 1, 200, 3, 4, 5];
+    let rates = [9, 2, 9, 9, 3, 9];
+    let mut posted = [0, 0, 0, 0, 0, 0];
+    std::test::assert(settle(page, rates, posted, 12) == 804, "both charges and the reserve");
+    std::test::assert(posted[3] == 204 && posted[5] == 600, "posted words");
+    std::test::assert(posted[2] == 0 && posted[4] == 0, "words between them");
+    let mut shared = [100, 2, 200, 9, 3, 9];
+    std::test::assert(settle(shared, shared, shared, 12) == 804, "one page for all three");
+    std::test::assert(shared[3] == 204 && shared[5] == 600 && shared[4] == 3, "posted in place");
+}
