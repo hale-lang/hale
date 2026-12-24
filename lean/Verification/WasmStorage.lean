@@ -21,10 +21,11 @@ private def effect (invoke : Invoke) (s : Storage) : Did → Option (W × Storag
 -- Record that site and reject any later dependence on the chosen path.
 def ready (holes : List Nat) : Term → Bool
   | .read i | .result i => !(holes.contains i)
-  | .plus a _ => ready holes a
-  | .add a b | .mul a b | .sub a b => ready holes a && ready holes b
+  | .arg _ | .lit _ | .frame _ | .image _ | .fresh _ => true
+  | .plus a _ | .shl a _ | .shr a _ => ready holes a
+  | .add a b | .mul a b | .sub a b | .band a b | .bor a b | .bxor a b =>
+    ready holes a && ready holes b
   | .pick _ _ a b y n => ready holes a && ready holes b && ready holes y && ready holes n
-  | _ => true
 
 theorem agree (holes : List Nat) (e e' : Env) (regs : e.reg = e'.reg)
     (extra : e.fresh = e'.fresh) (same : ∀ i, i ∉ holes → e.oracle i = e'.oracle i)

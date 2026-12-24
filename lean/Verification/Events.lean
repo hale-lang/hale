@@ -35,6 +35,11 @@ inductive Term where
   | add (a b : Term)
   | sub (a b : Term)
   | mul (a b : Term)
+  | band (a b : Term)
+  | bor (a b : Term)
+  | bxor (a b : Term)
+  | shl (a : Term) (n : Nat)
+  | shr (a : Term) (n : Nat)
   | pick (bytes : Nat) (rel : Rel) (a b t f : Term)
   deriving DecidableEq, Repr
 
@@ -69,6 +74,11 @@ def Term.hasFrame : Term → Bool
   | .add a b => a.hasFrame || b.hasFrame
   | .sub a b => a.hasFrame || b.hasFrame
   | .mul a b => a.hasFrame || b.hasFrame
+  | .band a b => a.hasFrame || b.hasFrame
+  | .bor a b => a.hasFrame || b.hasFrame
+  | .bxor a b => a.hasFrame || b.hasFrame
+  | .shl a _ => a.hasFrame
+  | .shr a _ => a.hasFrame
   | .pick _ _ a b t f => a.hasFrame || b.hasFrame || t.hasFrame || f.hasFrame
   | _ => false
 
@@ -124,6 +134,11 @@ def Term.eval (sp : Nat) (w : Nat → Nat) (e : Env) : Term → W
   | .add a b => a.eval sp w e + b.eval sp w e
   | .sub a b => a.eval sp w e - b.eval sp w e
   | .mul a b => a.eval sp w e * b.eval sp w e
+  | .band a b => a.eval sp w e &&& b.eval sp w e
+  | .bor a b => a.eval sp w e ||| b.eval sp w e
+  | .bxor a b => a.eval sp w e ^^^ b.eval sp w e
+  | .shl a n => a.eval sp w e <<< n
+  | .shr a n => a.eval sp w e >>> n
   | .pick bytes rel a b t f =>
     if rel.test bytes (a.eval sp w e) (b.eval sp w e) then t.eval sp w e else f.eval sp w e
 

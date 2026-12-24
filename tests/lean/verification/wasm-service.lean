@@ -4,6 +4,15 @@ namespace HaleWasm.Trace
 set_option maxRecDepth 8192
 set_option maxHeartbeats 6000000
 
+-- A bit operation cannot hide a dependency on an inactive load or
+-- an unavailable call result. The literal shift counts remain usable.
+private def bitFields : Term :=
+  .bor (.shl (.band (.read 3) (.lit 255)) 8) (.shr (.bxor (.lit 255) (.result 4)) 1)
+
+example : ready [3] bitFields = false := by decide +kernel
+example : ready [4] bitFields = false := by decide +kernel
+example : ready [1,8] bitFields = true := by decide +kernel
+
 -- A replay with no incidental runtime memory changes. The event
 -- results are checked against the evolving memory, not assigned once
 -- from the entry snapshot.

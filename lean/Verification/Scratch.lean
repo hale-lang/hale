@@ -23,6 +23,11 @@ def Term.expr (regs : List Nat) : Term → Option Expr
   | .add a b => do return .add (← a.expr regs) (← b.expr regs)
   | .sub a b => do return .sub (← a.expr regs) (← b.expr regs)
   | .mul a b => do return .mul (← a.expr regs) (← b.expr regs)
+  | .band a b => do return .band (← a.expr regs) (← b.expr regs)
+  | .bor a b => do return .bor (← a.expr regs) (← b.expr regs)
+  | .bxor a b => do return .bxor (← a.expr regs) (← b.expr regs)
+  | .shl a n => do return .shl (← a.expr regs) n
+  | .shr a n => do return .shr (← a.expr regs) n
   | .pick bytes rel a b t f =>
     if bytes = 8 then do
       return .pick rel.cmp (← a.expr regs) (← b.expr regs) (← t.expr regs) (← f.expr regs)
@@ -97,6 +102,60 @@ theorem Term.expr_eval (regs : List Nat) (sp : Nat) (w : Nat → Nat) (e : Env) 
         simp [ha, hb] at h
         subst h
         simp [Expr.eval, Term.eval, iha xa ha, ihb xb hb]
+  | band a b iha ihb =>
+    intro x h
+    simp only [Term.expr, Option.bind_eq_bind, Option.pure_def] at h
+    cases ha : a.expr regs with
+    | none => simp [ha] at h
+    | some xa =>
+      cases hb : b.expr regs with
+      | none => simp [ha, hb] at h
+      | some xb =>
+        simp [ha, hb] at h
+        subst h
+        simp [Expr.eval, Term.eval, iha xa ha, ihb xb hb]
+  | bor a b iha ihb =>
+    intro x h
+    simp only [Term.expr, Option.bind_eq_bind, Option.pure_def] at h
+    cases ha : a.expr regs with
+    | none => simp [ha] at h
+    | some xa =>
+      cases hb : b.expr regs with
+      | none => simp [ha, hb] at h
+      | some xb =>
+        simp [ha, hb] at h
+        subst h
+        simp [Expr.eval, Term.eval, iha xa ha, ihb xb hb]
+  | bxor a b iha ihb =>
+    intro x h
+    simp only [Term.expr, Option.bind_eq_bind, Option.pure_def] at h
+    cases ha : a.expr regs with
+    | none => simp [ha] at h
+    | some xa =>
+      cases hb : b.expr regs with
+      | none => simp [ha, hb] at h
+      | some xb =>
+        simp [ha, hb] at h
+        subst h
+        simp [Expr.eval, Term.eval, iha xa ha, ihb xb hb]
+  | shl a n ih =>
+    intro x h
+    simp only [Term.expr, Option.bind_eq_bind, Option.pure_def] at h
+    cases ha : a.expr regs with
+    | none => simp [ha] at h
+    | some xa =>
+      simp [ha] at h
+      subst h
+      simp [Expr.eval, Term.eval, ih xa ha]
+  | shr a n ih =>
+    intro x h
+    simp only [Term.expr, Option.bind_eq_bind, Option.pure_def] at h
+    cases ha : a.expr regs with
+    | none => simp [ha] at h
+    | some xa =>
+      simp [ha] at h
+      subst h
+      simp [Expr.eval, Term.eval, ih xa ha]
   | pick bytes rel a b t f iha ihb iht ihf =>
     intro x h
     simp only [Term.expr] at h

@@ -30,6 +30,29 @@ example : [0,1,4,5,10,11].map (armBranch 0xea01003f · 0 0) =
 example : [0,1,4,5,10,11].map (armBranch 0xea01003f · (2^63) 0) =
     [some 1,some 2,some 2,some 1,some 1,some 2] := by decide +kernel
 
+-- `first` on RDI and RSI, then JE: 0 when it is taken, 1 when not.
+private def sysEqual (first : List Nat) (x y : Nat) : Option Nat := do
+  let code := first ++ [0x74,0x06,0xb8,1,0,0,0,0xc3,0xb8,0,0,0,0,0xc3]
+  let r := readSys [] ⟨0,code.length,packed 8 code,[]⟩
+  let (v,_) ← program.run 64 r (r.read 0 {}) [(7,some x),(6,some y)] [] 0 {}
+  v
+
+-- AND and OR leave the zero flag of their result, at either width and
+-- with a literal or a register: and rdi,1; and edi,1; and rdi,rsi;
+-- or rdi,rsi; and edi,esi; or edi,esi.
+example : [sysEqual [0x48,0x83,0xe7,0x01] 5 0, sysEqual [0x48,0x83,0xe7,0x01] 4 0] =
+    [some 1,some 0] := by decide +kernel
+example : [sysEqual [0x83,0xe7,0x01] 5 0, sysEqual [0x83,0xe7,0x01] 4 0] =
+    [some 1,some 0] := by decide +kernel
+example : [sysEqual [0x48,0x21,0xf7] 5 1, sysEqual [0x48,0x21,0xf7] 4 1] =
+    [some 1,some 0] := by decide +kernel
+example : [sysEqual [0x48,0x09,0xf7] 0 1, sysEqual [0x48,0x09,0xf7] 0 0] =
+    [some 1,some 0] := by decide +kernel
+example : [sysEqual [0x21,0xf7] 5 1, sysEqual [0x21,0xf7] 4 1] =
+    [some 1,some 0] := by decide +kernel
+example : [sysEqual [0x09,0xf7] 0 1, sysEqual [0x09,0xf7] 0 0] =
+    [some 1,some 0] := by decide +kernel
+
 -- Fill YMM0 with 11, 12, 13 and 14 from [RSI], run `middle`, store it
 -- at [RDI] and return the word at 8*i.
 private def ymm (middle : List Nat) (i : Nat) : Option Nat := do
