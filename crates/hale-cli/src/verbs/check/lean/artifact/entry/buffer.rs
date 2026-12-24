@@ -146,11 +146,21 @@ fn vectors(target: TargetSpec, code: &[u8]) -> bool {
     match target.arch {
         // Data processing on vectors, loads and stores with V set, and
         // the scalable vector extension.
-        TargetArch::Aarch64 => code.chunks_exact(4).any(|w| {
-            let w = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
-            let vector = w >> 25 & 7 == 7 || (w >> 25 & 5 == 4 && w >> 26 & 1 == 1);
-            (vector && !followed_word(w)) || w >> 25 & 15 == 2
-        }),
+        TargetArch::Aarch64 => {
+            // The registers that ADRP has given a page. A vector loaded
+            // from there is a constant beside the code, which is not read.
+            let mut pages = 0u32;
+            code.chunks_exact(4).any(|w| {
+                let w = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+                let vector = w >> 25 & 7 == 7 || (w >> 25 & 5 == 4 && w >> 26 & 1 == 1);
+                if w & 0x9f00_0000 == 0x9000_0000 {
+                    pages |= 1 << (w & 31);
+                }
+                let load = w & 0xffc0_0000 == 0x3dc0_0000 || w & 0xffc0_0000 == 0xfd40_0000;
+                let constant = load && pages >> (w >> 5 & 31) & 1 == 1;
+                (vector && !followed_word(w)) || constant || w >> 25 & 15 == 2
+            })
+        }
         // The two-byte opcodes between the moves of a vector register
         // and the last of its integer operations, less the branches,
         // conditional moves, multiplication and extensions among them.
@@ -403,5 +413,14 @@ mod tests {
             0xd65f_03c0,
         ];
         assert!(!read.into_iter().any(arm));
+        // adrp x8 with ldr q0,[x8], a constant, and with ldr q0,[x1].
+        let after_page = |load: u32| {
+            let code: Vec<u8> = [0x9000_0008u32, load]
+                .iter()
+                .flat_map(|w| w.to_le_bytes())
+                .collect();
+            vectors(TargetSpec::parse("aarch64-apple-darwin").unwrap(), &code)
+        };
+        assert!(after_page(0x3dc0_0100) && !after_page(0x3dc0_0020));
     }
 }
