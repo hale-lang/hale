@@ -827,6 +827,24 @@ a different expression is refused.
 the same way. It prices the legs of a delivery route and prints a
 negative total.
 
+For Wasm32, check the same expression against the entire linked module.
+
+```sh
+src=tests/lean/verification/expression.hl
+hale build "$src" --target wasm32 -o expr.wasm
+hale verify "$src" --target wasm32 --lean expr-wasm --lean-derive \
+  --lean-artifact expr.wasm --check-lean expr-wasm
+hale ingest-lean --fold-imports --package expr-wasm --artifact expr.wasm -o expr-audit
+```
+
+`command_input` checks how to read the expression from live arena
+blocks. The ordered calls made by `main` must have the expected
+arguments and results, even when switching to another input would
+print the same number. `command_checked` also requires the assertion
+to pass and the export to return zero. The host must render the signed
+argument with one newline. The same check on
+`tests/lean/regressions/wasm-weights.hl` gives `-13`.
+
 The linked proof covers the expression in `main`. The equality for all
 expressions is still a theorem about the source, so its ordinal stays in
 `model_only_ordinals`. The runtime's allocator, its assertion counter

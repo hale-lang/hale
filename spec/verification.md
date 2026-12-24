@@ -6872,6 +6872,43 @@ model leaves the command out.
   blocks that are fresh and disjoint. A block's address has no known
   value, so a run that depends on one is not certified.
 
+For Wasm32, `hale-command-v1` also covers a closed command that
+prints the result of a certified member on one constructor input.
+Each assertion compares two calls of a member or the reference on the
+same input. A family can have recursive fields and 64-bit words. The
+reader follows the export wrapper, `main(0,0)`, and reached direct
+calls, including typed returns and dispatch through `br_table`. The
+Wasm file itself supplies the instruction stream.
+
+Arena handles stay opaque across locals and nested calls, including
+subregion creation. A routine can pass a handle to another routine or
+an arena service. Using it as a number, condition, address or return
+value fails the check. An ordinary integer cannot stand in for a handle.
+
+* `input_frame` names `command_input`. It relates the decoder in each
+  direct call's pre-call memory to the family's constructor tags,
+  pointers and word slots in live blocks.
+* `command_checked` compares the direct application calls in order,
+  including their arguments and results, the assertion pass events,
+  the signed print and the zero export result. Expanding those
+  applications through their source equations must give the request
+  list of `command_calls`. Nested target calls execute from the
+  module. The comparison of call identities is at the boundary of
+  `main`. The command uses `reference_outcome` and the certified
+  member's print transfer to obtain `command_prints`.
+* This profile requires a validated single-memory module on a fresh
+  instance, the reserved runtime contracts, clear assertion state,
+  separate stack and runtime storage, and sufficient memory.
+  Successful allocations must follow the aligned fresh addresses
+  modeled by `HaleWasm.Trace.reserve`. The host renders the checked
+  `%lld` conversion and newline with no other output. The exit
+  observation is the return from the export. A JavaScript launcher
+  may ignore that value.
+* A failed assertion, an unsupported reached instruction, or
+  exhaustion of a reader bound cannot certify a successful command.
+  The limits are 2,048 command steps, 512 instructions on a function
+  path, 128 nested activations and 64 constructor levels for decoding.
+
 This is a theorem about the one command in `main`. The universal claim
 quantifies over every input, and no linked proof of that is made here.
 Its ordinal stays in `coverage.model_only_ordinals`, and
