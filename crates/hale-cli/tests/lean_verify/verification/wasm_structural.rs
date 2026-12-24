@@ -322,6 +322,10 @@ fn rejects_returned(dir: &Path) {
 /// A checked call consumes and produces the entire image. Its scalar
 /// observation may only inspect the first element.
 fn returned_command(dir: &Path, answer: i64, ordinal: u32, laws: &[usize]) {
+    observed_command(dir, answer, ordinal, laws, &[])
+}
+
+fn observed_command(dir: &Path, answer: i64, ordinal: u32, laws: &[usize], bindings: &[u64]) {
     let (code, out, err) = run(
         &[
             "build",
@@ -349,7 +353,13 @@ fn returned_command(dir: &Path, answer: i64, ordinal: u32, laws: &[usize]) {
         a["coverage"]["model_only_ordinals"],
         serde_json::json!(laws)
     );
-    assert_eq!(a["bindings"], serde_json::json!([]));
+    let linked: Vec<_> = a["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["ordinal"].as_u64().unwrap())
+        .collect();
+    assert_eq!(linked, bindings);
     let audit = |name: &str| {
         run(
             &[
@@ -617,4 +627,52 @@ fn main() {
     fs::write(shared, original).unwrap();
     fs::write(path, src).unwrap();
     rejects_returned(&dir);
+}
+
+#[test]
+fn wasm_frame_preserves_the_separate_window_law_and_module_limit() {
+    if !available() {
+        return;
+    }
+    let dir = window_modules("wasm-zlib");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/zlib.hl")).unwrap();
+    let (definitions, _) = source.split_once("fn main()").unwrap();
+    let definitions = definitions.replacen("    Octets,", "    Octets,\n    Item,", 1);
+    fs::write(
+        dir.join("main.hl"),
+        format!(
+            "{definitions}
+fn main() {{
+    let end = Octets {{ node: Item::End }};
+    println(status(inflate(put(136, end), 2)));
+}}
+"
+        ),
+    )
+    .unwrap();
+    // This command observes an invalid header. Only the window-size
+    // calculation also has an independent all-input binding.
+    observed_command(&dir, 2, 8, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12], &[10]);
+
+    // An empty-name custom section leaves execution unchanged. Count
+    // all of its bytes, even though the proof never reads its payload.
+    let path = dir.join("app.wasm");
+    let mut bytes = fs::read(&path).unwrap();
+    let size = 65537 - bytes.len() - 4;
+    assert!((16384..65536).contains(&size));
+    bytes.extend([
+        0,
+        128 + (size & 127) as u8,
+        128 + ((size >> 7) & 127) as u8,
+        (size >> 14) as u8,
+    ]);
+    bytes.resize(65537, 0);
+    fs::write(path, bytes).unwrap();
+    execute(&dir, 2, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("exceeds the 65536 byte profile limit"),
+        "{out} {err}"
+    );
 }
