@@ -429,6 +429,13 @@ the JSON diagnostic. Group failures by `proof.kind` and use
 is on the corresponding `not_emitted` row in `open-proof/MANIFEST.json`.
 The other claim still gets its own theorem.
 
+Range diagnostics use the same fields. If a loop would need 257
+iterations of static unrolling, the projection checks the entire
+range first. The `loop_iterations` budget reports 256 configured, zero
+consumed and 257 requested. An input-dependent range outside the
+supported loop forms reports an unsupported operation without charging
+that budget. Other claims in the same file can still be checked.
+
 For recursive comparisons the report also shows the constructor and
 the induction hypothesis on each recursive child. In plain verification of
 `tests/lean/verification/playback.hl`, `reading` needs more normalization
