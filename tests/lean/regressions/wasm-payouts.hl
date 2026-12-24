@@ -1,0 +1,35 @@
+// Signed payouts on a rectangular table of ticket prices and budgets.
+fn prize(price: Int, budget: Int, ticket: Int) -> Int {
+    if ticket + price < budget { return 11; }
+    return -7;
+}
+
+fn settle(total: Int, price: Int, budget: Int, ticket: Int) -> Int {
+    return total + prize(price, budget, ticket);
+}
+
+fn expected(total: Int, price: Int, budget: Int, ticket: Int) -> Int {
+    if ticket + price < budget { return total + 11; }
+    return total - 7;
+}
+
+group prizes = { prize };
+group accounts = { settle };
+claims {
+    payout: require refines(all accounts, expected);
+    limits: require ensures(all prizes, result >= -7 && result <= 11);
+}
+
+fn main() {
+    println("Tickets");
+    for budget in 0..13 {
+        for price in 0..9 {
+            let mut total = 0;
+            for turn in 0..3 {
+                let ticket = std::rand::next_int(6);
+                total = settle(total, price, budget, ticket);
+            }
+            println(total);
+        }
+    }
+}

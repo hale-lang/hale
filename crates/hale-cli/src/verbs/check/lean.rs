@@ -24,6 +24,7 @@
 //! projection cannot carry, such as `cover keys` without an interval,
 //! appears in the manifest with its reason and has no theorem.
 
+use crate::verbs::lean_evidence::lean_list;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -2127,10 +2128,6 @@ pub(crate) fn lean_string(s: &str) -> String {
     out
 }
 
-fn lean_list<T: std::fmt::Display>(xs: &[T]) -> String {
-    format!("[{}]", xs.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", "))
-}
-
 /// A lowered claim: the operands the package states, by index, with the
 /// certificate and the slice of the model its theorem is proved over.
 /// `lean` renders the `Claim` and `Cert` the package writes; `spelled`
@@ -4135,9 +4132,9 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     k.push_str(&format!("\ndef certs : List Cert := {}\n", lean_list(&cert_names)));
     files.insert("Claims.lean".to_string(), c);
     files.insert("Certs.lean".to_string(), k);
+    let mut sampled = Vec::new();
     if with_derivation && !sampling.is_empty() {
         pr.push_str(include_str!("../../../../../lean/Verification/Sampling.lean"));
-        let mut rows = Vec::new();
         let mut capacity = false;
         let mut output = false;
         let mut visibility = false;
@@ -4166,9 +4163,9 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                 scene = true;
             }
             law.emit(&mut pr);
-            rows.push(law.row);
+            sampled.push(law.row);
         }
-        extra.push_str(&format!("  \"sampling\": {},\n", serde_json::Value::Array(rows)));
+        extra.push_str(&format!("  \"sampling\": {},\n", serde_json::to_string(&sampled).unwrap()));
     }
     files.insert("Proofs.lean".to_string(), pr);
     files.insert(
@@ -4220,7 +4217,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     }
     if let Some(path) = opts.artifact {
         let (mut module, artifact) =
-            artifact::emit(snap, path, model, &replay_checks, &table, &p, &theorems, &model_of, &stable, &lifecycle, &states)?;
+            artifact::emit(snap, path, model, &replay_checks, &table, &p, &theorems, &model_of, &stable, &lifecycle, &states, &sampled)?;
         for part in replay::buffer::TRACE {
             if files["Proofs.lean"].contains(part) {
                 module = module.replace(part, "");

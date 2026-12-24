@@ -64,6 +64,8 @@ mod wasm_calls;
 mod wasm_reference;
 #[path = "verification/wasm_structural.rs"]
 mod wasm_structural;
+#[path = "verification/wasm_render.rs"]
+mod wasm_render;
 use super::{lake, repo, run, scratch};
 use std::{
     fs,

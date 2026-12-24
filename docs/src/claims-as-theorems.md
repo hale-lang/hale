@@ -656,6 +656,38 @@ that commit atomically and a host that stops on the first error.
 A refusal can change host state. Partial byte writes and the concrete
 error behavior of the runtime require separate evidence.
 
+To check the linked Wasm32 command as well, build the same source
+with the same target and supply the emitted module.
+
+```sh
+src=tests/lean/verification/rays.hl
+hale build "$src" --target wasm32 --lean-derive -o rays.wasm
+hale verify "$src" --target wasm32 --lean-derive --lean rays-linked \
+  --lean-artifact rays.wasm --check-lean rays-linked
+hale ingest-lean --fold-imports --package rays-linked --artifact rays.wasm -o rays-linked-audit
+```
+
+`command_rendered` checks the exported wrapper, both loop backedges,
+the inlined computation, signed decimal stores and calls, teardown and
+exit code zero. Each accepted draw slot contributes once. The checker
+compares its contribution with the reference at every position and
+every possible answer. This permits a different addition order while
+preserving the full sequence of bounded draws and written lines.
+The proofs of the two private functions still quantify over all word
+inputs, including those outside the image.
+
+This command profile accepts two nonempty rectangular ranges, inlined
+independent summands and a single signed line per cell. It assumes a
+validated module, the linked runtime symbols and their contracts,
+a fresh instance calling `main(0,0)` with zeroed BSS and available
+stack, no reentry or other writes to observed storage, successful
+bounded draws and faithful line output.
+The generator law and the behavior of failing host calls remain open
+at the linked boundary. The convergence result still requires the
+source distribution and exact recombination assumptions. This build
+uses scalar integer instructions. The reader rejects floating point
+arithmetic, SIMD and parallel dispatch in the observed computation.
+
 The proof in `c_0_sampling_0_frames` reads the signed totals directly
 from the lines in the trace. Each new frame starts with the host state
 left by the preceding one. If any frame stops early, no pixel gets a
