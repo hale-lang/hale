@@ -55,6 +55,18 @@ example : ok readFirst (load (a 0) 8 (.step (.call 77 [] []) (store (b 8) 8 (.li
 example : [Tree.halt, Tree.stuck 4].map (fun t =>
     ok readFirst (load (a 0) 8 (store (b 8) 8 (.lit 7) t))) = [false,false] := by decide +kernel
 
+-- let x = a[0]; m[1] = 7; a[0] = x; return x. Where m is a the last
+-- store changes nothing, and code may leave it out or not. Where m is b
+-- it may undo the one before, and has to be there.
+private def putBack (m : Fin 2) : Code 0 :=
+  .load 0 (lit 0) (.store m (lit 1) (lit 7) (.store 0 (lit 0) (.arg 0) (.pure (.result (.arg 0)))))
+private def kept (at_ : HaleTrace.Term) (last : Bool) : Tree :=
+  load (a 0) 8 (store at_ 8 (.lit 7)
+    (if last then store (a 0) 8 (.read 0) (.ret (.read 0)) else .ret (.read 0)))
+example : [ok (putBack 0) (kept (a 8) true), ok (putBack 0) (kept (a 8) false),
+    ok (putBack 1) (kept (b 8) true), ok (putBack 1) (kept (b 8) false)] =
+    [true,true,true,false] := by decide +kernel
+
 -- a[0] = 1; a[1] = 2; return a[0]. Words of one array a word apart can
 -- be stored in either order, and the last store to a word is the one
 -- that stays.

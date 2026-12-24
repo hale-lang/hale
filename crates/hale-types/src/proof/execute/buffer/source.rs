@@ -45,9 +45,32 @@ pub(super) struct Recording {
 /// and a branch forks the steps.
 #[derive(Default)]
 struct Paths {
-    /// What follows the enclosing arms, innermost last, with the names
-    /// that are in scope there.
-    after: Vec<(Block, BTreeSet<String>)>,
+    /// What follows the enclosing arms and rounds, innermost last, with
+    /// the names that are in scope there.
+    after: Vec<(After, BTreeSet<String>)>,
+}
+
+#[derive(Clone)]
+pub(super) enum After {
+    Rest(Block),
+    Round(Round),
+}
+
+/// The next round of a loop: its variable, and the end of the range.
+#[derive(Clone)]
+pub(super) struct Round {
+    name: String,
+    body: Block,
+    at: i64,
+    end: End,
+}
+
+#[derive(Clone)]
+enum End {
+    Literal(i64),
+    /// An end from the input. `last` is a round that no array has room
+    /// for, and it has no recorded steps.
+    Input { end: Term, inclusive: bool, last: i64 },
 }
 
 impl Recording {
@@ -86,7 +109,7 @@ impl Recording {
     }
 
     /// Hide the caller's continuations from a callee's body.
-    pub(super) fn outer(&mut self, hidden: Vec<(Block, BTreeSet<String>)>) -> Vec<(Block, BTreeSet<String>)> {
+    pub(super) fn outer(&mut self, hidden: Vec<(After, BTreeSet<String>)>) -> Vec<(After, BTreeSet<String>)> {
         self.paths
             .as_mut()
             .map_or_else(Vec::new, |p| std::mem::replace(&mut p.after, hidden))
@@ -149,11 +172,95 @@ impl Evaluator<'_> {
         let (rest, names) = self.paths()?.after.pop()?;
         let mut scope = scope.clone();
         scope.retain(|x, _| names.contains(x));
-        let result = self.block(&rest, scope, None, depth);
+        let result = match &rest {
+            After::Rest(rest) => self.block(rest, scope, None, depth),
+            After::Round(round) => self
+                .descend(depth, "loop depth exceeds the projection budget")
+                .and_then(|next| self.round(round, scope, next)),
+        };
         if let Some(p) = self.paths() {
             p.after.push((rest, names));
         }
         Some(result)
+    }
+
+    /// A loop as its rounds, each followed by the next, and `rest` after
+    /// the last. The end of the range is evaluated once.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::proof::execute) fn rounds(
+        &mut self,
+        name: &str,
+        lo: &Expr,
+        hi: &Expr,
+        inclusive: bool,
+        body: &Block,
+        scope: Scope,
+        rest: Block,
+        depth: u8,
+    ) -> Result<Term> {
+        let shadows = |x: &Stmt| matches!(x, Stmt::Let { name, .. } if scope.contains_key(&name.name));
+        if scope.contains_key(name) || body.tail.is_some() || body.stmts.iter().any(shadows) {
+            return Err("a loop shadows a local of the enclosing block");
+        }
+        let Term::Lit(at) = self.word(lo, &scope, depth)? else {
+            return Err("a loop over an array starts at a literal");
+        };
+        let end = match self.word(hi, &scope, depth)? {
+            Term::Lit(k) => End::Literal(k.checked_add(i64::from(inclusive)).ok_or("range overflows")?),
+            end => {
+                let a = self.accesses.as_ref().ok_or("no ordered recording")?;
+                let room = a.widths.iter().flatten().max().copied().unwrap_or(0);
+                let last = i64::try_from(room).ok().and_then(|n| at.checked_add(n));
+                End::Input { end, inclusive, last: last.ok_or("range overflows")? }
+            }
+        };
+        self.scratch = true;
+        let names = scope.keys().cloned().collect();
+        self.paths().expect("paths are recorded").after.push((After::Rest(rest), names));
+        let round = Round { name: name.into(), body: body.clone(), at, end };
+        let result = self.round(&round, scope, depth);
+        if let Some(p) = self.paths() {
+            p.after.pop();
+        }
+        result
+    }
+
+    /// Leave the loop, or make this round and go on to the next.
+    fn round(&mut self, r: &Round, scope: Scope, depth: u8) -> Result<Term> {
+        self.charge(1)?;
+        let leave = |s: &mut Self| s.resume(&scope, depth).unwrap_or(Err("a path has no value"));
+        let make = |s: &mut Self| {
+            let names = scope.keys().cloned().collect();
+            let next = Round { at: r.at + 1, ..r.clone() };
+            s.paths().expect("paths are recorded").after.push((After::Round(next), names));
+            let mut inner = scope.clone();
+            inner.insert(r.name.clone(), Term::Lit(r.at));
+            let result = s.block(&r.body, inner, None, depth);
+            if let Some(p) = s.paths() {
+                p.after.pop();
+            }
+            result
+        };
+        match &r.end {
+            End::Literal(end) if r.at >= *end => leave(self),
+            End::Literal(_) => make(self),
+            End::Input { end, inclusive, last } => {
+                let test = if *inclusive { Compare::Lt } else { Compare::Le };
+                let guard = Guard::Compare(test, end.clone(), Term::Lit(r.at));
+                let beyond = |s: &mut Self| {
+                    // An iteration of an empty range has no result, so the
+                    // routine has one only where this is not reached.
+                    s.buffer_step(BufferStep::Range(0, 0, false))?;
+                    s.buffer_step(BufferStep::Iteration)
+                        .map(|x| x.unwrap_or(Term::Lit(0)))
+                };
+                if r.at >= *last {
+                    self.exit(guard, &leave, &beyond)
+                } else {
+                    self.exit(guard, &leave, &make)
+                }
+            }
+        }
     }
 
     /// Both arms with everything that follows them.
@@ -165,7 +272,7 @@ impl Evaluator<'_> {
         depth: u8,
     ) -> Result<Term> {
         let names = scope.keys().cloned().collect();
-        self.paths().expect("paths are recorded").after.push((rest, names));
+        self.paths().expect("paths are recorded").after.push((After::Rest(rest), names));
         let result = self.arms(b, scope, depth);
         if let Some(p) = self.paths() {
             p.after.pop();

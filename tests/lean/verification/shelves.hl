@@ -1,0 +1,43 @@
+// A row of six shelves. Zero is an empty one. The searches stop in the
+// middle of the row, and the edits decide for each shelf by itself.
+fn first_free(row: [Int; 6]) -> Int {
+    for i in 0..6 { if row[i] == 0 { return i; } }
+    return 0 - 1;
+}
+
+fn lower(row: [Int; 6], top: Int) -> Int {
+    let most = row[0];
+    for i in 0..3 { if row[i] > top { row[i] = top; } }
+    return most;
+}
+
+// The compiler makes a call of `memset` of this one, which has no role
+// in an entry's proof. Its routine is proved all the same.
+fn empty(row: [Int; 6], count: Int) -> Int {
+    if count > 6 { return 0; }
+    for i in 0..count { row[i] = 0; }
+    return count;
+}
+
+group keeping = { first_free, lower, empty };
+claims {
+    kept: require terminates(all keeping);
+}
+
+fn main() {
+    let mut row = [4, 9, 0, 7, 0, 1];
+    std::test::assert(first_free(row) == 2, "the first of two");
+    std::test::assert(
+        lower(row, 5) == 4 && row[0] == 4 && row[1] == 5 && row[2] == 0 && row[3] == 7,
+        "the high one",
+    );
+    std::test::assert(empty(row, 0) == 0 && row[0] == 4, "none");
+    std::test::assert(empty(row, -2) == -2 && row[0] == 4, "less than none");
+    std::test::assert(empty(row, 7) == 0 && row[0] == 4, "too many");
+    std::test::assert(
+        empty(row, 1) == 1 && row[0] == 0 && row[1] == 5 && first_free(row) == 0,
+        "one",
+    );
+    let mut full = [1, 2, 3, 4, 5, 6];
+    std::test::assert(first_free(full) == -1, "no room");
+}
