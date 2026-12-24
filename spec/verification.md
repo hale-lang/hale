@@ -7439,9 +7439,25 @@ the theorem leaves to the caller and the runtime:
 | `runtime_calls_return` | the three runtime calls return |
 | `runtime_calls_preserve_declared_arrays` | they change no byte of a declared array |
 
+A 128-bit register is read as two words. The readers follow the moves
+of 16 and 8 bytes between memory, vector registers and general
+registers, the moves of a half within and between vector registers, the
+bitwise operations, and addition and subtraction of the two halves
+(SSE2 on x86-64, AdvSIMD on ARM64). A 16-byte load is two loads and a
+16-byte store two stores, the lower address first, and both words are
+loaded before either is stored. A vector register keeps nothing across
+a call, and one that has not been written since is not read. An x86-64
+form that faults on a misaligned address is followed only in the
+entry's own frame, where the address is known. An ARM64 entry that
+writes V8 to V15 is refused, since their low halves belong to the
+caller. Operations on narrower lanes, vector multiplication and shifts,
+constants loaded from beside the code, and VEX and EVEX instructions on
+vectors are not followed.
+
 An `open` row gives the reason: an argument on the stack, a function
 with no entry of its own in the file, an entry of 1024 bytes or more,
-or an entry that may use vector registers. Any other instruction the
+or an entry that uses vector registers in a way the reader does not
+follow. Any other instruction the
 reader does not follow makes Lean refuse the package. A package whose
 only linked evidence is of this kind has the profile `hale-buffer-v1`.
 If every such row is open, and there is nothing else to link, there is

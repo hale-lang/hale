@@ -1145,8 +1145,11 @@ to them.
 
 Change one store in the binary and the proof is refused, although the
 source has not changed. A row with status `open` says why an entry was
-not followed. One that may use vector registers is such a case, and the
-claims about the source stand without it. For x86-64, add
+not followed, and the claims about the source stand without it.
+Compilers move two words at once in a vector register, and such copies
+are followed: `conveyor.hl` in `tests/lean/verification` shifts words
+within one array that way. Vector arithmetic on parts of a word and the
+wider registers of a tuned x86-64 build are not. For x86-64, add
 `--target-cpu portable` to the build so that the code does not depend
 on the machine that built it.
 

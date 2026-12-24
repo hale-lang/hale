@@ -11,9 +11,13 @@ use serde_json::{json, Value};
 
 /// Build the fixture and run it, then emit its package against the file.
 fn linked(which: &str, tag: &str) -> PathBuf {
+    linked_for(tuning(true), which, tag)
+}
+
+fn linked_for(cpu: &[&str], which: &str, tag: &str) -> PathBuf {
     let dir = fixture(which, tag);
     let mut args = vec!["build", "main.hl", "-o", "app"];
-    args.extend(tuning(true));
+    args.extend(cpu);
     let (code, out, err) = run(&args, &dir);
     assert_eq!(code, 0, "{out} {err}");
     let ran = std::process::Command::new(dir.join("app"))
@@ -482,6 +486,54 @@ fn main() {
         format!("{out} {err}").contains("uncertified"),
         "{out} {err}"
     );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// Sixteen bytes moved at once within one array, over a place that the
+/// same call reads again.
+#[test]
+fn moves_of_two_words_keep_the_order_of_the_words() {
+    if lake().is_none() {
+        return;
+    }
+    // The portable x86-64 processor has AVX, whose forms are not read.
+    let cpu: &[&str] = if cfg!(target_arch = "x86_64") {
+        &["--target-cpu", "x86-64"]
+    } else {
+        &[]
+    };
+    let dir = linked_for(cpu, "conveyor.hl", "linked-conveyor");
+    let (code, text) = verify(&dir, "app", true);
+    assert_eq!(code, 0, "{text}");
+    let m = manifest(&dir);
+    let advance = row(&m, "advance").clone();
+    assert_eq!(advance["status"], "linked", "{advance}");
+    assert_eq!(row(&m, "mirror")["status"], "linked");
+    // The instruction forms on words, and what the readers refuse.
+    check_examples(&dir, "vector_entries");
+    let (code, text) = audit(&dir, "app", "graph");
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains(" 0 flagged"), "{text}");
+
+    // The two words stored one place too early: movdqu [rbx+8],xmm0 for
+    // [rbx+16], and stur q0,[x19,#8] for str q0,[x19,#16].
+    let mut bytes = fs::read(dir.join("app")).unwrap();
+    let (from, to) = if cfg!(target_arch = "x86_64") {
+        (
+            [0xf3, 0x0f, 0x7f, 0x43, 0x10],
+            [0xf3, 0x0f, 0x7f, 0x43, 0x08],
+        )
+    } else {
+        (
+            [0x60, 0x06, 0x80, 0x3d, 0x60],
+            [0x60, 0x82, 0x80, 0x3c, 0x60],
+        )
+    };
+    patched(&mut bytes, &advance, &from, &to);
+    fs::write(dir.join("early"), bytes).unwrap();
+    let (code, text) = verify(&dir, "early", true);
+    assert_ne!(code, 0, "{text}");
+    assert!(text.contains("artifact proof refused"), "{text}");
     fs::remove_dir_all(dir).unwrap();
 }
 

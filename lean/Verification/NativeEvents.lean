@@ -33,6 +33,10 @@ structure State where
   site : Nat := 0
   -- How many bytes each load read, by its event number.
   widths : List (Nat × Nat) := []
+  -- The 128-bit registers written since the last call, as their low
+  -- and high words. A call keeps none of them, and one that is not here
+  -- is not read.
+  lanes : List (Nat × Term × Term) := []
 
 def State.get (s : State) (r : Nat) : Term := (s.regs.lookup r).getD (.arg r)
 def State.put (s : State) (r : Nat) (t : Term) : State := {s with regs := (r,t) :: s.regs}
@@ -129,6 +133,7 @@ inductive Next where
   | go (pc : Nat) (s : State)
   | emit (e : Event) (pc : Nat) (s : State)
   | emit2 (first second : Event) (pc : Nat) (s : State)
+  | emits (es : List Event) (pc : Nat) (s : State)
   | fork (c : Test) (equal other : Nat) (s : State)
   | done (t : Tree)
 
@@ -202,6 +207,33 @@ def State.store (s : State) (a : Term) (bytes : Nat) (v : Term) (pc : Nat) : Opt
     let seen := s.exposed || v.hasFrame
     return .emit (.store a bytes v) pc {s with site := s.site+1, exposed := seen}
 
+/-- Two words from memory, the first at the lower address, and the state
+    that `f` makes with them. -/
+def State.fetch2 (s : State) (a : Term) (f : State → Term → Term → State) (pc : Nat) :
+    Option Next :=
+  match a with
+  | .frame o => do
+    let (n,x) ← s.frame.lookup o
+    let (m,y) ← s.frame.lookup (o+8)
+    guard (n == 8 && m == 8)
+    return .go pc (f s x y)
+  | a => some (.emit2 (.load a 8) (.load (a.offset 8) 8) pc
+      (f {s with site := s.site+2, widths := (s.site+1,8) :: (s.site,8) :: s.widths}
+        (.read s.site) (.read (s.site+1))))
+
+/-- Two words to memory, the first at the lower address. -/
+def State.store2 (s : State) (a : Term) (x y : Term) (pc : Nat) : Option Next := do
+  match a with
+  | .frame o =>
+    let .go _ s ← s.store (.frame o) 8 x pc | none
+    s.store (.frame (o+8)) 8 y pc
+  | a =>
+    let seen := s.exposed || x.hasFrame || y.hasFrame
+    return .emit2 (.store a 8 x) (.store (a.offset 8) 8 y) pc
+      {s with site := s.site+2, exposed := seen}
+
+def State.lane (s : State) (r : Nat) (x y : Term) : State := {s with lanes := (r,x,y) :: s.lanes}
+
 /-- A compare of a word in memory with a register. `c` makes the test
     from the word. -/
 def State.weigh (s : State) (a : Term) (c : Term → Test) (pc : Nat) : Option Next :=
@@ -229,9 +261,107 @@ def State.raise (s : State) (sp : Int) : State :=
     frame := s.frame.filter (fun e => e.1 ≥ sp)
     saved := s.saved.filter (fun e => e.1 ≥ sp)}
 
+/-- The SSE2 instructions that move whole words between memory, the
+    general registers and the two halves of an XMM register, and the
+    operations on each half. `p` is the first byte after the prefix
+    `pre`. A form that faults on an address that is not a multiple of
+    16 is read in the frame alone, where the entry RSP is 8 past one. -/
+def sse (base : Nat) (code : List Nat) (p pre : Nat) (s : State) : Option Next := do
+  let b ← code[p]?
+  let rex := if 0x40 ≤ b && b < 0x50 then b else 0
+  let p := if rex == 0 then p else p+1
+  guard (code[p]? == some 0x0f)
+  let op ← code[p+1]?
+  let tail := if op == 0x70 || op == 0x73 || op == 0xc6 then 1 else 0
+  let (d,operand,next) ← modrm base code (p+2) rex tail s
+  let aligned := match operand with
+    | .mem (.frame o) => (o - 8) % 16 == 0
+    | .mem _ => false
+    | .reg _ => true
+  let imm := (code[next]?).getD 0
+  let next := next + tail
+  -- MOVUPS, MOVUPD, MOVDQU, MOVAPS, MOVAPD and MOVDQA.
+  let free := (pre ≤ 1 && (op == 0x10 || op == 0x11)) || (pre == 0xf3 && (op == 0x6f || op == 0x7f))
+  let held := (pre ≤ 1 && (op == 0x28 || op == 0x29)) || (pre == 1 && (op == 0x6f || op == 0x7f))
+  if free || held then
+    guard (free || aligned)
+    let out := op == 0x11 || op == 0x29 || op == 0x7f
+    match operand with
+    | .mem a =>
+      if out then
+        let (x,y) ← s.lanes.lookup d
+        return ← s.store2 a x y next
+      return ← s.fetch2 a (fun s x y => s.lane d x y) next
+    | .reg r =>
+      let (x,y) ← s.lanes.lookup (if out then d else r)
+      return .go next (s.lane (if out then r else d) x y)
+  if pre == 0xf3 && op == 0x7e then
+    -- MOVQ to an XMM register clears its high word.
+    match operand with
+    | .mem a => return ← s.fetch a 8 (fun s x => s.lane d x (.lit 0)) next
+    | .reg r =>
+      let (x,_) ← s.lanes.lookup r
+      return .go next (s.lane d x (.lit 0))
+  guard (pre == 1 || (pre == 0 && [0x16,0x17,0x54,0x56,0x57].contains op))
+  if op == 0xd6 then
+    let (x,_) ← s.lanes.lookup d
+    match operand with
+    | .mem a => return ← s.store a 8 x next
+    | .reg r => return .go next (s.lane r x (.lit 0))
+  if op == 0x6e then
+    -- MOVQ and MOVD from a general register.
+    let .reg r := operand | none
+    guard (r != 4)
+    let x := s.get r
+    return .go next (s.lane d (if rex ≥ 0x48 then x else x.low32) (.lit 0))
+  if op == 0x7e then
+    -- MOVQ and MOVD to a general register.
+    let .reg r := operand | none
+    guard (r != 4)
+    let (x,_) ← s.lanes.lookup d
+    return .go next (s.put r (if rex ≥ 0x48 then x else x.low32))
+  if op == 0x16 || op == 0x17 then
+    -- MOVHPS and MOVHPD: the high word and memory. MOVLHPS takes the
+    -- low word of its operand.
+    let (x,y) ← s.lanes.lookup d
+    match operand with
+    | .mem a =>
+      if op == 0x17 then return ← s.store a 8 y next
+      return ← s.fetch a 8 (fun s v => s.lane d x v) next
+    | .reg r =>
+      guard (op == 0x16 && pre == 0)
+      let (v,_) ← s.lanes.lookup r
+      return .go next (s.lane d x v)
+  -- What follows works on registers.
+  let .reg r := operand | none
+  if (op == 0xef || op == 0x57) && r == d then return .go next (s.lane d (.lit 0) (.lit 0))
+  let (u,v) ← s.lanes.lookup r
+  if op == 0x70 then
+    -- PSHUFD that moves whole words.
+    let pick : Nat → Option Term := fun
+      | 4 => some u
+      | 14 => some v
+      | _ => none
+    return .go next (s.lane d (← pick (imm % 16)) (← pick (imm / 16)))
+  let (x,y) ← s.lanes.lookup d
+  match op with
+  | 0x54 | 0xdb => return .go next (s.lane d (.band x u) (.band y v))
+  | 0x56 | 0xeb => return .go next (s.lane d (.bor x u) (.bor y v))
+  | 0x57 | 0xef => return .go next (s.lane d (.bxor x u) (.bxor y v))
+  | 0xd4 => return .go next (s.lane d (.add x u) (.add y v))
+  | 0xfb => return .go next (s.lane d (.sub x u) (.sub y v))
+  | 0x6c => return .go next (s.lane d x u)
+  | 0x6d => return .go next (s.lane d y v)
+  | 0xc6 =>
+    -- SHUFPD.
+    return .go next (s.lane d (if imm % 2 == 1 then y else x) (if imm / 2 % 2 == 1 then v else u))
+  | _ => none
+
 def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (s : State) :
     Option Next := do
   let b0 ← code[pc]?
+  if b0 == 0x66 then return ← sse base code (pc+1) 1 s
+  if b0 == 0xf3 then return ← sse base code (pc+1) 0xf3 s
   if b0 == 0xc3 then
     return .done (if s.sp == 0 && preserved.all (fun r => s.get r == .arg r) then .ret (s.get 0)
       else .stuck pc)
@@ -260,7 +390,7 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let told := s.exposed || args.any Term.hasFrame
     let kept := if quiet.contains target && !told then s.frame else []
     return .emit e (pc+5)
-      {s with regs, frame := kept, flags := none, site := s.site+1, exposed := told}
+      {s with regs, frame := kept, flags := none, site := s.site+1, exposed := told, lanes := []}
   if b0 == 0xeb then
     return .go (← inside code ((pc + 2 : Nat) + signed (← code[pc+1]?) 8)) s
   if b0 == 0xe9 then
@@ -472,6 +602,8 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let sum := Term.add (s.get b) ((s.get index).doubled (sib / 64))
     if m / 64 == 0 then return .go (p+3) (s.put reg sum.low32)
     return .go (p+4) (s.put reg (sum.offset (signed (← code[p+3]?) 8)).low32)
+  if op == 0x0f && [0x10,0x11,0x16,0x17,0x28,0x29,0x54,0x56,0x57].contains ((code[p+1]?).getD 0) then
+    return ← sse base code pc 0 s
   if op == 0x0f && code[p+1]? == some 0xb6 then
     -- MOVZX r,m8 clears everything above the byte.
     let (reg,operand,next) ← modrm base code (p+2) rex 0 s
@@ -639,11 +771,110 @@ def bitmask (n immr imms : Nat) : Option Nat :=
   let elem := ((ones >>> r) ||| (ones <<< (esize - r))) % 2 ^ esize
   some (elem * ((2 ^ 64 - 1) / (2 ^ esize - 1)))
 
+/-- The AdvSIMD instructions that move whole words between memory, the
+    general registers and the two halves of a vector register, and the
+    operations on each half. V8 to V15 belong to the caller in part, and
+    an instruction that writes one is refused. -/
+def simd (w pc : Nat) (s : State) : Option Next := do
+  let rd := w % 32
+  let rn := (w >>> 5) % 32
+  let rm := (w >>> 16) % 32
+  let pc := pc+4
+  let own (r : Nat) : Bool := !(8 ≤ r && r < 16)
+  let address := if rn == 31 then Term.frame s.sp else s.get rn
+  -- LDR and STR Qt with a scaled offset, LDUR and STUR Qt.
+  let near : Option Int :=
+    if w &&& 0xff800000 == 0x3d800000 then some (16 * ((w >>> 10) % 4096 : Nat))
+    else if w &&& 0xffa00c00 == 0x3c800000 then some (field w 12 9) else none
+  if let some d := near then
+    let a := address.offset d
+    if (w >>> 22) % 2 == 1 then
+      guard (own rd)
+      return ← s.fetch2 a (fun s x y => s.lane rd x y) pc
+    let (x,y) ← s.lanes.lookup rd
+    return ← s.store2 a x y pc
+  -- The same for Dt. A load clears the high word.
+  let near : Option Int :=
+    if w &&& 0xff800000 == 0xfd000000 then some (8 * ((w >>> 10) % 4096 : Nat))
+    else if w &&& 0xffa00c00 == 0xfc000000 then some (field w 12 9) else none
+  if let some d := near then
+    let a := address.offset d
+    if (w >>> 22) % 2 == 1 then
+      guard (own rd)
+      return ← s.fetch a 8 (fun s x => s.lane rd x (.lit 0)) pc
+    let (x,_) ← s.lanes.lookup rd
+    return ← s.store a 8 x pc
+  -- LD1R Vt.2D,[Xn].
+  if w &&& 0xfffffc00 == 0x4d40cc00 then
+    guard (own rd)
+    return ← s.fetch address 8 (fun s x => s.lane rd x x) pc
+  -- UMOV Xd,Vn.D[i], and FMOV Xd,Dn, which is the first half.
+  if [0x4e083c00, 0x4e183c00, 0x9e660000].contains (w &&& 0xfffffc00) then
+    guard (rd != 31)
+    let (x,y) ← s.lanes.lookup rn
+    return .go pc (s.put rd (if w &&& 0xfffffc00 == 0x4e183c00 then y else x))
+  guard (own rd)
+  -- MOVI Vd.2D,#0.
+  if w &&& 0xffffffe0 == 0x6f00e400 then return .go pc (s.lane rd (.lit 0) (.lit 0))
+  -- FMOV Dd,Xn, DUP Vd.2D,Xn and INS Vd.D[i],Xn.
+  let from_ := if rn == 31 then Term.lit 0 else s.get rn
+  match w &&& 0xfffffc00 with
+  | 0x9e670000 => return .go pc (s.lane rd from_ (.lit 0))
+  | 0x4e080c00 => return .go pc (s.lane rd from_ from_)
+  | 0x4e081c00 =>
+    let (_,y) ← s.lanes.lookup rd
+    return .go pc (s.lane rd from_ y)
+  | 0x4e181c00 =>
+    let (x,_) ← s.lanes.lookup rd
+    return .go pc (s.lane rd x from_)
+  | _ => pure ()
+  let (x,y) ← s.lanes.lookup rn
+  -- DUP Vd.2D,Vn.D[i], ADDP Dd,Vn.2D and INS Vd.D[i],Vn.D[j].
+  match w &&& 0xfffffc00 with
+  | 0x4e080400 => return .go pc (s.lane rd x x)
+  | 0x4e180400 => return .go pc (s.lane rd y y)
+  | 0x5ef1b800 => return .go pc (s.lane rd (.add x y) (.lit 0))
+  | 0x6e080400 =>
+    let (_,v) ← s.lanes.lookup rd
+    return .go pc (s.lane rd x v)
+  | 0x6e084400 =>
+    let (_,v) ← s.lanes.lookup rd
+    return .go pc (s.lane rd y v)
+  | 0x6e180400 =>
+    let (u,_) ← s.lanes.lookup rd
+    return .go pc (s.lane rd u x)
+  | 0x6e184400 =>
+    let (u,_) ← s.lanes.lookup rd
+    return .go pc (s.lane rd u y)
+  | _ => pure ()
+  let (u,v) ← s.lanes.lookup rm
+  match w &&& 0xffe0fc00 with
+  -- AND, ORR and EOR on 16 bytes. ORR of a register with itself is MOV.
+  | 0x4e201c00 => return .go pc (s.lane rd (.band x u) (.band y v))
+  | 0x4ea01c00 =>
+    return .go pc (if rn == rm then s.lane rd x y else s.lane rd (.bor x u) (.bor y v))
+  | 0x6e201c00 => return .go pc (s.lane rd (.bxor x u) (.bxor y v))
+  -- ADD, SUB, ZIP1, ZIP2 on two words, and EXT by eight bytes.
+  | 0x4ee08400 => return .go pc (s.lane rd (.add x u) (.add y v))
+  | 0x6ee08400 => return .go pc (s.lane rd (.sub x u) (.sub y v))
+  | 0x4ec03800 => return .go pc (s.lane rd x u)
+  | 0x4ec07800 => return .go pc (s.lane rd y v)
+  | 0x6e004000 => return .go pc (s.lane rd y u)
+  | _ => none
+
+/-- Whether a word is an AdvSIMD instruction or a load or store of a
+    vector register, but not one of a pair. -/
+def vector (w : Nat) : Bool :=
+  let k := (w >>> 25) % 16
+  k == 7 || k == 15 ||
+    ((k == 4 || k == 6 || k == 12 || k == 14) && (w >>> 26) % 2 == 1 && (w >>> 27) % 8 != 5)
+
 /-- One AArch64 instruction at `pc`. Register 31 is the stack pointer
     where the encoding says so and is refused elsewhere. -/
 def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (s : State) :
     Option Next := do
   let w ← le32 code pc
+  if vector w then return ← simd w pc s
   let rd := w % 32
   let rn := (w >>> 5) % 32
   if w == 0xd65f03c0 then
@@ -669,7 +900,7 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let told := s.exposed || args.any Term.hasFrame
     let kept := if quiet.contains target && !told then s.frame else []
     return .emit e (pc+4)
-      {s with regs, frame := kept, flags := none, site := s.site+1, exposed := told}
+      {s with regs, frame := kept, flags := none, site := s.site+1, exposed := told, lanes := []}
   if w >>> 26 == 0x05 then
     let near : Int := (pc : Int) + 4 * signed (w % 2^26) 26
     if 0 ≤ near && near < code.length then return .go near.toNat s
@@ -882,6 +1113,32 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let off := ((w >>> 5) % 524288) * 4 + (w >>> 29) % 4
     let page : Int := (((base + pc) / 4096 * 4096 : Nat) : Int)
     return .go (pc+4) (s.put rd (.image (page + 4096 * signed off 21)))
+  if w &&& 0xff800000 == 0xad000000 then
+    -- STP and LDP Qt1,Qt2,[Xn,#imm]: four words, the lowest first. The
+    -- stack is not reached this way.
+    let rt2 := (w >>> 10) % 32
+    guard (rn != 31)
+    let a := (s.get rn).offset (16 * field w 15 7)
+    let pair : Option Next :=
+      match a with
+      | .frame _ => none
+      | a =>
+        let at_ := fun i : Nat => a.offset (8 * i)
+        if (w >>> 22) % 2 == 1 then
+          if rd != rt2 && [rd,rt2].all fun r => r < 8 || 16 ≤ r then
+            let k := s.site
+            let widths := [(k+3,8),(k+2,8),(k+1,8),(k,8)] ++ s.widths
+            let s := {s with site := k+4, widths}
+            some (.emits ((List.range 4).map fun i => .load (at_ i) 8) (pc+4)
+              ((s.lane rd (.read k) (.read (k+1))).lane rt2 (.read (k+2)) (.read (k+3))))
+          else none
+        else do
+          let (x,y) ← s.lanes.lookup rd
+          let (u,v) ← s.lanes.lookup rt2
+          some (.emits [.store (at_ 0) 8 x, .store (at_ 1) 8 y, .store (at_ 2) 8 u,
+              .store (at_ 3) 8 v] (pc+4)
+            {s with site := s.site+4, exposed := s.exposed || [x,y,u,v].any Term.hasFrame})
+    return ← pair
   if w &&& 0xff800000 == 0xa9000000 && rn != 31 then
     -- STP and LDP Xt1,Xt2,[Xn,#imm]: two words through a register, the
     -- first at the lower address. The stack is not reached this way.
@@ -943,6 +1200,7 @@ def explore (step : Nat → State → Option Next) : Nat → Nat → State → T
     | some (.go pc' s') => explore step fuel pc' s'
     | some (.emit e pc' s') => .step e (explore step fuel pc' s')
     | some (.emit2 e1 e2 pc' s') => .step e1 (.step e2 (explore step fuel pc' s'))
+    | some (.emits es pc' s') => es.foldr .step (explore step fuel pc' s')
     | some (.fork c yes no s') => .branch c (explore step fuel yes s') (explore step fuel no s')
     | some (.done t) => t
 
