@@ -387,6 +387,54 @@ fn reject_frame(dir: &Path, edited: &Value, output: &str) {
 }
 
 #[test]
+fn nested_thresholds_preserve_the_reply_claim_even_when_repetition_fails() {
+    let dir = scratch("nested-thresholds");
+    let source =
+        fs::read_to_string(repo().join("tests/lean/verification/fallback_reading.hl")).unwrap();
+    // A first call clips 12 to 7. Moving the backup guard to 7 changes
+    // the second post-state to 4. Both replies and the claim are unchanged.
+    let changed = source
+        .replace("self.reading == 0", "self.reading == 7")
+        .replace("gauge.meter.reading == 7", "gauge.meter.reading == 4")
+        .replace("one stored value", "changed on retry");
+    for (text, repeats) in [(&source, true), (&changed, false)] {
+        let m = emit(&dir, text, true, 0);
+        assert_eq!(m["term_proofs"], json!([0]));
+        let rows = m["inferred_repetition"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["method"], "Meter::calibrate");
+        assert_eq!(rows[1]["method"], "Gauge::sample");
+        let caller = m["method_projections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["method"] == "Gauge::sample")
+            .unwrap();
+        if repeats {
+            assert_eq!(rows[0]["status"], "proved");
+            assert_eq!(rows[1]["status"], "proved");
+            assert_eq!(rows[1]["storage"]["history"]["status"], "conditional");
+            assert!(caller["retry"].is_object());
+        } else {
+            assert_eq!(rows[0]["status"], "refuted");
+            assert_eq!(rows[1]["status"], "unresolved");
+            assert_eq!(caller["direct_repetition"]["status"], "refuted");
+            assert!(caller["retry"].is_null());
+        }
+        let (code, out, err) = run(&["run", "main.hl"], &dir);
+        assert_eq!(code, 0, "{out} {err}");
+        if lake().is_some() {
+            let (code, out, err) = run(
+                &["verify", "main.hl", "--lean-derive", "--check-lean", "pkg"],
+                &dir,
+            );
+            assert_eq!(code, 0, "{out} {err}");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_premature_commit_or_wrong_list_slot_fails_the_frame_proof() {
     let dir = scratch("bounded-install");
     let source = fs::read_to_string(repo().join("tests/lean/verification/list_commit.hl")).unwrap();
@@ -398,6 +446,16 @@ fn a_premature_commit_or_wrong_list_slot_fails_the_frame_proof() {
         &["Monitor::record", "Monitor::forward", "Monitor::measure"],
         Value::Null,
     );
+    // The repeat guard reads the first call's push and truncate
+    // decisions. Check the leaf, its parent, the seam and the caller.
+    let retries = m["inferred_repetition"].as_array().unwrap();
+    assert_eq!(retries.len(), 4);
+    assert_eq!(retries[0]["method"], "Recorder::replace");
+    assert_eq!(retries[3]["method"], "Monitor::measure");
+    for row in retries {
+        assert_eq!(row["status"], "proved", "{row}");
+        assert_eq!(row["storage"]["history"]["status"], "conditional");
+    }
     let state = receiver(&m, "Monitor");
     let link = &state["induction"]["prefixes"][0];
     assert_eq!(link["list_writes"], json!([[1, 5], [5, 7], [7, 11]]));

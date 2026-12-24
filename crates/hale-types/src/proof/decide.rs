@@ -394,7 +394,11 @@ fn split(t: &Term) -> Option<Goal> {
                         .iter()
                         .any(|arm| matches!(arm, Term::If(other, ..) if other == test))
                     {
-                        return Some(*test.clone());
+                        // The shared test can itself read an earlier
+                        // selection. Resolve that dependency first, or
+                        // a later split rewrites the operands but leaves
+                        // the original test in the assumptions.
+                        return split(t);
                     }
                 }
             }

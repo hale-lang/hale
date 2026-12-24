@@ -4770,10 +4770,13 @@ the preconditions on admissible list counterexamples.
 An admission test can select several post-state words, such as a
 list count and the corresponding element. When a comparison and
 one of its result branches both read words selected by the same
-condition, the existing case split resolves the shared condition
-first. Substitution then applies to the comparison and the selected
-value. This ordering also applies to ordinary scalar conditionals.
-The compiler emits the original obligation with its original guards.
+condition, the case split resolves the shared condition first.
+When that condition itself reads a word selected by an earlier
+shared condition, the split follows these dependencies inward before
+recording an assumption. Substitution then applies to the comparison
+and the selected value on the same path. This ordering also applies to
+ordinary scalar conditionals. The discovery budget is unchanged.
+Replay checks the original obligation with its original guards.
 
 The scalar projection uses a monomorphic repository whose state consists
 of `Int` fields. Explicit arguments and replies may be words or flat
