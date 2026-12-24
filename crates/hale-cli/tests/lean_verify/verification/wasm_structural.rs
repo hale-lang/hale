@@ -3,11 +3,14 @@
 use super::*;
 
 fn available() -> bool {
+    // Match the compiler's lookup on distributions with only lld-18.
     lake().is_some()
-        && std::process::Command::new("wasm-ld")
-            .arg("--version")
-            .output()
-            .is_ok()
+        && ["wasm-ld", "wasm-ld-18"].iter().any(|tool| {
+            std::process::Command::new(tool)
+                .arg("--version")
+                .output()
+                .is_ok()
+        })
 }
 
 fn build(dir: &Path) {
