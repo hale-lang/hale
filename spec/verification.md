@@ -4018,7 +4018,8 @@ comparisons of a path leave no choice for counts as that value.
 
 An entry that calls a function without a role here is `open` with the
 reason. A compiler makes calls of `memset` and `memcpy` of some loops,
-and their entries are among these. `returns_F` does not depend on it.
+and their entries are among these, also where the call goes through a
+register or a word in memory. `returns_F` does not depend on it.
 
 #### Calls in ordered routines
 
