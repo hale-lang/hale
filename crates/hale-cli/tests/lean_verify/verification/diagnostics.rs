@@ -149,3 +149,86 @@ fn int64_sub_le_closes_under_lean_derive_and_flags_invalid_wrapping_order() {
     );
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn rejected_ranges_report_the_preflight_limit_or_the_missing_rule() {
+    let dir = super::scratch("loop-diagnostics");
+    let source = r#"
+fn count(xs: [Int; 257]) -> Int {
+    let mut total = 0;
+    for i in 0..257 { total += xs[i] & 1; }
+    return total;
+}
+fn offset(n: Int) -> Int {
+    let mut x = 1;
+    for i in 1..n { x += i; }
+    return x;
+}
+fn last(seed: Int) -> Int {
+    let mut x = seed;
+    for i in 5..=260 { x = i; }
+    return x;
+}
+group counts = { count };
+group offsets = { offset };
+group limits = { last };
+claims {
+    within: require ensures(all counts, result <= 257);
+    low: require ensures(all offsets, result != 0);
+    final_value: require ensures(all limits, result == 260);
+}
+fn main() {}
+"#;
+    let path = dir.join("main.hl");
+    fs::write(&path, source).unwrap();
+    for derive in [false, true] {
+        let mut args = vec!["verify", "main.hl", "--lean", "pkg", "--json"];
+        if derive {
+            args.push("--lean-derive");
+        }
+        let (code, out, err) = run(&args, &dir);
+        assert_eq!(code, 1, "{out} {err}");
+        let m = manifest(&dir);
+        assert_eq!(m["term_proofs"], json!([2]));
+        let rows: Vec<Value> = out
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 2, "{out}");
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(row["proof"]["ordinal"], i);
+            assert_eq!(m["not_emitted"][i]["verdict"], "uncertified");
+            assert_eq!(row["proof"], m["not_emitted"][i]["proof"]);
+            assert_eq!(row["proof"]["assumptions"], json!([]));
+        }
+        let limit = &rows[0]["proof"];
+        assert_eq!(limit["obligation"], "evaluate count");
+        assert_eq!(limit["kind"], "exhausted");
+        assert_eq!(limit["unsupported"], json!([]));
+        assert_eq!(
+            limit["budgets"],
+            json!([{"name":"loop_iterations","configured":256,"consumed":0,
+                    "requested":257,"exhausted":true}])
+        );
+        let bound = &rows[1]["proof"];
+        assert_eq!(bound["obligation"], "evaluate offset");
+        assert_eq!(bound["kind"], "unsupported");
+        assert_eq!(bound["unsupported"], json!(["dynamic_range_bounds"]));
+        assert_eq!(bound["budgets"], json!([]));
+    }
+    let (_, _, err) = run(&["verify", "main.hl"], &dir);
+    assert!(
+        err.contains("Used 0 of 256 loop iterations (limit reached, needed 257)"),
+        "{err}"
+    );
+    assert!(err.contains("dynamic range bounds"), "{err}");
+
+    // An inclusive range counts both endpoints and excludes the lower prefix.
+    let longer = source.replace("5..=260", "5..=261");
+    fs::write(&path, longer).unwrap();
+    let (_, out, _) = run(&["verify", "main.hl", "--json"], &dir);
+    let row: Value = serde_json::from_str(out.lines().last().unwrap()).unwrap();
+    assert_eq!(row["proof"]["ordinal"], 2);
+    assert_eq!(row["proof"]["budgets"][0]["requested"], 257);
+    fs::remove_dir_all(dir).unwrap();
+}
