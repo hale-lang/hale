@@ -68,6 +68,34 @@ topology artifact, the digest of HaleCore (`core_version`), the
 `ANALYSIS_SEMANTICS_VERSION` the denotation was written for, and for
 each theorem the law row's ordinal, name, and source span.
 
+## Reading a claim in Lean
+
+After building the package for `tests/lean/verification/contracts.hl`,
+open `Main.lean` or check the claim from another module.
+
+```lean
+import Main
+#check HaleClaims.Demo.bounds
+#print HaleFunctions.larger
+```
+
+The theorem quantifies over `x` and `y`. Both comparisons use the
+signed value of `HaleFunctions.larger x y`. The transparent definition
+shows the projected branch over `BitVec 64` words. The theorem uses
+`c_2` directly, so Lean checks that the readable type means the same
+thing as the proof’s type.
+
+In the package for `tests/lean/regressions/wasm-runtime-keys.hl`,
+`#check HaleClaims.Demo.once` shows `HaleHistory.Keyed.Checked`
+applied to `HaleSessionRules.Requests.Replies.id.session`. Print that
+rule to see the direct key projection. The checked predicate includes
+the behavior of other keys and the conditions for recovery. The topic
+names describe the source of that projection. Checking the linked
+handler and establishing the storage assumptions are separate steps.
+
+Where a public type cannot faithfully use source names, its declaration
+keeps the ordinal’s exact type. The doc comment still shows the claim.
+
 ## Translating arithmetic and claims from Lean
 
 Run the following commands inside a trusted Lake project with its modules

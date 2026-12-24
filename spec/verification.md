@@ -5396,12 +5396,28 @@ evaluating `check` on the stated rows.
 ```
 
 After `import Main`, use `#check HaleClaims.Demo.once` for the claim
-named `once` in `main locus Demo`. Its doc comment gives the Hale
-statement. The theorem takes its exact type from the checked ordinal
-with `type_of% @_root_.c_2`, including all premises. A library alias or
-constitution name also qualifies its claims. An open claim has no
-theorem. A replayed recovery witness has a separate name such as
-`HaleCounterexamples.Demo.once`.
+named `once` in `main locus Demo`. A library alias or constitution
+name also qualifies its claims. Each declaration retains the Hale
+statement as documentation and uses the original ordinal as its proof.
+An open claim has no theorem. A recovery counterexample has a separate
+name such as `HaleCounterexamples.Demo.once`.
+
+For a free function's signed word postcondition, `Main.lean` can name
+the projected expression with a transparent `HaleFunctions` abbreviation.
+The public type keeps the input and universal binder order, the group
+conjunction and the signed comparisons on wrapping 64-bit words. Only
+`result` occurrences become applications. Expanding them must recover
+each checked condition exactly. An unsupported member or an ambiguous
+name keeps the whole original type via `type_of% @_root_.c_N`.
+
+A topic's `no_silent_loss` uses `HaleCore.Claim.holds` on the same
+model with a transparent name for the topic index. A keyed session
+uses the full `HaleHistory.Keyed.Checked` or `Identified` predicate.
+The name of its projected rule records both topics and the key field.
+It abbreviates `HaleHistory.Keyed.direct`. Those source labels add no
+premises about dispatch or storage. In particular, the recovery
+equivalence still requires retention and atomic commit for a guarantee
+across restart. Lean checks each displayed type against its ordinal.
 
 A linked binding gets its own name, for example
 `HaleLinked.Demo.once.c_2_bytes`. Its type retains the observation and

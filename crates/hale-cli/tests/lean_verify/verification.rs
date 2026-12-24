@@ -662,6 +662,76 @@ fn refinement_covers_the_resolved_group_and_checks_both_bodies() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+// Check the public display after importing the built package. Make Lean
+// compare the public type to the ordinal in both directions too.
+fn check_public_type(dir: &Path, name: &str, n: u32, expected: &[&str]) {
+    let Some(lake) = lake() else { return };
+    let src = format!("import Main\n#check HaleClaims.{name}\n#check (@HaleClaims.{name} : type_of% @c_{n})\n#check (@c_{n} : type_of% @HaleClaims.{name})\n");
+    fs::write(dir.join("Display.lean"), src).unwrap();
+    let check = std::process::Command::new(lake)
+        .args(["env", "lean", "../Display.lean"])
+        .current_dir(dir.join("pkg"))
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&check.stdout);
+    assert!(
+        check.status.success(),
+        "{out}\n{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let first = out.split("HaleClaims.").nth(1).unwrap();
+    for word in expected {
+        assert!(first.contains(word), "{word}: {out}");
+    }
+}
+
+#[test]
+fn word_names_follow_result_slots_with_keywords_and_overlapping_parameters() {
+    let dir = scratch("claim-words");
+    fs::write(
+        dir.join("main.hl"),
+        r#"
+fn theorem(x1: Int, by: Int) -> Int { return x1 + by; }
+fn combine(x1: Int, by: Int) -> Int { return by + x1; }
+fn shadow(BitVec: Int) -> Int { return BitVec; }
+group sums = { theorem, combine };
+group copies = { shadow };
+claims {
+    c_0: require ensures(all sums, result == x1 + by);
+    copies_input: require ensures(all copies, result == BitVec);
+}
+fn main() {}
+"#,
+    )
+    .unwrap();
+    let mut args = vec!["verify", "main.hl", "--lean", "pkg", "--lean-derive"];
+    if lake().is_some() {
+        args.extend(["--check-lean", "pkg"]);
+    }
+    let (code, out, err) = run(&args, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = fs::read_to_string(dir.join("pkg/Main.lean")).unwrap();
+    let sum = m
+        .lines()
+        .find(|s| s.starts_with("theorem HaleClaims.c_0 :"))
+        .unwrap();
+    for f in ["theorem", "combine"] {
+        assert!(
+            sum.contains(&format!(
+                "(_root_.HaleFunctions.{f} «x1» «by») = («x1» + «by»)"
+            )),
+            "{m}"
+        );
+    }
+    assert!(sum.ends_with(":= @_root_.c_0"));
+    assert!(
+        m.contains("theorem HaleClaims.copies_input : type_of% @_root_.c_1 := @_root_.c_1"),
+        "{m}"
+    );
+    assert!(!m.contains("HaleFunctions.shadow"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn quantified_contracts_follow_branches_and_calls_with_signed_bounds() {
     let dir = fixture("contracts.hl", "contracts");
@@ -690,6 +760,11 @@ fn quantified_contracts_follow_branches_and_calls_with_signed_bounds() {
         let (code, out, err) = run(&["verify", "main.hl", "--check-lean", "pkg"], &dir);
         assert_eq!(code, 0, "{out} {err}");
     }
+    let main = fs::read_to_string(dir.join("pkg/Main.lean")).unwrap();
+    assert_eq!(main.matches("abbrev HaleFunctions.larger ").count(), 1, "{main}");
+    assert!(main.contains("theorem HaleClaims.Demo.bounds : (∀ x y : BitVec 64,"), "{main}");
+    assert!(main.contains("∀ x y k : BitVec 64"), "{main}");
+    check_public_type(&dir, "Demo.bounds", 2, &["x y : BitVec 64", "HaleFunctions.larger x y", "toInt"]);
     for (from, to, why) in [
         (
             "result == old(y)",
