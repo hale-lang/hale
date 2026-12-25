@@ -1975,6 +1975,30 @@ instead counts emitted readings and skips resets. A shared mistake in
 the two implementations can leave equality intact while losing this
 independent length bound.
 
+The following commands check the bounded reader in the linked Wasm32 module.
+
+```sh
+src=tests/lean/verification/stored.hl
+hale build "$src" --lean-derive --target wasm32 -o stored.wasm
+hale verify "$src" --target wasm32 --lean-derive --lean linked-stored --lean-artifact stored.wasm --check-lean linked-stored
+hale ingest-lean --fold-imports --package linked-stored --artifact stored.wasm -o linked-stored-audit
+```
+
+For `bounded`, the compiler checks `stream(xs, 0, 0, 0, 1, 0, room)`
+with arbitrary input and capacity. It follows all 13 reader phases,
+including the header check, stored lengths and complements, both
+running sums, trailer and end of input. A late checksum error retains
+the entire decoded prefix. The length bound uses the same returned
+list. The encoder, round trip and deliberately corrupted writer remain
+model results in this build.
+
+This entry proof assumes valid Wasm32, faithful private symbols,
+well-formed immutable input, a live parent arena, fresh aligned
+disjoint allocations, noninterfering arena operations and sufficient
+memory and stack. It leaves the exported call path and physical
+output storage open. The unrelated `cycle_offsets.hl` program checks
+a signed remainder after a change of control state.
+
 ### A caller-owned byte buffer
 
 Open `c_2_capacity_buffer` in `stored/Proofs.lean`. It combines

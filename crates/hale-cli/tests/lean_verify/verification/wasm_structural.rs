@@ -1431,3 +1431,131 @@ fn wrong_state_update_fails_even_if_only_the_first_level_is_printed() {
         "{out} {err}"
     );
 }
+
+// Each test builds and checks its own module. Keep the successful
+// replay and the forged checksum independent of test order.
+fn build_stored_reader(tag: &str) -> PathBuf {
+    let dir = fixture("stored.hl", tag);
+    let (code, out, err) = run(
+        &[
+            "build",
+            "--lean-derive",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "-o",
+            "app.wasm",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    check_export(&dir, "0\n");
+    dir
+}
+
+#[test]
+fn stored_reader_checks_checksum_and_trailing_capacity_for_arbitrary_streams() {
+    if !available() {
+        return;
+    }
+    let dir = build_stored_reader("wasm-stored-capacity");
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(
+        a["coverage"]["model_only_ordinals"],
+        serde_json::json!([0, 1, 3])
+    );
+    assert_eq!(a["coverage"]["whole_program"], false);
+    assert_eq!(a["entries"][0]["arity"], 7);
+    let b = &a["bindings"][0];
+    assert_eq!(b["ordinal"], 2);
+    assert_eq!(b["symbol"], "stream");
+    assert_eq!(b["forwarded_words"], 1);
+    assert_eq!(b["initial_offset"], 0);
+    assert_eq!(b["initial_words"], serde_json::json!([0, 0, 0, 1, 0]));
+    assert_eq!(b["capacity"], "c_2_capacity");
+    audit_results(&dir, "app.wasm", &m, "stored_checked", None);
+
+    let mut moved = m.clone();
+    moved["artifact"]["bindings"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("initial_offset");
+    audit_results(
+        &dir,
+        "app.wasm",
+        &moved,
+        "wrong_order",
+        Some("recursive image evidence"),
+    );
+    moved["artifact"]["bindings"][0]["initial_offset"] = serde_json::json!(7);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &moved,
+        "past_end",
+        Some("invalid initializer position"),
+    );
+}
+
+#[test]
+fn stored_reader_rejects_a_changed_checksum_modulus_despite_matching_output() {
+    if !available() {
+        return;
+    }
+    let dir = build_stored_reader("wasm-stored-modulus");
+    // Change the modulus for the second checksum sum. All of main's
+    // payloads are too short to distinguish the two divisors.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(
+        &dir,
+        &bytes,
+        &[0x42, 0xf1, 0xff, 0x03, 0x81, 0x20, 7, 0x42, 0x7f, 0x7c],
+        1,
+        0xf0,
+    );
+    check_export(&dir, "0\n");
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("linked transition"),
+        "{out} {err}"
+    );
+}
+
+#[test]
+fn signed_cycle_offsets_must_survive_a_change_of_control_state() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("cycle_offsets.hl", "wasm-cycle-offsets");
+    build(&dir);
+    execute(&dir, 18, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let b = &m["artifact"]["bindings"][0];
+    assert_eq!(b["symbol"], "collect");
+    assert_eq!(b["initial_words"], serde_json::json!([0]));
+    assert_eq!(b["initial_offset"], 0);
+    audit_results(&dir, "app.wasm", &m, "cycle_checked", None);
+    // Replace the signed remainder after a reset with unsigned rem.
+    // The printed readings do not exercise this branch.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(
+        &dir,
+        &bytes,
+        &[0x42, 5, 0x7c, 0x42, 17, 0x81, 0x37, 0, 4],
+        5,
+        0x82,
+    );
+    execute(&dir, 18, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("linked transition"),
+        "{out} {err}"
+    );
+}

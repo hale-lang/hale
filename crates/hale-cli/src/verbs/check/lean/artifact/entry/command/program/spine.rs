@@ -367,6 +367,17 @@ pub(in super::super::super) fn emit(
                     binding["forwarded_words"] = json!(forwarded);
                 }
             }
+            let control = match &plan {
+                ProofPlan::Initialized(m) => m.control,
+                ProofPlan::Composed(c) => match &c.second {
+                    spine::Reader::Initialized(m) => m.control,
+                    _ => forwarded,
+                },
+                _ => forwarded,
+            };
+            if control != forwarded {
+                binding["initial_offset"] = json!(control);
+            }
             // Carry the already proved unsigned sequence bound onto
             // the very same returned image. No byte-store claim follows.
             let mut limit = String::new();
@@ -417,7 +428,7 @@ pub(in super::super::super) fn emit(
             images(text, program, start, j, !subject.is_empty());
             writeln!(
                 text,
-                "def {evidence} : HaleWasm.Heap.Spine.Entry := ⟨{},{},{},{},{forwarded}⟩\ndef entry := {evidence}",
+                "def {evidence} : HaleWasm.Heap.Spine.Entry := ⟨{},{},{},{},{control}⟩\ndef entry := {evidence}",
                 lean_list(name.as_bytes()),
                 lean_list(copier.as_bytes()),
                 layout(program, start),

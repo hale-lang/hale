@@ -23,6 +23,7 @@ inductive Plan where
   | resume (args : List Term) (emit : Option (Nat × List (Option Term)))
   | expand (rows : List (Nat × List (Option Term)))
   | suffix (head tail : Row)
+  | srem (slot : Nat) (dividend : Term) (divisor : Nat) (next : Plan)
   | reject
   deriving Repr
 
@@ -33,7 +34,7 @@ def Plan.eval (xs : List W) : Plan → Option Row
     some ⟨tag,fs.map (Option.map (Term.eval 128 (fun _ => 8) (environment xs)))⟩
   | .fork c l r =>
     if c.holds 128 (fun _ => 8) (environment xs) then l.eval xs else r.eval xs
-  | .expand .. | .suffix .. | .resume .. | .reject => none
+  | .expand .. | .suffix .. | .resume .. | .srem .. | .reject => none
 
 private inductive Cell where
   | arena | scratch | wrapper | payload | child | result | copied | held
@@ -44,6 +45,7 @@ private structure Frame where
   args : List Cell
   sites : List (Option Cell) := []
   writes : List ((Nat × Nat) × Cell) := []
+  temporaries : Nat := 0
   scopes : List (Nat × Bool) := []
   child : Bool := false
   arguments : List Term := []
@@ -251,6 +253,20 @@ private def follow (c : Code) (tag : Nat) (fields : List Bool) : Tree → Frame 
       | some (.done t xs) => .done t xs
       | _ => .reject
     | _,_,_ => .reject
+  | .step (.call (-129) [v,.lit k] []) rest,s =>
+    -- Trace reserves -0x81 for i64.rem_s. A Wasm function index is
+    -- unsigned. No division by zero or substitution of unsigned rem.
+    match scalar s v with
+    | some x =>
+      if c.copy.isSome && s.args.length > 2 && k > 0 && k < 2^64 then
+        -- The stage environment contains the input word followed by
+        -- all registers except the fixed control. Each instruction
+        -- extends it by one word, checked again by act.
+        let i := s.args.length - 2 + s.temporaries
+        .srem i x k (follow c tag fields rest {s with
+          temporaries := s.temporaries + 1, sites := s.sites ++ [some (.scalar (.arg i))]})
+      else .reject
+    | none => .reject
   | .step e rest,s =>
     match step c tag fields s e with
     | none => .reject
@@ -460,12 +476,12 @@ private theorem limited_eval {k : Nat} (x : W) (xs : List W) {t : Term} (h : lim
 def Plan.limitedTo (k : Nat) : Plan → Bool
   | .done _ fs => fs.all fun f => f.all (limited k)
   | .fork t y n => limited k t.a && limited k t.b && y.limitedTo k && n.limitedTo k
-  | .expand .. | .suffix .. | .resume .. | .reject => false
+  | .expand .. | .suffix .. | .resume .. | .srem .. | .reject => false
 
 private theorem factor {k : Nat} (x : W) (xs : List W) {p : Plan} (h : p.limitedTo k) :
     p.eval (x::xs) = p.eval [x &&& BitVec.ofNat 64 k] := by
   induction p with
-  | reject | expand | suffix | resume => contradiction
+  | reject | expand | suffix | resume | srem => contradiction
   | fork t y n ih jh =>
     simp only [Plan.limitedTo,Bool.and_eq_true] at h
     simp only [Plan.eval,Test.holds,limited_eval x xs h.1.1.1,limited_eval x xs h.1.1.2,ih h.1.2,jh h.2]

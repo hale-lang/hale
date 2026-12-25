@@ -22,7 +22,10 @@ pub(super) fn params(count: usize) -> Vec<String> {
 
 pub(super) fn words(m: &Machine) -> String {
     let mut v = params(m.forwarded);
-    v.extend(m.initial.iter().map(|x| term(&Value::Lit(*x))));
+    v.splice(
+        m.control..m.control,
+        m.initial.iter().map(|x| term(&Value::Lit(*x))),
+    );
     lean_list(&v)
 }
 
@@ -79,7 +82,7 @@ fn arithmetic(m: &Machine) -> String {
         .iter()
         .map(|i| format!(", f{i}"))
         .collect::<String>();
-    if m.shifts.is_empty() && m.inserts.is_empty() {
+    if m.shifts.is_empty() && m.inserts.is_empty() && m.choices.is_empty() {
         rules.push_str(", BitVec.shiftLeft_eq_mul_twoPow");
     }
     for &(mask, n) in &m.shifts {
@@ -102,11 +105,24 @@ fn arithmetic(m: &Machine) -> String {
     rules
 }
 
-fn transition(out: &mut String, m: &Machine, tag: usize, has_word: bool, state: u64, step: &Step) {
+// Share the kernel's module decode across transitions, including readers
+// whose successors are all constants. Bound both the closed decision and
+// the cost of selecting one result from its list.
+const STAGES_PER_PROOF: usize = 16;
+
+fn transition(
+    out: &mut String,
+    m: &Machine,
+    tag: usize,
+    has_word: bool,
+    state: u64,
+    step: &Step,
+    index: usize,
+) {
     let word = m.initial.len() + m.forwarded + 1;
     let last = if has_word { word } else { word - 1 };
     let mut vars = (1..=last)
-        .filter(|i| *i != m.forwarded + 1)
+        .filter(|i| *i != m.control + 1)
         .map(|i| format!("x{i}"))
         .collect::<Vec<_>>();
     let bind = if vars.is_empty() {
@@ -129,8 +145,17 @@ fn transition(out: &mut String, m: &Machine, tag: usize, has_word: bool, state: 
         action(step)
     )
     .unwrap();
+    let group = index / STAGES_PER_PROOF;
+    let slot = index % STAGES_PER_PROOF;
+    writeln!(
+        out,
+        "  have hs := congrArg (fun ps : List Plan => ps[{slot}]?.getD .reject) knownStages{group}
+  simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some] at hs
+  rw [hs]"
+    )
+    .unwrap();
     if moves(step) {
-        writeln!(out, "  conv => lhs; arg 2; checkedPlan\n  rfl").unwrap();
+        writeln!(out, "  rfl").unwrap();
     } else {
         // Expose the closed plan before reducing under free variables.
         // The word rewrites are derived from the source, including masks
@@ -147,12 +172,25 @@ fn transition(out: &mut String, m: &Machine, tag: usize, has_word: bool, state: 
         if !rules.is_empty() {
             rules=format!("\n  all_goals\n    try simp only [BitVec.xor_assoc, BitVec.xor_comm, xorSwap{rules}] at *\n    repeat' first | (with_reducible rfl) | contradiction | split");
         }
-        writeln!(out,"  conv => lhs; arg 2; checkedPlan
-  simp (config := {{decide := true, ground := true}}) only [act, Plan.eval, HaleTrace.Test.holds, HaleTrace.Rel.test,
+        let mut extra = "moveXor";
+        let mut discharge = "";
+        if !m.choices.is_empty() {
+            extra = "BitVec.and_assoc, maskedDifference, maskedEqual, BitVec.xor_eq_zero_iff, liftedMask, disjointAdd";
+            discharge = "(disch := decide) ";
+            rules.push_str(
+                "
+  all_goals
+    try simp_all (config := {ground := true}) only [ite_true, ite_false]
+    first
+    | (exfalso; simp (config := {ground := true}) only [BitVec.toNat_eq] at *; omega)
+    | (repeat' first | rfl | (apply reduceMask; assumption; decide) | (apply congr <;> try rfl))",
+            );
+        }
+        writeln!(out,"  simp (config := {{decide := true, ground := true}}) {discharge}only [act, Plan.eval, HaleTrace.Test.holds, HaleTrace.Rel.test,
     HaleTrace.Term.eval, environment, HaleTrace.mask, ite_true, List.getElem?_cons_zero,
     List.getElem?_cons_succ, Option.getD_some, BitVec.and_allOnes, beq_iff_eq,
-    List.map_cons, List.map_nil, Option.map_some, Option.map_none,
-    moveXor, BitVec.or_comm, BitVec.add_comm, BitVec.sub_eq_add_neg, BitVec.slt_iff_toInt_lt, bias{}]
+    List.map_cons, List.map_nil, Option.map_some, Option.map_none, List.cons_append, List.nil_append, List.length_cons, List.length_nil,
+    {extra}, BitVec.or_comm, BitVec.add_comm, BitVec.sub_eq_add_neg, BitVec.slt_iff_toInt_lt, bias{}]
   all_goals
     try simp only [show ∀ a : BitVec 64, a &&& (18446744073709551615#64) = a from fun _ => BitVec.and_allOnes, BitVec.toInt_eq_toNat_cond]
     repeat' first | (with_reducible rfl) | contradiction | (exfalso; omega) | split{rules}
@@ -161,19 +199,43 @@ fn transition(out: &mut String, m: &Machine, tag: usize, has_word: bool, state: 
 }
 
 fn hypothesis(m: &Machine, call: &[Value]) -> String {
-    let Value::Lit(state) = call[m.forwarded] else {
-        unreachable!("checked control word")
-    };
-    let pos = m.phases.iter().position(|(s, _)| *s == state).unwrap();
     let args = call
         .iter()
         .enumerate()
-        .filter_map(|(i, v)| (i != m.forwarded).then_some(v))
+        .filter_map(|(i, v)| (i != m.control).then_some(v))
         .map(|x| format!(" {}", term(x)))
         .collect::<String>();
-    let rest = ".2".repeat(pos);
-    let value = if pos + 1 == m.phases.len() { "" } else { ".1" };
-    format!("((ih{args}){rest}{value})")
+    let at = |state: i64| {
+        let pos = m.phases.iter().position(|(s, _)| *s == state).unwrap();
+        let rest = ".2".repeat(pos);
+        let value = if pos + 1 == m.phases.len() { "" } else { ".1" };
+        format!("((ih{args}){rest}{value})")
+    };
+    let selector = &call[m.control];
+    if let Value::Lit(state) = selector {
+        return at(*state);
+    }
+    // The source may select between several literal control words
+    // using helper functions. Check this finite cover before using
+    // the induction hypothesis. No case restricts the other registers.
+    let (_, choices) = m.choices.iter().find(|(x, _)| x == selector).unwrap();
+    let cover = choices
+        .iter()
+        .map(|k| format!("{} = {}", term(selector), term(&Value::Lit(*k))))
+        .collect::<Vec<_>>()
+        .join(" ∨ ");
+    let cases = vec!["selected"; choices.len()].join(" | ");
+    let rules = m
+        .helpers
+        .iter()
+        .map(|i| format!("f{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let proofs = choices
+        .iter()
+        .map(|k| format!(" | exact {}", at(*k)))
+        .collect::<String>();
+    format!("(by have nextState : {cover} := (by simp only [{rules}]; repeat' first | split | decide); rcases nextState with {cases} <;> rw [selected] <;> first{proofs})")
 }
 
 struct Case<'a> {
@@ -250,7 +312,7 @@ pub(super) fn worker(
     let word = m.initial.len() + m.forwarded + 1;
     let tail = word + 1;
     let register = (1..word)
-        .filter(|i| *i != m.forwarded + 1)
+        .filter(|i| *i != m.control + 1)
         .map(|i| format!("x{i}"))
         .collect::<Vec<_>>();
     let vars = register.join(" ");
@@ -261,13 +323,39 @@ pub(super) fn worker(
         "set_option cbv.maxSteps 1000000\nset_option linter.unusedSimpArgs false"
     )
     .unwrap();
+    let arity = register.len();
+    let mut stages = vec![];
     for (state, steps) in &m.phases {
+        for tag in 0..steps.len() {
+            stages.push(format!(
+                "stage artifactBytes entry {tag} ({}#64) {arity}",
+                *state as u64
+            ));
+        }
+    }
+    for (group, plans) in stages.chunks(STAGES_PER_PROOF).enumerate() {
+        writeln!(
+            out,
+            "set_option maxRecDepth 32768 in\nset_option linter.defProp false in\nprivate def knownStages{group} := checkedStages {}",
+            lean_list(plans)
+        )
+        .unwrap();
+    }
+    for (pos, (state, steps)) in m.phases.iter().enumerate() {
         let phase = *state as u64;
         for (tag, step) in steps.iter().enumerate() {
-            transition(out, m, tag, !variants[tag].1.is_empty(), phase, step);
+            transition(
+                out,
+                m,
+                tag,
+                !variants[tag].1.is_empty(),
+                phase,
+                step,
+                pos * variants.len() + tag,
+            );
         }
         let mut values = register.clone();
-        values.insert(m.forwarded, format!("({phase}#64)"));
+        values.insert(m.control, format!("({phase}#64)"));
         invariant.push(format!(
             "Processes artifactBytes entry {} (Input.image x) (Output.image (f{} x {}))",
             lean_list(&values),
@@ -342,11 +430,13 @@ pub(super) fn worker(
     } else {
         format!(" ({params} : BitVec 64)")
     };
-    let rest = m.initial[1..]
-        .iter()
-        .map(|k| format!(" {}", term(&Value::Lit(*k))))
-        .collect::<String>();
+    let mut values = self::params(m.forwarded);
+    values.splice(
+        m.control..m.control,
+        m.initial[1..].iter().map(|k| term(&Value::Lit(*k))),
+    );
+    let rest = values.iter().map(|x| format!(" {x}")).collect::<String>();
     let first = if m.phases.len() > 1 { ".1" } else { "" };
     writeln!(out,"theorem _root_.{label}_map (x : D{k}){bind} : Processes artifactBytes entry {initial} (Input.image x) (Output.image (f{i} x{params})) :=
-  ({label}_all x{params}{rest}){first}").unwrap();
+  ({label}_all x{rest}){first}").unwrap();
 }
