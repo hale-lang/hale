@@ -25,6 +25,8 @@ struct Reader<'a, 'e> {
 
 /// What a worker does at each cell, before the coordinates are matched.
 struct Work<'a> {
+    locus: &'a str,
+    fields: u64,
     topic: &'a str,
     dims: Vec<u64>,
     /// The fields of the message over the loop indices. The total is None.
@@ -38,7 +40,13 @@ struct Work<'a> {
 }
 
 struct Collector<'a> {
+    locus: &'a str,
+    handler: &'a str,
     topic: &'a str,
+    /// The fields of the message, in the order of the declaration.
+    payload: Vec<&'a str>,
+    /// The words of the locus before its counter.
+    before: u64,
     /// Over the fields of the message, in the order of the declaration.
     index: Term,
     added: &'a str,
@@ -416,6 +424,8 @@ impl<'a> Reader<'a, '_> {
             ));
         }
         Some(Work {
+            locus: &l.name.name,
+            fields: params.len() as u64,
             topic,
             dims,
             sent,
@@ -587,8 +597,16 @@ impl<'a> Reader<'a, '_> {
         if n != size || from != cells || name(at) != Some(id) {
             return None;
         }
+        // The compiler keeps the fields that are used most in front.
+        let names: Vec<_> = params.iter().map(|p| p.name.name.clone()).collect();
+        let first = *crate::locus_layout::physical_order(l, &names).first()?;
+        let before = if names[first] == counter { 0 } else { size };
         Some(Collector {
+            locus: &l.name.name,
+            handler: &f.name.name,
             topic,
+            payload: fields,
+            before,
             index,
             added: &added.name,
             size,
@@ -816,6 +834,12 @@ pub(super) fn project<'a>(
             .ok()
     };
     let index = place(&collector.index)?;
+    // `order` has the coordinates as positions in the payload.
+    let total = collector
+        .payload
+        .iter()
+        .position(|f| *f == collector.added)?;
+    let payload = order.iter().chain([&total]).map(|i| *i as u64).collect();
     let mut tasks = vec![];
     let mut arguments: Option<Vec<Term>> = None;
     for w in &works {
@@ -836,6 +860,8 @@ pub(super) fn project<'a>(
             coords,
             draws: w.draws,
             arguments: w.arguments.clone(),
+            locus: w.locus.into(),
+            fields: w.fields,
         });
     }
     // The draws of one cell, over all of its workers.
@@ -880,6 +906,11 @@ pub(super) fn project<'a>(
             size: collector.size,
             expect: collector.expect,
             threads,
+            collector: collector.locus.into(),
+            handler: collector.handler.into(),
+            topic: collector.topic.into(),
+            payload,
+            counter: collector.before,
         }),
     })
 }
