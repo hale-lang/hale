@@ -461,9 +461,16 @@ jobs:
         run: cargo build --release --workspace
 
       # Every native case builds a Mach-O ARM64 image, emits its package
-      # and has Lean check it against that image.
+      # and has Lean check it against that image. One test at a time:
+      # the Lean run of a larger linked proof holds 4 to 6 GB, this
+      # runner has 7 GB, and libtest's default starts as many tests as
+      # the runner has cores. Two of the larger ones together swap, and
+      # the step that took 45 minutes was still running after four and a
+      # half hours at 6d22b116f (2026-12-25). The limit is the runner's
+      # memory. It is not there to hide state the tests share: they
+      # share none, and the Linux job runs the same tests in parallel.
       - name: Linked proofs on ARM64 (emit and check)
-        run: cargo test --release -p hale-cli --test lean_verify "verification::"
+        run: cargo test --release -p hale-cli --test lean_verify "verification::" -- --test-threads=1
 
   # The one check the merge rules require of this workflow; see the
   # `required` job of tests.yml for why a skipped matrix job cannot be
