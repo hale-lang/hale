@@ -9,6 +9,7 @@
 //! for the handler compare it with the source.
 use super::raster::{libraries, numeric, shared, transfers};
 use super::*;
+use crate::verbs::lean_evidence::lean_list;
 use crate::verbs::lean_evidence::sampling::CrewInput;
 use object::{Object, ObjectSymbol};
 use serde_json::Value;
@@ -280,10 +281,11 @@ pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
         "crewQuiet".into(),
         "HaleRaster.Crew.Quiet",
         format!(
-            "⟨{:?},[({},4),({},8)],{locals:?}⟩",
-            quiet,
+            "⟨{},[({},4),({},8)],{}⟩",
+            lean_list(&quiet),
             symbols.address("lotus_obs_live")?,
             symbols.address("lotus_process_draining_flag")?,
+            lean_list(&locals),
         ),
     ));
     defs.push((
@@ -306,7 +308,8 @@ pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
             "Option HaleRaster.Crew.Worked",
             format!(
                 "HaleRaster.Crew.threaded {arch} {forms} crewQuiet [{zero}] crewEntry_{i} crewRun_{at}
-    ⟨{draw},{sweep}.domain,{send},{id},{topic},{draws},{starts:?},crewData_{at},crewOrder⟩ {}",
+    ⟨{draw},{sweep}.domain,{send},{id},{topic},{draws},{},crewData_{at},crewOrder⟩ {}",
+                lean_list(&starts),
                 number(&crew["messages"])?
             ),
         ));
@@ -322,10 +325,11 @@ pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
         "crewCollector".into(),
         "Option HaleRaster.Crew.Handled",
         format!(
-            "HaleRaster.Crew.collected {arch} {forms} crewQuiet {zero:?} {counter} crewHandler
-    {:?} {:?} crewPrints crewOrder {sweep}.prefixLines",
-            role("putLine"),
-            role("print")
+            "HaleRaster.Crew.collected {arch} {forms} crewQuiet {} {counter} crewHandler
+    {} {} crewPrints crewOrder {sweep}.prefixLines",
+            lean_list(&zero),
+            lean_list(&role("putLine")),
+            lean_list(&role("print"))
         ),
     ));
     Ok((
