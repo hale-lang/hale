@@ -1508,7 +1508,7 @@ fn composed_roster_checks_even_the_unobserved_team_member() {
     );
 }
 
-fn build_window(dir: &Path) -> (String, String, String) {
+fn build_derived(dir: &Path) {
     let (code, out, err) = run(
         &[
             "build",
@@ -1522,6 +1522,10 @@ fn build_window(dir: &Path) -> (String, String, String) {
         dir,
     );
     assert_eq!(code, 0, "{out} {err}");
+}
+
+fn build_window(dir: &Path) -> (String, String, String) {
+    build_derived(dir);
     // Use the compiler's own import identity for the private checksum
     // helper. Its three i64 words have no constructor field before them.
     let Ok((_, _, _, renames, _, _, _)) = hale_frontend::frontend::collect_checkable(
@@ -1624,6 +1628,36 @@ fn check_scalar_query(pkg: &Path) {
     }
     fs::write(dir.join("window.wasm"), bytes).unwrap();
 
+    // A different worker prepends one reading to the original history
+    // and carries a quota and a horizon. Keep both i64 arguments live.
+    let sensor = fixture("ring_telemetry.hl", "wasm-history-prepend");
+    let source = fs::read_to_string(sensor.join("main.hl")).unwrap();
+    let (prefix, _) = source.split_once("    let s1 = sealStep").unwrap();
+    fs::write(
+        sensor.join("main.hl"),
+        format!(
+            "{prefix}    println(traceDigest(unboundedReplay(ev0, 4, 2)));
+    println(traceDigest(unboundedReplay(ev0, 2, 1)));
+}}
+"
+        ),
+    )
+    .unwrap();
+    build_derived(&sensor);
+    check_export(&sensor, "430\n322\n0\n");
+    let path = sensor.join("app.wasm");
+    let original = fs::read(&path).unwrap();
+    // The echo is last and its lag equals the horizon. Neither dropping
+    // the new head nor using the horizon for the final lookup is visible.
+    let copy = [0x41, 12, 0x6a, 0x20, 2, 0x36, 0, 0, 0x20, 4, 0x20, 0, 0x10];
+    let read_key = [0x20, 0, 0x20, 0, 0x20, 3, 0x20, 8, 0x10];
+    for (file, pattern, at, value) in [("old", &copy[..], 9, 2), ("horizon", &read_key[..], 7, 4)] {
+        mutate_word(&sensor, &original, pattern, at, value);
+        check_export(&sensor, "430\n322\n0\n");
+        fs::rename(&path, sensor.join(format!("{file}.wasm"))).unwrap();
+    }
+    fs::write(&path, original).unwrap();
+
     // The stream reader uses the same private frame as the accumulator.
     // Compile them in one module, without changing the checked package
     // or requiring its source to have a stream claim.
@@ -1645,8 +1679,8 @@ def expect (label : String) (ok : Bool) : IO Unit := do
 
 def main (args : List String) : IO Unit := do
   let [original, changed, badChild, unsignedRem, helper, copy, head, tail, skipped,
-       output, stale, newHistory, key, checksum, emitted] := args
-    | throw (IO.userError "expected twelve modules and three names")
+       output, stale, newHistory, key, checksum, emitted, sensor, old, horizon] := args
+    | throw (IO.userError "expected fifteen modules and three names")
   let b ← readBytes original
   let sym := helper.toList.map Char.toNat
   let some checksumPlan := readWords b sym 3 | throw (IO.userError "missing checksum step")
@@ -1720,6 +1754,28 @@ def main (args : List String) : IO Unit := do
       some ([query],.stop ⟨5,[]⟩))
   expect "checksum operand" (run (streamPlan (← readBytes checksum) s 8) == expected 65520 5)
   expect "returned byte" (run (streamPlan (← readBytes emitted) s 8) == expected 5 2)
+  let symbol := fun (s : String) => s.toList.map Char.toNat
+  let shape : Layout := [[],[false,true]]
+  let update := symbol "pushReading"
+  let readings : HaleWasm.Heap.Spine.Entry :=
+    ⟨update, symbol "__hale_deep_copy.Readings.shared", shape, shape, 0⟩
+  let replay : HaleWasm.Heap.Spine.Entry :=
+    ⟨symbol "streamUnbounded", symbol "__hale_deep_copy.Trace.shared",
+     [[],[],[false,true],[false,true]], List.replicate 5 [] ++ [[false,true]], 2⟩
+  let plain : HaleWasm.Heap.Spine.Stream :=
+    ⟨replay, readings, ⟨symbol "readingAt",1⟩, update, ⟨[],0⟩⟩
+  let data ← readBytes sensor
+  let prepend := fun b => act [517] ((readPrepend b update readings).getD .reject)
+  expect "new reading" (prepend data == some (.resume [] (some ⟨1,[some 517,none]⟩)))
+  expect "copy of the previous history" (prepend (← readBytes old)).isNone
+  expect "absent word helper" (readStream data {plain with word := ⟨[],1⟩} 3).isNone
+  let echo := fun b => evalStream [2,4,9,17,0] (streamPlan b plain 3)
+  expect "ordered echo"
+    (echo data == some ([.query [2],.query [2],.query [2],.update [17]],
+      .resume [3,9] (some ⟨5,[some 17,none]⟩)))
+  expect "inconsistent lag" (echo (← readBytes horizon)).isNone
+  expect "stale before full"
+    (evalStream [2,0,1,17,0] (streamPlan data plain 3) == some ([],.stop ⟨2,[]⟩))
 "#;
     fs::write(
         dir.join("ReadScalar.lean"),
@@ -1745,6 +1801,9 @@ def main (args : List String) : IO Unit := do
         .arg(dir.join("key.wasm"))
         .arg(dir.join("checksum.wasm"))
         .arg(dir.join("emitted.wasm"))
+        .arg(sensor.join("app.wasm"))
+        .arg(sensor.join("old.wasm"))
+        .arg(sensor.join("horizon.wasm"))
         .output()
         .unwrap();
     assert!(

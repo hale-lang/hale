@@ -65,6 +65,12 @@ inductive Processes (b : Bytes) (e : Entry) : List W → Image → Image → Pro
 -- and the final copy must run on the assembled image.
 inductive Updates (b : Bytes) (name : List Nat) (worker : Entry) (xs : List W) (input : Image) :
     Image → Prop where
+  | prepend {r : Row} {out} :
+      xs.length = 1 →
+      act xs ((readPrepend b name worker).getD .reject) = some (.resume [] (some r)) →
+      r.fields.contains none →
+      Runs b worker .copy (r.image input) out →
+      Updates b name worker xs input out
   | stop {r : Row} :
       xs.length = worker.forwarded + 1 →
       act xs ((readUpdate b name worker).getD .reject) = some (.stop r) →
