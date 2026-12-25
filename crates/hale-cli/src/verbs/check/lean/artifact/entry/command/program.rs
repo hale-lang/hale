@@ -42,6 +42,10 @@ pub(in super::super) struct Source<'a> {
     proof: Box<Proof<'a>>,
 }
 
+pub(in super::super) fn returns_data(source: &Source<'_>) -> bool {
+    wasm::returned::supports(&source.proof)
+}
+
 /// The first certified claim whose equations describe the command, one
 /// that relates the printed word to its reference when there is one.
 /// `checks` is the evaluation that certified the source theorems, so a
@@ -74,8 +78,21 @@ pub(in super::super) fn select<'a>(
                 continue;
             };
             let related = proof.observation(command).is_some();
-            if target.arch == TargetArch::Wasm32 && (!related || wasm::script(&proof).is_none()) {
-                continue;
+            if target.arch == TargetArch::Wasm32 {
+                if !related {
+                    continue;
+                }
+                // Prefer the existing ordered application script whenever
+                // a later claim supplies it.
+                if wasm::script(&proof).is_none() {
+                    if wasm::returned::supports(&proof) {
+                        found.get_or_insert(Source {
+                            ordinal: t.ordinal,
+                            proof,
+                        });
+                    }
+                    continue;
+                }
             }
             let source = Source {
                 ordinal: t.ordinal,
@@ -269,6 +286,24 @@ fn words(f: &Function) -> impl Iterator<Item = (usize, &Sort)> {
         .filter(|(_, s)| **s == Sort::Word)
 }
 
+fn fixed_words(text: &mut String, f: &Function, i: usize) {
+    for (j, _) in words(f) {
+        let xs = (0..f.inputs.len())
+            .map(|k| if k == j { " x" } else { " _" })
+            .collect::<String>();
+        writeln!(
+            text,
+            "/-- Every call the source makes of `{}` has the same word as argument {j}. -/
+def fixed{i}_{j} : Bool :=
+  match commandCalls.filterMap (fun | ⟨_,.r{i}{xs}⟩ => some x | _ => none) with
+  | [] => false
+  | x :: rest => rest.all (· == x)",
+            f.name
+        )
+        .unwrap();
+    }
+}
+
 fn number(bytes: &[u8]) -> String {
     let mut s = String::from("0x0");
     for b in bytes.iter().rev() {
@@ -325,21 +360,7 @@ fn relation(text: &mut String, source: &Source<'_>, ns: &str, linked: &BTreeMap<
     // function, and then no caller sets its register.
     for i in order.iter().filter(|i| linked.contains_key(i)) {
         let f = &program.functions[*i];
-        for (j, _) in words(f) {
-            let xs = (0..f.inputs.len())
-                .map(|k| if k == j { " x" } else { " _" })
-                .collect::<String>();
-            writeln!(
-                text,
-                "/-- Every call the source makes of `{}` has the same word as argument {j}. -/
-def fixed{i}_{j} : Bool :=
-  match commandCalls.filterMap (fun | ⟨_,.r{i}{xs}⟩ => some x | _ => none) with
-  | [] => false
-  | x :: rest => rest.all (· == x)",
-                f.name
-            )
-            .unwrap();
-        }
+        fixed_words(text, f, *i);
     }
     writeln!(
         text,
@@ -430,7 +451,14 @@ pub(in super::super) fn emit(
         .position(|f| f.kind == FunctionKind::Free && f.name == "main")
         .ok_or("the command has no main")?;
     if target.arch == TargetArch::Wasm32 {
-        return wasm::emit(source, index, &calls.text, text, checked);
+        return wasm::emit(
+            source,
+            index,
+            &calls.text,
+            calls.reference.as_ref(),
+            text,
+            checked,
+        );
     }
     let program = source.proof.program;
     let arm = target.arch == TargetArch::Aarch64;

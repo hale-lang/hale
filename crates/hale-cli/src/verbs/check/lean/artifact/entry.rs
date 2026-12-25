@@ -653,11 +653,13 @@ pub(super) fn emit<'a>(
     }
     let limit = if !wasm {
         NATIVE_LIMIT
-    } else if table.rows.iter().any(|row| {
-        matches!(&row.law, ClaimIr::Proof(q) if matches!(q.predicate, Predicate::SessionOnce(_)))
-    }) {
-        // The bus runtime is linked even when a wider reply leaves
-        // just the independent word claims eligible for checking.
+    } else if program.as_ref().is_some_and(command::program::returns_data)
+        || table.rows.iter().any(|row| {
+            matches!(&row.law, ClaimIr::Proof(q) if matches!(q.predicate, Predicate::SessionOnce(_)))
+        })
+    {
+        // Include the linked helpers of a command returning constructor
+        // values. The session profile also retains the entire bus runtime.
         64 * 1024
     } else {
         super::LIMIT

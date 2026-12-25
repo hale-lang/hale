@@ -6788,10 +6788,12 @@ fixture across a list of target CPUs.
   that slot as the runtime's caller arena still depends on the linker
   name and runtime layout.
 * Wasm packages include the entire validated v1 module up to 32 KiB.
-  A package with a keyed session claim admits up to 64 KiB to
-  accommodate the bus runtime, including when the reply layout
-  leaves that claim at the model level. The separate host-call profile keeps
-  its original limit.
+  Two cases admit modules up to 64 KiB. A keyed session claim
+  can include the bus runtime, even when the reply layout leaves
+  that claim at the model level. A closed command observed through
+  a returned constructor value can include all the linked helper
+  functions. Both use the complete module in the proof and digest.
+  The separate host-call profile keeps its original limit.
   Function imports used elsewhere, such as `printf` in `main`, count
   towards the function indices. The checked entry and its initializer
   cannot call an import. Other import kinds are outside this profile.
@@ -7100,6 +7102,47 @@ value fails the check. An ordinary integer cannot stand in for a handle.
   exhaustion of a reader bound cannot certify a successful command.
   The limits are 2,048 command steps, 512 instructions on a function
   path, 128 nested activations and 64 constructor levels for decoding.
+
+A second Wasm32 case covers a command without assertions that prints
+a word computed from a returned constructor value. In this case
+`artifact.command.returned_values` is true. The module must make a
+direct call of a source function returning data when any such function
+is retained. If all producers were inlined, `consumer_if_inlined`
+identifies the outer word function whose sole input is the result of
+a claim member. It must have exactly one request in the source trace
+and be called directly by the linked command. The incoming heap must
+then contain that entire result. The reader interprets all reached
+calls, including compiler-generated copies.
+For each completed call with a retained name from the command's source
+equations, the argument values in the incoming heap and the result
+in the outgoing heap must match one request in `command_calls`.
+Inlined and merged calls can change the number and order of calls.
+This case checks membership for each call, with the same allowance
+for a constant word argument as on native targets.
+
+Wasm signatures distinguish i32 pointers from i64 words. A data value
+has a four-byte pointer to a tagged constructor. Starting four bytes
+past the tag address, each eight-byte slot holds a word or a four-byte
+child pointer. Only the active fields of the selected constructor
+are read, and every access must be in a live block. Constructors can
+refer to their own family or any earlier family in the source equations.
+Unsigned byte loads extend a single initialized byte to the result
+width. Unsigned word comparisons use the same signed order after
+flipping both high bits. Integer remainders use the actual signed or
+unsigned Wasm operation. Both refuse a zero divisor. The signed
+minimum word modulo minus one gives zero. Both left and logical right
+shifts use the low six bits of the count. The trace names a remainder
+or variable shift by a negative index, disjoint from the unsigned
+indices of linked functions. The calculation preserves the heap and
+uses no runtime assumption.
+
+`command_input` proves that a successful read satisfies the same
+`HaleWasm.Heap.Stored` relation as the single-family decoder.
+`command_reference` uses the source outcome to transport the printed
+word through the data-returning member. The same runtime and host
+conditions apply, including faithful retained names. The importer
+checks the command record, the source call list, the inspector and
+the print transfer against the imported declarations.
 
 This is a theorem about the one command in `main`. The universal claim
 quantifies over every input, and no linked proof of that is made here.
