@@ -1342,7 +1342,7 @@ fn composed_roster_checks_even_the_unobserved_team_member() {
     );
 }
 
-fn build_window(dir: &Path) -> String {
+fn build_window(dir: &Path) -> (String, String) {
     let (code, out, err) = run(
         &[
             "build",
@@ -1364,11 +1364,17 @@ fn build_window(dir: &Path) -> String {
     ) else {
         panic!("the sliding window must load");
     };
-    let (_, symbol) = renames
-        .into_iter()
-        .find(|(path, _)| path.join("::") == "wire::bStep")
-        .expect("imported checksum helper");
-    symbol
+    let symbol = |name: &str| {
+        &renames
+            .iter()
+            .find(|(path, _)| path.join("::") == name)
+            .expect("imported window symbol")
+            .1
+    };
+    (
+        symbol("wire::bStep").clone(),
+        format!("__hale_deep_copy.{}.shared", symbol("wire::Octets")),
+    )
 }
 
 // Exercise the scalar reader directly, independently of which laws
@@ -1381,7 +1387,7 @@ fn check_scalar_query(pkg: &Path) {
         dir.join("main.hl"),
     )
     .unwrap();
-    let symbol = build_window(&dir);
+    let (symbol, copier) = build_window(&dir);
     let path = dir.join("app.wasm");
     let bytes = fs::read(&path).unwrap();
     // Change only the source of the second recursive argument, so it
@@ -1412,6 +1418,24 @@ fn check_scalar_query(pkg: &Path) {
     ];
     // Unsigned rem in the inner call. Keep the outer signed operation.
     mutate_word(&dir, &bytes, &operations, 13, 0x82);
+    fs::rename(&path, dir.join("unsigned.wasm")).unwrap();
+    // Store the window word instead of the incoming sample.
+    mutate_word(
+        &dir,
+        &bytes,
+        &[0x22, 2, 0x20, 1, 0x37, 0, 4, 0x20, 2, 0x41, 1, 0x36, 2, 0],
+        3,
+        3,
+    );
+    fs::rename(&path, dir.join("head.wasm")).unwrap();
+    // Substitute a fresh wrapper for the actual worker result. Then
+    // separately copy just the worker result, leaving the head behind.
+    let tail = [
+        0x20, 2, 0x41, 12, 0x6a, 0x20, 4, 0x36, 0, 0, 0x20, 6, 0x20, 0, 0x10,
+    ];
+    mutate_word(&dir, &bytes, &tail, 6, 6);
+    fs::rename(&path, dir.join("tail.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &tail, 11, 4);
     fs::write(dir.join("window.wasm"), bytes).unwrap();
     fs::write(
         dir.join("ReadScalar.lean"),
@@ -1426,8 +1450,8 @@ def expect (label : String) (ok : Bool) : IO Unit := do
   unless ok do throw (IO.userError label)
 
 def main (args : List String) : IO Unit := do
-  let [original, changed, badChild, unsignedRem, helper] := args
-    | throw (IO.userError "expected four modules and a helper name")
+  let [original, changed, badChild, unsignedRem, helper, copy, head, tail, skipped] := args
+    | throw (IO.userError "expected seven modules and two names")
   let b ← readBytes original
   let sym := helper.toList.map Char.toNat
   let some step := readWords b sym 3 | throw (IO.userError "missing checksum step")
@@ -1440,6 +1464,19 @@ def main (args : List String) : IO Unit := do
   expect "unsigned rem" (act [-65525, -65528, 261] bad).isNone
   let name := "windowLoad".toList.map Char.toNat
   let layout := [[], [false, true]]
+  let worker : HaleWasm.Heap.Spine.Entry := ⟨"trimStep".toList.map Char.toNat, copy.toList.map Char.toNat,
+    layout, layout, 1⟩
+  let update := fun data => readUpdate data ("pushBounded".toList.map Char.toNat) worker
+  let some originalUpdate := update b | throw (IO.userError "missing state update")
+  expect "empty result" (act [41, 0] originalUpdate == some (.stop ⟨0, []⟩))
+  expect "copied result" (act [41, 9] originalUpdate ==
+    some (.resume [9] (some ⟨1, [some 41, none]⟩)))
+  let some different := update (← readBytes head) | throw (IO.userError "missing changed head")
+  expect "changed head" (act [41, 9] different == some (.resume [9] (some ⟨1, [some 9, none]⟩)))
+  for file in [tail, skipped] do
+    let some invalid := update (← readBytes file) | throw (IO.userError "missing changed tail")
+    expect "unaffected empty result" (act [41, 0] invalid == some (.stop ⟨0, []⟩))
+    expect "tail and copy" (act [41, 9] invalid).isNone
   let some p := readScalar b name layout 2 1 | throw (IO.userError "missing scalar body")
   let some q := readScalar (← readBytes changed) name layout 2 1
     | throw (IO.userError "missing mutated body")
@@ -1463,8 +1500,12 @@ def main (args : List String) : IO Unit := do
         .arg(dir.join("window.wasm"))
         .arg(dir.join("changed.wasm"))
         .arg(dir.join("child.wasm"))
-        .arg(path)
+        .arg(dir.join("unsigned.wasm"))
         .arg(symbol)
+        .arg(copier)
+        .arg(dir.join("head.wasm"))
+        .arg(dir.join("tail.wasm"))
+        .arg(path)
         .output()
         .unwrap();
     assert!(
@@ -1496,7 +1537,7 @@ fn retained_words_do_not_promote_the_stream_caller() {
         ),
     )
     .unwrap();
-    let symbol = build_window(&dir);
+    let (symbol, _) = build_window(&dir);
     execute(&dir, 2, 0);
     // Projection proposes the three arbitrary words of the real helper
     // but the outer worker has no execution proof yet.
