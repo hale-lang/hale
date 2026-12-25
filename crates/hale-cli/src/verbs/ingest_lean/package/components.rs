@@ -292,8 +292,8 @@ example : HaleTrace.Arrays.Carries {quiet:?} {stack} {registers:?} source_{id}
 
 // A dependency on carries_F alone does not determine a LinkedRun. Check
 // its invocation premise and exact MeetsRW execution over the verified
-// reader tree for every linked native stage.
-fn native_array_runs(artifact: &Value, lean: &mut String) -> Result<(), String> {
+// reader tree for every linked stage.
+fn array_runs(artifact: &Value, lean: &mut String) -> Result<(), String> {
     let target = artifact["target"].as_str().unwrap_or_default();
     let mut runs = std::collections::BTreeSet::new();
     for key in ["quantized_transfers", "mapped_weights", "buffer_pipelines"] {
@@ -311,20 +311,44 @@ fn native_array_runs(artifact: &Value, lean: &mut String) -> Result<(), String> 
     if runs.is_empty() {
         return Ok(());
     }
-    let (reader, stack) = if target.starts_with("aarch64") {
-        ("followARM", 31)
-    } else if target.starts_with("x86_64") {
-        ("followSysV", 4)
-    } else {
-        return Err("no reader for a linked quantized run on this target".into());
-    };
     let buffers = rows(artifact, "buffers")?;
     for id in runs {
         let row = buffers
             .iter()
             .find(|r| r["function"] == id && r["status"] == "linked")
-            .ok_or("missing native linked buffer for quantized run")?;
+            .ok_or("missing linked buffer for quantized run")?;
         let registers: Vec<u32> = field(row, "registers")?;
+        if target.starts_with("wasm32-") {
+            use crate::verbs::lean_evidence::lean_list;
+            let regs = lean_list(&registers);
+            let symbol = row["symbol"].as_str().ok_or("missing Wasm array symbol")?;
+            let name = lean_list(symbol.as_bytes());
+            writeln!(
+                lean,
+                "
+example : linked_run_{id}.Ctx = HaleTrace.Env := rfl
+example : array_entry_{id} =
+    HaleWasm.Trace.arrayEntry artifactBytes {name} shape_{id}.widths := rfl
+example (e : HaleTrace.Env) (v : HaleIR.Buffer.View) :
+    linked_run_{id}.Ready e v = (HaleTrace.Arrays.Placed {regs} v e.reg ∧
+      ∀ a, HaleTrace.Arrays.Declared shape_{id}.widths v a →
+        a.toNat < array_entry_{id}.bytes) := rfl
+example (e : HaleTrace.Env) (R Wset : HaleTrace.W → Prop)
+    (m : HaleTrace.Arrays.Heap) (post : HaleTrace.W → HaleTrace.Arrays.Heap → Prop) :
+    linked_run_{id}.Exec e R Wset m post =
+      HaleTrace.Quantized.MeetsRW R Wset array_entry_{id}.quiet 128 post
+        array_entry_{id}.machine e 0 (fun _ => 8) m := rfl"
+            )
+            .unwrap();
+            continue;
+        }
+        let (reader, stack) = if target.starts_with("aarch64") {
+            ("followARM", 31)
+        } else if target.starts_with("x86_64") {
+            ("followSysV", 4)
+        } else {
+            return Err("no reader for a linked quantized run on this target".into());
+        };
         let runtime: BTreeMap<String, u64> = field(&row["runtime"], "targets")?;
         let quiet: Vec<u64> = runtime.into_values().collect();
         let address: u64 = field(row, "address")?;
@@ -627,12 +651,7 @@ pub(super) fn check(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<()
             entry(row, artifact["target"].as_str().unwrap_or_default(), &mut checks)?;
         }
     }
-    if !artifact["target"]
-        .as_str()
-        .is_some_and(|t| t.starts_with("wasm32-"))
-    {
-        native_array_runs(artifact, &mut checks)?;
-    }
+    array_runs(artifact, &mut checks)?;
     for row in artifact["quantized_transfers"].as_array().into_iter().flatten() {
         let id = index(row, "function")?;
         let transfer_thm = super::theorem(row, "transfer")?;
