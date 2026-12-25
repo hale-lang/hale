@@ -280,9 +280,28 @@ fn foreign(dir: &Path) {
         assert!(text.contains(reason), "{name}: {text}");
         assert!(!dir.join(name).join("coverage.json").exists());
     };
+    // The same audit without the file: a Wasm32 crew's inputs come from its
+    // row, and the package holds the module.
+    let bare = |name: &str, reason: &str| {
+        let out = format!("{name}-bare");
+        let args = [
+            "ingest-lean",
+            "--fold-imports",
+            "--package",
+            "pkg",
+            "-o",
+            &out,
+        ];
+        let (code, out_, err) = run(&args, dir);
+        let text = format!("{out_} {err}");
+        assert_ne!(code, 0, "{text}");
+        assert!(text.contains(reason), "{name} without the file: {text}");
+        assert!(!dir.join(&out).join("coverage.json").exists());
+    };
     let mut m = manifest(dir);
     m["artifact"]["command"]["code"]["handler"] = "__hwrap_Other_add".into();
     refused(&m, "renamed", "linked crew input mismatch");
+    bare("renamed", "linked crew input mismatch");
     let mut m: serde_json::Value = serde_json::from_slice(&original).unwrap();
     m["artifact"]["command"]["requires"]
         .as_array_mut()
@@ -308,6 +327,10 @@ fn foreign(dir: &Path) {
         "limit",
         "could not match the supplied Wasm file to imported artifactBytes",
     );
+    bare(
+        "limit",
+        "could not match the Wasm crew's definitions to its row",
+    );
 }
 
 fn available() -> bool {
@@ -322,6 +345,8 @@ fn available() -> bool {
 fn workers_that_share_rows_print_only_allowed_images() {
     if available() {
         let dir = check("ray_crew.hl", "wasm-crew-rows", 2);
+        // Addresses the reader forms, on words written by hand.
+        check_examples(&dir, "wasm-crew-bounds");
         // Workers that shade in floating point, each cell's draws shared
         // in three ways, against the exact scene of this package's sweep.
         super::native_crew::shaded(&dir);

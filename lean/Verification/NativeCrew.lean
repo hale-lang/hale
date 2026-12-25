@@ -624,7 +624,11 @@ structure Lines where
 /-- A store to a known word of the locus gives it its new word. -/
 def Policy.stored (p : Policy) (a : Sym) (n : Nat) (v : Sym) : Policy :=
   match near self a with
-  | some o => {p with fields := (o,n,fold v) :: p.fields.filter fun f => f.1 != o}
+  -- Any word whose bytes the store meets is gone: a narrower store into
+  -- the upper bytes of a field leaves no word of the field known.
+  | some o =>
+    let rest := p.fields.filter fun f => f.1 + (f.2.1 : Int) ≤ o || o + (n : Int) ≤ f.1
+    {p with fields := (o,n,fold v) :: rest}
   | none => p
 
 def follow (mk : Image → Arch) (f : Forms) (im : Image) (c : Lines) : Nat → Policy → Nat → State → Option Log
@@ -670,7 +674,10 @@ def follow (mk : Image → Arch) (f : Forms) (im : Image) (c : Lines) : Nat → 
     stored in the locus. -/
 def Log.fields : Log → Option (List (Int × Nat × Sym))
   | .runs fs => some (fs.filter fun f => match f.2.2 with | .lit _ => true | _ => false)
-  | .act (.store ..) l | .act (.load ..) l => l.fields
+  -- A store the entry makes has to be to its locus, at a known offset:
+  -- one at another address could be to the locus all the same.
+  | .act (.store x _ _) l => if (near self x).isSome then l.fields else none
+  | .act (.load ..) l => l.fields
   | _ => none
 
 /-- The header lines of a print, and what follows them. -/

@@ -322,6 +322,56 @@ def handler (im : HaleCommand.Image) (order : List Nat) : Bool :=
             "the worker has the other's field",
         );
     }
+    // The entry writes again after it set the field `first`: a narrower
+    // store into the field's upper half, and a store that is not to the
+    // locus. Each leaves the field unknown to the reading.
+    let bytes = self::code(&artifact, entry);
+    let mut rewrite = |part: &[u8], at: usize, to: &[u8], what: &str| {
+        let pos = bytes
+            .windows(part.len())
+            .position(|w| w == part)
+            .unwrap_or_else(|| panic!("no instruction for: {what}"))
+            + at;
+        let mask: String = (0..to.len())
+            .map(|i| format!("({} <<< {})", bytes[pos + i] ^ to[i], (pos + i) * 8))
+            .collect::<Vec<_>>()
+            .join(" + ");
+        let reading =
+            format!("thread {{{entry} with code := {entry}.code ^^^ ({mask})}} {run} crewOrder");
+        writeln!(test, "-- {what}\n#guard !{reading}").unwrap();
+        writeln!(test, "example : {reading} = false := by decide +kernel").unwrap();
+    };
+    if cfg!(target_arch = "aarch64") {
+        // STP X0,X8,[X19,#0x98] after STR XZR,[X19,#8], with W8 = 1.
+        let stp = [0x60, 0xa2, 0x09, 0xa9];
+        rewrite(
+            &stp,
+            0,
+            &[0x68, 0x0e, 0, 0xb9],
+            "STR W8,[X19,#12]: one in the field's upper half",
+        );
+        rewrite(
+            &stp,
+            0,
+            &[0x88, 2, 0, 0xf9],
+            "STR X8,[X20]: a store that is not to the locus",
+        );
+    } else {
+        // MOV RDI,R14 after MOV QWORD [RBX+8],0.
+        let set = [0x48, 0xc7, 0x43, 8, 0, 0, 0, 0, 0x4c, 0x89, 0xf7];
+        rewrite(
+            &set,
+            8,
+            &[0x89, 0x43, 0x0c],
+            "MOV [RBX+12],EAX: into the field's upper half",
+        );
+        rewrite(
+            &set,
+            8,
+            &[0x41, 0x89, 6],
+            "MOV [R14],EAX: a store that is not to the locus",
+        );
+    }
     fs::write(dir.join("Changes.lean"), test).unwrap();
     let result = Command::new(lake().unwrap())
         .args(["env", "lean", "-M", "8000", "-j1", "../Changes.lean"])
