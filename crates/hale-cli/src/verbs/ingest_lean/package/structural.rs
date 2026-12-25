@@ -420,10 +420,34 @@ pub(super) fn observations(
     }
     let command = &m["artifact"]["command"];
     if command["returned_values"] == true {
+        use crate::verbs::lean_evidence::{label, lean_list, wasm_services};
+
         let id = ordinal(command)?;
+        let names = rows(command, "dependencies")?
+            .iter()
+            .map(|index| {
+                let i = index.as_u64().ok_or("missing Wasm command dependency")?;
+                Ok(format!("WasmCommand.sourceName{i}"))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let symbols = lean_list(&names);
+        let services = wasm_services();
+        let boundary = label("wasm_return", command);
         writeln!(
             checks,
             "
+private def expectedInspector (c : HaleWasm.Trace.Invocation) : Bool :=
+  !(HaleWasm.Heap.indices artifactBytes {symbols}).contains c.index ||
+    HaleIR.Equations{id}.commandCalls.any (WasmCommand.answers c)
+private def expectedReport :=
+  HaleWasm.inspectedProgram artifactBytes {services} (some WasmCommand.fromSource)
+private def expectedTarget := HaleWasm.Heap.returned {boundary} WasmCommand.report
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkWasmInspector `WasmCommand.fromSource ``expectedInspector
+  checkWasmInspector `WasmCommand.report ``expectedReport
+  checkWasmInspector `targetCommand ``expectedTarget
+
 example : HaleCommand.agrees sourceCommand targetCommand := command_checked
 example : HaleIR.Equations{id}.sourcePrinted = referencePrinted := command_reference
 example : HaleIR.PrintsWord HaleWasm.stdout HaleWasm.status (fun _ : Unit => True)

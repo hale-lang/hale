@@ -492,6 +492,41 @@ fn wasm_rejects_a_wrong_returned_list_even_if_the_observer_repairs_it() {
     }
     let dir = fixture("stop_sheet.hl", "wasm-returned-list");
     returned_command(&dir, 162435, 0, &[0]);
+
+    // Keep all dependency edges, a valid printed result and a matching
+    // file digest. An i32 return must still pass the outgoing heap check.
+    let artifact = dir.join("pkg/Artifact.lean");
+    let original = fs::read_to_string(&artifact).unwrap();
+    let manifest = manifest(&dir);
+    for (name, before, after) in [
+        (
+            "report",
+            "(some fromSource)",
+            "(some (fun c => c.resultType == 127 || fromSource c))",
+        ),
+        (
+            "fromSource",
+            "commandCalls.any (answers c)",
+            "(c.resultType == 127 || commandCalls.any (answers c))",
+        ),
+    ] {
+        assert_eq!(original.matches(before).count(), 1);
+        let changed = original.replace(before, after);
+        fs::write(&artifact, &changed).unwrap();
+        let digest: String = openssl::sha::sha256(changed.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let mut m = manifest.clone();
+        m["files"]["Artifact.lean"] = digest.into();
+        let (code, out, err) = audit_methods(&dir, "app.wasm", &m, name);
+        assert_ne!(code, 0, "{out} {err}");
+        let reason = format!("Wasm returned-value inspection mismatch for WasmCommand.{name}");
+        assert!(format!("{out}{err}").contains(&reason), "{out} {err}");
+    }
+    fs::write(artifact, original).unwrap();
+    fs::write(dir.join("pkg/MANIFEST.json"), manifest.to_string()).unwrap();
+
     let path = dir.join("main.hl");
     let src = fs::read_to_string(&path).unwrap();
     let (functions, _) = src.split_once("group sheets").unwrap();
