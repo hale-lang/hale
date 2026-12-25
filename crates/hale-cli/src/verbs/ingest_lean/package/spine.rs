@@ -344,7 +344,7 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image x) ({ns}.O
                 .ok_or("invalid recursive capacity argument")?;
             let name = theorem(b, "theorem")?;
             if row["capacity"] != name
-                || name != format!("c_{id}_capacity")
+                || super::Capacity::theorem_at(id, slot).as_deref() != Some(name)
                 || b["interpretation"] != "unsigned"
                 || b["unit"] != "nonterminal_constructor"
                 || !uses.proof_uses.contains(name)
