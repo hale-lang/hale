@@ -1342,7 +1342,7 @@ fn composed_roster_checks_even_the_unobserved_team_member() {
     );
 }
 
-fn build_window(dir: &Path) -> (String, String) {
+fn build_window(dir: &Path) -> (String, String, String) {
     let (code, out, err) = run(
         &[
             "build",
@@ -1374,6 +1374,7 @@ fn build_window(dir: &Path) -> (String, String) {
     (
         symbol("wire::bStep").clone(),
         format!("__hale_deep_copy.{}.shared", symbol("wire::Octets")),
+        format!("__hale_deep_copy.{}.shared", symbol("wire::Output")),
     )
 }
 
@@ -1387,7 +1388,7 @@ fn check_scalar_query(pkg: &Path) {
         dir.join("main.hl"),
     )
     .unwrap();
-    let (symbol, copier) = build_window(&dir);
+    let (symbol, copier, output) = build_window(&dir);
     let path = dir.join("app.wasm");
     let bytes = fs::read(&path).unwrap();
     // Change only the source of the second recursive argument, so it
@@ -1436,11 +1437,38 @@ fn check_scalar_query(pkg: &Path) {
     mutate_word(&dir, &bytes, &tail, 6, 6);
     fs::rename(&path, dir.join("tail.wasm")).unwrap();
     mutate_word(&dir, &bytes, &tail, 11, 4);
+    fs::rename(&path, dir.join("skipped.wasm")).unwrap();
+
+    // Only the recursive copy path changes. Pass the old history, query
+    // the updated one, change the key, or change the checksum operand.
+    let recurse = [
+        0x20, 10, 0x20, 2, 0x42, 0x7f, 0x7c, 0x20, 9, 0x20, 4, 0x20, 5, 0x20, 13,
+    ];
+    let query = [0x20, 7, 0x20, 6, 0x20, 0, 0x20, 3, 0x20, 11, 0x20, 4, 0x10];
+    let store = [0x20, 12, 0x37, 0, 4, 0x20, 9, 0x41, 10];
+    for (file, pattern, at, value) in [
+        ("stale", &recurse[..], 8, 3),
+        ("newHistory", &query[..], 7, 9),
+        ("key", &query[..], 9, 4),
+        ("checksum", &query[..], 1, 6),
+        ("emitted", &store[..], 1, 11),
+    ] {
+        mutate_word(&dir, &bytes, pattern, at, value);
+        fs::rename(&path, dir.join(format!("{file}.wasm"))).unwrap();
+    }
     fs::write(dir.join("window.wasm"), bytes).unwrap();
-    fs::write(
-        dir.join("ReadScalar.lean"),
-        r#"import Main
-open HaleWasm.Heap.Spine
+
+    // The stream reader uses the same private frame as the accumulator.
+    // Compile them in one module, without changing the checked package
+    // or requiring its source to have a stream claim.
+    let library =
+        |file: &str| fs::read_to_string(repo().join("lean/Verification").join(file)).unwrap();
+    let artifact = fs::read_to_string(pkg.join("Artifact.lean")).unwrap();
+    let accumulator = library("StructuralAccumulator.lean");
+    let (support, _) = artifact.split_once(&accumulator).unwrap();
+    let read = library("StructuralRead.lean");
+    let stream = library("StructuralStream.lean");
+    let checks = r#"open HaleWasm.Heap.Spine
 
 def readBytes (file : String) : IO HaleWasm.Bytes := do
   let b ← IO.FS.readBinFile file
@@ -1450,15 +1478,16 @@ def expect (label : String) (ok : Bool) : IO Unit := do
   unless ok do throw (IO.userError label)
 
 def main (args : List String) : IO Unit := do
-  let [original, changed, badChild, unsignedRem, helper, copy, head, tail, skipped] := args
-    | throw (IO.userError "expected seven modules and two names")
+  let [original, changed, badChild, unsignedRem, helper, copy, head, tail, skipped,
+       output, stale, newHistory, key, checksum, emitted] := args
+    | throw (IO.userError "expected twelve modules and three names")
   let b ← readBytes original
   let sym := helper.toList.map Char.toNat
-  let some step := readWords b sym 3 | throw (IO.userError "missing checksum step")
+  let some checksumPlan := readWords b sym 3 | throw (IO.userError "missing checksum step")
   expect "helper arity" (readWords b sym 2).isNone
-  expect "signed remainders" (act [-65525, -65528, 261] step == some (.stop ⟨0, [some (-6)]⟩))
-  expect "ordered words" (act [-4, 65522, 257] step == some (.stop ⟨0, [some (-2)]⟩))
-  expect "swapped words" (act [65522, -4, 257] step == some (.stop ⟨0, [some 65519]⟩))
+  expect "signed remainders" (act [-65525, -65528, 261] checksumPlan == some (.stop ⟨0, [some (-6)]⟩))
+  expect "ordered words" (act [-4, 65522, 257] checksumPlan == some (.stop ⟨0, [some (-2)]⟩))
+  expect "swapped words" (act [65522, -4, 257] checksumPlan == some (.stop ⟨0, [some 65519]⟩))
   let some bad := readWords (← readBytes unsignedRem) sym 3
     | throw (IO.userError "missing mutated helper")
   expect "unsigned rem" (act [-65525, -65528, 261] bad).isNone
@@ -1490,7 +1519,45 @@ def main (args : List String) : IO Unit := do
   expect "signed remaining" (act [300, 1, -2] p == some (.stop ⟨0, [some 256]⟩))
   expect "recursive arguments" (act [300, 3, 8] p == some (.resume [2, 7] none))
   expect "mutated arguments" (act [300, 3, 8] q == some (.resume [2, 2] none))
-"#,
+  let input := [[],[],[],[],[],[],[true],[false,true],[false,true]]
+  let result := List.replicate 10 [] ++ [[false,true]]
+  let entry : HaleWasm.Heap.Spine.Entry :=
+    ⟨"streamCheckedWindow".toList.map Char.toNat,output.toList.map Char.toNat,input,result,5⟩
+  let s : HaleWasm.Heap.Spine.Stream :=
+    ⟨entry,worker,⟨name,2⟩,"pushBounded".toList.map Char.toNat,⟨sym,3⟩⟩
+  expect "helper signature" (readStream b {s with word := ⟨sym,2⟩} 8).isNone
+  for tag in [0,6] do
+    let terminal := streamPlan b s tag
+    expect "trailer" (evalStream [0,0,7,65539,3,1,0,0] terminal == some ([],.stop ⟨0,[]⟩))
+    expect "checksum" (evalStream [0,0,7,65540,3,1,0,0] terminal == some ([],.stop ⟨6,[]⟩))
+  let literal := streamPlan b s 7
+  expect "full" (evalStream [261,0,7,10,65520,5,0,0] literal == some ([],.stop ⟨5,[]⟩))
+  expect "literal" (evalStream [261,3,7,10,65520,5,0,9] literal ==
+    some ([.update [261,7],.word [5,65520,261]],.resume [2,7,10,4,9] (some ⟨10,[some 261,none]⟩)))
+  let query : StreamCall (BitVec 64) := .query [2,7]
+  let copyPlan := streamPlan b s 8
+  for d in [0,-1,8] do
+    expect "distance" (evalStream [d,3,7,10,65520,5,5,9] copyPlan == some ([],.stop ⟨4,[]⟩))
+  expect "unavailable" (evalStream [2,0,7,10,65520,5,256,0] copyPlan ==
+    some ([query],.stop ⟨4,[]⟩))
+  expect "full after query" (evalStream [2,0,7,10,65520,5,5,0] copyPlan ==
+    some ([query],.stop ⟨5,[]⟩))
+  let run := evalStream [2,3,7,10,65520,5,5,9]
+  let expected := fun (high value : BitVec 64) =>
+    some ([query,query,query,.update [5,7],query,query,.word [high,65520,5]],
+      Action.resume [2,7,10,4,9] (some ⟨10,[some value,none]⟩))
+  expect "overlap" (run copyPlan == expected 5 5)
+  for path in [stale,newHistory,key] do
+    let changed := streamPlan (← readBytes path) s 8
+    expect "wrong history or key" (run changed).isNone
+    expect "unaffected branch" (evalStream [2,0,7,10,65520,5,5,0] changed ==
+      some ([query],.stop ⟨5,[]⟩))
+  expect "checksum operand" (run (streamPlan (← readBytes checksum) s 8) == expected 65520 5)
+  expect "returned byte" (run (streamPlan (← readBytes emitted) s 8) == expected 5 2)
+"#;
+    fs::write(
+        dir.join("ReadScalar.lean"),
+        format!("{support}{accumulator}\n{read}\n{stream}\n{checks}"),
     )
     .unwrap();
     let result = std::process::Command::new(lake().unwrap())
@@ -1505,7 +1572,13 @@ def main (args : List String) : IO Unit := do
         .arg(copier)
         .arg(dir.join("head.wasm"))
         .arg(dir.join("tail.wasm"))
-        .arg(path)
+        .arg(dir.join("skipped.wasm"))
+        .arg(output)
+        .arg(dir.join("stale.wasm"))
+        .arg(dir.join("newHistory.wasm"))
+        .arg(dir.join("key.wasm"))
+        .arg(dir.join("checksum.wasm"))
+        .arg(dir.join("emitted.wasm"))
         .output()
         .unwrap();
     assert!(
@@ -1537,7 +1610,7 @@ fn retained_words_do_not_promote_the_stream_caller() {
         ),
     )
     .unwrap();
-    let (symbol, copier) = build_window(&dir);
+    let (symbol, copier, _) = build_window(&dir);
     execute(&dir, 2, 0);
     // Projection proposes the three arbitrary words of the real helper
     // but the outer worker has no execution proof yet.
