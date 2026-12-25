@@ -99,6 +99,16 @@ fn cell_entry(main: &Window<'_>, arm: bool, draw: u64, print: &[u64]) -> Result<
 }
 
 /// The native cell reader and all it is built on.
+/// The reader of cells without a native target.
+pub(super) fn shared(text: &mut String) {
+    session::events(text);
+    for lib in [native::CPU, SCRATCH, RASTER, READER] {
+        if !text.contains(lib) {
+            text.push_str(lib);
+        }
+    }
+}
+
 pub(super) fn libraries(text: &mut String, target: TargetSpec, arm: bool) {
     machine(text, target);
     session::events(text);

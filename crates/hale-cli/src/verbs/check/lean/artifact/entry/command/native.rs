@@ -3,7 +3,7 @@
 //! command evaluator must reach each operation at its actual address.
 use super::*;
 
-const CPU: &str = include_str!("../../../../../../../../../lean/Verification/NativeCommand.lean");
+pub(super) const CPU: &str = include_str!("../../../../../../../../../lean/Verification/NativeCommand.lean");
 const ARM: &str = include_str!("../../../../../../../../../lean/Verification/ArmCommand.lean");
 const SYS: &str = include_str!("../../../../../../../../../lean/Verification/SysCommand.lean");
 

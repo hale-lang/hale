@@ -1463,7 +1463,11 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
         match wasm_input(&summary["target"], &data)? {
             Some(check) => Some((
                 "WasmInput.lean",
-                check,
+                // Both start with the package's import.
+                match sampling::native_input(&manifest, &data)? {
+                    Some(crew) => check + crew.trim_start_matches("import Main\n"),
+                    None => check,
+                },
                 "could not match the supplied Wasm file to imported artifactBytes",
             )),
             None => sampling::native_input(&manifest, &data)?.map(|check| {

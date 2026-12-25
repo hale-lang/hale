@@ -178,9 +178,29 @@ pub(in crate::verbs) fn linked_native(index: usize, row: &Value, draw: u64, cell
     })
 }
 
-/// The same for a native command whose cells are computed by workers.
-/// `code` names the functions that were read.
-pub(in crate::verbs) fn linked_crew(index: usize, row: &Value, code: &Value) -> Value {
+/// The same for a command whose cells are computed by workers. `code`
+/// names the functions that were read. On Wasm32 `main` is one of them,
+/// up to the first time it drains the bus, and there are no threads.
+pub(in crate::verbs) fn linked_crew(index: usize, row: &Value, code: &Value, wasm: bool) -> Value {
+    if wasm {
+        return json!({
+            "function":index, "symbol":"main", "theorem":"command_rendered",
+            "evidence":"instruction-semantics", "observation":"any_schedule_sampled_image",
+            "sampling":row["theorem"], "member":row["output"]["member"],
+            "crew":row["output"]["crew"]["theorem"], "code":code,
+            "requires":["faithful symbol names and runtime contracts",
+                "one thread, which runs in no cooperative pool",
+                "the arena gives each block to one owner, and memset and memcpy do what they are for",
+                "each message is delivered at most once, with the bytes that were sent, by the send service with the queue, serializer and flags it is given",
+                "the handler runs one message at a time, and nothing else writes the collector once a worker has started",
+                "no worker or collector is quarantined or draining",
+                "the runtime services around them, with the arguments they are given, change no word that main, a worker or the handler holds, and none of the module's data",
+                "successful bounded draws, each answer returned to one caller",
+                "successful puts and signed decimal printf with trailing newline and no other output"],
+            "open":["main_after_it_first_drains_the_bus","every_message_is_delivered",
+                "generator_distribution","host_implementation","runtime_implementation"]
+        });
+    }
     json!({
         "function":index, "symbol":"main", "theorem":"command_rendered",
         "evidence":"instruction-semantics", "observation":"any_schedule_sampled_image",

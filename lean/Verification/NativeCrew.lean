@@ -526,6 +526,8 @@ def follow (mk : Image → Arch) (f : Forms) (im : Image) (c : Lines) : Nat → 
       match p.step f mk im pc s with
       | some (.go next s') => if scalar s' then go p next s' else none
       | some (.emit (.load x 8) next s') => (go p next s').map (.act (.load (fold x) s.site))
+      -- A shorter load is no act, and nothing is said of its word.
+      | some (.emit (.load ..) next s') => go p next s'
       | some (.emit (.store x n v) next s') =>
         (go (p.stored x n v) next s').map (.act (.store (fold x) n (fold v)))
       | some (.emits [.store x n v,.store y m w] next s') =>
