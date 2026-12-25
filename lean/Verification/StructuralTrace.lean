@@ -21,6 +21,7 @@ inductive Plan where
   | done (tag : Nat) (fields : List (Option Term))
   | fork (test : Test) (yes no : Plan)
   | resume (args : List Term) (emit : Option (Nat × List (Option Term)))
+  | expand (rows : List (Nat × List (Option Term)))
   | suffix (head tail : Row)
   | reject
   deriving Repr
@@ -32,7 +33,7 @@ def Plan.eval (xs : List W) : Plan → Option Row
     some ⟨tag,fs.map (Option.map (Term.eval 128 (fun _ => 8) (environment xs)))⟩
   | .fork c l r =>
     if c.holds 128 (fun _ => 8) (environment xs) then l.eval xs else r.eval xs
-  | .suffix .. | .resume .. | .reject => none
+  | .expand .. | .suffix .. | .resume .. | .reject => none
 
 private inductive Cell where
   | arena | scratch | wrapper | payload | child | result | copied
@@ -134,11 +135,29 @@ private def inspect (layout : Layout) (s : Frame) (v : Cell) : Option Built := d
 private def Built.closed (r : Built) : Row :=
   ⟨r.tag,r.fields.map (Option.map (Term.eval 128 (fun _ => 8) (environment [])))⟩
 
+-- Consume the distinct wrapper/payload writes of each emitted node.
+-- A recursive expansion must terminate in the actual child result. Its
+-- depth is bounded by this frame's stores, never by the input length.
+private def expand (layout : Layout) : Nat → Frame → Built →
+    Option (List (Nat × List (Option Term)))
+  | 0,_,_ => none
+  | n+1,s,r => do
+    let (used,rest) := s.writes.partition fun ((i,_),_) => i == r.wrapper || i == r.payload
+    guard (used.length == r.fields.length + 2)
+    let item := (r.tag,r.fields)
+    match r.link with
+    | some x@(.block ..) =>
+      let next := {s with writes := rest}
+      return item :: (← expand layout n next (← inspect layout next x))
+    | some .result => guard rest.isEmpty; return [item]
+    | _ => none
+
 private def finish (layout : Layout) (s : Frame) (v : Cell) : Option Plan := do
   let r ← inspect layout s v
   match r.link with
   | some x@(.block ..) =>
-    guard (!s.child && s.arguments.isEmpty)
+    guard s.arguments.isEmpty
+    if s.child then return .expand (← expand layout s.writes.length s r)
     let t ← inspect layout s x
     guard (t.link.isNone && r.wrapper != t.wrapper && r.wrapper != t.payload &&
       r.payload != t.wrapper && r.payload != t.payload &&
@@ -290,6 +309,15 @@ def Fits (e : Entry) (m : Mode) (r : Row) : Prop :=
   let layout := match m with | .worker => e.input | .copy => e.output
   layout[r.tag]? = some (r.fields.map Option.isNone)
 
+def expansion (xs : List W) : Plan → Option (List Row)
+  | .expand rs => some (rs.map fun (tag,fs) =>
+    ⟨tag,fs.map (Option.map (Term.eval 128 (fun _ => 8) (environment xs)))⟩)
+  | _ => none
+
+def prepend : List Row → Image → Image
+  | [],y => y
+  | r::rs,y => r.image (prepend rs y)
+
 -- Finite proof trees only. Both the child and the final copy have to
 -- return the exact images used by the parent. There is no oracle for an
 -- inlined field, an unavailable callee or an unverified copy.
@@ -307,6 +335,11 @@ inductive Runs (b : Bytes) (e : Entry) : Mode → Image → Image → Prop where
       (m = .copy → s.image y = v) →
       (m = .worker → Runs b e .copy (s.image y) v) →
       Runs b e m (r.image x) v
+  | expand {r rows x y v} :
+      Fits e .worker r → expansion r.words (plan b e .worker r.tag) = some rows →
+      r.fields.contains none → Runs b e .worker x y →
+      Runs b e .copy (prepend rows y) v →
+      Runs b e .worker (r.image x) v
   | suffix {tag head tail v} :
       Fits e .worker ⟨tag,[]⟩ →
       plan b e .worker tag = .suffix head tail →
@@ -360,12 +393,12 @@ private theorem limited_eval {k : Nat} (x : W) (xs : List W) {t : Term} (h : lim
 def Plan.limitedTo (k : Nat) : Plan → Bool
   | .done _ fs => fs.all fun f => f.all (limited k)
   | .fork t y n => limited k t.a && limited k t.b && y.limitedTo k && n.limitedTo k
-  | .suffix .. | .resume .. | .reject => false
+  | .expand .. | .suffix .. | .resume .. | .reject => false
 
 private theorem factor {k : Nat} (x : W) (xs : List W) {p : Plan} (h : p.limitedTo k) :
     p.eval (x::xs) = p.eval [x &&& BitVec.ofNat 64 k] := by
   induction p with
-  | reject | suffix | resume => contradiction
+  | reject | expand | suffix | resume => contradiction
   | fork t y n ih jh =>
     simp only [Plan.limitedTo,Bool.and_eq_true] at h
     simp only [Plan.eval,Test.holds,limited_eval x xs h.1.1.1,limited_eval x xs h.1.1.2,ih h.1.2,jh h.2]

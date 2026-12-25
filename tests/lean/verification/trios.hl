@@ -1,0 +1,57 @@
+// Register three consecutive IDs for every team leader. The observer
+// returns only a count. A second or third teammate is never a leader.
+type People { node: Person = Person::End; }
+type Person = enum { End, Add(Int, People) };
+type Teams { node: Team = Team::End; }
+type Team = enum { End, Leader(Int, Teams), Incomplete };
+
+fn assemble(xs: People, seat: Int, leader: Int) -> Teams {
+    return match xs.node {
+        Person::End -> if seat == 4 {
+            Teams { node: Team::End }
+        } else {
+            Teams { node: Team::Incomplete }
+        },
+        Person::Add(id, tail) ->
+            if seat == 4 { assemble(tail, 8, id) } else {
+                if seat == 8 { assemble(tail, 12, leader) } else {
+                    Teams { node: Team::Leader(leader, assemble(tail, 4, 0)) }
+                }
+            },
+    };
+}
+
+fn register(xs: People) -> People {
+    return match xs.node {
+        Person::End -> People { node: Person::End },
+        Person::Add(id, rest) -> People { node: Person::Add(id,
+            People {
+                node: Person::Add(id + 1, People { node: Person::Add(id + 2, register(rest)) }),
+            }) },
+    };
+}
+fn roster(xs: People) -> Teams { return assemble(xs, 4, 0); }
+fn schedule(xs: People) -> Teams { return roster(register(xs)); }
+fn expected(xs: People) -> Teams {
+    return match xs.node {
+        Person::End -> Teams { node: Team::End },
+        Person::Add(id, rest) -> Teams { node: Team::Leader(id, expected(rest)) },
+    };
+}
+group schedules = { schedule };
+claims {
+    leads: require refines(all schedules, expected);
+}
+
+fn count(xs: Teams) -> Int {
+    return match xs.node {
+        Team::End -> 0,
+        Team::Incomplete -> 0,
+        Team::Leader(id, rest) -> 1 + count(rest),
+    };
+}
+fn main() {
+    let last = People { node: Person::Add(-76, People { node: Person::End }) };
+    let first = People { node: Person::Add(99, last) };
+    println(count(schedule(first)));
+}

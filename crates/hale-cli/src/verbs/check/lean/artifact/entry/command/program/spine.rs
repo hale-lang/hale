@@ -85,6 +85,9 @@ fn worker_map(
     i: usize,
     rows: &[Row],
 ) {
+    if rows.iter().any(|r| !r.following.is_empty()) {
+        writeln!(out, "set_option cbv.maxSteps 1000000").unwrap();
+    }
     writeln!(out,"theorem _root_.{label}_map (x : D{k}) : Runs artifactBytes entry .worker (Input.image x) (Output.image (f{i} x)) := by\n  induction x with").unwrap();
     for (tag, r) in rows.iter().enumerate() {
         let fs = &p.families[k].variants[tag].1;
@@ -92,6 +95,22 @@ fn worker_map(
         let result = row(r.tag, &r.fields);
         let vars = args.trim_end_matches(" ih");
         writeln!(out, "  | c{tag}{args} =>").unwrap();
+        if !r.following.is_empty() {
+            // In the induction goal, r.tag is a projection from a row
+            // with open fields. Present its definitionally equal, closed
+            // ordinal to the plan checker. Only the plan is closed.
+            let mut rows = vec![result];
+            rows.extend(r.following.iter().map(|(t, f)| row(*t, f)));
+            writeln!(out,"    refine .expand (r := {input}) (rows := {}) rfl ?_ rfl ih ({copier}_copy (f{i} (.c{tag}{vars})))
+    conv => lhs; arg 2; change plan artifactBytes entry .worker {tag}; checkedPlan
+    first
+    | rfl
+    | simp only [expansion, Row.words, HaleTrace.Term.eval, environment,
+        List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some,
+        List.map_cons, List.map_nil, Option.map_some, Option.map_none,
+        BitVec.xor_comm, BitVec.and_comm, BitVec.or_comm, BitVec.add_comm]",lean_list(&rows)).unwrap();
+            continue;
+        }
         if let Some((tail, fields)) = &r.suffix {
             let last = row(*tail, fields);
             writeln!(out,"    refine .suffix (tag := {tag}) (head := {result}) (tail := {last}) rfl ?_ ({copier}_copy (f{i} (.c{tag})))\n    decide +kernel").unwrap();
@@ -151,7 +170,7 @@ impl ProofPlan {
             let copy = copier(p, c.middle);
             return (candidate(bytes, &p.functions[c.inner].name)
                 && candidate(bytes, &copy)
-                && candidate(bytes, &p.functions[c.outer].name))
+                && candidate(bytes, &p.functions[c.worker()].name))
             .then_some(Self::Composed(c));
         }
         let m = spine::machine(p, i)?;
@@ -237,14 +256,37 @@ pub(in super::super::super) fn emit(
                 format!("(x, {})", params.join(", "))
             };
             let (worker, arity, relation) = match &plan {
-                ProofPlan::Direct(_) => (
-                    *i,
-                    1,
-                    format!("Runs artifactBytes LinkedMap{n}_{f}.entry .worker"),
-                ),
-                ProofPlan::Composed(c) => (
-                    c.outer, 1, format!("Composed artifactBytes LinkedMap{n}_{f}.Prior.entry LinkedMap{n}_{f}.entry"),
-                ),
+                ProofPlan::Direct(rows) => {
+                    if rows.iter().any(|r| !r.following.is_empty()) {
+                        machine::library(text);
+                    }
+                    (
+                        *i,
+                        1,
+                        format!("Runs artifactBytes LinkedMap{n}_{f}.entry .worker"),
+                    )
+                }
+                ProofPlan::Composed(c) => {
+                    let pair = format!(
+                        "artifactBytes LinkedMap{n}_{f}.Prior.entry LinkedMap{n}_{f}.entry"
+                    );
+                    match &c.second {
+                        spine::Reader::Map(rows) => {
+                            if rows.iter().chain(&c.first).any(|r| !r.following.is_empty()) {
+                                machine::library(text);
+                            }
+                            (c.outer, 1, format!("Composed {pair}"))
+                        }
+                        spine::Reader::Initialized(m) => {
+                            machine::library(text);
+                            (
+                                m.worker,
+                                1 + m.initial.len(),
+                                format!("ProcessAfter {pair} {}", machine::words(m)),
+                            )
+                        }
+                    }
+                }
                 ProofPlan::Initialized(m) => {
                     machine::library(text);
                     (
@@ -270,7 +312,11 @@ pub(in super::super::super) fn emit(
                     "{REQUIRES}, first result remains live and immutable as the second input"
                 ));
                 binding["observation"] = json!("composed-recursive-image");
-                binding["structural_worker"] = json!(c.outer);
+                binding["structural_worker"] = json!(worker);
+                if let spine::Reader::Initialized(m) = &c.second {
+                    binding["structural_adapter"] = json!(c.outer);
+                    binding["initial_words"] = json!(m.initial);
+                }
                 binding["prior"] = json!({"structural_worker":c.inner,"symbol":program.functions[c.inner].name,"copier":self::copier(program,c.middle)});
             }
             if let ProofPlan::Initialized(m) = &plan {
@@ -338,17 +384,35 @@ pub(in super::super::super) fn emit(
                 ProofPlan::Direct(rows) => self::worker(&label, text, program, k, *i, rows),
                 ProofPlan::Composed(c) => {
                     let after = format!("{label}_last");
-                    self::worker_map(&after, &label, text, program, start, c.outer, &c.second);
-                    writeln!(
-                        text,
-                        "theorem _root_.{label}_map (x : D{k}) :
+                    match &c.second {
+                        spine::Reader::Map(rows) => {
+                            self::worker_map(&after, &label, text, program, start, c.outer, rows);
+                            writeln!(
+                                text,
+                                "theorem _root_.{label}_map (x : D{k}) :
     Composed artifactBytes Prior.entry entry (Prior.Input.image x) (Output.image (f{i} x)) :=
   compose (f := f{}) (g := f{}) (middle := Prior.Output.image) {label}_prior_map {after}_map x",
-                        c.inner, c.outer
-                    )
-                    .unwrap();
+                                c.inner, c.outer
+                            )
+                            .unwrap();
+                        }
+                        spine::Reader::Initialized(m) => {
+                            machine::worker(&after, &label, text, program, start, c.outer, m);
+                            writeln!(
+                                text,
+                                "theorem _root_.{label}_map (x : D{k}) :
+    ProcessAfter artifactBytes Prior.entry entry {} (Prior.Input.image x) (Output.image (f{i} x)) :=
+  ⟨_, {label}_prior_map x, {after}_map (f{} x)⟩",
+                                machine::words(m),
+                                c.inner
+                            )
+                            .unwrap();
+                        }
+                    }
                 }
-                ProofPlan::Initialized(m) => machine::worker(&label, text, program, k, *i, m),
+                ProofPlan::Initialized(m) => {
+                    machine::worker(&label, &label, text, program, k, *i, m)
+                }
             }
             writeln!(
                 text,

@@ -1075,3 +1075,93 @@ fn composed_maps_check_the_intermediate_and_the_entire_footer() {
         "{out} {err}"
     );
 }
+
+#[test]
+fn stored_lengths_link_the_full_encoding_and_initialized_readers() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("length_stream.hl", "wasm-stored-both");
+    build(&dir);
+    check_export(&dir, "0\n");
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    let paths = a["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["ordinal"] == 1)
+        .map(|b| {
+            assert_eq!(b["observation"], "composed-recursive-image");
+            assert_eq!(b["prior"]["symbol"], "encode");
+            assert_eq!(b["initial_words"], serde_json::json!([0, 0, 0, 0]));
+            b["symbol"].as_str().unwrap()
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        paths,
+        std::collections::BTreeSet::from(["scalar", "packed"])
+    );
+    audit_results(&dir, "app.wasm", &m, "accepted", None);
+
+    let mut missing = m.clone();
+    let row = missing["artifact"]["bindings"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["ordinal"] == 1)
+        .unwrap();
+    row.as_object_mut().unwrap().remove("initial_words");
+    audit_results(
+        &dir,
+        "app.wasm",
+        &missing,
+        "lost_initial",
+        Some("invalid prior stage"),
+    );
+
+    // The scalar check compares the low field of the complement
+    // with the mask. A one-bit change must lose this path.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x42, 0xff, 1, 0x52], 1, 0xfe);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("could not verify the linked transition"),
+        "{out} {err}"
+    );
+}
+
+#[test]
+fn composed_roster_checks_even_the_unobserved_team_member() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("trios.hl", "wasm-team-entries");
+    build(&dir);
+    execute(&dir, 2, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let b = &m["artifact"]["bindings"][0];
+    assert_eq!(b["observation"], "composed-recursive-image");
+    assert_eq!(b["prior"]["symbol"], "register");
+    assert_eq!(b["symbol"], "assemble");
+    assert_eq!(b["initial_words"], serde_json::json!([4, 0]));
+    audit_results(&dir, "app.wasm", &m, "accepted", None);
+
+    // Every leader and the printed team count survive a wrong third
+    // teammate. The intermediate sequence itself has to be correct.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x42, 2, 0x7c, 0x37, 0, 4], 1, 3);
+    execute(&dir, 2, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("Artifact.lean"),
+        "{out} {err}"
+    );
+}

@@ -152,6 +152,18 @@ fn transition(out: &mut String, m: &Machine, tag: usize, has_word: bool, state: 
         // Expose the closed plan before reducing under free variables.
         // The word rewrites are derived from the source, including masks
         // reassociated across a shift by instruction selection.
+        // A retained comparison may move a complemented low field to
+        // the right side of an equality. Apply the identity only after
+        // splitting the decoded tests, and only for provably disjoint bits.
+        let mut rules = String::new();
+        for &(mask, n) in &m.shifts {
+            if mask < 1u64 << n {
+                write!(rules, ", lowEq ({mask}#64) {n} (by decide)").unwrap();
+            }
+        }
+        if !rules.is_empty() {
+            rules=format!("\n  all_goals\n    try simp only [BitVec.xor_assoc, BitVec.xor_comm, xorSwap{rules}] at *\n    repeat' first | (with_reducible rfl) | contradiction | split");
+        }
         writeln!(out,"  conv => lhs; arg 2; checkedPlan
   simp (config := {{decide := true, ground := true}}) only [act, Plan.eval, HaleTrace.Test.holds, HaleTrace.Rel.test,
     HaleTrace.Term.eval, environment, HaleTrace.mask, ite_true, List.getElem?_cons_zero,
@@ -160,7 +172,7 @@ fn transition(out: &mut String, m: &Machine, tag: usize, has_word: bool, state: 
     moveXor, BitVec.or_comm, BitVec.add_comm, BitVec.sub_eq_add_neg, BitVec.slt_iff_toInt_lt, bias{}]
   all_goals
     try simp only [show ∀ a : BitVec 64, a &&& (18446744073709551615#64) = a from fun _ => BitVec.and_allOnes, BitVec.toInt_eq_toNat_cond]
-    repeat' first | (with_reducible rfl) | contradiction | (exfalso; omega) | split
+    repeat' first | (with_reducible rfl) | contradiction | (exfalso; omega) | split{rules}
   all_goals fail \"could not verify the linked transition and its output fields\"",arithmetic(m)).unwrap();
     }
 }
@@ -239,7 +251,15 @@ impl Case<'_> {
         }
     }
 }
-pub(super) fn worker(label: &str, out: &mut String, p: &Program, k: usize, i: usize, m: &Machine) {
+pub(super) fn worker(
+    label: &str,
+    copy_label: &str,
+    out: &mut String,
+    p: &Program,
+    k: usize,
+    i: usize,
+    m: &Machine,
+) {
     let Sort::Data(data) = p.functions[i].result else {
         unreachable!("checked output")
     };
@@ -300,7 +320,7 @@ pub(super) fn worker(label: &str, out: &mut String, p: &Program, k: usize, i: us
         };
         let case = Case {
             machine: m,
-            label,
+            label: copy_label,
             data,
             frame: format!("(r := {input}) (x := {child})"),
         };

@@ -5,6 +5,8 @@ use super::*;
 
 pub struct Row {
     pub tag: usize,
+    /// More constructed rows between this record and its recursive result.
+    pub following: Vec<(usize, Vec<Option<Value>>)>,
     /// A closed child constructed at termination, without a recursive call.
     pub suffix: Option<(usize, Vec<Option<Value>>)>,
     pub fields: Vec<Option<Value>>,
@@ -49,6 +51,47 @@ fn linear(program: &Program, k: usize) -> bool {
     })
 }
 
+// Read the output spine in source order and require exactly one
+// recursive edge, on the input child. Pure word expressions on a
+// multi-row path are checked symbolically, without a finite table.
+fn following(
+    p: &Program,
+    member: usize,
+    output: usize,
+    child: usize,
+    mut v: &Value,
+    fuel: &mut usize,
+) -> Option<Vec<(usize, Vec<Option<Value>>)>> {
+    let mut result = Vec::new();
+    while let Construct(k, tag, xs) = v {
+        spend(fuel, 1 + xs.len()).ok()?;
+        if *k != output {
+            return None;
+        }
+        let mut next = None;
+        let mut fields = Vec::new();
+        for (t, x) in p.families[*k].variants[*tag].1.iter().zip(xs) {
+            if *t == Sort::Word {
+                fields.push(Some(x.clone()));
+            } else {
+                next = Some(x);
+                fields.push(None);
+            }
+        }
+        result.push((*tag, fields));
+        v = next?;
+    }
+    matches!(v,Apply(i,args) if *i==member && *args==[Slot(child)]).then_some(result)
+}
+
+fn straight(x: &Value) -> bool {
+    match x {
+        Slot(1) | Lit(_) => true,
+        Binary(op, a, b) => *op != Op::Rem && straight(a) && straight(b),
+        _ => false,
+    }
+}
+
 /// Infer a complete table, never a selected path from a closed command.
 /// The linked interpreter still has to verify every load and field, the
 /// actual window and both the recursive call and the copy.
@@ -75,13 +118,12 @@ pub fn rows(program: &Program, member: usize) -> Option<Vec<Row>> {
         }
         let mut fields = vec![];
         let mut suffix = None;
+        let mut more = Vec::new();
         for (t, v) in types.iter().zip(values) {
             if *t == Sort::Word {
                 fields.push(Some(v.clone()));
             } else if let Some(j) = child {
-                if !matches!(v, Apply(i,args) if *i == member && *args == [Slot(j + 1)]) {
-                    return None;
-                }
+                more = following(program, member, output, j + 1, v, &mut fuel)?;
                 fields.push(None);
             } else if let Construct(family, t, args) = v {
                 if !slots.is_empty()
@@ -99,7 +141,18 @@ pub fn rows(program: &Program, member: usize) -> Option<Vec<Row>> {
                 return None;
             }
         }
-        let window = if slots.is_empty() {
+        let window = if !more.is_empty() {
+            if !matches!(slots.as_slice(), [Sort::Word, Sort::Data(_)])
+                || !fields
+                    .iter()
+                    .chain(more.iter().flat_map(|(_, fs)| fs))
+                    .flatten()
+                    .all(straight)
+            {
+                return None;
+            }
+            None
+        } else if slots.is_empty() {
             None
         } else {
             if !matches!(slots.as_slice(), [Sort::Word] | [Sort::Word, Sort::Data(_)]) {
@@ -120,6 +173,7 @@ pub fn rows(program: &Program, member: usize) -> Option<Vec<Row>> {
         };
         rows.push(Row {
             tag: *tag,
+            following: more,
             suffix,
             fields,
             window,
@@ -138,7 +192,21 @@ pub struct Composition {
     pub outer: usize,
     pub middle: usize,
     pub first: Vec<Row>,
-    pub second: Vec<Row>,
+    pub second: Reader,
+}
+
+pub enum Reader {
+    Map(Vec<Row>),
+    Initialized(Machine),
+}
+
+impl Composition {
+    pub fn worker(&self) -> usize {
+        match &self.second {
+            Reader::Map(_) => self.outer,
+            Reader::Initialized(m) => m.worker,
+        }
+    }
 }
 
 pub fn composition(p: &Program, member: usize) -> Option<Composition> {
@@ -164,6 +232,10 @@ pub fn composition(p: &Program, member: usize) -> Option<Composition> {
         outer: *outer,
         middle,
         first: rows(p, *inner)?,
-        second: rows(p, *outer)?,
+        second: if let Some(rs) = rows(p, *outer) {
+            Reader::Map(rs)
+        } else {
+            Reader::Initialized(machine(p, *outer).filter(|m| m.forwarded == 0)?)
+        },
     })
 }

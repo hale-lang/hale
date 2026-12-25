@@ -4,6 +4,16 @@ use super::{ordinal, rows, theorem, BTreeMap, Decl, Value};
 use crate::verbs::lean_evidence::{label, lean_list};
 use std::fmt::Write;
 
+fn initial_words(args: &[Value]) -> Result<Vec<String>, String> {
+    args.iter()
+        .map(|x| {
+            x.as_i64()
+                .map(|v| format!("({}#64)", v as u64))
+                .ok_or_else(|| "invalid initial word".to_owned())
+        })
+        .collect()
+}
+
 pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, String> {
     let a = &m["artifact"];
     let mut groups = BTreeMap::new();
@@ -22,6 +32,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             && row["observation"] != "initialized-recursive-image"
             && row["observation"] != "recursive-image"
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.Composed")
+            && !uses.type_uses.contains("HaleWasm.Heap.Spine.ProcessAfter")
             && row["observation"] != "composed-recursive-image"
         {
             continue;
@@ -54,7 +65,11 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         let evidence = label("spine", &serde_json::json!([row, entry]));
         let initialized = row["observation"] == "initialized-recursive-image";
         let composed = row["observation"] == "composed-recursive-image";
-        if composed != row.get("prior").is_some() {
+        let adapter = row.get("structural_adapter");
+        if composed != row.get("prior").is_some()
+            || (adapter.is_some() && !composed)
+            || (composed && adapter.is_some() != row.get("initial_words").is_some())
+        {
             return Err(format!("invalid prior stage for {root}"));
         }
         let projection = rows(m, "structural_projections")?
@@ -80,14 +95,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             if args.is_empty() || args.len() + forwarded > 30 || worker == i {
                 return Err(format!("invalid initializer for {root}"));
             }
-            let literals = args
-                .iter()
-                .map(|x| {
-                    x.as_i64()
-                        .map(|v| format!("({}#64)", v as u64))
-                        .ok_or("invalid initial word")
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+            let literals = initial_words(args)?;
             writeln!(
                 tests,
                 "example : ∀ x{extra}, {source}.f{i} x{extra} = {source}.f{worker} x{extra} {} := fun x{extra} => rfl",
@@ -126,7 +134,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             let inner = prior["structural_worker"]
                 .as_u64()
                 .ok_or("missing first stage")?;
-            let outer = row["structural_worker"]
+            let worker = row["structural_worker"]
                 .as_u64()
                 .ok_or("missing last stage")?;
             let first = prior["symbol"]
@@ -141,8 +149,46 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             let last = format!("c_{id}_f{f}_last_map");
             let requires =
                 |root: &str, dep: &str| ds.get(root).is_some_and(|d| d.proof_uses.contains(dep));
-            if row.get("initial_words").is_some()
-                || i == inner
+            let pair = format!("artifactBytes {ns}.Prior.entry {ns}.entry");
+            let (outer, arity, relation, stage, induction) = if let Some(adapter) = adapter {
+                let j = adapter.as_u64().ok_or("invalid recursive adapter")?;
+                let args = rows(row, "initial_words")?;
+                let all = format!("c_{id}_f{f}_last_all");
+                if args.is_empty()
+                    || args.len() > 30
+                    || j == worker
+                    || i == worker
+                    || !projected.iter().any(|x| x["index"] == j)
+                    || !requires(&last, &all)
+                    || !requires(&format!("{source}.f{j}"), &format!("{source}.f{worker}"))
+                {
+                    return Err(format!("missing composed initializer for {root}"));
+                }
+                let ws = initial_words(args)?;
+                writeln!(
+                    tests,
+                    "example : ∀ x, {source}.f{j} x = {source}.f{worker} x {} := fun x => rfl",
+                    ws.join(" ")
+                )
+                .unwrap();
+                let words = lean_list(&ws);
+                (
+                    j,
+                    1 + args.len(),
+                    format!("ProcessAfter {pair} {words}"),
+                    format!("Processes artifactBytes {ns}.entry {words}"),
+                    all,
+                )
+            } else {
+                (
+                    worker,
+                    1,
+                    format!("Composed {pair}"),
+                    format!("Runs artifactBytes {ns}.entry .worker"),
+                    last.clone(),
+                )
+            };
+            if i == inner
                 || i == outer
                 || !projected
                     .iter()
@@ -168,13 +214,8 @@ example : {ns}.Prior.Output.image = {ns}.Input.image := rfl
 example : ∀ x, {source}.f{i} x = {source}.f{outer} ({source}.f{inner} x) := fun x => rfl
 example : ∀ x, HaleWasm.Heap.Spine.Runs artifactBytes {ns}.Prior.entry .copy ({ns}.Prior.Output.image x) ({ns}.Prior.Output.image x) := @{prefix}_copy
 example : ∀ x, HaleWasm.Heap.Spine.Runs artifactBytes {ns}.Prior.entry .worker ({ns}.Prior.Input.image x) ({ns}.Prior.Output.image ({source}.f{inner} x)) := @{prefix}_map
-example : ∀ x, HaleWasm.Heap.Spine.Runs artifactBytes {ns}.entry .worker ({ns}.Input.image x) ({ns}.Output.image ({source}.f{outer} x)) := @{last}",lean_list(first.as_bytes()),lean_list(helper.as_bytes())).unwrap();
-            (
-                1,
-                format!("Composed artifactBytes {ns}.Prior.entry {ns}.entry"),
-                outer,
-                last,
-            )
+example : ∀ x, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image x) ({ns}.Output.image ({source}.f{outer} x)) := @{last}",lean_list(first.as_bytes()),lean_list(helper.as_bytes())).unwrap();
+            (arity, relation, worker, induction)
         } else {
             if row["observation"] != "recursive-image"
                 || row.get("structural_worker").is_some()
@@ -189,7 +230,9 @@ example : ∀ x, HaleWasm.Heap.Spine.Runs artifactBytes {ns}.entry .worker ({ns}
                 exec.clone(),
             )
         };
-        let linked_type = if composed {
+        let linked_type = if adapter.is_some() {
+            "HaleWasm.Heap.Spine.ProcessAfter"
+        } else if composed {
             "HaleWasm.Heap.Spine.Composed"
         } else if initialized {
             "HaleWasm.Heap.Spine.Processes"

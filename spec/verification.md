@@ -7195,6 +7195,14 @@ allocation identities, both layouts, the connecting pointer, the
 contents and the copy of the entire suffix. This rule cannot replace
 a recursive call on an input child.
 
+A recursive step may construct several consecutive records per input.
+For straight-line word fields the checker evaluates the linked stores
+symbolically. It consumes exactly the writes of each distinct wrapper
+and payload, follows the child pointer in source order and requires
+the final link to be the recursive result. The bound on this traversal
+is the number of writes in the frame. The induction still quantifies
+over inputs of arbitrary finite length.
+
 A `composed-recursive-image` binding applies to a projected member
 whose result is exactly `g(f(x))`. Both functions must have retained
 entries and checked copy helpers. `HaleWasm.Heap.Spine.Composed`
@@ -7244,6 +7252,16 @@ value observed in a closed command. Ingestion checks the initializer
 against the imported source definition and checks that the induction
 depends on the copy proof. Composed wrappers, missing worker arguments
 and control graphs outside the budget remain outside this rule.
+
+A `composed-recursive-image` binding with `structural_adapter` uses
+this initialization rule at the second stage. The adapter must call the
+worker on the unchanged intermediate value and the exact
+`initial_words`. `HaleWasm.Heap.Spine.ProcessAfter` connects the first
+map to that worker. The importer also checks the intermediate image,
+the literal arguments, the adapter's position and the induction for
+the worker. For disjoint low and high fields the comparison proof can
+move a low mask across an equality by complementing only the low field.
+It must prove that the mask is smaller than the high field's place value.
 
 The emitter uses reduction to propose a closed transition plan and
 the kernel decides its equality with the result of reading the linked

@@ -1830,10 +1830,22 @@ and those four words under `initialized-recursive-image`. The proof
 covers every finite input, including arbitrary high bits, incomplete
 fields and a corrupt complement after any valid prefix. It uses the
 same layout, allocation and resource assumptions as the fixed-prefix
-reader. It does not prove that a caller supplied the initial state,
-or that the encoder and both round-trip paths are linked. In
-`tests/lean/verification/roster.hl` the same rule starts at a different
-state and carries the first member of each team.
+reader. It does not prove that a caller supplied the initial state.
+
+A separate `roundtrip` proof requires the encoder, both reader workers
+and their copiers. The encoder writes four output records for every
+input word. The proof follows each pointer to verify the low byte,
+high byte and their complements. Each reader starts at its declared
+initial state on this exact sequence. Both must recover the low 16
+bits in order and finish at the end of the sequence. A build that
+drops either reader cannot earn this group result.
+
+The same rule in `tests/lean/verification/roster.hl` starts at a
+different state and carries the first member of each team. In
+`tests/lean/verification/trios.hl` each registration generates three
+consecutive IDs before the reader selects a leader. Changing only the
+third ID leaves the leaders and count intact but fails verification of
+the registration step.
 
 The change counter in `tests/lean/verification/samples.hl`
 uses the same reasoning with a previous value and a running count.
