@@ -1448,6 +1448,35 @@ Inspect `mapped_weights` and `buffer_pipelines` in `MANIFEST.json`:
   frame hold even on untrusted device outputs, while nonzero status
   failure recovers the exact two-stage full-precision error bounds.
 
+Build a native binary and pass `--lean-artifact` to carry these
+quantized transfer, mapped-weight, and pipeline guarantees through the
+linked SIMD machine code (`simd_subband_gate.hl` and
+`mapped_acoustic_beamformer.hl`):
+
+```sh
+hale build --lean-derive tests/lean/verification/mapped_acoustic_beamformer.hl -o beamformer
+hale verify tests/lean/verification/mapped_acoustic_beamformer.hl \
+  --lean beam-pkg --lean-derive --lean-artifact beamformer --check-lean beam-pkg
+hale ingest-lean --fold-imports --package beam-pkg --artifact beamformer -o beam-graph
+```
+
+Under `artifact` in `beam-pkg/MANIFEST.json`, `quantized_transfers`,
+`mapped_weights`, and `buffer_pipelines` record
+`linked_transfer_buffer_F`, `linked_mapped_transfer_buffer_F`,
+`linked_mapped_dispatch_O_E_F`, `linked_pipeline_P`, and
+`linked_pipeline_accel_P`. Each stage's instruction tree is checked for
+output-port write confinement (`storesOnly`), so passing read-only
+`PROT_READ` (`mmap.ACCESS_READ`) weight pages across C or Python
+`ctypes` bindings cannot fault as long as the writable output buffer is
+disjoint from mapped spans (`output_port_unmapped`). Under the external
+`@ffi("c")` Stage-1 write-frame contract alone, linked Stage-2 SIMD
+execution preserves `[0, 127]` output saturation and read-only mapped
+weights even on adversarial intermediate buffer contents, and nonzero
+accelerator status executes the linked fallback entry to recover the
+two-stage full-precision error bounds. Source claims remain in
+`model_only_ordinals`, and host FFI marshaling, OS page mapping, and
+external accelerator frame compliance remain explicit external premises.
+
 ## Auditing an application with a linked record and an array result
 
 The following example combines the declarations and two claims in

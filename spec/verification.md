@@ -8282,9 +8282,18 @@ and operations and by those that broadcast a word, permute the four or
 move one half in or out. An AVX instruction on 128 bits clears the upper
 half, as `VZEROUPPER` does for every register, and an SSE instruction
 leaves it. An aligned move of 32 bytes to or from memory is not
-followed, since nothing is known of an address modulo 32. Operations on
-narrower lanes, vector multiplication and shifts, constants loaded from
-beside the code, and EVEX instructions are not followed.
+followed, since nothing is known of an address modulo 32. On 64-bit
+lanes the readers also follow low-half and sign-extended 32-to-64-bit
+products (`PMULUDQ`/`VPMULUDQ` and `PMULDQ`/`VPMULDQ` on x86-64),
+immediate and per-lane logical and arithmetic shifts (`PSLLQ`, `PSRLQ`,
+`VPSLLVQ` and `VPSRLVQ` on x86-64; `SHL`, `USHR`, `SSHR`, `USRA` and
+`SSRA` on ARM64 `Vd.2D`), 64-bit lane comparisons and lane-mask selects
+(`PCMPEQQ`, `PCMPGTQ`, `BLENDVPD` and `VBLENDVPD` on x86-64; `CMEQ`,
+`CMGT`, `CMGE`, `CMHI`, `CMHS`, `BSL`, `BIT`, `BIF` and `MOVI Vd.2D` on
+ARM64), verified immutable 8-byte `.rodata` constant loads (`rodata`),
+and bounded intra-image private helper calls (`helpers`, up to depth 4).
+Operations on narrower lanes, unverified image data, and EVEX
+instructions are not followed.
 
 A store that a later one overwrites, and a store of the word that is
 there already, make no difference to the comparison, so the compiler may
@@ -8302,7 +8311,7 @@ no base. On ARM64 they follow CSINC, CSINV and CSNEG. Any other SBB is
 not followed.
 
 An `open` row gives the reason: an argument on the stack, a function
-with no entry of its own in the file, an entry of 1024 bytes or more,
+with no entry of its own in the file, an entry of 4096 bytes or more,
 or an entry that uses vector registers in a way the reader does not
 follow. Any other instruction the
 reader does not follow makes Lean refuse the package. A package whose
@@ -8318,6 +8327,50 @@ it under `instruction_semantics`. A function whose ordered routine is
 open has no row. Hale does not check a fixed array's subscript at run time. For such a
 function `bounds_F`, where the package has it, speaks of the source
 alone, and nothing is shown of the entry.
+
+### Linked quantized transfers, mapped weights, and pipelines
+
+When `--lean-artifact` verifies `carries_F` for a written quantized
+buffer stage and its instruction tree satisfies output-port write
+confinement (`HaleTrace.Quantized.storesOnly`, ruling out even
+value-preserving writes to read-only input or mapped-weight ports), the
+package instantiates a target-neutral `HaleTrace.Quantized.LinkedRun`
+(`linked_run_F`) and emits linked component theorems in `Artifact.lean`:
+
+- `artifact.quantized_transfers[]` records `linked_transfer_buffer_F`
+  (`linkedWordTransfer` or `linkedScatterTransfer`), carrying every
+  written output component's signed error interval against the
+  full-precision reference and the outer byte frame to actual linked
+  execution, plus `linked_trajectory_F` for multi-call error
+  accumulation when `trajectory_F` is present.
+- `artifact.mapped_weights[]` records `linked_mapped_transfer_buffer_F`
+  (`linkedMappedWordTransfer` or `linkedMappedScatterTransfer`) and,
+  when dispatches are present, `linked_mapped_dispatch_O_E_F`
+  (`linkedDispatchedMapped`). Read-only memory-mapped weight spans
+  (such as `PROT_READ` / `mmap.ACCESS_READ` pages passed across C or
+  Python `ctypes` bindings) require only `Fits` and disjointness from
+  the writable output port (`output_port_unmapped`), never Hale arena
+  ownership, and `storesOnly` guarantees the linked entry performs zero
+  stores to mapped ports.
+- `artifact.buffer_pipelines[]` records `linked_pipeline_P`
+  (`linkedComposed`) when both stages are linked, and
+  `linked_pipeline_accel_P` (`linkedAcceleratedStage1`) when Stage 2 is
+  linked and Stage 1 is a status-checked `@ffi("c")` accelerator
+  dispatch whose fallback stage is linked. Under Stage 1's external
+  write-frame premise alone (`Device.Frame`), linked Stage-2 execution
+  preserves unconditional output saturation ranges (`output_ranges`),
+  read-only mapped weights, and the outer byte frame even on adversarial
+  intermediate heap contents; nonzero device status executes the linked
+  fallback entry and recovers the exact two-stage full-precision error
+  intervals (`end_to_end`).
+
+These linked component theorems do not claim linked coverage for
+`model_only_ordinals`. `hale ingest-lean --artifact` resolves every
+entry, private helper window, and `.rodata` word directly from the
+supplied binary image, verifies definitional equality of each stage's
+`LinkedRun` placement and `MeetsRW` execution premises in Lean, and
+checks every linked quantized, mapped-weight, dispatch, and pipeline
+root in the dependency graph.
 
 ### Wasm32 array entries
 
