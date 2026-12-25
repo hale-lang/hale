@@ -7,7 +7,11 @@ type Team = enum { End, Leader(Int, Teams), Incomplete };
 
 fn assemble(xs: People, seat: Int, leader: Int) -> Teams {
     return match xs.node {
-        Person::End -> if seat == 4 { Teams { node: Team::End } } else { Teams { node: Team::Incomplete } },
+        Person::End -> if seat == 4 {
+            Teams { node: Team::End }
+        } else {
+            Teams { node: Team::Incomplete }
+        },
         Person::Add(id, tail) ->
             if seat == 4 { assemble(tail, 8, id) } else {
                 if seat == 8 { assemble(tail, 12, leader) } else {
@@ -19,7 +23,11 @@ fn assemble(xs: People, seat: Int, leader: Int) -> Teams {
 
 fn select(xs: People, seat: Int, first: Int) -> Teams {
     return match xs.node {
-        Person::End -> if seat != 4 { Teams { node: Team::Incomplete } } else { Teams { node: Team::End } },
+        Person::End -> if seat != 4 {
+            Teams { node: Team::Incomplete }
+        } else {
+            Teams { node: Team::End }
+        },
         Person::Add(id, tail) ->
             if seat != 4 {
                 if seat != 8 {
