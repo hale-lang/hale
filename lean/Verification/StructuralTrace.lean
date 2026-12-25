@@ -251,11 +251,29 @@ private def fixed : Term → Bool
 
 private inductive InputFrame where
   | node (tag : Nat) (fields : List Bool)
+  | update
   | words
 
 private def InputFrame.isWords : InputFrame → Bool
   | .words => true
   | _ => false
+
+-- A state update may call its worker once, on the original immutable
+-- state. Record every word passed to that call. Only its returned
+-- pointer can occupy the child slot of a copied row.
+private def updateStep (c : Code) (s : Frame) (e : Event) :
+    Option (Option Cell × Frame) := do
+  match e with
+  | .call f args [] =>
+    if f == c.self then
+      let a::x::ws := args | none
+      let some .arena := s.get a | none
+      let some .held := s.get x | none
+      guard (!s.child && s.result.isNone && args.length + 1 == s.args.length)
+      return (some .result,{s with child := true, arguments := ← ws.mapM (scalar s)})
+    call c s f args
+  | .store a k v => return (none,← put s a k v)
+  | _ => none
 
 -- A word helper has no pointer inputs, memory effects or recursive
 -- calls. Inlining can create a child of the current scratch arena.
@@ -263,6 +281,7 @@ private def InputFrame.isWords : InputFrame → Bool
 private def InputFrame.step (input : InputFrame) (c : Code) (s : Frame) (e : Event) :
     Option (Option Cell × Frame) := do
   if let .node tag fs := input then return ← Spine.step c tag fs s e
+  if let .update := input then return ← updateStep c s e
   let .call f args [] := e | none
   match ← c.roles.lookup f, args with
   | .alloc, _ => none
@@ -280,12 +299,14 @@ private def follow (c : Code) (input : InputFrame) : Tree → Frame → Plan
       | some w => .done 0 [some w]
       | none => .reject
     else
-      match c.copy,s.get v,s.result with
-      | some _,some .copied,some result => result
-      | none,some a,none => match finish c.output s a with
+      match input,c.copy,s.get v,s.result with
+      | .node ..,some _,some .copied,some result => result
+      | .update,_,some .copied,some result@(.resume _ (some _)) => result
+      | .node ..,none,some a,none | .update,_,some a,none =>
+        match finish c.output s a with
         | some (.done t xs) => .done t xs
         | _ => .reject
-      | _,_,_ => .reject
+      | _,_,_,_ => .reject
   | .step (.call (-129) [v,.lit k] []) rest,s =>
     -- Trace reserves -0x81 for i64.rem_s. A Wasm function index is
     -- unsigned. No division by zero or substitution of unsigned rem.
@@ -314,12 +335,12 @@ private def follow (c : Code) (input : InputFrame) : Tree → Frame → Plan
       else .fork t (follow c input y s) (follow c input n s)
   | _,_ => .reject
 
-private def readFrame (b : Bytes) (c : Code) (arena : Nat) (input : InputFrame)
+private def readFrame (b : Bytes) (f : Nat) (c : Code) (arena : Nat) (input : InputFrame)
     (args : List Cell) : Option Plan := do
   let create := c.roles.findSome? fun (i,r) => match r with
     | .create => some i.toNat
     | _ => none
-  let t ← Trace.structuralBody b c.self [arena] create
+  let t ← Trace.structuralBody b f [arena] create
   return follow c input t {args}
 
 -- Resolve an arena-taking scalar helper. The caller supplies its i64
@@ -332,7 +353,7 @@ def readWords (b : Bytes) (name : List Nat) (arity : Nat) : Option Plan := do
   guard (rt.lookup (f : Int)).isNone
   let _ ← entryBody m f ([96,1+arity,127] ++ List.replicate arity 126 ++ [1,126])
   let args := Cell.arena :: (List.range arity).map fun j => .scalar (.arg j)
-  readFrame b ⟨f,none,rt,[]⟩ 0 .words args
+  readFrame b f ⟨f,none,rt,[]⟩ 0 .words args
 
 end HaleWasm.Heap.Spine
 
@@ -367,7 +388,26 @@ def readPlan (b : Bytes) (e : Entry) (mode : Mode) (tag : Nat) (extra : List Ter
     | .copy => (g,1,e.output,none,[Cell.wrapper,.arena])
   let fields ← layout[tag]?
   guard (fields.count true ≤ 1)
-  readFrame b ⟨id,copy,rt,e.output⟩ arena (.node tag fields) args
+  readFrame b id ⟨id,copy,rt,e.output⟩ arena (.node tag fields) args
+
+-- A state update takes the new word before the state pointer, then
+-- the worker's word arguments. The copy uses the reversed arena ABI.
+def readUpdate (b : Bytes) (name : List Nat) (worker : Entry) : Option Plan := do
+  let n := worker.forwarded
+  guard (0 < n && n ≤ 29 && worker.input == worker.output)
+  let m ← openModule b
+  let f ← privateIndex b name
+  let g ← privateIndex b worker.name
+  let h ← privateIndex b worker.copier
+  let roles ← Trace.roles b
+  guard (f != g && g != h && f != h && [f,g,h].all fun i => (roles.lookup (i : Int)).isNone)
+  let words := List.replicate n 126
+  let _ ← entryBody m f ([96,3+n,127,126,127] ++ words ++ [1,127])
+  let _ ← entryBody m g ([96,2+n,127,127] ++ words ++ [1,127])
+  let _ ← entryBody m h [96,2,127,127,1,127]
+  let args := [Cell.arena,.scalar (.arg 0),.held] ++
+    (List.range n).map fun j => .scalar (.arg (j+1))
+  readFrame b f ⟨g,some h,roles,worker.output⟩ 0 .update args
 
 -- The kernel already checks the copier on every constructor. Keep
 -- exactly the plans forwarding the same tag and each field in place.

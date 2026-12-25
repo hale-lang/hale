@@ -60,6 +60,24 @@ inductive Processes (b : Bytes) (e : Entry) : List W → Image → Image → Pro
     Processes b e more x y → Runs b e .copy (s.image y) v →
     Processes b e args (r.image x) v
 
+-- The direct result is a fresh row without a child. On the other
+-- path the exact worker result becomes the tail of the head row,
+-- and the final copy must run on the assembled image.
+inductive Updates (b : Bytes) (name : List Nat) (worker : Entry) (xs : List W) (input : Image) :
+    Image → Prop where
+  | stop {r : Row} :
+      xs.length = worker.forwarded + 1 →
+      act xs ((readUpdate b name worker).getD .reject) = some (.stop r) →
+      r.fields.all Option.isSome →
+      Updates b name worker xs input (r.image (.word 0))
+  | copy {r : Row} {ws tail out} :
+      xs.length = worker.forwarded + 1 →
+      act xs ((readUpdate b name worker).getD .reject) = some (.resume ws (some r)) →
+      r.fields.contains none →
+      Processes b worker ws input tail →
+      Runs b worker .copy (r.image tail) out →
+      Updates b name worker xs input out
+
 -- As for Composed, with a checked initialization of the second stage.
 def ProcessAfter (b : Bytes) (first second : Entry) (args : List W) (x z : Image) : Prop :=
   ∃ y, Runs b first .worker x y ∧ Processes b second args y z
