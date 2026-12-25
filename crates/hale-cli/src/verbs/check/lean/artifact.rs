@@ -2,6 +2,14 @@
 //! reflects direct Wasm calls to a single host import as syscall exposure.
 //! Unsupported profiles, missing roots and incomplete certificates fail.
 mod entry;
+
+/// What the native rendering reader is applied to, from a linked file.
+pub(super) fn render_inputs(
+    target: hale_types::target::TargetSpec,
+    bytes: &[u8],
+) -> Result<crate::verbs::lean_evidence::sampling::RenderInputs, String> {
+    entry::render_inputs(target, bytes)
+}
 use super::{lean_list, Destination, Projection, Theorem};
 use hale_frontend::snapshot::Snapshot;
 use hale_model::{ApplicationModel, FunctionKind};

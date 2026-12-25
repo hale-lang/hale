@@ -67,6 +67,23 @@ def jump (im : Image) (s : CPU) (pc n cc : Nat) : Option CPU := do
   let take ← if cc == 16 then pure true else cond s cc
   return {s with pc := if take then offset (pc+n) d else pc+n}
 
+/-- After a compare of the words `x` and `y`. JB, JAE, JBE and JA right
+    behind it are run with it, on the unsigned order, which is recorded
+    nowhere else. -/
+def compared (im : Image) (s : CPU) (x y : Nat) : Option CPU := do
+  let b ← im.fetch s.pc 1
+  let ext := if b == 0x0f then (im.fetch (s.pc+1) 1).getD 0 else 0
+  let (cc,at_,n) := if b/16 == 7 then (b%16,s.pc+1,1) else if ext/16 == 8 then (ext%16,s.pc+2,4) else (0,0,0)
+  guard (x < queue && y < queue)
+  let take ← match cc with
+    | 2 => some (x < y : Bool)
+    | 3 => some (y ≤ x : Bool)
+    | 6 => some (x ≤ y : Bool)
+    | 7 => some (y < x : Bool)
+    | _ => return s
+  let d := signed (← im.fetch at_ n) (8*n)
+  return {s with pc := if take then offset (at_+n) d else at_+n}
+
 def vector (im : Image) (s : CPU) (pc : Nat) : Option CPU := do
   let pre ← im.fetch pc 3
   if pre == 0x77f8c5 then return {s with pc := pc+3}
@@ -106,6 +123,13 @@ def scalar (im : Image) (s : CPU) (pc rex op : Nat) : Option CPU := do
     return ({s with pc := pc+n} : CPU).put (op-0xb8+8*(rex%2)) imm
   if op == 0xc6 then return ← storeImm im s pc rex 1
   if op == 0xc7 && !wide then return ← storeImm im s pc rex 4
+  if op == 0x84 then
+    -- TEST of a byte register with itself.
+    let a ← operand im s pc rex 0
+    guard (a.direct && a.reg == a.rm && a.rm != 4 && (rex != 0 || a.rm < 4))
+    let x ← s.get a.rm <|> s.low.lookup a.rm
+    guard (x < queue)
+    return {s with pc := a.next, order := some (compare (signed (x%256) 8) 0), equalityOnly := false}
   let bytes := if op == 0x83 then 1 else if op == 0x81 || op == 0xc7 then 4 else 0
   let a ← operand im s pc rex bytes
   let next := a.next+bytes
@@ -127,8 +151,14 @@ def scalar (im : Image) (s : CPU) (pc rex op : Nat) : Option CPU := do
     let x ← read im s a n
     let y ← s.get a.reg
     guard (x < queue && y < queue)
-    let (x,y) := (signed (x % 2^(8*n)) (8*n),signed (y % 2^(8*n)) (8*n))
-    return {s with order := some (if op == 0x39 then compare x y else compare y x), equalityOnly := false}
+    let (x,y) := (x % 2^(8*n),y % 2^(8*n))
+    let (x,y) := if op == 0x39 then (x,y) else (y,x)
+    return ← compared im {s with order := some (compare (signed x (8*n)) (signed y (8*n))), equalityOnly := false} x y
+  if (op == 0x83 || op == 0x81) && !wide && a.reg%8 == 7 then
+    -- CMP of 32 bits with a literal: the signed order of the halves.
+    let x ← read im s a 4
+    let d := signed (← im.fetch a.next bytes) (8*bytes)
+    return ← compared im {s with order := some (compare (signed x 32) d), equalityOnly := false} x (d % 2^32).toNat
   guard wide
   -- ADD r64,[rip+disp32] in the initial-exec TLS sequence. Only a
   -- known word may displace a symbolic base. ADD invalidates flags.
@@ -137,6 +167,14 @@ def scalar (im : Image) (s : CPU) (pc rex op : Nat) : Option CPU := do
     guard (d < queue)
     let v ← plus (← s.get a.reg) (signed d 64)
     return ({s with order := none} : CPU).put a.reg v
+  if op == 0x63 && !a.direct then
+    -- MOVSXD: an entry of a jump table.
+    return s.put a.reg ((signed (← s.read im a.rm 4) 32) % queue).toNat
+  if op == 0x01 && a.direct && (s.get a.reg).any (· ≥ queue) then
+    -- A table's address and an entry of it.
+    let x ← s.get a.rm
+    guard (x < queue)
+    return ← write im {s with order := none} a (← plus (← s.get a.reg) (signed x 64))
   if op == 0x03 || op == 0x2b then
     let x ← s.get a.reg
     let y ← read im s a 8
@@ -152,7 +190,8 @@ def scalar (im : Image) (s : CPU) (pc rex op : Nat) : Option CPU := do
     let x ← read im s a 8
     if a.reg == 7 then
       guard (x < queue || (x < 2*queue && d == 0))
-      return {s with order := some (if x ≥ queue then .gt else compare (signed x 64) d), equalityOnly := x ≥ queue}
+      if x ≥ queue then return {s with order := some .gt, equalityOnly := true}
+      return ← compared im {s with order := some (compare (signed x 64) d), equalityOnly := false} x (d % queue).toNat
     guard (a.reg == 0 || a.reg == 5)
     let y ← plus x (if a.reg == 0 then d else -d)
     return ← write im {s with order := none} a y
@@ -177,9 +216,21 @@ def step (im : Image) (s : CPU) (first : Nat) : Option CPU := do
     guard ((← im.fetch (pc+1) 1) == 0xc7)
     return ← storeImm im s (pc+2) 0 2
   if first == 0x64 then return ← localExec im s pc
+  if first == 0xff then
+    -- JMP of a register that holds an address of the image.
+    let m ← im.fetch (pc+1) 1
+    guard (m/8 == 28 && m%8 != 4)
+    let p ← s.get (m%8)
+    guard (relocated 0 ≤ p && p < relocated 0 + 2^32)
+    return {s with pc := p - relocated 0}
   if first == 0xeb || first == 0xe9 then
     return ← jump im s (pc+1) (if first == 0xeb then 1 else 4) 16
   if first ≥ 0x70 && first ≤ 0x7f then return ← jump im s (pc+1) 1 (first%16)
+  if first == 0x6a || first == 0x68 then
+    -- PUSH of a literal.
+    let n := if first == 0x6a then 1 else 4
+    let v := ((signed (← im.fetch (pc+1) n) (8*n)) % queue).toNat
+    return ← (({s with pc := pc+1+n} : CPU).put 4 (sp-8)).store im (sp-8) (sp-8) 8 v
   let rex := if first ≥ 0x40 && first ≤ 0x4f then first else 0
   let op ← if rex == 0 then some first else im.fetch (pc+1) 1
   let p := pc + (if rex == 0 then 1 else 2)
@@ -213,12 +264,13 @@ def step (im : Image) (s : CPU) (first : Nat) : Option CPU := do
       let v ← s.store im sp a.rm 16 0
       return {v with pc := a.next}
     if ext ≥ 0x90 && ext ≤ 0x9f then
-      -- SETcc of the low byte of a known word.
+      -- SETcc of the low byte. A runtime address keeps no known word.
       let a ← operand im s (p+1) rex 0
       guard (a.direct && a.rm != 4 && (rex != 0 || a.rm < 4))
-      let x ← s.get a.rm
-      guard (x < queue)
       let bit := if ← cond s (ext%16) then 1 else 0
+      let x := (s.get a.rm).getD queue
+      if x ≥ queue then
+        return {s with pc := a.next, regs := s.regs.filter (·.1 != a.rm), low := (a.rm,bit) :: s.low}
       return ({s with pc := a.next} : CPU).put a.rm (x - x%256 + bit)
     if rex == 0 && (ext == 0x28 || ext == 0x10) then
       -- MOVAPS and MOVUPS of two known words into XMM0.

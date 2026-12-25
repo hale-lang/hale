@@ -109,6 +109,124 @@ example :
       [0xa9bf7bfd, 0x940003ff, 0x91000c00, 0xa8c17bfd]
       10 20 = some 93 := by decide +kernel
 
+-- Two sibling helper calls on x86-64:
+-- 1) Negative control: a helper that reads caller-preserved RBX without saving
+--    it (`mov rax, rbx; ret`) cannot leak a preservation marker across two
+--    calls with EBX=1 and EBX=2 or collapse their difference `2 - 1` to zero.
+example :
+    sysExt [] [(0x2000, [0x48, 0x89, 0xd8, 0xc3])]
+      [0x55, 0x41, 0x54, 0x53,
+       0xbb, 0x01, 0x00, 0x00, 0x00,
+       0xe8, 0xf2, 0x0f, 0x00, 0x00,
+       0x49, 0x89, 0xc4,
+       0xbb, 0x02, 0x00, 0x00, 0x00,
+       0xe8, 0xe5, 0x0f, 0x00, 0x00,
+       0x4c, 0x29, 0xe0,
+       0x5b, 0x41, 0x5c, 0x5d]
+      0 0 = none := by decide +kernel
+
+-- 2) Positive two-call sibling regression on x86-64 with different incoming
+--    argument values and RBX mutated between calls:
+--    Helper 0x2000 (`push rbx; lea rbx, [rsi + 2*rdi]; mov rax, rbx; pop rbx; ret`)
+--    computes `2 * rdi + rsi` while saving/restoring RBX.
+--    Call 1 passes `(x, 3)` with `RBX = y`; Call 2 mutates `RBX` to `y + 10`
+--    and passes `(y + 10, 7)`. Result `(call2 - call1) + RBX = 3*y - 2*x + 34`.
+private def sysTwoCallCode : List Nat :=
+  [0x55, 0x41, 0x54, 0x53,
+   0x48, 0x89, 0xf3,
+   0xbe, 0x03, 0x00, 0x00, 0x00,
+   0xe8, 0xef, 0x0f, 0x00, 0x00,
+   0x49, 0x89, 0xc4,
+   0x48, 0x83, 0xc3, 0x0a,
+   0x48, 0x89, 0xdf,
+   0xbe, 0x07, 0x00, 0x00, 0x00,
+   0xe8, 0xdb, 0x0f, 0x00, 0x00,
+   0x4c, 0x29, 0xe0,
+   0x48, 0x01, 0xd8,
+   0x5b, 0x41, 0x5c, 0x5d]
+
+example :
+    [sysExt [] [(0x2000, [0x53, 0x48, 0x8d, 0x1c, 0x7e, 0x48, 0x89, 0xd8, 0x5b, 0xc3])]
+      sysTwoCallCode 5 4,
+     sysExt [] [(0x2000, [0x53, 0x48, 0x8d, 0x1c, 0x7e, 0x48, 0x89, 0xd8, 0x5b, 0xc3])]
+      sysTwoCallCode 20 2] = [some 36, some 0] := by decide +kernel
+
+-- Two sibling helper calls on ARM64:
+-- 1) Negative control: helper reading X19 without saving (`mov x0, x19; ret`)
+--    is refused rather than collapsing `X19 = 1` and `X19 = 2` to zero.
+example :
+    armExt [] [(0x2000, armWords [0xaa1303e0, 0xd65f03c0])]
+      [0xa9be7bfd, 0xa90153f3,
+       0xd2800033, 0x940003fd,
+       0xaa0003f4,
+       0xd2800053, 0x940003fa,
+       0xcb140000,
+       0xa94153f3, 0xa8c27bfd]
+      0 0 = none := by decide +kernel
+
+-- 2) Positive two-call sibling regression on ARM64 with different incoming
+--    arguments `(x, 3)` then `(y + 10, 7)` and X19 updated between calls.
+private def armTwoCallHelper : List Nat :=
+  armWords [0xa9be7bfd, 0xa90153f3, 0x8b010453, 0xaa1303e0,
+            0xa94153f3, 0xa8c27bfd, 0xd65f03c0]
+
+private def armTwoCallCode : List Nat :=
+  [0xa9be7bfd, 0xa90153f3,
+   0xaa0203f3, 0xd2800062, 0x940003fc,
+   0xaa0003f4,
+   0x91002a73, 0xaa1303e1, 0xd28000e2, 0x940003f7,
+   0xcb140000, 0x8b130000,
+   0xa94153f3, 0xa8c27bfd]
+
+example :
+    [armExt [] [(0x2000, armTwoCallHelper)] armTwoCallCode 5 4,
+     armExt [] [(0x2000, armTwoCallHelper)] armTwoCallCode 20 2] =
+    [some 36, some 0] := by decide +kernel
+
+-- Caller stack-frame addresses in non-argument registers cannot alias the
+-- callee's reset frame across helper calls:
+-- 1) ARM64 X7 holding caller `SP + 16` (`.frame (-16)`, where caller stored 1)
+--    into a helper that allocates 16 bytes, stores 2 at its own SP (`.frame (-16)`),
+--    and loads X0 from `[X7]` must be refused (`none`) rather than returning `some 2`.
+example :
+    armExt []
+      [(0x2000, armWords [0xd10043ff, 0xd2800048, 0xf90003e8, 0xf94000e0, 0x910043ff, 0xd65f03c0])]
+      [0xa9be7bfd, 0x910043e7, 0xd2800028, 0xf9000be8, 0x940003fc, 0xa8c27bfd]
+      0 0 = none := by decide +kernel
+
+-- 2) SysV x86-64 R10 holding caller `RSP + 8` (`.frame (-16)`, where caller stored 1)
+--    into a helper that allocates 16 bytes, stores 2 at its own `[RSP]`, and loads
+--    RAX from `[R10]` must likewise be refused (`none`) rather than returning `some 2`.
+example :
+    sysExt []
+      [(0x2000, [0x48, 0x83, 0xec, 0x10,
+                 0x48, 0xc7, 0x04, 0x24, 0x02, 0x00, 0x00, 0x00,
+                 0x49, 0x8b, 0x02,
+                 0x48, 0x83, 0xc4, 0x10,
+                 0xc3])]
+      [0x48, 0x83, 0xec, 0x18,
+       0x4c, 0x8d, 0x54, 0x24, 0x08,
+       0x48, 0xc7, 0x44, 0x24, 0x08, 0x01, 0x00, 0x00, 0x00,
+       0xe8, 0xe9, 0x0f, 0x00, 0x00,
+       0x48, 0x83, 0xc4, 0x18]
+      0 0 = none := by decide +kernel
+
+-- 3) ARM64 helper using `sub sp, sp, #32` + signed-offset `stp` + post-indexed `ldp`
+--    places its callee-save pairs in `s.saved` under `cf.tag`, restores them via
+--    post-indexed `ldp x19, x20, [sp], #32`, and refuses an overlapping frame store
+--    (`str x1, [sp]`) onto `s.saved`.
+example :
+    [armExt []
+      [(0x2000, armWords [0xd10083ff, 0xa9017bfd, 0xa90053f3, 0xaa0103e0,
+                          0xa9417bfd, 0xa8c253f3, 0xd65f03c0])]
+      [0xa9bf7bfd, 0x940003ff, 0xa8c17bfd]
+      77 0,
+     armExt []
+      [(0x2000, armWords [0xd10083ff, 0xa9017bfd, 0xa90053f3, 0xf90003e1,
+                          0xaa0103e0, 0xa9417bfd, 0xa8c253f3, 0xd65f03c0])]
+      [0xa9bf7bfd, 0x940003ff, 0xa8c17bfd]
+      77 0] = [some 77, none] := by decide +kernel
+
 -- Write-confinement check (`storesOnly`): accepts stores to `outPort = 1`
 -- and rejects a tree that writes back to input port `0` even when restoring
 -- the loaded value.
@@ -130,3 +248,17 @@ example :
     [HaleTrace.Quantized.storesOnly (s := rwShape) [] [1, 2] 1 rwRoutine goodOutTree,
      HaleTrace.Quantized.storesOnly (s := rwShape) [] [1, 2] 1 rwRoutine rogueInputStoreTree] =
     [true, false] := by decide +kernel
+
+-- An x86-64 RIP-relative word load (`mov rax, [rip + 0x1000]; ret` at 0x1000)
+-- resolves to `.lit` when supplied in `rodata`, and falls through to
+-- `.step (.load (.image 0x2007) 8)` when `rodata` is empty (preserving guard-word
+-- and table readers).
+example :
+    (match followSysVExt 0x1000 [] [] [(0x2007, 99)] []
+        [0x48, 0x8b, 0x05, 0x00, 0x10, 0x00, 0x00, 0xc3] with
+     | .ret (.lit 99) => true
+     | _ => false) &&
+    (match followSysVExt 0x1000 [] [] [] []
+        [0x48, 0x8b, 0x05, 0x00, 0x10, 0x00, 0x00, 0xc3] with
+     | .step (.load (.image 0x2007) 8) (.ret (.read 0)) => true
+     | _ => false) = true := by decide +kernel

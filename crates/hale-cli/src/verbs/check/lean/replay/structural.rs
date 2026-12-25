@@ -942,7 +942,10 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
         "\nnamespace {ns}\nset_option maxRecDepth 2048\nset_option linter.unusedSimpArgs false\nset_option linter.unusedVariables false"
     )
     .unwrap();
-    for k in hale_types::proof::structural::families(p.program, &p.order) {
+    // The command's own observers are defined here too. The rewriting
+    // below names the claim's functions only.
+    let functions = super::super::structural_functions(p);
+    for k in hale_types::proof::structural::families(p.program, &functions) {
         writeln!(out, "inductive D{k} where").unwrap();
         for (j, (_, fields)) in p.program.families[k].variants.iter().enumerate() {
             let args = fields
@@ -952,7 +955,7 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
             writeln!(out, "  | c{j} : {args}D{k}").unwrap();
         }
     }
-    for &i in &p.order {
+    for &i in &functions {
         let f = &p.program.functions[i];
         let result = sort(f.result);
         match f

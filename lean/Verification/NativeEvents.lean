@@ -9,6 +9,36 @@
    them to a processor. -/
 namespace HaleTrace
 
+/-- Whether a term mentions a callee-saved preservation marker (`.arg n` with `500000 ≤ n`). -/
+def Term.hasMarker : Term → Bool
+  | .arg r => decide (500000 ≤ r)
+  | .plus b _ => b.hasMarker
+  | .add a b => a.hasMarker || b.hasMarker
+  | .sub a b => a.hasMarker || b.hasMarker
+  | .mul a b => a.hasMarker || b.hasMarker
+  | .band a b => a.hasMarker || b.hasMarker
+  | .bor a b => a.hasMarker || b.hasMarker
+  | .bxor a b => a.hasMarker || b.hasMarker
+  | .shl a _ => a.hasMarker
+  | .shr a _ => a.hasMarker
+  | .pick _ _ a b t f => a.hasMarker || b.hasMarker || t.hasMarker || f.hasMarker
+  | _ => false
+
+def Event.hasMarker : Event → Bool
+  | .load addr _ => addr.hasMarker
+  | .store addr _ val => addr.hasMarker || val.hasMarker
+  | .call _ args passed =>
+    args.any Term.hasMarker || passed.any (fun (_, _, t) => t.hasMarker)
+
+def Test.hasMarker (c : Test) : Bool :=
+  c.a.hasMarker || c.b.hasMarker
+
+def Tree.hasMarker : Tree → Bool
+  | .step e rest => e.hasMarker || rest.hasMarker
+  | .branch c yes no => c.hasMarker || yes.hasMarker || no.hasMarker
+  | .ret v => v.hasMarker
+  | .halt | .stuck _ => false
+
 structure CallFrame where
   base : Nat
   code : List Nat
@@ -17,6 +47,7 @@ structure CallFrame where
   saved : List (Int × Term)
   frame : List (Int × Nat × Term)
   exposed : Bool
+  tag : Nat
   keptRegs : List (Nat × Term)
 
 structure State where
@@ -53,6 +84,11 @@ structure State where
   tables : List (Int × Nat × Nat) := []
   -- The tests taken on the way here, each with how it came out.
   facts : List (Test × Bool) := []
+  -- Whether SETcc is read on a register that holds another word than
+  -- zero, as that word with its low byte replaced. A reader that asks
+  -- for it looks at the low byte of what it is given. Off unless a
+  -- reader is started with it.
+  bytewise : Bool := false
   site : Nat := 0
   -- How many bytes each load read, by its event number.
   widths : List (Nat × Nat) := []
@@ -69,6 +105,8 @@ structure State where
   helpers : List (Int × List Nat) := []
   -- Active intra-image helper call stack (bounded depth).
   callStack : List CallFrame := []
+  -- Monotonic helper-invocation counter (distinct from `site`, which counts emitted `Event`s).
+  callSeq : Nat := 0
 
 def State.get (s : State) (r : Nat) : Term := (s.regs.lookup r).getD (.arg r)
 def State.put (s : State) (r : Nat) (t : Term) : State := {s with regs := (r,t) :: s.regs}
@@ -275,6 +313,15 @@ def State.entry (s : State) (a : Term) (bytes : Nat) : Option Term := do
   return ((List.range m).zip rows).foldr
     (fun (k, w) rest => .pick 8 .eq i (.lit k) (.lit w) rest) (.lit 0)
 
+/-- A verified 64-bit word from immutable `rodata` at an image address. -/
+def State.rodataWord (s : State) (a : Term) (bytes : Nat) : Option Term := do
+  guard (bytes == 8)
+  let addr ← match a with
+    | .image addr => some addr
+    | .plus (.image base) off => some (base + off)
+    | _ => none
+  return .lit (← s.rodata.lookup addr)
+
 /-- A load. The frame answers from what this function stored there,
     direct image constants from verified `rodata`, and bounded table
     loads from `tables`. -/
@@ -284,15 +331,14 @@ def State.load (s : State) (a : Term) (bytes r : Nat) (pc : Nat) : Option Next :
     let (n,v) ← s.frame.lookup o
     guard (n == bytes)
     return .go pc (s.put r v)
-  | .image addr => do
-    guard (bytes == 8)
-    let w ← s.rodata.lookup addr
-    return .go pc (s.put r (.lit w))
   | a =>
-    match s.entry a bytes with
+    match s.rodataWord a bytes with
     | some v => some (.go pc (s.put r v))
-    | none => some (.emit (.load a bytes) pc
-      ({s with site := s.site+1, widths := (s.site,bytes) :: s.widths}.put r (.read s.site)))
+    | none =>
+      match s.entry a bytes with
+      | some v => some (.go pc (s.put r v))
+      | none => some (.emit (.load a bytes) pc
+        ({s with site := s.site+1, widths := (s.site,bytes) :: s.widths}.put r (.read s.site)))
 
 /-- An instruction that reads `bytes` bytes of memory and goes on with
     the value, zero-extended. -/
@@ -303,12 +349,11 @@ def State.fetch (s : State) (a : Term) (bytes : Nat) (f : State → Term → Sta
     let (n,v) ← s.frame.lookup o
     guard (n == bytes)
     return .go pc (f s v)
-  | .image addr => do
-    guard (bytes == 8)
-    let w ← s.rodata.lookup addr
-    return .go pc (f s (.lit w))
-  | a => some (.emit (.load a bytes) pc
-      (f {s with site := s.site+1, widths := (s.site,bytes) :: s.widths} (.read s.site)))
+  | a =>
+    match s.rodataWord a bytes with
+    | some v => some (.go pc (f s v))
+    | none => some (.emit (.load a bytes) pc
+        (f {s with site := s.site+1, widths := (s.site,bytes) :: s.widths} (.read s.site)))
 
 /-- A comparison with a literal. A value zero-extended from a load of
     one or two bytes is compared at that load's width, and such a record
@@ -368,13 +413,12 @@ def State.fetch2 (s : State) (a : Term) (f : State → Term → Term → State) 
     let (m,y) ← s.frame.lookup (o+8)
     guard (n == 8 && m == 8)
     return .go pc (f s x y)
-  | .image addr => do
-    let x ← s.rodata.lookup addr
-    let y ← s.rodata.lookup (addr + 8)
-    return .go pc (f s (.lit x) (.lit y))
-  | a => some (.emit2 (.load a 8) (.load (a.offset 8) 8) pc
-      (f {s with site := s.site+2, widths := (s.site+1,8) :: (s.site,8) :: s.widths}
-        (.read s.site) (.read (s.site+1))))
+  | a =>
+    match s.rodataWord a 8, s.rodataWord (a.offset 8) 8 with
+    | some x, some y => some (.go pc (f s x y))
+    | _, _ => some (.emit2 (.load a 8) (.load (a.offset 8) 8) pc
+        (f {s with site := s.site+2, widths := (s.site+1,8) :: (s.site,8) :: s.widths}
+          (.read s.site) (.read (s.site+1))))
 
 /-- Two words to memory, the first at the lower address. -/
 def State.store2 (s : State) (a : Term) (x y : Term) (pc : Nat) : Option Next := do
@@ -621,15 +665,17 @@ def State.fetchQuad (s : State) (wide : Bool) (a : Term) (f : State → Quad →
       guard (n == 8)
       return v
     return .go pc (f s (← word 0, ← word 1, ← word 2, ← word 3))
-  | .image addr => do
-    let word (i : Int) : Option Term := do
-      return .lit (← s.rodata.lookup (addr + 8 * i))
-    return .go pc (f s (← word 0, ← word 1, ← word 2, ← word 3))
   | a =>
-    let site := s.site
-    some (.emits ((List.range 4).map fun i : Nat => .load (a.offset (8 * i)) 8) pc
-      (f {s with site := site+4, widths := (List.range 4).map (fun i => (site+i,8)) ++ s.widths}
-        (.read site, .read (site+1), .read (site+2), .read (site+3))))
+    let ro : Option Quad := do
+      return (← s.rodataWord a 8, ← s.rodataWord (a.offset 8) 8,
+              ← s.rodataWord (a.offset 16) 8, ← s.rodataWord (a.offset 24) 8)
+    match ro with
+    | some q => some (.go pc (f s q))
+    | none =>
+      let site := s.site
+      some (.emits ((List.range 4).map fun i : Nat => .load (a.offset (8 * i)) 8) pc
+        (f {s with site := site+4, widths := (List.range 4).map (fun i => (site+i,8)) ++ s.widths}
+          (.read site, .read (site+1), .read (site+2), .read (site+3))))
 
 /-- Four words to memory, or two, in the order of their addresses. -/
 def State.storeQuad (s : State) (wide : Bool) (a : Term) (q : Quad) (pc : Nat) : Option Next := do
@@ -916,21 +962,20 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     if let some (8, .image a) := s.frame.lookup s.sp then
       if s.sp < 0 then
         return .go (← inside code (a - (base : Int))) (s.raise (s.sp + 8))
-    let depth := s.callStack.length
     match s.callStack with
     | [] =>
       return .done (if s.sp == 0 && preserved.all (fun r => s.get r == .arg r) then .ret (s.get 0)
         else .stuck pc)
     | cf :: rest =>
-      let tag := 10000 + (depth - 1) * 64
-      guard (s.sp == 0 && preserved.all (fun r => s.get r == .arg (tag + r)))
       let retVal := s.get 0
+      guard (s.sp == 0 && !retVal.hasMarker &&
+        preserved.all (fun r => s.get r == .arg (cf.tag + r)))
       let regs := (0, retVal) ::
         cf.keptRegs ++
-        ([1,2,6,7,8,9,10,11].map fun r => (r, Term.fresh (64 * s.site + r)))
+        ([1,2,6,7,8,9,10,11].map fun r => (r, Term.fresh (100000 + 64 * s.callSeq + r)))
       return .jump cf.base cf.code cf.retPc
         {s with regs, sp := cf.sp, saved := cf.saved, frame := cf.frame, exposed := cf.exposed,
-                flags := none, carry := none, lanes := [], tops := [],
+                flags := none, carry := none, lanes := [], tops := [], callSeq := s.callSeq + 1,
                 callStack := rest}
   if b0 == 0x90 then return .go (pc+1) s
   if b0 == 0xe8 then
@@ -950,20 +995,24 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       | _ => Term.fresh (64 * s.site + 40)
     let args := [7,6,2,1,8,9].map s.get ++ [seventh]
     if let some calleeCode := s.helpers.lookup target then
-      guard (!s.exposed && !args.any Term.hasFrame && s.callStack.length < 4 && target ≥ 0)
+      let copied := [7,6,2,1,8,9,0,10,11]
+      let copiedTerms := copied.map s.get
+      guard (!s.exposed && !seventh.hasFrame && !seventh.hasMarker &&
+        !copiedTerms.any Term.hasFrame && !copiedTerms.any Term.hasMarker &&
+        s.callStack.length < 4 && target ≥ 0)
       let sRaised := s.raise s.sp
-      let depth := s.callStack.length
-      let tag := 10000 + depth * 64
+      let tag := 500000 + s.callSeq * 64
       let cf : CallFrame := {
         base := base, code := code, retPc := pc + 5, sp := sRaised.sp,
         saved := sRaised.saved, frame := sRaised.frame, exposed := sRaised.exposed,
-        keptRegs := preserved.map fun r => (r, s.get r)
+        tag := tag, keptRegs := preserved.map fun r => (r, s.get r)
       }
-      let calleeRegs := ([7,6,2,1,8,9,0,10,11].map fun r => (r, s.get r)) ++
+      let calleeRegs := (copied.map fun r => (r, s.get r)) ++
         (preserved.map fun r => (r, .arg (tag + r)))
       return .jump target.toNat calleeCode 0
         {s with regs := calleeRegs, sp := 0, saved := [], frame := [], flags := none,
-                carry := none, lanes := [], tops := [], callStack := cf :: s.callStack}
+                carry := none, lanes := [], tops := [], callSeq := s.callSeq + 1,
+                callStack := cf :: s.callStack}
     let escapes := args.any fun | .frame _ => true | _ => false
     let s := s.raise s.sp
     let live := s.frame
@@ -988,7 +1037,7 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     if 0 ≤ near && near < code.length then return .go near.toNat s
     -- A jump out of the function is a tail call: the callee returns
     -- to this function's caller, so the frame has to be gone already.
-    guard (s.sp == 0 && preserved.all fun r => s.get r == .arg r)
+    guard (s.callStack.isEmpty && s.sp == 0 && preserved.all fun r => s.get r == .arg r)
     let args := [7,6,2,1,8,9].map s.get ++ [Term.fresh (64 * s.site + 40)]
     return .done (.step (.call target args [])
       (if noreturn.contains target then .halt else .ret (.result s.site)))
@@ -1114,7 +1163,7 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
   if op == 0x24 then
     -- AND AL,imm8, the short form of the first of the rules below.
     let v := Term.band (s.get 0) (.lit (2^64 - 256 + (← code[p+1]?)))
-    return .go (p+2) {s.put 0 v with flags := some ⟨1, v, .lit 0, .eq⟩}
+    return .go (p+2) {s.put 0 v with flags := some ⟨1, .band v (.lit 255), .lit 0, .eq⟩}
   if (op == 0x80 || op == 0xd0 || op == 0xfe) && (code[p+1]?).any (· / 64 == 3) then
     -- On the low byte of a register, the rest of which stays: AND
     -- with a literal, SHR by one, INC and DEC. Without REX the
@@ -1129,7 +1178,7 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     match op, m / 8 % 8 with
     | 0x80, 4 =>
       let v := Term.band x (.lit (2^64 - 256 + (← code[p+2]?)))
-      return .go (p+3) {s.put r v with flags := some ⟨1, v, .lit 0, .eq⟩}
+      return .go (p+3) {s.put r v with flags := some ⟨1, .band v (.lit 255), .lit 0, .eq⟩}
     | 0xd0, 5 =>
       return .go (p+2) {s.put r (.bor rest (.shr (.band x (.lit 255)) 1)) with flags := none}
     | 0xfe, 0 =>
@@ -1306,8 +1355,25 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let cc ← code[p+1]?
     let (_,operand,next) ← modrm base code (p+2) rex 0 s
     let .reg r := operand | none
-    guard (r != 4 && (rex != 0 || r < 4) && s.get r == .lit 0)
-    return .go next (s.put r (← s.choice (cc % 16) (.lit 1) (.lit 0)))
+    guard (r != 4 && (rex != 0 || r < 4))
+    let flag ← s.choice (cc % 16) (.lit 1) (.lit 0)
+    if s.get r == .lit 0 then return .go next (s.put r flag)
+    -- On a register that holds another word, the byte alone is the
+    -- flag and the rest of the word stays.
+    guard s.bytewise
+    return .go next (s.put r (.bor (.band (s.get r) (.lit (2^64 - 256))) flag))
+  if 0xb0 ≤ op && op < 0xb8 then
+    -- MOV r8,imm8 replaces the low byte of a register and keeps the
+    -- rest. Without REX the registers from 4 on are second bytes.
+    let r := op - 0xb0 + 8 * (rex % 2)
+    guard (r != 4 && (rex != 0 || r < 4))
+    return .go (p+2) (s.put r (.bor (.band (s.get r) (.lit (2^64 - 256))) (.lit (← code[p+1]?))))
+  if op == 0xc7 && !wide then
+    -- MOV of a literal to a doubleword in memory.
+    let (reg,operand,next) ← modrm base code (p+1) rex 4 s
+    let .mem a := operand | none
+    guard (reg % 8 == 0)
+    return ← s.store a 4 (.lit (← le32 code next)) (next+4)
   if op == 0x0f then
     let cc ← code[p+1]?
     let (reg,operand,next) ← modrm base code (p+2) rex 0 s
@@ -1678,22 +1744,21 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     -- or unwind `callStack` for separate helper windows.
     if let .image a := s.get 30 then
       return .go (← inside code (a - (base : Int))) s
-    let depth := s.callStack.length
     match s.callStack with
     | [] =>
       return .done (if s.sp == 0 && (30 :: preserved).all (fun r => s.get r == .arg r)
         then .ret (s.get 0) else .stuck pc)
     | cf :: rest =>
-      let tag := 10000 + (depth - 1) * 64
-      guard (s.sp == 0 && (30 :: preserved).all (fun r => s.get r == .arg (tag + r)))
       let retVal := s.get 0
+      guard (s.sp == 0 && !retVal.hasMarker &&
+        (30 :: preserved).all (fun r => s.get r == .arg (cf.tag + r)))
       let regs := (0, retVal) ::
         cf.keptRegs ++
-        ((List.range 18).map fun i => (i+1, Term.fresh (64 * s.site + i + 1))) ++
-        [(30, Term.fresh (64 * s.site + 30))]
+        ((List.range 18).map fun i => (i+1, Term.fresh (100000 + 64 * s.callSeq + i + 1))) ++
+        [(30, Term.fresh (100000 + 64 * s.callSeq + 30))]
       return .jump cf.base cf.code cf.retPc
         {s with regs, sp := cf.sp, saved := cf.saved, frame := cf.frame, exposed := cf.exposed,
-                flags := none, carry := none, lanes := [], tops := [],
+                flags := none, carry := none, lanes := [], tops := [], callSeq := s.callSeq + 1,
                 callStack := rest}
   if w == 0xd503201f then return .go (pc+4) s
   if w >>> 26 == 0x25 then
@@ -1707,20 +1772,23 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     guard (s.sp % 16 == 0)
     let args := [0,1,2,3,4,5,6].map s.get
     if let some calleeCode := s.helpers.lookup target then
-      guard (!s.exposed && !args.any Term.hasFrame && s.callStack.length < 4 && target ≥ 0)
+      let copied := List.range 18
+      let copiedTerms := copied.map s.get
+      guard (!s.exposed && !copiedTerms.any Term.hasFrame && !copiedTerms.any Term.hasMarker &&
+        s.callStack.length < 4 && target ≥ 0)
       let sRaised := s.raise s.sp
-      let depth := s.callStack.length
-      let tag := 10000 + depth * 64
+      let tag := 500000 + s.callSeq * 64
       let cf : CallFrame := {
         base := base, code := code, retPc := pc + 4, sp := sRaised.sp,
         saved := sRaised.saved, frame := sRaised.frame, exposed := sRaised.exposed,
-        keptRegs := preserved.map fun r => (r, s.get r)
+        tag := tag, keptRegs := preserved.map fun r => (r, s.get r)
       }
-      let calleeRegs := ((List.range 19).map fun r => (r, s.get r)) ++
+      let calleeRegs := (copied.map fun r => (r, s.get r)) ++
         ((30 :: preserved).map fun r => (r, .arg (tag + r)))
       return .jump target.toNat calleeCode 0
         {s with regs := calleeRegs, sp := 0, saved := [], frame := [], flags := none,
-                carry := none, lanes := [], tops := [], callStack := cf :: s.callStack}
+                carry := none, lanes := [], tops := [], callSeq := s.callSeq + 1,
+                callStack := cf :: s.callStack}
     let escapes := args.any fun | .frame _ => true | _ => false
     let s := s.raise s.sp
     let e := Event.call target args (if escapes then s.frame else [])
@@ -1740,7 +1808,7 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     if 0 ≤ near && near < code.length then return .go near.toNat s
     -- A branch out of the function is a tail call: the callee returns
     -- to this function's caller, so the frame has to be gone already.
-    guard (s.sp == 0 && (30 :: preserved).all fun r => s.get r == .arg r)
+    guard (s.callStack.isEmpty && s.sp == 0 && (30 :: preserved).all fun r => s.get r == .arg r)
     let target : Int := ((base : Nat) : Int) + near
     let args := [0,1,2,3,4,5,6].map s.get
     return .done (.step (.call target args [])
@@ -2124,8 +2192,9 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
         return .go (pc+4) ((s.put rd a).put rt2 b)
       return ← s.fetch2 (.frame o) (fun s a b => (s.put rd a).put rt2 b) (pc+4)
     let entryArg (r : Nat) : Term :=
-      let depth := s.callStack.length
-      if depth == 0 then .arg r else .arg (10000 + (depth - 1) * 64 + r)
+      match s.callStack with
+      | [] => .arg r
+      | cf :: _ => .arg (cf.tag + r)
     if rd != 31 && rt2 != 31 && rd != rt2 &&
         (30 :: preserved).contains rd && (30 :: preserved).contains rt2 &&
         s.get rd == entryArg rd && s.get rt2 == entryArg rt2 then
@@ -2161,14 +2230,22 @@ def explore (stepFn : Nat → List Nat → Nat → State → Option Next) :
     | none => .stuck pc
     | some (.go pc' s') => explore stepFn curBase curCode fuel pc' s'
     | some (.jump base' code' pc' s') => explore stepFn base' code' fuel pc' s'
-    | some (.emit e pc' s') => .step e (explore stepFn curBase curCode fuel pc' s')
-    | some (.emit2 e1 e2 pc' s') => .step e1 (.step e2 (explore stepFn curBase curCode fuel pc' s'))
-    | some (.emits es pc' s') => es.foldr .step (explore stepFn curBase curCode fuel pc' s')
+    | some (.emit e pc' s') =>
+      if e.hasMarker then .stuck pc
+      else .step e (explore stepFn curBase curCode fuel pc' s')
+    | some (.emit2 e1 e2 pc' s') =>
+      if e1.hasMarker || e2.hasMarker then .stuck pc
+      else .step e1 (.step e2 (explore stepFn curBase curCode fuel pc' s'))
+    | some (.emits es pc' s') =>
+      if es.any Event.hasMarker then .stuck pc
+      else es.foldr .step (explore stepFn curBase curCode fuel pc' s')
     | some (.fork c yes no s') =>
-      -- Each side goes on knowing how the test came out.
-      .branch c (explore stepFn curBase curCode fuel yes {s' with facts := (c, true) :: s'.facts})
-        (explore stepFn curBase curCode fuel no {s' with facts := (c, false) :: s'.facts})
-    | some (.done t) => t
+      if c.hasMarker then .stuck pc
+      else
+        -- Each side goes on knowing how the test came out.
+        .branch c (explore stepFn curBase curCode fuel yes {s' with facts := (c, true) :: s'.facts})
+          (explore stepFn curBase curCode fuel no {s' with facts := (c, false) :: s'.facts})
+    | some (.done t) => if t.hasMarker then .stuck pc else t
 
 /-- The tree of the code at `base` on System V x86-64. A call to one of
     `noreturn` ends its path. -/
@@ -2220,5 +2297,11 @@ def followARMExt (base : Nat) (noreturn quiet : List Int)
     (rodata : List (Int × Nat)) (helpers : List (Int × List Nat))
     (code : List Nat) : Tree :=
   explore (fun b c => Arm.step b noreturn quiet c) base code 1024 0 {rodata, helpers}
+
+/-- `followSysV` where SETcc is read on any register, for a function
+    that returns a flag in a byte: only the low byte of what it returns
+    is the flag, and `Tree.low8` is the tree a reader then looks at. -/
+def followSysVBytes (base : Nat) (noreturn quiet : List Int) (code : List Nat) : Tree :=
+  explore (fun b c => step b noreturn quiet c) base code 256 0 {bytewise := true}
 
 end HaleTrace

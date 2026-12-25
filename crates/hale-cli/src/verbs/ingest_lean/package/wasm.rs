@@ -226,54 +226,6 @@ fn caller_cursor(pair: &Value, text: &mut String) -> Result<(), String> {
     Ok(())
 }
 
-// A dependency on carries_F alone does not determine a LinkedRun. Check
-// its invocation premise and execution relation on the imported entry.
-pub(super) fn array_runs(artifact: &Value, text: &mut String) -> Result<(), String> {
-    use std::fmt::Write;
-    use crate::verbs::lean_evidence::lean_list;
-    let mut runs = std::collections::BTreeSet::new();
-    for key in ["quantized_transfers", "mapped_weights", "buffer_pipelines"] {
-        let stages: &[&str] = if key == "buffer_pipelines" {
-            &["stage1", "stage2"]
-        } else {
-            &["function"]
-        };
-        for row in artifact[key].as_array().into_iter().flatten() {
-            for stage in stages {
-                runs.insert(row[*stage].as_u64().ok_or("invalid Wasm array stage")?);
-            }
-        }
-    }
-    for id in runs {
-        let row = super::rows(artifact, "buffers")?
-            .iter()
-            .find(|row| row["function"] == id && row["status"] == "linked")
-            .ok_or("missing Wasm linked array")?;
-        let regs: Vec<u32> = serde_json::from_value(row["registers"].clone())
-            .map_err(|_| "invalid Wasm array registers")?;
-        let regs = lean_list(&regs);
-        let symbol = row["symbol"].as_str().ok_or("missing Wasm array symbol")?;
-        let name = lean_list(symbol.as_bytes());
-        writeln!(
-            text,
-            "
-example : array_entry_{id} =
-    HaleWasm.Trace.arrayEntry artifactBytes {name} shape_{id}.widths := rfl
-example (e : HaleTrace.Env) (v : HaleIR.Buffer.View) :
-    linked_run_{id}.Ready e v = (HaleTrace.Arrays.Placed {regs} v e.reg ∧
-      ∀ a, HaleTrace.Arrays.Declared shape_{id}.widths v a →
-        a.toNat < array_entry_{id}.bytes) := rfl
-example (e : HaleTrace.Env) (R Wset : HaleTrace.W → Prop)
-    (m : HaleTrace.Arrays.Heap) (post : HaleTrace.W → HaleTrace.Arrays.Heap → Prop) :
-    linked_run_{id}.Exec e R Wset m post =
-      HaleTrace.Quantized.MeetsRW R Wset array_entry_{id}.quiet 128 post
-        array_entry_{id}.machine e 0 (fun _ => 8) m := rfl"
-        )
-        .unwrap();
-    }
-    Ok(())
-}
-
 pub(super) fn statements(m: &Value, text: &mut String) -> Result<(), String> {
     text.push_str(&super::wasm_receiver::statements(m)?);
     let artifact = &m["artifact"];

@@ -218,32 +218,59 @@ fn wasm_quantized_channels_check_width_and_store_destinations() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-// Keep the same source, module bytes, proof dependencies and proof
-// conclusions. This extra precondition narrows the invocation contexts.
-// The package still builds, but fails the imported LinkedRun check.
-fn narrowed_invocation(dir: &Path) {
+// Each change still lets the package build. The first excludes callers,
+// the second makes execution vacuous when the first register is zero.
+// Check both projections independently against the original module.
+fn altered_runs(dir: &Path) {
     let file = dir.join("pkg/Artifact.lean");
     let original = fs::read_to_string(&file).unwrap();
-    let edited = original
+    let narrowed = original
         .replace("∧ WasmFits s v code", "∧ WasmFits s v code ∧ e.reg 0 = 0")
         .replace(
             "obtain ⟨placed,fits⟩ := ready",
             "obtain ⟨placed,fits,_⟩ := ready",
         );
-    assert_ne!(edited, original);
-    fs::write(&file, &edited).unwrap();
-    let mut m = manifest(dir);
-    let digest: String = openssl::sha::sha256(edited.as_bytes())
-        .iter()
-        .map(|x| format!("{x:02x}"))
-        .collect();
-    m["files"]["Artifact.lean"] = digest.into();
-    let (code, out, err) = audit_methods(dir, "app.wasm", &m, "narrowed");
-    assert_ne!(code, 0);
-    assert!(
-        format!("{out}{err}").contains("could not confirm component coverage"),
-        "{out} {err}"
-    );
+    let weakened = original
+        .replace(
+            "Exec e R Wset m post := MeetsRW R Wset code.quiet",
+            "Exec e R Wset m post := e.reg 0 ≠ 0 → MeetsRW R Wset code.quiet",
+        )
+        .replace("mono h ok := ok.mono h", "mono h ok nz := (ok nz).mono h")
+        .replace(
+            "frame sub ok := ok.frame sub",
+            "frame sub ok nz := (ok nz).frame sub",
+        )
+        .replace(
+            "congr same ok := ok.congr same",
+            "congr same ok nz := (ok nz).congr same",
+        )
+        .replace(
+            "source,(meets_and_meetsRW ok masked)",
+            "source,fun _ => (meets_and_meetsRW ok masked)",
+        );
+    let m = manifest(dir);
+    for (label, field, edited) in [
+        ("narrowed", ".Ready", narrowed),
+        ("weakened", ".Exec", weakened),
+    ] {
+        assert_ne!(edited, original);
+        fs::write(&file, &edited).unwrap();
+        let digest: String = openssl::sha::sha256(edited.as_bytes())
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect();
+        let mut rehashed = m.clone();
+        rehashed["files"]["Artifact.lean"] = digest.into();
+        let (code, out, err) = audit_methods(dir, "app.wasm", &rehashed, label);
+        let text = format!("{out}{err}");
+        assert_ne!(code, 0, "{label} was accepted");
+        assert!(
+            text.contains("Build completed successfully")
+                && text.contains(field)
+                && text.contains("could not confirm component coverage"),
+            "{label}: {text}"
+        );
+    }
 }
 
 #[test]
@@ -266,6 +293,6 @@ fn wasm_quantized_helper_checks_the_callee_and_actual_arguments() {
             .unwrap();
         change(args + 3, 3, false);
     });
-    narrowed_invocation(&dir);
+    altered_runs(&dir);
     fs::remove_dir_all(dir).unwrap();
 }

@@ -323,6 +323,15 @@ The importer rejects an inventory that substitutes a claim for
 If present, `idempotency` lists method results separately. A checked
 counterexample adds a theorem root while leaving the method refuted.
 
+For a scalar `ensures` or named `theorem` on a linked word function,
+Hale checks that the entry returns a value satisfying that member's
+model claim. For example, in `tests/lean/verification/ordinary.hl`,
+the ABI and refinement proofs for `quote` are shared by three claims.
+Neither proof alone establishes `relational`. The importer checks the
+result against that claim, including the extra quantified variable
+`k`. A group needs one matching result per member. Omitting the whole
+group leaves it in `model_only_ordinals`.
+
 For a single theorem in a trusted, built Lake project, try
 `hale ingest-lean --module Example Example.headline -o seed` after
 building `tests/lean/verification/mathematics.lean` as module `Example`.
@@ -716,6 +725,45 @@ source distribution and exact recombination assumptions. This build
 uses scalar integer instructions. The reader rejects floating point
 arithmetic, SIMD and parallel dispatch in the observed computation.
 
+A native build is checked the same way on Linux x86-64 and macOS
+ARM64. Leave out `--target`:
+
+```sh
+hale build "$src" --lean-derive -o rays
+hale verify "$src" --lean-derive --lean rays-native \
+  --lean-artifact rays --check-lean rays-native
+hale ingest-lean --fold-imports --package rays-native --artifact rays -o rays-native-audit
+```
+
+Here `command_rendered` is about the linked `main` as
+`HaleRaster.Native.read` reads it. The start of the runtime, the three
+header lines and the teardown run on numbers. One cell is read from
+its first instruction with the registers as inputs: each call of
+`lotus_rand_next_int` with the bound 4 is a new input, a branch on a
+draw is followed on both sides to where they meet, and the `printf`
+of the total ends the cell. The total has to split into four
+summands, one for each draw, and each is compared with the reference
+at all 64 positions and all four answers. The code that counts the
+two loops is read once as well, as tests on its counters, and has to
+come back to the cell 64 times before it leaves for the teardown.
+
+The compilers do not agree on the shape. On ARM64 the four draws are
+unrolled, and on x86-64 an inner loop makes them: the reader follows
+that loop while its counter is a known number. Neither is named in
+the theorem, which is about the summands and the lines.
+
+The native row lists its own conditions: faithful symbol names and
+runtime contracts, one entry of `main` on a valid stack, successful
+bounded draws, and `puts` and `printf` that write their line and
+nothing else. The runtime is taken to be quiescent. Each loop tests
+the runtime's draining flag before it goes round again, and the
+reader takes that word, like the other guard words of the image, to
+be zero. The generator's distribution, the host's output calls and
+the runtime routines stay open. A cell that uses floating-point
+arithmetic, a vector register or another thread is not read: the
+command is then left open, with the reason in
+`coverage.open_command`.
+
 The proof in `c_0_sampling_0_frames` reads the signed totals directly
 from the lines in the trace. Each new frame starts with the host state
 left by the preceding one. If any frame stops early, no pixel gets a
@@ -896,6 +944,13 @@ a different expression is refused.
 the same way. It prices the legs of a delivery route and prints a
 negative total.
 
+A command prints one word, and a function under a claim may return a
+list. `main` can then reduce the list with a function of its own, as
+`summary` does in `tests/lean/verification/stop_sheet.hl`. No claim has
+to name that function. Lean follows its linked code too and compares
+each of its calls with the source, so an error in the list that the
+reduction hides is still refused.
+
 For Wasm32, check the same expression against the entire linked module.
 
 ```sh
@@ -913,6 +968,16 @@ print the same number. `command_checked` also requires the assertion
 to pass and the export to return zero. The host must render the signed
 argument with one newline. The same check on
 `tests/lean/regressions/wasm-weights.hl` gives `-13`.
+
+The same Wasm commands work with `stop_sheet.hl`. The export prints
+`162435` and returns zero. With `returned_values` in the command
+record, Lean checks the complete returned sheet in live memory before
+`summary` reads it. Adding a minute to each time and subtracting it
+in the summary leaves the line unchanged. The proof rejects that
+module because the returned times differ. A command in this case
+prints once and has no assertions. Each call of a retained source
+function must match a call in the source trace. Inlining can change
+the number of calls.
 
 The linked proof covers the expression in `main`. The equality for all
 expressions is still a theorem about the source, so its ordinal stays in
@@ -2269,6 +2334,14 @@ signed-offset interval and multi-stage rules, see
 `tests/lean/verification/ring_telemetry.hl` and
 `tests/lean/verification/packet_bursts.hl`.
 
+These are theorems about the source. To check a linked file as well,
+give `main` one input and print one word, then build the file and verify
+it with `--lean-artifact`. For `rfc_tables.hl` the linked table entries
+are proved for every code. For a decoder, Lean follows the file on the
+frame in `main`, so a truncated frame or a wrong checksum is checked
+only if `main` contains one. `spec/dynamic-deflate.md` lists the frames
+that the tests follow.
+
 The same rule checks `tests/lean/verification/playlist.hl`. Its two
 independent inputs are a stream of actions and an album. Pausing keeps
 the next track in place. Advancing on pause gives a concrete failing
@@ -2979,18 +3052,21 @@ claims select for the check to read.
 step. `"status": "linked"` names the theorems. `"status": "open"`
 gives a reason, and means the linked check says nothing of that
 method: it keeps what the model proved, and the rest of the package is
-checked as usual. Open today are a method of its own that replies a
-record and, on Linux x86-64, a method that can fail.
+checked as usual. Open today is a method of its own that replies a
+record.
 
 A method that can fail returns whether it failed, and writes its reply
-and the error's number through pointers the caller hands it. On macOS
-ARM64 its linked body is held to the model's guarded step:
+and the error's number through pointers the caller hands it. Its
+linked body is held to the model's guarded step:
 `handles_N` is `HaleTrace.Sends`, which says what the method leaves in
 the state, the flag it returns, and what each of the caller's slots
 holds at return. The error's number is the place of its constructor
 in the declaration. That is how an error travels where no constructor
 of its type carries a payload. Where one does, every error of the type
 is handed over as an object, and a method that fails with it is open.
+On Linux x86-64 the flag comes back in a byte register, so there the
+statement is about the low byte of the word the method returns, which
+is what its caller reads.
 In `tests/lean/verification/store.hl`, `remove` is such a method. The same file has five plain methods that are linked on
 both targets and two, `create` and `put`, that reply a record and are
 open.

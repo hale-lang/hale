@@ -1833,4 +1833,122 @@ theorem sends_of_program {p : Pointer} {self : Nat} {calls allocs : List Int}
     simp only [hF, hG, hH] at this
     exact this
 
+/-! ### The low byte of a returned word
+
+On x86-64 a function returns a flag in a byte register, and the rest of
+the word it returns is what the register held before. Its caller reads
+the byte. `Tree.low8` is a tree with every returned word cut to its low
+byte, which is the tree such a function is held to. -/
+
+theorem ofNat_low8 (n : Nat) : BitVec.ofNat 64 n &&& 255 = BitVec.ofNat 64 (n % 256) := by
+  apply BitVec.eq_of_toNat_eq
+  have a : n % 2^64 % 2^8 = n % 2^8 := Nat.mod_mod_of_dvd n (by decide)
+  have b : n % 256 % 2^64 = n % 256 := Nat.mod_eq_of_lt (by omega)
+  have c : (255 : BitVec 64).toNat = 2^8 - 1 := by decide
+  rw [BitVec.toNat_and, BitVec.toNat_ofNat, BitVec.toNat_ofNat, c,
+    Nat.and_two_pow_sub_one_eq_mod, a, b]
+
+/-- A word's low byte as a term. A literal and a mask by a literal are
+    cut, a word joined to one with no low byte is dropped, and a choice
+    is the choice of the two low bytes. Any other word is masked. -/
+def Term.low8 : Term → Term
+  | .lit n => .lit (n % 256)
+  | .band t (.lit m) =>
+    if m % 256 == 255 then t.low8
+    else if m % 256 == 0 then .lit 0
+    else .band t.low8 (.lit (m % 256))
+  | .bor a b =>
+    if a.low8 = .lit 0 then b.low8 else if b.low8 = .lit 0 then a.low8
+    else .bor a.low8 b.low8
+  | .pick bytes rel a b t f => .pick bytes rel a b t.low8 f.low8
+  | t => .band t (.lit 255)
+
+theorem Term.low8_eval (sp : Nat) (w : Nat → Nat) (e : Env) :
+    ∀ t : Term, t.low8.eval sp w e = t.eval sp w e &&& 255 := by
+  intro t
+  induction t with
+  | lit n =>
+    simp only [Term.low8, Term.eval]
+    exact (ofNat_low8 n).symm
+  | band a b iha _ =>
+    cases b with
+    | lit m =>
+      have cut : BitVec.ofNat 64 m &&& 255 = BitVec.ofNat 64 (m % 256) := ofNat_low8 m
+      simp only [Term.low8]
+      split
+      · rename_i all
+        have : m % 256 = 255 := by simpa using all
+        rw [iha]
+        simp only [Term.eval]
+        rw [BitVec.and_assoc, cut, this]
+        rfl
+      · split
+        · rename_i none_
+          have : m % 256 = 0 := by simpa using none_
+          simp only [Term.eval]
+          rw [BitVec.and_assoc, cut, this]
+          simp
+        · simp only [Term.eval]
+          rw [iha, BitVec.and_assoc, BitVec.and_assoc, cut]
+          congr 1
+          rw [BitVec.and_comm, ofNat_low8, Nat.mod_mod]
+    | _ => simp [Term.low8, Term.eval]
+  | bor a b iha ihb =>
+    have both : (a.eval sp w e ||| b.eval sp w e) &&& 255 =
+        a.low8.eval sp w e ||| b.low8.eval sp w e := by
+      rw [iha, ihb]
+      apply BitVec.eq_of_getLsbD_eq
+      intro i _
+      simp only [BitVec.getLsbD_and, BitVec.getLsbD_or]
+      cases (a.eval sp w e).getLsbD i <;> cases (b.eval sp w e).getLsbD i <;> simp
+    simp only [Term.low8, Term.eval]
+    rw [both]
+    split
+    · rename_i h
+      rw [h]
+      simp [Term.eval]
+    · split
+      · rename_i h
+        rw [h]
+        simp [Term.eval]
+      · rfl
+  | pick bytes rel a b t f _ _ iht ihf =>
+    simp only [Term.low8, Term.eval]
+    by_cases h : rel.test bytes (a.eval sp w e) (b.eval sp w e) = true <;> simp [h, iht, ihf]
+  | _ => simp [Term.low8, Term.eval]
+
+/-- A tree with every returned word cut to its low byte. -/
+def Tree.low8 : Tree → Tree
+  | .ret v => .ret v.low8
+  | .step ev rest => .step ev rest.low8
+  | .branch c yes no => .branch c yes.low8 no.low8
+  | .halt => .halt
+  | .stuck pc => .stuck pc
+
+/-- It makes the same events and ends the same way. -/
+theorem Tree.low8_run (sp : Nat) (e : Env) :
+    ∀ (t : Tree) (site : Nat) (w : Nat → Nat), t.low8.run sp e site w = t.run sp e site w := by
+  intro t
+  induction t with
+  | ret v => intros; rfl
+  | step ev rest ih => intro site w; simp [Tree.low8, Tree.run, ih]
+  | branch c yes no ihy ihn => intro site w; simp [Tree.low8, Tree.run, ihy, ihn]
+  | halt => intros; rfl
+  | stuck pc => intros; rfl
+
+/-- What it returns is the low byte of what the tree returns. -/
+theorem Tree.low8_value (sp : Nat) (e : Env) :
+    ∀ (t : Tree) (site : Nat) (w : Nat → Nat),
+      t.low8.value sp e site w = (t.value sp e site w).map (· &&& 255) := by
+  intro t
+  induction t with
+  | ret v => intro site w; simp [Tree.low8, Tree.value, Term.low8_eval]
+  | step ev rest ih => intro site w; simp [Tree.low8, Tree.value, ih]
+  | branch c yes no ihy ihn =>
+    intro site w
+    simp only [Tree.low8, Tree.value, ihy, ihn]
+    split <;> rfl
+  | halt => intros; rfl
+  | stuck pc => intros; rfl
+
 end HaleTrace

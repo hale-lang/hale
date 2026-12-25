@@ -47,6 +47,7 @@ fn artifact<'a>(
 }
 
 /// The address ranges of the artifact's code.
+#[allow(dead_code)]
 pub(crate) fn code(target: TargetSpec, bytes: &[u8]) -> Result<Vec<std::ops::Range<u64>>, String> {
     let (file, _) = artifact(target, bytes, "")?;
     Ok(file
@@ -75,6 +76,7 @@ fn definitions<'a, 'f>(
 /// target first, so a file that is not an artifact of this target is
 /// an error and not an absent function, and so is a function defined
 /// twice.
+#[allow(dead_code)]
 pub(crate) fn defined(
     target: TargetSpec,
     bytes: &[u8],
@@ -188,6 +190,7 @@ pub(crate) fn window_size<'a>(
 
 /// The name of the private function defined at exactly `address`, as
 /// the source names it.
+#[allow(dead_code)]
 pub(crate) fn symbol_at(target: TargetSpec, bytes: &[u8], address: u64) -> Option<String> {
     let (file, _) = artifact(target, bytes, "").ok()?;
     let mut names = file.symbols().filter(|s| {
@@ -211,6 +214,7 @@ pub(crate) fn symbol_at(target: TargetSpec, bytes: &[u8], address: u64) -> Optio
 /// and the address of each. They have to lie in one piece of code no
 /// longer than `limit`, in the executable, non-writable mapping. Each
 /// function is held to the checks of `window_size` by itself first.
+#[allow(dead_code)]
 pub(crate) fn span<'a>(
     target: TargetSpec,
     bytes: &'a [u8],

@@ -2509,6 +2509,66 @@ execution remain open. For substitution, give the trace theorem's
 The result preserves accepted tapes and every outcome for the same
 driver and initial state, including error states.
 
+**The linked sampled command.** With `--lean-artifact`, a package whose
+`output.source` is checked can carry `command_rendered` as well. The
+manifest records it in `artifact.command` with the observation
+`ordered_sampled_lines`, the sampling theorem it belongs to and the
+bound member. The theorem is about the linked `main` as the target's
+reader reads it: it writes the sweep's header lines, then one line for
+each cell, in order, and ends with exit code zero. The number on a
+cell's line is a sum with one summand for each draw, and each summand
+equals the source's contribution at that cell for every answer below
+the bound. The summands may be added in another order than the source
+adds them. Together with `c_N_sampling_i_command` and the trace
+theorem, the lines of the linked command on a valid tape are the
+sweep's.
+
+On `wasm32` the reader is `HaleWasm.Raster.readCommand` over the
+module's bytes. On Linux x86-64 and macOS ARM64 it is
+`HaleRaster.Native.read`, which reads `main` in three ways:
+
+- The start of the runtime, the header lines and the teardown run on
+  numbers, with the steps of the native command reader. A header text
+  and the print format are compared with the image's read-only bytes.
+- A cell is read once, from its first instruction, with the registers
+  as inputs. A call of the draw routine with the sweep's bound as its
+  argument is a new input. A branch on a draw is followed on both
+  sides to where they meet. The call that prints the line ends the
+  cell, and the word it prints has to split into one summand for each
+  draw. Any other call, load or store in a cell is refused.
+- The code between cells is read once, as the tests it makes on the
+  registers and what it leaves in them, and is evaluated on the
+  registers' numbers after each cell. It has to arrive at the cell's
+  first instruction once for each cell of the sweep, and then leave
+  for the teardown.
+
+A register that holds an address of the image at the first cell is
+read as that address, and is checked to hold it at every cell. The
+row's `draw` and `cell` are the address of the draw routine and the
+offset in `main` of a cell's first instruction. The reader is given
+them and holds the code to them, so a wrong value is a refused
+reading and not a different theorem. `hale ingest-lean` rebuilds the
+reader's application from the row and checks that `command_rendered`
+is about it.
+
+The row's `requires` lists what the reading is conditional on. For a
+native target: the symbol names and the runtime contracts are
+faithful, `main` is entered once on a valid stack with the registers
+a call preserves, the draws succeed with answers below the bound, and
+`puts` and the signed decimal `printf` write their line and nothing
+else. The runtime is quiescent: the words the image lists as guards,
+the draining flag among them, read zero, so no loop leaves early.
+`open` names what no theorem here covers: the generator's
+distribution, the host's implementation of the output calls, and the
+runtime routines themselves.
+
+The native reader follows scalar integer instructions. A cell that
+uses floating-point arithmetic or a vector register, or that hands
+work to another thread, is not read. A command that is not read is
+left out of `artifact.command`, and `coverage.open_command` gives the
+reason. The standalone members keep their own refinements over every
+word input, which the command theorem does not replace.
+
 For repeated invocations, `c_N_sampling_i_frames` checks the signed
 lines of each frame in the ordered trace. The host state carries across
 frame boundaries. A failed request ends the sequence and retains the
@@ -5808,6 +5868,23 @@ executions. An unchecked caller remains visible in
 labels earn those counts. Missing or unfamiliar labels count as
 `unknown`.
 
+For scalar word entries, a binding for `ensures` or a named `theorem`
+requires the compiled result theorem for each member of that claim.
+The importer checks the entry, input order, refinement and source
+conjunct used by the theorem. For a direct return equation it compares
+the refined result with the specified value. For an existential return
+it substitutes the refined value for the witness in the postcondition.
+It then closes the original parameters, including any additional
+quantified variables, and checks kernel definitional equality with
+the corresponding model proposition. A weaker postcondition fails
+even if its proof depends on the same declarations. Binding order is
+immaterial. A partial group fails, while an entirely unbound group
+retains only its model proof. Even without the optional `obligations`
+array, each proposed claim binding must name the compiled binding
+for that ordinal and, where applicable, its member. An invocation
+or entry refinement alone cannot supply it. The existing invocation
+assumptions and source freshness checks still apply.
+
 If the manifest includes an `idempotency` table, the importer keeps its
 method results separate from claim ordinals. Both a proved result and
 a refuted result supply a theorem root. An assumed or unresolved result
@@ -6771,10 +6848,12 @@ fixture across a list of target CPUs.
   that slot as the runtime's caller arena still depends on the linker
   name and runtime layout.
 * Wasm packages include the entire validated v1 module up to 32 KiB.
-  A package with a keyed session claim admits up to 64 KiB to
-  accommodate the bus runtime, including when the reply layout
-  leaves that claim at the model level. The separate host-call profile keeps
-  its original limit.
+  Two cases admit modules up to 64 KiB. A keyed session claim
+  can include the bus runtime, even when the reply layout leaves
+  that claim at the model level. A closed command observed through
+  a returned constructor value can include all the linked helper
+  functions. Both use the complete module in the proof and digest.
+  The separate host-call profile keeps its original limit.
   Function imports used elsewhere, such as `printf` in `main`, count
   towards the function indices. The checked entry and its initializer
   cannot call an import. Other import kinds are outside this profile.
@@ -7004,7 +7083,9 @@ x86-64 and macOS ARM64 under the profile `hale-command-v1`. Its `main`
 works with constructor values, calls source functions that stay
 separate in the linked file, and may make assertions before its one
 signed `println`. The checker follows the linked instructions of `main`
-and of every local function reached from it by direct calls. There can
+and of every local function reached from it by direct calls. That includes
+functions `main` alone uses, such as one that reduces a list to the
+printed word, which no claim has to name. There can
 be up to 64 such functions, each within 16 KiB. No function or
 constructor is recognized by name. A shape that the readers do not
 model leaves the command out.
@@ -7026,7 +7107,14 @@ model leaves the command out.
   final word from other data, or with two errors that cancel, is
   refused. The check is per call. It does not state that the linked
   calls occur in the same order or number, since the optimizer may
-  inline or merge them.
+  inline or merge them. When every source call of a function passes
+  the same word in one place, the optimizer may build that word into
+  the function. A linked call may then leave it out, or keep an old word
+  in its place. The other arguments must match in order, and the result
+  must be the source function's at that word. The function is then run
+  without the words that matched no argument, so one that still reads
+  such a word is refused. A linked call that can stand for several
+  source calls is accepted if it is one of them under these rules.
 * `reference_outcome` names the source theorem for the claim's
   reference. `command_reference` equates the printed word with it, and
   `command_prints` states `HaleIR.PrintsWord` for the reference word.
@@ -7074,6 +7162,47 @@ value fails the check. An ordinary integer cannot stand in for a handle.
   exhaustion of a reader bound cannot certify a successful command.
   The limits are 2,048 command steps, 512 instructions on a function
   path, 128 nested activations and 64 constructor levels for decoding.
+
+A second Wasm32 case covers a command without assertions that prints
+a word computed from a returned constructor value. In this case
+`artifact.command.returned_values` is true. The module must make a
+direct call of a source function returning data when any such function
+is retained. If all producers were inlined, `consumer_if_inlined`
+identifies the outer word function whose sole input is the result of
+a claim member. It must have exactly one request in the source trace
+and be called directly by the linked command. The incoming heap must
+then contain that entire result. The reader interprets all reached
+calls, including compiler-generated copies.
+For each completed call with a retained name from the command's source
+equations, the argument values in the incoming heap and the result
+in the outgoing heap must match one request in `command_calls`.
+Inlined and merged calls can change the number and order of calls.
+This case checks membership for each call, with the same allowance
+for a constant word argument as on native targets.
+
+Wasm signatures distinguish i32 pointers from i64 words. A data value
+has a four-byte pointer to a tagged constructor. Starting four bytes
+past the tag address, each eight-byte slot holds a word or a four-byte
+child pointer. Only the active fields of the selected constructor
+are read, and every access must be in a live block. Constructors can
+refer to their own family or any earlier family in the source equations.
+Unsigned byte loads extend a single initialized byte to the result
+width. Unsigned word comparisons use the same signed order after
+flipping both high bits. Integer remainders use the actual signed or
+unsigned Wasm operation. Both refuse a zero divisor. The signed
+minimum word modulo minus one gives zero. Both left and logical right
+shifts use the low six bits of the count. The trace names a remainder
+or variable shift by a negative index, disjoint from the unsigned
+indices of linked functions. The calculation preserves the heap and
+uses no runtime assumption.
+
+`command_input` proves that a successful read satisfies the same
+`HaleWasm.Heap.Stored` relation as the single-family decoder.
+`command_reference` uses the source outcome to transport the printed
+word through the data-returning member. The same runtime and host
+conditions apply, including faithful retained names. The importer
+checks the command record, the source call list, the inspector and
+the print transfer against the imported declarations.
 
 This is a theorem about the one command in `main`. The universal claim
 quantifies over every input, and no linked proof of that is made here.
@@ -8578,9 +8707,9 @@ reason: the method keeps its model evidence, the linked check says
 nothing of it, and nothing is refused on its account. Read today: a
 method with no rejection whose reply is nothing or one integer, on a
 receiver whose signed fields are its own words, and a caller the model
-composes a step for over such a method, and on macOS ARM64 a method
-that can fail and replies nothing or one integer. Open: a method that
-can fail on Linux x86-64, a method of its own that replies a record, a
+composes a step for over such a method, and a method that can fail and
+replies nothing or one integer. Open: a method of its own that replies
+a record, a
 record inside a request record, a child of a child, and a seam the
 compiler folded into its caller, which has no body of its own to
 read. A method that can fail has no `repeats_N` yet.
@@ -8631,9 +8760,32 @@ constructors without a payload included, so a method that fails with
 such a type is open on every target. The source's declaration decides
 this, not the linked file. `Clear` is what the caller owes for the slots: each shares
 no byte with a state word, with one of the receiver's pointers, with a
-given word or with another slot. Read on macOS ARM64. On Linux x86-64
-the flag comes back in a byte register, which that reader does not
-follow yet, so such a method is open there.
+given word or with another slot.
+
+On macOS ARM64 the flag is the word the method returns. On Linux
+x86-64 it comes back in a byte register: the method puts a literal or
+a `SETcc` in the low byte of a register whose other bytes are what the
+caller or an argument left there, and moves that register's low half
+to EAX. Its caller reads the byte. Such a method is read by
+`followSysVBytes`, which reads `SETcc` on a register that holds another
+word than zero as that word with its low byte replaced, and it is held
+to the low byte of what it returns: `handles_N` is `Sends` of
+`hread_N.low8`, the tree of the linked method with every returned word
+cut to its low byte.
+
+```lean
+theorem Tree.low8_run (sp : Nat) (e : Env) :
+    ∀ (t : Tree) (site : Nat) (w : Nat → Nat), t.low8.run sp e site w = t.run sp e site w
+theorem Tree.low8_value (sp : Nat) (e : Env) :
+    ∀ (t : Tree) (site : Nat) (w : Nat → Nat),
+      t.low8.value sp e site w = (t.value sp e site w).map (· &&& 255)
+```
+
+The cut tree makes the events of the linked method and returns the low
+byte of what it returns. So on x86-64 `G` is a statement about that
+byte, and nothing is said of the rest of the word. The readers follow
+`MOV` of a literal to a byte register and to a doubleword in memory
+for this.
 
 A method in a read shape whose instructions the readers do not follow,
 or whose linked body does not agree with its step, refuses the

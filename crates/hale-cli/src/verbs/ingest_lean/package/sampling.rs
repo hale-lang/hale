@@ -39,11 +39,28 @@ fn linked(manifest: &Value, dump: &Dump) -> Result<(), String> {
     let index = command["function"]
         .as_u64()
         .ok_or("missing rendering entry")? as usize;
-    if !artifact["target"]
+    // A native command names the two numbers its reader was given. The
+    // rest of its row is fixed text, as a Wasm32 row is.
+    let wasm = artifact["target"]
         .as_str()
-        .is_some_and(|t| t.starts_with("wasm32"))
-        || source["status"] != "checked"
-        || *command != crate::verbs::lean_evidence::sampling::linked(index, row)
+        .is_some_and(|t| t.starts_with("wasm32"));
+    let contract = if wasm {
+        crate::verbs::lean_evidence::sampling::linked(index, row)
+    } else {
+        let number = |key: &str| {
+            command[key]
+                .as_u64()
+                .ok_or("linked sampling contract mismatch")
+        };
+        crate::verbs::lean_evidence::sampling::linked_native(
+            index,
+            row,
+            number("draw")?,
+            number("cell")?,
+        )
+    };
+    if source["status"] != "checked"
+        || *command != contract
         || !artifact["entries"]
             .as_array()
             .is_some_and(|xs| xs.iter().any(|x| x["function"] == out["member"]))
@@ -61,8 +78,26 @@ fn linked(manifest: &Value, dump: &Dump) -> Result<(), String> {
         theorem(out, "theorem")?,
         theorem(&out["trace"], "theorem")?,
     ];
+    let (corresponds, certified, reads): (_, _, &[&str]) = if wasm {
+        (
+            "HaleWasm.Raster.Corresponds",
+            "HaleWasm.Raster.certified",
+            &["HaleWasm.Raster.readCommand", "artifactBytes"],
+        )
+    } else {
+        (
+            "HaleRaster.Corresponds",
+            "HaleRaster.certified",
+            &[
+                "HaleRaster.Native.read",
+                "renderTarget",
+                "commandImage",
+                "renderData",
+            ],
+        )
+    };
     let expected = [
-        "HaleWasm.Raster.Corresponds",
+        corresponds,
         "renderedMachine",
         sweep,
         theorem(source, "entry")?,
@@ -71,7 +106,7 @@ fn linked(manifest: &Value, dump: &Dump) -> Result<(), String> {
     let supplied = root
         .bindings
         .iter()
-        .filter(|b| b.consumer == "HaleWasm.Raster.certified" && !b.provider.contains('.'))
+        .filter(|b| b.consumer == certified && !b.provider.contains('.'))
         .map(|b| b.provider.as_str());
     if root.module != "Artifact"
         || !root.theorem()
@@ -81,13 +116,44 @@ fn linked(manifest: &Value, dump: &Dump) -> Result<(), String> {
         || machine.module != "Artifact"
         || machine.kind != "def"
         || machine.body_present != Some(true)
-        || !["HaleWasm.Raster.readCommand", "artifactBytes", sweep]
+        || !reads
             .iter()
+            .chain([&sweep])
             .all(|d| machine.proof_uses.contains(*d))
     {
         return Err("linked sampling dependency mismatch".into());
     }
     Ok(())
+}
+
+/// A native linked sampling theorem is about the package's own image,
+/// data and reader. Find the three again in the linked file, as the
+/// compiler does, and state in Lean that the package's are those. The
+/// row's two numbers are compared here.
+pub(super) fn native_input(manifest: &Value, file: &[u8]) -> Result<Option<String>, String> {
+    let artifact = &manifest["artifact"];
+    let command = &artifact["command"];
+    let triple = artifact["target"].as_str().unwrap_or_default();
+    if command["theorem"] != "command_rendered" || triple.starts_with("wasm32") {
+        return Ok(None);
+    }
+    let target = hale_types::target::TargetSpec::known()
+        .into_iter()
+        .find(|t| t.triple == triple)
+        .ok_or("linked sampling input mismatch")?;
+    let found = crate::verbs::check::lean::render_inputs(target, file)
+        .map_err(|_| "linked sampling input mismatch")?;
+    if command["draw"] != found.draw || command["cell"] != found.cell {
+        return Err("linked sampling input mismatch".into());
+    }
+    Ok(Some(format!(
+        "import Main
+example : renderTarget = {} := rfl
+example : commandImage = ({} : HaleCommand.Image) := rfl
+example : renderData = {} := rfl
+",
+        found.target, found.image, found.data
+    )))
 }
 
 pub(super) fn check(manifest: &Value, dump: &Dump) -> Result<(), String> {

@@ -900,6 +900,57 @@ fn quantized_simd_pipeline_and_rodata_preserve_linked_contracts() {
         let (code, text) = audit(&dir, "app", &format!("forged-{label}"));
         assert_ne!(code, 0, "{label}: {text}");
     }
+
+    // Matching file digest (`app` untouched), mismatched address/offset pairs:
+    // even when another offset in `app` holds the exact same 8-byte constant as
+    // `rodata[0]` (e.g. the adjacent lane of a splatted SIMD vector constant),
+    // `ingest-lean --artifact` resolves `rodata[0].address` and entry windows
+    // through the image's segments and rejects the mismatched file offset.
+    let app_bytes = fs::read(dir.join("app")).unwrap();
+    let denoise_idx = m["artifact"]["buffers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|r| r["symbol"] == "denoise_echo_quad")
+        .unwrap();
+    let (ro_idx, dup_ro_off) = denoise["rodata"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .find_map(|(idx, item)| {
+            let off = item["offset"].as_u64().unwrap() as usize;
+            let word = &app_bytes[off..off + 8];
+            (0..=app_bytes.len() - 8)
+                .find(|&cand| cand != off && &app_bytes[cand..cand + 8] == word)
+                .map(|dup| (idx, dup))
+        })
+        .expect("at least one SIMD rodata constant has a second identical 8-byte copy in app");
+    let entry_off = denoise["offset"].as_u64().unwrap();
+    for (label, expected_err, forge_map) in [
+        (
+            "rodata-dup-offset",
+            "rodata mapping does not match manifest",
+            Box::new(move |f: &mut Value| {
+                f["artifact"]["buffers"][denoise_idx]["rodata"][ro_idx]["offset"] =
+                    json!(dup_ro_off);
+            }) as Box<dyn Fn(&mut Value)>,
+        ),
+        (
+            "entry-offset-mismatch",
+            "entry mapping does not match manifest",
+            Box::new(move |f: &mut Value| {
+                f["artifact"]["buffers"][denoise_idx]["offset"] = json!(entry_off + 4);
+            }),
+        ),
+    ] {
+        let mut forged = m.clone();
+        forge_map(&mut forged);
+        fs::write(&manifest_path, serde_json::to_string(&forged).unwrap()).unwrap();
+        let (code, text) = audit(&dir, "app", &format!("forged-{label}"));
+        assert_ne!(code, 0, "{label}: {text}");
+        assert!(text.contains(expected_err), "{label}: {text}");
+    }
     fs::write(&manifest_path, original_manifest).unwrap();
 
     // Mutating a `.rodata` constant loaded by `denoise_echo_quad` is refused
@@ -910,6 +961,82 @@ fn quantized_simd_pipeline_and_rodata_preserve_linked_contracts() {
     fs::write(dir.join("bad-rodata"), ro_bytes).unwrap();
     let (code, text) = audit(&dir, "bad-rodata", "bad-rodata-graph");
     assert_ne!(code, 0, "{text}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A rehashed package that strengthens `LinkedRun.Ready` (`e.reg 0 = 0`) or
+/// alters `LinkedRun.Exec` still builds `Main` in Lean (`carries_F` and the
+/// generic transfer types still hold), and is refused by `ingest-lean`
+/// component checking on definitional equality of `Ready` and `Exec`.
+#[test]
+fn rehashed_linked_run_with_altered_ready_or_exec_fails_component_check() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = linked("layer.hl", "linked-rehashed-run");
+    let (code, text) = verify(&dir, "app", true);
+    assert_eq!(code, 0, "{text}");
+    let m = manifest(&dir);
+    let manifest_path = dir.join("pkg/MANIFEST.json");
+    let artifact_path = dir.join("pkg/Artifact.lean");
+    let orig_artifact = fs::read_to_string(&artifact_path).unwrap();
+
+    let stronger_ready = orig_artifact
+        .replace(
+            "  Ready e v := Placed regs v e.reg",
+            "  Ready e v := Placed regs v e.reg ∧ e.reg 0 = 0",
+        )
+        .replace(
+            "obtain ⟨y, after, hrun, hmeets⟩ := hcarries e v m placed",
+            "obtain ⟨y, after, hrun, hmeets⟩ := hcarries e v m placed.1",
+        )
+        .replace(
+            "have hrw := storesOnly_meetsRW honly sp e v m placed",
+            "have hrw := storesOnly_meetsRW honly sp e v m placed.1",
+        );
+    assert_ne!(orig_artifact, stronger_ready);
+
+    let altered_exec = orig_artifact
+        .replace(
+            "  Exec e R Wset m post := MeetsRW R Wset quiet sp post t e 0 (fun _ => 8) m",
+            "  Exec e R Wset m post := True → MeetsRW R Wset quiet sp post t e 0 (fun _ => 8) m",
+        )
+        .replace("  mono h got := got.mono h", "  mono h got _ := (got trivial).mono h")
+        .replace(
+            "  frame hsub got := got.frame hsub",
+            "  frame hsub got _ := (got trivial).frame hsub",
+        )
+        .replace(
+            "  congr same got := got.congr same",
+            "  congr same got _ := (got trivial).congr same",
+        )
+        .replace(
+            "      (meets_and_meetsRW hmeets hrw).mono (fun _ _ h => h.1)⟩",
+            "      fun _ => (meets_and_meetsRW hmeets hrw).mono (fun _ _ h => h.1)⟩",
+        );
+    assert_ne!(orig_artifact, altered_exec);
+
+    for (label, field_projection, altered) in [
+        ("stronger-ready", ".Ready", stronger_ready),
+        ("altered-exec", ".Exec", altered_exec),
+    ] {
+        fs::write(&artifact_path, &altered).unwrap();
+        let digest: String = openssl::sha::sha256(altered.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let mut rehashed = m.clone();
+        rehashed["files"]["Artifact.lean"] = json!(digest);
+        fs::write(&manifest_path, serde_json::to_string(&rehashed).unwrap()).unwrap();
+        let (code, text) = audit(&dir, "app", label);
+        assert_ne!(code, 0, "{label}: {text}");
+        assert!(
+            text.contains("Build completed successfully")
+                && text.contains(field_projection)
+                && text.contains("could not confirm component coverage against the imported transfer"),
+            "{label}: {text}"
+        );
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -999,8 +1126,33 @@ fn intra_image_helper_calls_preserve_linked_quantized_contracts() {
     assert_eq!(code, 0, "{text}");
     assert!(text.contains(" 0 flagged"), "{text}");
 
-    let mut helper_bytes = fs::read(dir.join("app")).unwrap();
+    // Matching file digest (`app` untouched), mismatched helper `(address, offset)`
+    // pair is refused by segment/symbol window resolution during ingestion.
+    let manifest_path = dir.join("pkg/MANIFEST.json");
+    let original_manifest = fs::read_to_string(&manifest_path).unwrap();
+    let apply_idx = m["artifact"]["buffers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|r| r["symbol"] == "apply")
+        .unwrap();
     let hoff = helpers[0]["offset"].as_u64().unwrap() as usize;
+    let mut forged_helper = m.clone();
+    forged_helper["artifact"]["buffers"][apply_idx]["helpers"][0]["offset"] = json!(hoff + 4);
+    fs::write(
+        &manifest_path,
+        serde_json::to_string(&forged_helper).unwrap(),
+    )
+    .unwrap();
+    let (code, text) = audit(&dir, "app", "forged-helper-offset");
+    assert_ne!(code, 0, "{text}");
+    assert!(
+        text.contains("helper mapping does not match manifest"),
+        "{text}"
+    );
+    fs::write(&manifest_path, original_manifest).unwrap();
+
+    let mut helper_bytes = fs::read(dir.join("app")).unwrap();
     helper_bytes[hoff] ^= 1;
     fs::write(dir.join("bad-helper"), helper_bytes).unwrap();
     let (code, text) = audit(&dir, "bad-helper", "bad-helper-graph");
