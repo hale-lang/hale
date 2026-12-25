@@ -480,6 +480,16 @@ work on `Row::Next`. The `selecting` comparison stays open without
 exhausting that allowance. Both close with `--lean-derive`. A variable
 remainder divisor instead stops projection at the affected function.
 
+In `tests/lean/verification/fee_journal.hl`, the writer adds a version
+word and a closing receipt. The reader skips the version word. The
+reference computes the ledger directly. With `--lean-derive`, the
+compiler matches the running balance and entry count in the two
+computations. It proves the comparison for every balance, count and
+caller-supplied tax, keeping the fee and reader phase fixed. Then it
+specializes to the opening balance of 11 and count of zero. Swapping
+the two increments preserves the printed sum but changes the receipt.
+The claim compares both fields and every journal entry.
+
 Passing `--lean-derive` opts into proof-producing algebraic normalization
 and guarded signed-word certificates (`HaleIR.Algebra`), discharging
 `Int64.sub_le` over the original goal and both hypotheses while still
@@ -1976,6 +1986,14 @@ uses the same discovery with three shared arguments and a different bit.
 hale verify tests/lean/verification/stored.hl --lean stored --lean-derive --check-lean stored
 python3 scripts/check-stored-stream.py
 ```
+
+The stored writer and reader share checksum helpers. The separate
+`exactTrailer` regression in `structural/composed.rs` reads the entire
+suffix after the empty final block. Its reference computes both running
+sums directly and serializes four bytes in network order. With
+`--lean-derive`, the induction shares only those sums. The writer's
+fault flag and the reader's position stay fixed at each block boundary.
+Changing the modulus in the shared helper breaks this comparison.
 
 The script tests the emitted octets against the host zlib on native and
 Wasm, including a checksum wrap and a block with a nonzero high length

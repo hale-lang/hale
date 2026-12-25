@@ -740,11 +740,22 @@ mod prefix;
 pub(super) mod rewrite;
 mod staged;
 
-pub(super) fn discover(
+// Rewriting and intermediate composition only use ordinary discovery.
+fn discover(
     ir: &Program,
     target: usize,
     spec: usize,
     dependencies: &mut Vec<usize>,
+) -> Checked<Derivation> {
+    discover_with_search(ir, target, spec, dependencies, false)
+}
+
+pub(super) fn discover_with_search(
+    ir: &Program,
+    target: usize,
+    spec: usize,
+    dependencies: &mut Vec<usize>,
+    search: bool,
 ) -> Checked<Derivation> {
     if let Some(proof) = chain::precompose(ir, target, spec, dependencies) {
         return Ok(proof);
@@ -757,7 +768,7 @@ pub(super) fn discover(
     }
     let arity = ir.functions[target].inputs.len();
     let call = |f| Apply(f, (0..arity).map(Slot).collect());
-    match equation(ir, target, call(target), call(spec), dependencies) {
+    match equation_with_search(ir, target, call(target), call(spec), dependencies, search) {
         Ok(l) => Ok(Derivation::Direct(l)),
         Err(why) => chain::compose(ir, target, spec, dependencies)
             .map(|c| Derivation::Compose(Box::new(c)))
@@ -773,6 +784,17 @@ fn equation(
     call: Value,
     reference: Value,
     dependencies: &[usize],
+) -> Checked<Lemma> {
+    equation_with_search(ir, inputs, call, reference, dependencies, false)
+}
+
+fn equation_with_search(
+    ir: &Program,
+    inputs: usize,
+    call: Value,
+    reference: Value,
+    dependencies: &[usize],
+    search: bool,
 ) -> Checked<Lemma> {
     let mut fuel = NORMALIZATION;
     // Keep all user inputs arbitrary. Additional call arguments may
@@ -826,6 +848,7 @@ fn equation(
     // The induction hypothesis still has to match on each recursive call.
     let mut params = public.clone();
     let left = abstract_context(ir, &normal, &mut params).map_err(unresolved)?;
+    let mut framed = None;
     if params.len() > public.len() {
         let mut other = public.clone();
         if let Ok(right) = abstract_context(ir, &unfolded.right, &mut other) {
@@ -840,6 +863,8 @@ fn equation(
                 if induct(ir, family, &mut shared, &mut fuel)?.is_none() {
                     return Ok(shared);
                 }
+            } else if search && public.len() < other.len() && other.len() < params.len() {
+                framed = Some((right, other));
             }
         }
     }
@@ -875,6 +900,33 @@ fn equation(
         }
     }
     if !matches!(&reference, Apply(f,_) if ir.functions[*f].result == Sort::Word) {
+        // The reference can carry just the evolving state, with extra
+        // fixed framing arguments on either side in the implementation.
+        // Bind only a contiguous tuple with identical sorts and seeds.
+        // Every successor must still establish the shared substitution.
+        if let Some((right, other)) = framed {
+            let shared = &other[public.len()..];
+            for (offset, run) in params[public.len()..].windows(shared.len()).enumerate() {
+                if run != shared {
+                    continue;
+                }
+                let mut slots = vec![Slot(0)];
+                slots.extend(params.iter().map(|(_, v)| v.clone()));
+                for k in 0..shared.len() {
+                    slots[arity + offset + k] = Slot(arity + k);
+                }
+                let mut candidate = Lemma {
+                    bits: vec![],
+                    guarded: vec![],
+                    left: bind_with(Reduction::Conversion, &left, &slots, &mut fuel)?,
+                    right: right.clone(),
+                    params: other.clone(),
+                };
+                if induct(ir, family, &mut candidate, &mut fuel)?.is_none() {
+                    return Ok(candidate);
+                }
+            }
+        }
         return Err(unresolved(
             "induction did not establish the complete returned value".into(),
         ));

@@ -2979,10 +2979,20 @@ Discovery proposes a common tuple for two equal, nonoverlapping runs
 of closed arguments. Other arguments keep their initial values. Lean
 checks the specialization and requires every recursive step to produce
 the same new tuple on both sides. Matching initial values alone cannot
-discharge this obligation. There are at most 16 closed arguments in
-this search. The separate enumeration of linear contexts uses at most
-four. A signed remainder requires a positive literal divisor and uses
-`BitVec.srem`. An equality guard can be proved false by exhibiting one
+discharge this obligation.
+
+For a constructor result, `--lean-derive` can also match the entire
+nonempty tuple of closed arguments on the reference side to a
+contiguous run in a longer implementation tuple. The sorts and initial
+values must agree in order. The induction quantifies the matched state
+and every public input. Other closed arguments keep their values at
+the point where the two computations are compared. A candidate has to
+prove the full result for each constructor and specialize to the original
+entry. This uses the existing equation reduction budget and proof format.
+
+There are at most 16 closed arguments in this search. The separate
+enumeration of linear contexts uses at most four. A signed remainder
+requires a positive literal divisor and uses `BitVec.srem`. An equality guard can be proved false by exhibiting one
 bit whose two symbolic circuits are complements for all inputs. Lean
 checks the bit position and both expressions. Syntactically different
 circuits alone do not imply a disequality.
