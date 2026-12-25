@@ -5,6 +5,8 @@ use super::*;
 
 pub struct Row {
     pub tag: usize,
+    /// A closed child constructed at termination, without a recursive call.
+    pub suffix: Option<(usize, Vec<Option<Value>>)>,
     pub fields: Vec<Option<Value>>,
     /// Input slot one in the projected fields denotes the masked word.
     pub window: Option<(i64, Vec<Option<Value>>)>,
@@ -68,14 +70,30 @@ pub fn rows(program: &Program, member: usize) -> Option<Vec<Row>> {
         };
         let types = &program.families[output].variants[*tag].1;
         let child = slots.iter().position(|s| *s == Sort::Data(*input));
-        if *k != output || types.contains(&Sort::Data(output)) != child.is_some() {
+        if *k != output || (child.is_some() && !types.contains(&Sort::Data(output))) {
             return None;
         }
         let mut fields = vec![];
+        let mut suffix = None;
         for (t, v) in types.iter().zip(values) {
             if *t == Sort::Word {
                 fields.push(Some(v.clone()));
-            } else if matches!(v, Apply(i,args) if *i == member && *args == [Slot(child? + 1)]) {
+            } else if let Some(j) = child {
+                if !matches!(v, Apply(i,args) if *i == member && *args == [Slot(j + 1)]) {
+                    return None;
+                }
+                fields.push(None);
+            } else if let Construct(family, t, args) = v {
+                if !slots.is_empty()
+                    || *family != output
+                    || program.families[output].variants[*t]
+                        .1
+                        .iter()
+                        .any(|t| *t != Sort::Word)
+                {
+                    return None;
+                }
+                suffix = Some((*t, args.iter().cloned().map(Some).collect()));
                 fields.push(None);
             } else {
                 return None;
@@ -102,6 +120,7 @@ pub fn rows(program: &Program, member: usize) -> Option<Vec<Row>> {
         };
         rows.push(Row {
             tag: *tag,
+            suffix,
             fields,
             window,
         });
@@ -111,3 +130,40 @@ pub fn rows(program: &Program, member: usize) -> Option<Vec<Row>> {
 
 mod machine;
 pub use machine::{machine, Machine, Step};
+
+/// A return of outer(inner(x)). No source or caller can replace either
+/// retained stage. Both must be maps on the very same intermediate type.
+pub struct Composition {
+    pub inner: usize,
+    pub outer: usize,
+    pub middle: usize,
+    pub first: Vec<Row>,
+    pub second: Vec<Row>,
+}
+
+pub fn composition(p: &Program, member: usize) -> Option<Composition> {
+    let f = &p.functions[member];
+    let Ok(Equations::Return(Apply(outer, xs))) = &f.equations else {
+        return None;
+    };
+    let [Apply(inner, ys)] = xs.as_slice() else {
+        return None;
+    };
+    let Sort::Data(middle) = p.functions[*inner].result else {
+        return None;
+    };
+    if ys != &[Slot(0)]
+        || p.functions[*inner].inputs != f.inputs
+        || p.functions[*outer].inputs != [Sort::Data(middle)]
+        || p.functions[*outer].result != f.result
+    {
+        return None;
+    }
+    Some(Composition {
+        inner: *inner,
+        outer: *outer,
+        middle,
+        first: rows(p, *inner)?,
+        second: rows(p, *outer)?,
+    })
+}

@@ -21,6 +21,8 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.Processes")
             && row["observation"] != "initialized-recursive-image"
             && row["observation"] != "recursive-image"
+            && !uses.type_uses.contains("HaleWasm.Heap.Spine.Composed")
+            && row["observation"] != "composed-recursive-image"
         {
             continue;
         }
@@ -51,6 +53,15 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         let entry = es.next().ok_or("missing recursive invocation")?;
         let evidence = label("spine", &serde_json::json!([row, entry]));
         let initialized = row["observation"] == "initialized-recursive-image";
+        let composed = row["observation"] == "composed-recursive-image";
+        if composed != row.get("prior").is_some() {
+            return Err(format!("invalid prior stage for {root}"));
+        }
+        let projection = rows(m, "structural_projections")?
+            .iter()
+            .find(|p| p["ordinal"] == id)
+            .ok_or("missing recursive projection")?;
+        let projected = rows(projection, "functions")?;
         let forwarded = match row.get("forwarded_words") {
             None => 0,
             Some(n) => n
@@ -110,6 +121,60 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
                 worker,
                 induction,
             )
+        } else if composed {
+            let prior = &row["prior"];
+            let inner = prior["structural_worker"]
+                .as_u64()
+                .ok_or("missing first stage")?;
+            let outer = row["structural_worker"]
+                .as_u64()
+                .ok_or("missing last stage")?;
+            let first = prior["symbol"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or("missing first symbol")?;
+            let helper = prior["copier"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or("missing first copier")?;
+            let prefix = format!("c_{id}_f{f}_prior");
+            let last = format!("c_{id}_f{f}_last_map");
+            let requires =
+                |root: &str, dep: &str| ds.get(root).is_some_and(|d| d.proof_uses.contains(dep));
+            if row.get("initial_words").is_some()
+                || i == inner
+                || i == outer
+                || !projected
+                    .iter()
+                    .any(|x| x["index"] == inner && x["name"] == first)
+                || !requires(&exec, &format!("{prefix}_map"))
+                || !requires(&exec, &last)
+                || !requires(&format!("{prefix}_map"), &format!("{prefix}_copy"))
+                || ![inner, outer]
+                    .iter()
+                    .all(|j| requires(&format!("{source}.f{i}"), &format!("{source}.f{j}")))
+            {
+                return Err(format!("missing composed stage for {root}"));
+            }
+            writeln!(tests,"
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkImage `{ns}.Prior.Input.image `{ns}.Prior.entry `HaleWasm.Heap.Spine.Entry.input
+  checkImage `{ns}.Prior.Output.image `{ns}.Prior.entry `HaleWasm.Heap.Spine.Entry.output
+example : {ns}.Prior.entry.name = {} := rfl
+example : {ns}.Prior.entry.copier = {} := rfl
+example : {ns}.Prior.entry.forwarded = 0 := rfl
+example : {ns}.entry.forwarded = 0 := rfl
+example : {ns}.Prior.Output.image = {ns}.Input.image := rfl
+example : ∀ x, {source}.f{i} x = {source}.f{outer} ({source}.f{inner} x) := fun x => rfl
+example : ∀ x, HaleWasm.Heap.Spine.Runs artifactBytes {ns}.Prior.entry .copy ({ns}.Prior.Output.image x) ({ns}.Prior.Output.image x) := @{prefix}_copy
+example : ∀ x, HaleWasm.Heap.Spine.Runs artifactBytes {ns}.Prior.entry .worker ({ns}.Prior.Input.image x) ({ns}.Prior.Output.image ({source}.f{inner} x)) := @{prefix}_map
+example : ∀ x, HaleWasm.Heap.Spine.Runs artifactBytes {ns}.entry .worker ({ns}.Input.image x) ({ns}.Output.image ({source}.f{outer} x)) := @{last}",lean_list(first.as_bytes()),lean_list(helper.as_bytes())).unwrap();
+            (
+                1,
+                format!("Composed artifactBytes {ns}.Prior.entry {ns}.entry"),
+                outer,
+                last,
+            )
         } else {
             if row["observation"] != "recursive-image"
                 || row.get("structural_worker").is_some()
@@ -124,17 +189,15 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
                 exec.clone(),
             )
         };
-        let linked_type = if initialized {
+        let linked_type = if composed {
+            "HaleWasm.Heap.Spine.Composed"
+        } else if initialized {
             "HaleWasm.Heap.Spine.Processes"
         } else {
             "HaleWasm.Heap.Spine.Runs"
         };
-        let projection = rows(m, "structural_projections")?
-            .iter()
-            .find(|p| p["ordinal"] == id)
-            .ok_or("missing recursive projection")?;
         if !structural
-            || !rows(projection, "functions")?
+            || !projected
                 .iter()
                 .any(|x| x["index"] == expected && x["name"] == symbol)
             || entry["arity"] != arity
@@ -192,6 +255,11 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             return Err(format!("unexpected recursive capacity for {root}"));
         }
         let input = format!("{ns}.Input.image");
+        let subject = if composed {
+            format!("{ns}.Prior.Input.image")
+        } else {
+            input.clone()
+        };
         let output = format!("{ns}.Output.image");
         let run = format!("HaleWasm.Heap.Spine.Runs artifactBytes {ns}.entry");
         writeln!(
@@ -203,8 +271,8 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 example : {ns}.entry.name = {} := rfl
 example : {ns}.entry.copier = {} := rfl
 example : ∀ x, {run} .copy ({output} x) ({output} x) := @{copy}
-example : ∀ x{extra}, HaleWasm.Heap.Spine.{relation} ({input} x) ({output} ({source}.f{i} x{extra})) := @{exec}
-example : ∀ x{extra}, HaleWasm.Heap.Spine.{relation} ({input} x) ({output} ({source}.f{r} x{extra})){limit} := @{root}",
+example : ∀ x{extra}, HaleWasm.Heap.Spine.{relation} ({subject} x) ({output} ({source}.f{i} x{extra})) := @{exec}
+example : ∀ x{extra}, HaleWasm.Heap.Spine.{relation} ({subject} x) ({output} ({source}.f{r} x{extra})){limit} := @{root}",
             lean_list(symbol.as_bytes()),
             lean_list(copier.as_bytes())
         )

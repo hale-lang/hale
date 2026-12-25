@@ -21,6 +21,7 @@ inductive Plan where
   | done (tag : Nat) (fields : List (Option Term))
   | fork (test : Test) (yes no : Plan)
   | resume (args : List Term) (emit : Option (Nat × List (Option Term)))
+  | suffix (head tail : Row)
   | reject
   deriving Repr
 
@@ -31,7 +32,7 @@ def Plan.eval (xs : List W) : Plan → Option Row
     some ⟨tag,fs.map (Option.map (Term.eval 128 (fun _ => 8) (environment xs)))⟩
   | .fork c l r =>
     if c.holds 128 (fun _ => 8) (environment xs) then l.eval xs else r.eval xs
-  | .resume .. | .reject => none
+  | .suffix .. | .resume .. | .reject => none
 
 private inductive Cell where
   | arena | scratch | wrapper | payload | child | result | copied
@@ -101,25 +102,54 @@ private def put (s : Frame) (a : Term) (k : Nat) (v : Term) : Option Frame := do
     | 8 => (scalar s v).map Cell.scalar
     | _ => none
   match k,d,c with
-  | 4,0,.block .. | 4,0,.scalar (.lit _) | 4,_,.result | 8,_,.scalar _ => guard (d != 0 || k == 4)
+  | 4,_,.block .. | 4,0,.scalar (.lit _) | 4,_,.result | 8,_,.scalar _ => guard (d != 0 || k == 4)
   | _,_,_ => none
   return {s with writes := ((id,d),c) :: s.writes}
 
-private def finish (layout : Layout) (s : Frame) (v : Cell) :
-    Option (Nat × List (Option Term)) := do
+private structure Built where
+  wrapper : Nat
+  payload : Nat
+  tag : Nat
+  fields : List (Option Term)
+  link : Option Cell
+
+private def inspect (layout : Layout) (s : Frame) (v : Cell) : Option Built := do
   let .block p 4 := v | none
   let .block q size ← s.writes.lookup (p,0) | none
   let .scalar (.lit tag) ← s.writes.lookup (q,0) | none
   let fs ← layout[tag]?
-  guard (p != q && tag < 2^32 && size ≥ 4+8*fs.length && s.writes.length == 2+fs.length)
+  guard (p != q && tag < 2^32 && size ≥ 4+8*fs.length && fs.count true ≤ 1)
   let mut values := []
+  let mut link := none
   for child in fs, i in [:fs.length] do
     match child, ← s.writes.lookup (q,4+8*i) with
-    | true, .result => values := none :: values
+    | true, x => link := some x; values := none :: values
     | false, .scalar t => values := some t :: values
     | _,_ => none
-  guard (fs.count true == (if s.child then 1 else 0))
-  return (tag,values.reverse)
+  return ⟨p,q,tag,values.reverse,link⟩
+
+-- A closed suffix consumes two distinct wrapper/payload pairs. It
+-- cannot use a recursive result, a payload alias or a dangling pointer.
+-- Only a nullary input with no registers may use this plan (Runs.suffix).
+private def Built.closed (r : Built) : Row :=
+  ⟨r.tag,r.fields.map (Option.map (Term.eval 128 (fun _ => 8) (environment [])))⟩
+
+private def finish (layout : Layout) (s : Frame) (v : Cell) : Option Plan := do
+  let r ← inspect layout s v
+  match r.link with
+  | some x@(.block ..) =>
+    guard (!s.child && s.arguments.isEmpty)
+    let t ← inspect layout s x
+    guard (t.link.isNone && r.wrapper != t.wrapper && r.wrapper != t.payload &&
+      r.payload != t.wrapper && r.payload != t.payload &&
+      s.writes.length == 4+r.fields.length+t.fields.length)
+    return .suffix r.closed t.closed
+  | some .result => guard s.child
+  | none => guard (!s.child)
+  | _ => none
+  guard (s.writes.length == 2+r.fields.length)
+  if s.arguments.isEmpty then return .done r.tag r.fields
+  return .resume s.arguments (some (r.tag,r.fields))
 
 private structure Code where
   self : Nat
@@ -163,8 +193,7 @@ private def call (c : Code) (s : Frame) (f : Int) (args : List Term) :
   if let .result := v then
     guard (s.child && !s.arguments.isEmpty && s.writes.isEmpty)
     return (some .copied,{s with result := some (.resume s.arguments none)})
-  let (t,fs) ← finish c.output s v
-  let row := if s.arguments.isEmpty then Plan.done t fs else .resume s.arguments (some (t,fs))
+  let row ← finish c.output s v
   return (some .copied,{s with result := some row})
 
 private def step (c : Code) (tag : Nat) (fields : List Bool) (s : Frame) :
@@ -189,7 +218,7 @@ private def follow (c : Code) (tag : Nat) (fields : List Bool) : Tree → Frame 
     match c.copy,s.get v,s.result with
     | some _,some .copied,some result => result
     | none,some a,none => match finish c.output s a with
-      | some (t,xs) => .done t xs
+      | some (.done t xs) => .done t xs
       | _ => .reject
     | _,_,_ => .reject
   | .step e rest,s =>
@@ -278,6 +307,24 @@ inductive Runs (b : Bytes) (e : Entry) : Mode → Image → Image → Prop where
       (m = .copy → s.image y = v) →
       (m = .worker → Runs b e .copy (s.image y) v) →
       Runs b e m (r.image x) v
+  | suffix {tag head tail v} :
+      Fits e .worker ⟨tag,[]⟩ →
+      plan b e .worker tag = .suffix head tail →
+      Runs b e .copy (head.image (tail.image (.word 0))) v →
+      Runs b e .worker (.node tag []) v
+
+-- This relation concerns two linked entries invoked in sequence.
+-- It does not assert a call site, a fused entry or a particular caller.
+def Composed (b : Bytes) (first second : Entry) (x z : Image) : Prop :=
+  ∃ y, Runs b first .worker x y ∧ Runs b second .worker y z
+
+theorem compose {b : Bytes} {first second : Entry} {X Y Z : Type}
+    {input : X → Image} {middle : Y → Image} {output : Z → Image}
+    {f : X → Y} {g : Y → Z}
+    (a : ∀ x, Runs b first .worker (input x) (middle (f x)))
+    (c : ∀ y, Runs b second .worker (middle y) (output (g y))) (x : X) :
+    Composed b first second (input x) (output (g (f x))) :=
+  ⟨_,a x,c (f x)⟩
 
 end HaleWasm.Heap.Spine
 
@@ -313,12 +360,12 @@ private theorem limited_eval {k : Nat} (x : W) (xs : List W) {t : Term} (h : lim
 def Plan.limitedTo (k : Nat) : Plan → Bool
   | .done _ fs => fs.all fun f => f.all (limited k)
   | .fork t y n => limited k t.a && limited k t.b && y.limitedTo k && n.limitedTo k
-  | .resume .. | .reject => false
+  | .suffix .. | .resume .. | .reject => false
 
 private theorem factor {k : Nat} (x : W) (xs : List W) {p : Plan} (h : p.limitedTo k) :
     p.eval (x::xs) = p.eval [x &&& BitVec.ofNat 64 k] := by
   induction p with
-  | reject | resume => contradiction
+  | reject | suffix | resume => contradiction
   | fork t y n ih jh =>
     simp only [Plan.limitedTo,Bool.and_eq_true] at h
     simp only [Plan.eval,Test.holds,limited_eval x xs h.1.1.1,limited_eval x xs h.1.1.2,ih h.1.2,jh h.2]

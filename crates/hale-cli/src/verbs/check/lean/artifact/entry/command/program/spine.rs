@@ -73,6 +73,18 @@ fn inputs(tag: usize, fs: &[Sort]) -> (String, String, bool) {
 }
 
 fn worker(label: &str, out: &mut String, p: &Program, k: usize, i: usize, rows: &[Row]) {
+    worker_map(label, label, out, p, k, i, rows);
+}
+
+fn worker_map(
+    label: &str,
+    copier: &str,
+    out: &mut String,
+    p: &Program,
+    k: usize,
+    i: usize,
+    rows: &[Row],
+) {
     writeln!(out,"theorem _root_.{label}_map (x : D{k}) : Runs artifactBytes entry .worker (Input.image x) (Output.image (f{i} x)) := by\n  induction x with").unwrap();
     for (tag, r) in rows.iter().enumerate() {
         let fs = &p.families[k].variants[tag].1;
@@ -80,7 +92,12 @@ fn worker(label: &str, out: &mut String, p: &Program, k: usize, i: usize, rows: 
         let result = row(r.tag, &r.fields);
         let vars = args.trim_end_matches(" ih");
         writeln!(out, "  | c{tag}{args} =>").unwrap();
-        writeln!(out,"    refine .{} (r := {input}) (s := {result}) rfl ?_ rfl rfl{} (by intro h; cases h) (fun _ => {label}_copy (f{i} (.c{tag}{vars})))",
+        if let Some((tail, fields)) = &r.suffix {
+            let last = row(*tail, fields);
+            writeln!(out,"    refine .suffix (tag := {tag}) (head := {result}) (tail := {last}) rfl ?_ ({copier}_copy (f{i} (.c{tag})))\n    decide +kernel").unwrap();
+            continue;
+        }
+        writeln!(out,"    refine .{} (r := {input}) (s := {result}) rfl ?_ rfl rfl{} (by intro h; cases h) (fun _ => {copier}_copy (f{i} (.c{tag}{vars})))",
             if recursive {"next"} else {"leaf"},if recursive {" ih"} else {""}).unwrap();
         if let Some((mask, projected)) = &r.window {
             writeln!(out,"    exact checked (p := plan artifactBytes entry .worker {tag}) {mask}\n      (fun x1 => {}) (by decide +kernel) (by decide +kernel) x1 {}",
@@ -94,11 +111,32 @@ fn worker(label: &str, out: &mut String, p: &Program, k: usize, i: usize, rows: 
 fn candidate(bytes: &[u8], name: &str) -> bool {
     // Cheap filter only. The kernel resolves exact private names,
     // signatures, call targets and both instruction bodies from bytes.
-    !name.is_empty() && bytes.windows(name.len()).any(|b| b == name.as_bytes())
+    // Include the Wasm string length so that a surviving observer
+    // called readTotal does not request a proof of a missing read.
+    // The u32 length may be padded to any width through five bytes.
+    if name.is_empty() || name.len() >= bytes.len() {
+        return false;
+    }
+    let mut n = name.len();
+    let mut prefix = [0u8; 5];
+    for i in 0..prefix.len() {
+        prefix[i] = (n & 127) as u8;
+        n >>= 7;
+        if n == 0
+            && bytes
+                .windows(i + 1 + name.len())
+                .any(|s| s[..=i] == prefix[..=i] && &s[i + 1..] == name.as_bytes())
+        {
+            return true;
+        }
+        prefix[i] |= 128;
+    }
+    false
 }
 
 enum ProofPlan {
     Direct(Vec<Row>),
+    Composed(spine::Composition),
     Initialized(spine::Machine),
 }
 
@@ -109,8 +147,31 @@ impl ProofPlan {
                 return Some(Self::Direct(rows));
             }
         }
+        if let Some(c) = spine::composition(p, i) {
+            let copy = copier(p, c.middle);
+            return (candidate(bytes, &p.functions[c.inner].name)
+                && candidate(bytes, &copy)
+                && candidate(bytes, &p.functions[c.outer].name))
+            .then_some(Self::Composed(c));
+        }
         let m = spine::machine(p, i)?;
         candidate(bytes, &p.functions[m.worker].name).then_some(Self::Initialized(m))
+    }
+}
+
+fn copier(p: &Program, j: usize) -> String {
+    format!("__hale_deep_copy.{}.shared", p.families[j].record)
+}
+
+fn images(text: &mut String, p: &Program, k: usize, j: usize, prior: bool) {
+    for (role, family) in [("Input", k), ("Output", j)] {
+        writeln!(text, "namespace {role}").unwrap();
+        if prior && role == "Input" {
+            writeln!(text, "abbrev image := Prior.Output.image").unwrap();
+        } else {
+            wasm::family_image(text, p, family);
+        }
+        writeln!(text, "end {role}").unwrap();
     }
 }
 
@@ -144,7 +205,7 @@ pub(in super::super::super) fn emit(
         let Sort::Data(j) = program.functions[reference].result else {
             continue;
         };
-        let copier = format!("__hale_deep_copy.{}.shared", program.families[j].record);
+        let copier = copier(program, j);
         if !candidate(bytes, &copier) {
             continue;
         }
@@ -181,6 +242,9 @@ pub(in super::super::super) fn emit(
                     1,
                     format!("Runs artifactBytes LinkedMap{n}_{f}.entry .worker"),
                 ),
+                ProofPlan::Composed(c) => (
+                    c.outer, 1, format!("Composed artifactBytes LinkedMap{n}_{f}.Prior.entry LinkedMap{n}_{f}.entry"),
+                ),
                 ProofPlan::Initialized(m) => {
                     machine::library(text);
                     (
@@ -197,10 +261,18 @@ pub(in super::super::super) fn emit(
             let ns = format!("LinkedMap{n}_{f}");
             let label = format!("c_{n}_f{f}");
             let root = format!("{label}_bytes");
-            let entry = json!({"function":f,"symbol":name,"abi":"hale-arena","arity":arity,"evidence":"instruction-semantics",
+            let mut entry = json!({"function":f,"symbol":name,"abi":"hale-arena","arity":arity,"evidence":"instruction-semantics",
                 "requires":REQUIRES,"invocation":format!("{label}_map"),"refinement":format!("{label}_copy")});
             let mut binding = json!({"ordinal":n,"function":f,"symbol":name,"theorem":root,"observation":"recursive-image",
                 "structural_member":i,"structural_reference":reference,"copier":copier});
+            if let ProofPlan::Composed(c) = &plan {
+                entry["requires"] = json!(format!(
+                    "{REQUIRES}, first result remains live and immutable as the second input"
+                ));
+                binding["observation"] = json!("composed-recursive-image");
+                binding["structural_worker"] = json!(c.outer);
+                binding["prior"] = json!({"structural_worker":c.inner,"symbol":program.functions[c.inner].name,"copier":self::copier(program,c.middle)});
+            }
             if let ProofPlan::Initialized(m) = &plan {
                 binding["observation"] = json!("initialized-recursive-image");
                 binding["structural_worker"] = json!(worker);
@@ -231,23 +303,51 @@ pub(in super::super::super) fn emit(
                 "\nnamespace {ns}\nopen HaleWasm HaleWasm.Heap.Spine HaleIR.Equations{n}"
             )
             .unwrap();
-            for (role, family) in [("Input", k), ("Output", j)] {
-                writeln!(text, "namespace {role}").unwrap();
-                wasm::family_image(text, program, family);
-                writeln!(text, "end {role}").unwrap();
-            }
+            let (start, subject) = if let ProofPlan::Composed(c) = &plan {
+                let before = format!("{label}_prior");
+                writeln!(text, "namespace Prior").unwrap();
+                images(text, program, k, c.middle, false);
+                writeln!(
+                    text,
+                    "def entry : HaleWasm.Heap.Spine.Entry := ⟨{},{},{},{},0⟩",
+                    lean_list(program.functions[c.inner].name.as_bytes()),
+                    lean_list(self::copier(program, c.middle).as_bytes()),
+                    layout(program, k),
+                    layout(program, c.middle)
+                )
+                .unwrap();
+                copy(&before, text, program, c.middle);
+                self::worker(&before, text, program, k, c.inner, &c.first);
+                writeln!(text, "end Prior").unwrap();
+                (c.middle, "Prior.")
+            } else {
+                (k, "")
+            };
+            images(text, program, start, j, !subject.is_empty());
             writeln!(
                 text,
                 "def {evidence} : HaleWasm.Heap.Spine.Entry := ⟨{},{},{},{},{forwarded}⟩\ndef entry := {evidence}",
                 lean_list(name.as_bytes()),
                 lean_list(copier.as_bytes()),
-                layout(program, k),
+                layout(program, start),
                 layout(program, j)
             )
             .unwrap();
             copy(&label, text, program, j);
             match &plan {
                 ProofPlan::Direct(rows) => self::worker(&label, text, program, k, *i, rows),
+                ProofPlan::Composed(c) => {
+                    let after = format!("{label}_last");
+                    self::worker_map(&after, &label, text, program, start, c.outer, &c.second);
+                    writeln!(
+                        text,
+                        "theorem _root_.{label}_map (x : D{k}) :
+    Composed artifactBytes Prior.entry entry (Prior.Input.image x) (Output.image (f{i} x)) :=
+  compose (f := f{}) (g := f{}) (middle := Prior.Output.image) {label}_prior_map {after}_map x",
+                        c.inner, c.outer
+                    )
+                    .unwrap();
+                }
                 ProofPlan::Initialized(m) => machine::worker(&label, text, program, k, *i, m),
             }
             writeln!(
@@ -255,7 +355,7 @@ pub(in super::super::super) fn emit(
                 "end {ns}
 open HaleIR.Equations{n} {ns} in
 theorem {root} (x : D{k}){bind} :
-    HaleWasm.Heap.Spine.{relation} ({ns}.Input.image x) ({ns}.Output.image (f{reference} x{args})){limit} := by
+    HaleWasm.Heap.Spine.{relation} ({ns}.{subject}Input.image x) ({ns}.Output.image (f{reference} x{args})){limit} := by
 {establish}  have same : f{i} x{args} = f{reference} x{args} := c_{n}.2.2{member}.1 {input} trivial
   rw [← same]
   exact {label}_map x{args}"

@@ -7189,6 +7189,32 @@ the observation is the complete returned image.
   evidence label binds each entry, its assumptions and the binding row.
   An absent member prevents group credit.
 
+A constructor map can also write a final record and a closed child
+when the input constructor has no fields. The frame checks all four
+allocation identities, both layouts, the connecting pointer, the
+contents and the copy of the entire suffix. This rule cannot replace
+a recursive call on an input child.
+
+A `composed-recursive-image` binding applies to a projected member
+whose result is exactly `g(f(x))`. Both functions must have retained
+entries and checked copy helpers. `HaleWasm.Heap.Spine.Composed`
+relates input and output when one intermediate image is both the
+complete result of the first invocation and the input of the second.
+The compiler proves both component maps on arbitrary inputs, including
+inputs to the second map outside the range of the first. The intermediate
+result must remain live, immutable and available to the second invocation.
+All other frame assumptions apply separately to both calls.
+
+The binding records the final worker, symbol and copier and the same
+three fields for the first stage under `prior`. Ingestion checks the
+two projected function identities, their order in the member's
+equation, both component inductions and their copy dependencies.
+The two image functions at the boundary must agree definitionally.
+Every member needs its own composition proof. This establishes a
+sequence of entry invocations. Reachability, routing by an actual
+caller, a separately retained wrapper or fused code require their
+own proofs.
+
 A Wasm32 `initialized-recursive-image` binding uses the same frame
 interpretation and assumptions for a retained recursive worker. The
 source member must be a single application of the worker to the
