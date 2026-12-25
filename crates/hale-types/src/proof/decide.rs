@@ -507,28 +507,47 @@ fn simple(
     false
 }
 
-fn split(t: &Term) -> Option<Goal> {
+fn split(t: &Term, facts: &[(Goal, bool)]) -> Option<Goal> {
     match t {
         Term::If(p, ..) => {
-            // A comparison can test a word selected by a previous
-            // decision, including a callee returning a flag. Split the
-            // dependency first so the premise and every use of the
-            // selected word follow the same path.
-            if let Goal::Compare(_, a, b) = p.as_ref() {
+            if let Goal::Compare(op, a, b) = p.as_ref() {
+                // A premise may already decide the comparison on the
+                // whole selected word, e.g. a positive truncated length.
+                // Splitting its operands first would rewrite the guard
+                // but leave that premise about the original expression.
+                if facts.iter().any(|(fact, _)| {
+                    let Goal::Compare(c, x, y) = fact else {
+                        return false;
+                    };
+                    let cmp = if (a, b) == (x, y) {
+                        *c
+                    } else if (a, b) == (y, x) {
+                        c.reverse()
+                    } else {
+                        return false;
+                    };
+                    *op == cmp || *op == cmp.negate()
+                }) {
+                    return Some((**p).clone());
+                }
+                // Otherwise resolve the dependency first so all uses
+                // of a selected word, including flags, agree.
                 for t in [a, b] {
                     if matches!(t, Term::If(..)) {
-                        return split(t);
+                        return split(t, facts);
                     }
                 }
             }
             Some(*p.clone())
         }
         Term::Repeat(n, ..) => Some(Goal::Compare(Compare::Gt, *n.clone(), Term::Lit(0))),
-        Term::Neg(x) | Term::BitNot(x) | Term::Shl(x, _) | Term::Shr(x, _) => split(x),
+        Term::Neg(x) | Term::BitNot(x) | Term::Shl(x, _) | Term::Shr(x, _) => split(x, facts),
         Term::BitAnd(x, y) | Term::BitOr(x, y) | Term::BitXor(x, y) => {
-            split(x).or_else(|| split(y))
+            split(x, facts).or_else(|| split(y, facts))
         }
-        Term::Add(x, y) | Term::Sub(x, y) | Term::Mul(x, y) => split(x).or_else(|| split(y)),
+        Term::Add(x, y) | Term::Sub(x, y) | Term::Mul(x, y) => {
+            split(x, facts).or_else(|| split(y, facts))
+        }
         _ => None,
     }
 }
@@ -671,7 +690,7 @@ fn attempt(
             }
             const MAX_SPLIT_NODES: usize = 2048;
             let Some(guard) = (a.nodes() + b.nodes() <= MAX_SPLIT_NODES)
-                .then(|| split(a).or_else(|| split(b)))
+                .then(|| split(a, facts).or_else(|| split(b, facts)))
                 .flatten()
             else {
                 return fuel.fail(goal, positive, facts, limits);
@@ -695,6 +714,30 @@ fn attempt(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_decided_comparison_survives_splitting_its_selected_operand() {
+        let x = Term::Arg(0);
+        let zero = Term::Lit(0);
+        let clamped = Term::If(
+            Goal::Compare(Compare::Lt, x.clone(), zero.clone()).into(),
+            zero.clone().into(),
+            x.into(),
+        );
+        let present = Goal::Compare(Compare::Gt, clamped.clone(), zero.clone());
+        let absent = Goal::Compare(Compare::Le, clamped.clone(), zero.clone());
+        let selected = Term::If(
+            Goal::Compare(Compare::Lt, zero.clone(), clamped).into(),
+            Term::Arg(1).into(),
+            zero.clone().into(),
+        );
+        let retained = Goal::Compare(Compare::Eq, selected.clone(), Term::Arg(1));
+        let empty = Goal::Compare(Compare::Eq, selected, zero);
+        assert!(follows(&retained, &[present], 2));
+        assert!(follows(&empty, &[absent], 2));
+        assert!(!follows(&retained, &[], 2));
+        assert!(!follows(&empty, &[], 2));
+    }
 
     #[test]
     fn signed_subtraction_offsets_follow_bounded_intervals_without_wrapping() {
