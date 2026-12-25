@@ -168,7 +168,7 @@ prints the same status and is refused.
 
 A linked run says nothing about other inputs. The universal claims stay
 model theorems, listed in `coverage.model_only_ordinals`. A whole frame
-takes 10,000 to 19,000 steps, for which the kernel needs 7 to 16 GB, so
+takes 2,000 to 25,000 steps, for which the kernel needs up to 17 GB, so
 those tests are `#[ignore]`d and run by hand. A function that ends a
 scratch scope by draining the bus queue is not followed, and its command
 is left out.

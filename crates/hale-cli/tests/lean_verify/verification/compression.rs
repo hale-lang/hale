@@ -158,7 +158,7 @@ fn a_linked_decoder_copies_over_its_own_output_and_refuses_malformed_frames() {
 }
 
 #[test]
-#[ignore = "the kernel follows up to 19,000 steps for a frame, which takes 7 to 16 GB"]
+#[ignore = "the kernel follows up to 25,000 steps for a frame, which takes up to 17 GB"]
 fn a_linked_decoder_is_followed_through_whole_frames() {
     if lake().is_none() {
         return;
