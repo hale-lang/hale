@@ -24,6 +24,8 @@ mod quantized_m4b;
 mod commands;
 #[path = "verification/programs.rs"]
 mod programs;
+#[path = "verification/compression.rs"]
+mod compression;
 #[path = "verification/projection.rs"]
 mod projection;
 #[path = "verification/identity_session.rs"]
@@ -42,6 +44,8 @@ mod wasm_record;
 mod finite_entries;
 #[path = "verification/table_entries.rs"]
 mod table_entries;
+#[path = "verification/native_render.rs"]
+mod native_render;
 #[path = "verification/word_bits.rs"]
 mod word_bits;
 #[path = "verification/session.rs"]

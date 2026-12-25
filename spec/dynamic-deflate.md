@@ -138,6 +138,41 @@ extraction, runtime representation and target-linked instruction or
 linear-memory bindings remain separate obligations until validated
 against a linked binary or Wasm module.
 
+## Linked runs
+
+`crates/hale-cli/tests/lean_verify/verification/compression.rs` checks
+these programs in linked Linux x86-64 and macOS ARM64 files. There are
+two kinds of evidence.
+
+The length and distance tables are proved at the linked entries for
+every input. The packed words are read from the file's read-only data
+under the bound of the index. Changing the word of length code 265 in
+the file is refused at the two entries that read its base.
+
+The decoder, encoder, ring and packet parser are recursive, and each is
+followed as a closed command (`artifact.command`). Lean runs the linked
+`main` and every function it reaches on the one input in the source, and
+each linked call must be a call the source makes, with the same data in
+memory. The tests cover:
+
+- a copy of length four at distance two, which reads back its own output;
+- frames that end with each status: valid, truncated, header,
+  dictionary, reserved distance, distance beyond the output, no room,
+  checksum, trailing bytes, and a stored length that disagrees with its
+  complement;
+- a frame whose match has length three at distance one;
+- one literal through the encoder, the wrapper and the decoder.
+
+A file whose copy reads the wrong byte or never reads its own output
+prints the same status and is refused.
+
+A linked run says nothing about other inputs. The universal claims stay
+model theorems, listed in `coverage.model_only_ordinals`. A whole frame
+takes 2,000 to 25,000 steps, for which the kernel needs up to 17 GB, so
+those tests are `#[ignore]`d and run by hand. A function that ends a
+scratch scope by draining the bus queue is not followed, and its command
+is left out.
+
 ## Reproduction
 
 ```sh
@@ -151,6 +186,8 @@ hale verify tests/lean/verification/sliding_window.hl --lean window --lean-deriv
 hale verify tests/lean/verification/overlap_codec.hl --lean overlap --lean-derive --check-lean overlap
 cargo test --release -p hale-cli --test lean_verify -- structural::dynamic
 cargo test --release -p hale-cli --test lean_verify -- structural::compression_m3
+cargo test --release -p hale-cli --test lean_verify -- compression:: --test-threads=1
+cargo test --release -p hale-cli --test lean_verify -- compression:: --test-threads=1 --ignored
 ```
 
 The regression changes eight independent aspects of the reader and

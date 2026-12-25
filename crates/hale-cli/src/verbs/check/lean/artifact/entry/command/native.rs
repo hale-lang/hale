@@ -16,7 +16,7 @@ pub(super) fn machine(text: &mut String, target: TargetSpec) {
     });
 }
 
-fn imported(name: &str) -> Option<&'static str> {
+pub(super) fn imported(name: &str) -> Option<&'static str> {
     match name {
         "printf" => Some("print"),
         "puts" => Some("putLine"),
@@ -80,7 +80,9 @@ pub(super) fn encode(
             }
             "lotus_reclaim_records_live"
             | "lotus_run_tickets_live"
-            | "lotus_owner_domain_count" => {
+            | "lotus_owner_domain_count"
+            // The word a loop tests before it goes round again.
+            | "lotus_process_draining_flag" => {
                 guards.insert((a, 8));
             }
             "lotus.arena.global" | "lotus.bus_queue.global" | "lotus.main.self" => {

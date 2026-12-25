@@ -1424,12 +1424,28 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     check_files(dir, &manifest)?;
     let mut origins = origin::Roots::default();
     let (roots, mut summary) = inventory_with_origins(&manifest, &mut origins)?;
-    let wasm = if let Some(file) = artifact {
+    // What ties the interpreted input to the supplied file: the bytes
+    // of a Wasm32 module, or the image, data and reader of a native
+    // linked sampling theorem.
+    let input = if let Some(file) = artifact {
         let data = fs::read(file).map_err(io)?;
         if summary["artifact_sha256"] != sha(&data) || manifest["artifact"]["size"] != data.len() {
             return Err("linked file does not match the manifest".into());
         }
-        wasm_input(&summary["target"], &data)?
+        match wasm_input(&summary["target"], &data)? {
+            Some(check) => Some((
+                "WasmInput.lean",
+                check,
+                "could not match the supplied Wasm file to imported artifactBytes",
+            )),
+            None => sampling::native_input(&manifest, &data)?.map(|check| {
+                (
+                    "NativeInput.lean",
+                    check,
+                    "could not match the supplied linked file to the imported command image",
+                )
+            }),
+        }
     } else {
         None
     };
@@ -1453,8 +1469,8 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     {
         return Err("Lean did not build the package".into());
     }
-    if let Some(input) = wasm {
-        let check = path.join("WasmInput.lean");
+    if let Some((name, input, refusal)) = input {
+        let check = path.join(name);
         fs::write(&check, input).map_err(io)?;
         if !Command::new(&lake)
             .current_dir(dir)
@@ -1464,7 +1480,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
             .map_err(io)?
             .success()
         {
-            return Err("could not match the supplied Wasm file to imported artifactBytes".into());
+            return Err(refusal.into());
         }
     }
     check_files(dir, &manifest)?;

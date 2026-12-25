@@ -17,7 +17,7 @@ fn build(dir: &Path, source: &str, app: &str) {
 
 /// Emit the package for `main.hl` against a linked file. `check` also
 /// has Lean check it.
-fn verify(dir: &Path, app: &str, check: bool) -> (i32, String) {
+pub(super) fn verify(dir: &Path, app: &str, check: bool) -> (i32, String) {
     let mut args = vec![
         "verify",
         "main.hl",
@@ -34,7 +34,7 @@ fn verify(dir: &Path, app: &str, check: bool) -> (i32, String) {
     (code, format!("{out} {err}"))
 }
 
-fn execute(dir: &Path, app: &str) -> (Option<i32>, String) {
+pub(super) fn execute(dir: &Path, app: &str) -> (Option<i32>, String) {
     let out = std::process::Command::new(dir.join(app)).output().unwrap();
     (
         out.status.code(),
@@ -139,7 +139,7 @@ fn a_linked_expression_compiler_prints_the_interpreters_word() {
 
 /// Link `source` without its claims, so an edit that breaks one still
 /// builds, and hold the result to the unedited program in `main.hl`.
-fn foreign(dir: &Path, name: &str, source: &str) -> (i32, String) {
+pub(super) fn foreign(dir: &Path, name: &str, source: &str) -> (i32, String) {
     let start = source.find("\ngroup ").unwrap();
     let end = source.find("fn main()").unwrap();
     let file = format!("{name}.hl");
@@ -152,7 +152,7 @@ fn foreign(dir: &Path, name: &str, source: &str) -> (i32, String) {
     verify(dir, name, true)
 }
 
-fn edit(source: &str, pairs: &[(&str, &str)]) -> String {
+pub(super) fn edit(source: &str, pairs: &[(&str, &str)]) -> String {
     pairs.iter().fold(source.to_owned(), |s, (from, to)| {
         assert_eq!(s.matches(from).count(), 1, "{from}");
         s.replace(from, to)

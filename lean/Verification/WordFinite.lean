@@ -935,4 +935,37 @@ theorem staged_agree {n : Nat} {code : Option Expr} {body : HaleIR.Expr n .word}
     · cases h
   · cases h
 
+/-! The forms a compiler writes `2 * x + b` in, for a bit `b`: a shift
+    and an OR. A proof over every input rewrites them to the sum before
+    it compares the two sides as polynomials. -/
+
+/-- A literal the evaluator leaves as its bits is that number. -/
+theorem ofFin_lit (n : Nat) (h : n < 2^64) :
+    (BitVec.ofFin ⟨n, h⟩ : BitVec 64) = BitVec.ofNat 64 n := by
+  apply BitVec.eq_of_toNat_eq
+  simp [Nat.mod_eq_of_lt h]
+
+theorem shl_one (x : W) : x <<< 1 = x * 2#64 := by
+  rw [BitVec.shiftLeft_eq_mul_twoPow]; rfl
+
+theorem shl_one_or_one (x : W) : x <<< 1 ||| 1#64 = x * 2#64 + 1#64 := by
+  rw [← shl_one, BitVec.add_eq_or_of_and_eq_zero]
+  ext i hi
+  simp
+  omega
+
+/-- A doubled word with a bit put in its lowest place is the doubled
+    word plus that bit. -/
+theorem bit_or_shl (c : Prop) [Decidable c] (x : W) :
+    (if c then 0#64 else 1#64) ||| x <<< 1 = x * 2#64 + (if c then 0#64 else 1#64) := by
+  split
+  · rw [BitVec.zero_or, shl_one, BitVec.add_zero]
+  · rw [BitVec.or_comm, shl_one_or_one]
+
+theorem bit_or_shl' (c : Prop) [Decidable c] (x : W) :
+    (if c then 1#64 else 0#64) ||| x <<< 1 = x * 2#64 + (if c then 1#64 else 0#64) := by
+  split
+  · rw [BitVec.or_comm, shl_one_or_one]
+  · rw [BitVec.zero_or, shl_one, BitVec.add_zero]
+
 end HaleWord

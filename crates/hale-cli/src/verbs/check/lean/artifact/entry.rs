@@ -79,6 +79,14 @@ mod native_window;
 mod wasm_keyed;
 use native_window::{window_size, Window};
 
+/// What the native rendering reader is applied to, from a linked file.
+pub(super) fn render_inputs(
+    target: TargetSpec,
+    bytes: &[u8],
+) -> Result<crate::verbs::lean_evidence::sampling::RenderInputs, String> {
+    command::raster::inputs(target, bytes)
+}
+
 fn window<'a>(
     target: TargetSpec,
     bytes: &'a [u8],
@@ -1149,6 +1157,17 @@ theorem pure_{f} : entry_{f}.isSome = true ∨
                 let reduce = "  conv => lhs; simp only [run, Expr.eval, Cmp.select, Option.bind_eq_bind, Option.pure_def, Option.bind_some, List.getD, List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some]";
                 let finish = if render {
                     command::render::SELECT
+                } else if by_values(f) {
+                    // A native compiler writes `2 * x + b` as a shift
+                    // and an OR, and a negative literal comes out of
+                    // the evaluator as its bits. Both are put back
+                    // before the sides are compared case by case. A
+                    // case is closed by `rfl` only where the two sides
+                    // are the same text: asked to compute, `rfl` unfolds
+                    // a sum with a 64-bit literal one successor at a
+                    // time and runs out of depth, which no alternative
+                    // after it gets to answer.
+                    "    (try (set_option linter.unusedSimpArgs false in simp only [HaleWord.ofFin_lit, HaleWord.bit_or_shl, HaleWord.bit_or_shl'])) <;> (repeat' split) <;> first | with_reducible rfl | (apply BitVec.eq_of_toInt_eq; omega) | grind | rfl"
                 } else {
                     "    (repeat' split) <;> first | rfl | (apply BitVec.eq_of_toInt_eq; omega) | grind"
                 };
@@ -1603,6 +1622,21 @@ theorem {label}_bytes : noHost linked_{f} ∧
         (None, None) if wasm && sampled.iter().any(|r| r.get("output").is_some()) => {
             match command::render::emit(model, sampled, &subjects, &mut checked, &mut text) {
                 Ok(info) => Some(info),
+                Err(reason) => {
+                    open = Some(reason);
+                    None
+                }
+            }
+        }
+        (None, None) if sampled.iter().any(|r| r.get("output").is_some()) => {
+            let mut proof = text.clone();
+            match command::raster::emit(
+                model, sampled, &subjects, &mut checked, &mut proof, target, &bytes,
+            ) {
+                Ok(info) => {
+                    text = proof;
+                    Some(info)
+                }
                 Err(reason) => {
                     open = Some(reason);
                     None

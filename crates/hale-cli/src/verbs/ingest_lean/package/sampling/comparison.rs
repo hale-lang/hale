@@ -228,10 +228,31 @@ pub(in crate::verbs::ingest_lean::package) fn confirm(
             // input, canonical services, draw name and this exact sweep.
             let (id, slot) = (nat(row, "ordinal")?, nat(row, "slot")?);
             let sweep = format!("sweep_{id}_{slot}");
-            let reader = crate::verbs::lean_evidence::sampling::reader(id, slot);
+            let command = &manifest["artifact"]["command"];
+            let wasm = manifest["artifact"]["target"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("wasm32"));
+            // A native reader is applied to the package's own image,
+            // code and data, and to the two numbers the row names.
+            let (space, reader) = if wasm {
+                (
+                    "HaleWasm.Raster",
+                    crate::verbs::lean_evidence::sampling::reader(id, slot),
+                )
+            } else {
+                (
+                    "HaleRaster",
+                    crate::verbs::lean_evidence::sampling::native_reader(
+                        id,
+                        slot,
+                        nat(command, "draw")?,
+                        nat(command, "cell")?,
+                    ),
+                )
+            };
             writeln!(
                 checks,
-                "example : HaleWasm.Raster.Corresponds {sweep}_source {sweep}
+                "example : {space}.Corresponds {sweep}_source {sweep}
     c_{id}_sampling_{slot}_output ({reader}) := command_rendered"
             )
             .unwrap();

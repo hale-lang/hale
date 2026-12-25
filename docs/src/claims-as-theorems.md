@@ -725,6 +725,45 @@ source distribution and exact recombination assumptions. This build
 uses scalar integer instructions. The reader rejects floating point
 arithmetic, SIMD and parallel dispatch in the observed computation.
 
+A native build is checked the same way on Linux x86-64 and macOS
+ARM64. Leave out `--target`:
+
+```sh
+hale build "$src" --lean-derive -o rays
+hale verify "$src" --lean-derive --lean rays-native \
+  --lean-artifact rays --check-lean rays-native
+hale ingest-lean --fold-imports --package rays-native --artifact rays -o rays-native-audit
+```
+
+Here `command_rendered` is about the linked `main` as
+`HaleRaster.Native.read` reads it. The start of the runtime, the three
+header lines and the teardown run on numbers. One cell is read from
+its first instruction with the registers as inputs: each call of
+`lotus_rand_next_int` with the bound 4 is a new input, a branch on a
+draw is followed on both sides to where they meet, and the `printf`
+of the total ends the cell. The total has to split into four
+summands, one for each draw, and each is compared with the reference
+at all 64 positions and all four answers. The code that counts the
+two loops is read once as well, as tests on its counters, and has to
+come back to the cell 64 times before it leaves for the teardown.
+
+The compilers do not agree on the shape. On ARM64 the four draws are
+unrolled, and on x86-64 an inner loop makes them: the reader follows
+that loop while its counter is a known number. Neither is named in
+the theorem, which is about the summands and the lines.
+
+The native row lists its own conditions: faithful symbol names and
+runtime contracts, one entry of `main` on a valid stack, successful
+bounded draws, and `puts` and `printf` that write their line and
+nothing else. The runtime is taken to be quiescent. Each loop tests
+the runtime's draining flag before it goes round again, and the
+reader takes that word, like the other guard words of the image, to
+be zero. The generator's distribution, the host's output calls and
+the runtime routines stay open. A cell that uses floating-point
+arithmetic, a vector register or another thread is not read: the
+command is then left open, with the reason in
+`coverage.open_command`.
+
 The proof in `c_0_sampling_0_frames` reads the signed totals directly
 from the lines in the trace. Each new frame starts with the host state
 left by the preceding one. If any frame stops early, no pixel gets a
@@ -2430,6 +2469,14 @@ through both `baseline` and `inflateSinglePass` to `observed(xs, n)` with
 signed-offset interval and multi-stage rules, see
 `tests/lean/verification/ring_telemetry.hl` and
 `tests/lean/verification/packet_bursts.hl`.
+
+These are theorems about the source. To check a linked file as well,
+give `main` one input and print one word, then build the file and verify
+it with `--lean-artifact`. For `rfc_tables.hl` the linked table entries
+are proved for every code. For a decoder, Lean follows the file on the
+frame in `main`, so a truncated frame or a wrong checksum is checked
+only if `main` contains one. `spec/dynamic-deflate.md` lists the frames
+that the tests follow.
 
 The same rule checks `tests/lean/verification/playlist.hl`. Its two
 independent inputs are a stream of actions and an album. Pausing keeps

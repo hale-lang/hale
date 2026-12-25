@@ -46,11 +46,12 @@ private structure Frame where
   sites : List (Option Cell) := []
   writes : List ((Nat × Nat) × Cell) := []
   temporaries : Nat := 0
-  live : Bool := false
-  caller : Bool := false
+  scopes : List (Nat × Bool) := []
   child : Bool := false
   arguments : List Term := []
   result : Option Plan := none
+
+private def Frame.live (s : Frame) : Bool := !s.scopes.isEmpty
 
 private def Frame.get (s : Frame) : Term → Option Cell
   | .arg j => s.args[j]?
@@ -199,18 +200,28 @@ private def call (c : Code) (s : Frame) (f : Int) (args : List Term) :
       guard (0 < n && n < 2^32)
       return (some (.block s.sites.length n),s)
     | .create,[.arena] =>
-      guard (!s.live && !s.caller)
-      return (some .scratch,{s with live := true})
+      -- An inlined helper can create another scratch arena. The
+      -- parent is still the only allocation and copy destination.
+      return (some .scratch,{s with scopes := (s.sites.length,false) :: s.scopes})
     | .set,[.arena] =>
-      guard s.live
-      return (none,{s with caller := true})
+      let (j,false)::rest := s.scopes | none
+      return (none,{s with scopes := (j,true)::rest})
     | .release,[.scratch] =>
-      guard (s.live && s.caller)
-      return (none,{s with live := false})
+      let [.result j] := args | none
+      let (k,true)::rest := s.scopes | none
+      guard (j == k)
+      return (none,{s with scopes := rest})
     | _,_ => none
   let some copier := c.copy | none
   let [v,.arena] := vs | none
-  guard (f == copier && s.result.isNone)
+  guard (f == copier)
+  if s.result.isSome then
+    -- Only the previous copy can feed the next copy. Retire its
+    -- site so neither a later call nor the return can use it again.
+    -- Runs.repeat_copy justifies reusing the very same image.
+    let .copied := v | none
+    let [.result j,_] := args | none
+    return (some .copied,{s with sites := s.sites.set j none})
   if let .result := v then
     guard (s.child && !s.arguments.isEmpty && s.writes.isEmpty)
     return (some .copied,{s with result := some (.resume s.arguments none)})
@@ -259,7 +270,7 @@ private def follow (c : Code) (tag : Nat) (fields : List Bool) : Tree → Frame 
   | .step e rest,s =>
     match step c tag fields s e with
     | none => .reject
-    | some (a,u) => follow c tag fields rest {u with sites := s.sites ++ [a]}
+    | some (a,u) => follow c tag fields rest {u with sites := u.sites ++ [a]}
   | .branch b y n,s =>
     match test s b with
     | none => .reject
@@ -309,8 +320,22 @@ def readPlan (b : Bytes) (e : Entry) (mode : Mode) (tag : Nat) (extra : List Ter
   let t ← Trace.structuralBody b id [arena] create
   return follow ⟨id,copy,rt,e.output⟩ tag fields t {args}
 
+-- The kernel already checks the copier on every constructor. Keep
+-- exactly the plans forwarding the same tag and each field in place.
+private def slots (fs : List Bool) : List (Option Term) :=
+  fs.zipIdx.map fun (child,i) => if child then none else some (.arg i)
+
 def plan (b : Bytes) (e : Entry) (mode : Mode) (tag : Nat) : Plan :=
-  (readPlan b e mode tag).getD .reject
+  let p := (readPlan b e mode tag).getD .reject
+  match mode with
+  | .worker => p
+  | .copy =>
+    match e.output[tag]? with
+    | none => .reject
+    | some fs =>
+      match p with
+      | .done j ts => if j = tag ∧ ts = slots fs then .done j ts else .reject
+      | _ => .reject
 
 -- The fields in a frame use offsets 4+8*j in the pointed-to payload.
 -- The wrapper and reference slots are four bytes, the words eight.
@@ -361,6 +386,48 @@ inductive Runs (b : Bytes) (e : Entry) : Mode → Image → Image → Prop where
       plan b e .worker tag = .suffix head tail →
       Runs b e .copy (head.image (tail.image (.word 0))) v →
       Runs b e .worker (.node tag []) v
+
+private theorem copy_row {b : Bytes} {e : Entry} {r s : Row} (fit : Fits e .copy r)
+    (ok : (plan b e .copy r.tag).eval r.words = some s) : r = s := by
+  unfold Fits at fit
+  simp only [plan, fit] at ok
+  split at ok <;> try contradiction
+  split at ok <;> try contradiction
+  rename_i eq
+  rw [eq.1, eq.2] at ok
+  rw [← Option.some.inj ok]
+  obtain ⟨tag,fields⟩ := r
+  congr 1
+  apply List.ext_getElem
+  · simp [slots]
+  · intro i h k
+    simp only [slots, List.getElem_map, List.getElem_zipIdx, Nat.zero_add]
+    cases f : fields[i] <;>
+      simp [Term.eval, environment, Row.words, List.getElem?_eq_getElem h, f]
+
+theorem Runs.copy_eq {b : Bytes} {e : Entry} {x y : Image}
+    (run : Runs b e .copy x y) : x = y := by
+  generalize same : Mode.copy = m at run
+  induction run with
+  | leaf fit ok _ _ eq _ =>
+    cases same
+    rw [copy_row fit ok, eq rfl]
+  | next fit ok _ _ _ eq _ ih _ =>
+    cases same
+    rw [copy_row fit ok, ih rfl, eq rfl]
+  | expand | suffix => contradiction
+
+def Copies (b : Bytes) (e : Entry) : Nat → Image → Image → Prop
+  | 0,x,y => x = y
+  | n+1,x,y => ∃ z, Runs b e .copy x z ∧ Copies b e n z y
+
+theorem Runs.repeat_copy {b : Bytes} {e : Entry} {x y : Image}
+    (run : Runs b e .copy x y) (n : Nat) : Copies b e (n+1) x y := by
+  have eq := run.copy_eq
+  subst y
+  induction n with
+  | zero => exact ⟨x,run,rfl⟩
+  | succ n ih => exact ⟨x,run,ih⟩
 
 -- This relation concerns two linked entries invoked in sequence.
 -- It does not assert a call site, a fused entry or a particular caller.

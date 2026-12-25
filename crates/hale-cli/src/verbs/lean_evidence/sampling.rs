@@ -144,6 +144,48 @@ pub(in crate::verbs) fn linked(index: usize, row: &Value) -> Value {
     })
 }
 
+/// The same for a native target. `draw` is the address of the draw
+/// routine and `cell` the offset in `main` of a cell's first
+/// instruction: the reader is given both and checks them by what the
+/// code does, so they are part of what was read.
+pub(in crate::verbs) fn linked_native(index: usize, row: &Value, draw: u64, cell: u64) -> Value {
+    json!({
+        "function":index, "symbol":"main", "theorem":"command_rendered",
+        "evidence":"instruction-semantics", "observation":"ordered_sampled_lines",
+        "sampling":row["theorem"], "member":row["output"]["member"],
+        "draw":draw, "cell":cell,
+        "requires":["faithful symbol names and runtime contracts",
+            "main entered once on a valid stack with the registers a call preserves",
+            "quiescent runtime: the guard words read zero, and no reentry or unexpected memory writes",
+            "successful bounded draws on the supplied tape",
+            "successful puts and signed decimal printf with trailing newline and no other output"],
+        "open":["generator_distribution","host_implementation","runtime_implementation"]
+    })
+}
+
+/// What the native reader is applied to, as the compiler finds it in a
+/// linked file: the reader's target, the command image and the
+/// read-only data as Lean terms, the draw routine's address and the
+/// offset in `main` of a cell's first instruction. The emitter writes
+/// these into the package, and the audit finds them again in the file
+/// it is given and holds the package to them.
+pub(in crate::verbs) struct RenderInputs {
+    pub target: String,
+    pub image: String,
+    pub data: String,
+    pub draw: u64,
+    pub cell: u64,
+}
+
+/// The native reader's application, from compiler-owned names and the
+/// two numbers of the row above.
+pub(in crate::verbs) fn native_reader(ordinal: u64, slot: u64, draw: u64, cell: u64) -> String {
+    let sweep = format!("sweep_{ordinal}_{slot}");
+    format!(
+        "HaleRaster.Native.read renderTarget commandImage {draw} renderData\n    {sweep}.prefixLines {sweep}.axes {sweep}.domain {sweep}.draws {cell}"
+    )
+}
+
 /// Build this term from compiler-owned names and numeric indices only.
 /// A package cannot choose a different input, service table or schedule.
 pub(in crate::verbs) fn reader(ordinal: u64, slot: u64) -> String {
