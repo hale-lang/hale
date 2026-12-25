@@ -1,0 +1,35 @@
+type Scores { node: Score = Score::End; }
+type Score = enum { End, Mark(Int, Scores) };
+type Results { node: ResultRow = ResultRow::End; }
+type ResultRow = enum { End, Rank(Int, Results) };
+
+fn adjust(xs: Scores) -> Results {
+    return match xs.node {
+        Score::End -> Results { node: ResultRow::End },
+        Score::Mark(x, rest) -> Results { node: ResultRow::Rank((x & 255) + 7, adjust(rest)) },
+    };
+}
+
+fn reference(xs: Scores) -> Results {
+    return match xs.node {
+        Score::End -> Results { node: ResultRow::End },
+        Score::Mark(x, rest) -> Results { node: ResultRow::Rank(7 + (x & 255), reference(rest)) },
+    };
+}
+
+group scoreReaders = { adjust };
+claims {
+    grades: require refines(all scoreReaders, reference);
+}
+fn count(xs: Results) -> Int {
+    return match xs.node {
+        ResultRow::End -> 0,
+        ResultRow::Rank(x, rest) -> 1 + count(rest),
+    };
+}
+
+fn main() {
+    let tail = Scores { node: Score::Mark(271, Scores { }) };
+    let xs = Scores { node: Score::Mark(-16, tail) };
+    println(count(adjust(xs)));
+}

@@ -661,7 +661,12 @@ pub(super) fn emit<'a>(
     let handlers = handler::select(model, target);
     let program = command::program::select(checks, table, theorems, target);
     let arrays = buffer::select(model, target);
-    if selected.is_empty()
+    // Recursive member proofs do not require an observable main.
+    let recursive = wasm && theorems.iter().any(|t| {
+        table.rows.iter().any(|r| r.ordinal == t.ordinal && matches!(&r.law,
+            ClaimIr::Proof(q) if matches!(q.predicate, Predicate::Refines(_))))
+    });
+    if !recursive && selected.is_empty()
         && program.is_none()
         && counts.is_empty()
         && states.is_empty()
@@ -1557,6 +1562,11 @@ theorem {label}_bytes : noHost linked_{f} ∧
     );
     wasm_keyed::emit(&keyed, &mut text, &mut entries, &mut bindings);
     let buffers = buffer::emit(&arrays, model, target, &bytes, &mut text)?;
+    if recursive {
+        command::program::spine::emit(
+            checks, table, theorems, &bytes, &mut text, &mut entries, &mut bindings,
+        );
+    }
     // Methods that are all open leave nothing to check on the linked
     // file. With no bound claim either, there is no artifact proof to
     // write, as when the program has no such method at all.
