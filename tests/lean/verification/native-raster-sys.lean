@@ -87,6 +87,6 @@ private def guarded : List Nat :=
 
 example :
     ((reach ((sys []).arch (image guarded)) [(8199, 8)] none 16 0
-        (tidy ((sys []).arch (image guarded)) {sp := depth}) 0).map
-      fun (p, s, _) => (p, s.get 0)) = some (7, .lit 0) := by
+        (tidy ((sys []).arch (image guarded)) {sp := depth}) {} 0).map
+      fun (p, s, _, _) => (p, s.get 0)) = some (7, .lit 0) := by
   decide +kernel
