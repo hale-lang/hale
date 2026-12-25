@@ -187,7 +187,7 @@ pub use accumulator::{accumulator, Accumulator};
 mod builder;
 pub use builder::{Choice, Helper, Piece, Writer};
 mod machine;
-pub use machine::{machine, Machine, Step};
+pub use machine::{machine, Forward, Machine, Step};
 
 /// A return of outer(inner(x), words...). No source or caller can replace either
 /// retained stage. Both must be maps on the very same intermediate type.
@@ -202,17 +202,19 @@ pub struct Composition {
 pub enum Producer {
     Map(Vec<Row>),
     Writer(Writer),
+    Forwarded(Forward),
 }
 
 pub enum Reader {
     Map(Vec<Row>),
     Initialized(Machine),
+    Guarded(Forward),
 }
 
 impl Composition {
     pub fn worker(&self) -> usize {
         match &self.second {
-            Reader::Map(_) => self.outer,
+            Reader::Map(_) | Reader::Guarded(_) => self.outer,
             Reader::Initialized(m) => m.worker,
         }
     }
@@ -233,9 +235,7 @@ pub fn composition(
     let Sort::Data(middle) = p.functions[*inner].result else {
         return None;
     };
-    if ys != &[Slot(0)]
-        || p.functions[*inner].inputs != f.inputs.get(..1)?
-        || p.functions[*outer].inputs.first() != Some(&Sort::Data(middle))
+    if p.functions[*outer].inputs.first() != Some(&Sort::Data(middle))
         || p.functions[*outer].inputs.get(1..)? != f.inputs.get(1..)?
         || words.len() + 1 != f.inputs.len()
         || words
@@ -244,6 +244,24 @@ pub fn composition(
             .any(|(j, w)| *w != Slot(j + 1) || f.inputs[j + 1] != Sort::Word)
         || p.functions[*outer].result != f.result
     {
+        return None;
+    }
+    if !words.is_empty()
+        && p.functions[*inner].inputs == f.inputs
+        && ys.first() == Some(&Slot(0))
+        && ys[1..] == *words
+    {
+        let first = machine::forward(p, *inner, None)?;
+        let second = machine::forward(p, *outer, Some(&first))?;
+        return Some(Composition {
+            inner: *inner,
+            outer: *outer,
+            middle,
+            first: Producer::Forwarded(first),
+            second: Reader::Guarded(second),
+        });
+    }
+    if ys != &[Slot(0)] || p.functions[*inner].inputs != f.inputs.get(..1)? {
         return None;
     }
     let second = if let Some(rs) = rows(p, *outer) {

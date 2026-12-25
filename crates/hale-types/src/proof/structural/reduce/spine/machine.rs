@@ -5,7 +5,11 @@ use super::*;
 
 pub struct Machine {
     pub worker: usize,
-    /// Leading word arguments supplied by the caller, unchanged.
+    /// Number of forwarded words before the contiguous block of literals.
+    pub control: usize,
+    /// Nonconstant selectors and the literal successors to check at replay.
+    pub choices: Vec<(Value, Vec<i64>)>,
+    /// Total caller-supplied words, in their original order.
     pub forwarded: usize,
     /// Disjoint bit insertions discovered in word helpers.
     pub inserts: BTreeSet<(u64, u32)>,
@@ -33,11 +37,52 @@ fn literal(x: &Value) -> Option<i64> {
 }
 
 impl Machine {
+    // Enumerate the leaves of a finite control computation. The
+    // induction must prove membership for every remaining register.
+    fn targets(
+        p: &Program,
+        x: &Value,
+        states: &mut Vec<i64>,
+        depth: u8,
+        fuel: &mut usize,
+    ) -> Option<()> {
+        spend(fuel, 1).ok()?;
+        let depth = depth.checked_sub(1)?;
+        match x {
+            Lit(n) => {
+                if !states.contains(n) {
+                    if states.len() >= CONTEXT {
+                        return None;
+                    }
+                    states.push(*n);
+                }
+            }
+            Apply(i, args) => {
+                let Equations::Return(body) = p.functions[*i].equations.as_ref().ok()? else {
+                    return None;
+                };
+                let rhs = bind_with(Reduction::Conversion, body, args, fuel).ok()?;
+                Self::targets(p, &rhs, states, depth, fuel)?;
+            }
+            Branch(_, _, yes, no) => {
+                Self::targets(p, yes, states, depth, fuel)?;
+                Self::targets(p, no, states, depth, fuel)?;
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
     fn word(&mut self, p: &Program, v: &Value, fuel: &mut usize) -> Option<()> {
         spend(fuel, 1).ok()?;
         match v {
             Slot(_) | Lit(_) => (),
-            Binary(op, a, b) if *op != Op::Rem => {
+            Branch(_, test, a, b) => {
+                for x in test.iter().chain([a.as_ref(), b.as_ref()]) {
+                    self.word(p, x, fuel)?;
+                }
+            }
+            Binary(op, a, b) if *op != Op::Rem || literal(b).is_some_and(|k| k != 0) => {
                 if let (Op::Shl, Binary(Op::BitAnd, _, mask), Lit(n)) = (op, &**a, &**b) {
                     if let Some(k) = literal(mask) {
                         self.shifts.insert((k as u64, (*n as u32) % 64));
@@ -93,6 +138,22 @@ impl Machine {
                 Box::new(self.transition(p, b, tail, pending, fuel)?),
             ));
         }
+        // A constructor can be behind a nonrecursive pure wrapper.
+        // Substitute its checked body without changing a recursive call.
+        if self.initial.is_empty() {
+            if let Apply(i, xs) = v {
+                if *i != self.worker {
+                    let Equations::Return(body) = p.functions[*i].equations.as_ref().ok()? else {
+                        return None;
+                    };
+                    let expanded = bind_with(Reduction::Conversion, body, xs, fuel).ok()?;
+                    if !matches!(expanded, Construct(..)) {
+                        return None;
+                    }
+                    return self.transition(p, &expanded, tail, pending, fuel);
+                }
+            }
+        }
         let mut recur = None;
         let output = if let Construct(k, j, xs) = v {
             let fields = &p.families[*k].variants[*j].1;
@@ -119,23 +180,41 @@ impl Machine {
             if *i != self.worker || *child != tail? {
                 return None;
             }
-            let next = match rest.get(self.forwarded)? {
-                Lit(x) => *x,
-                Binary(Op::Add, a, b) => literal(a)?.wrapping_add(literal(b)?),
-                Binary(Op::Sub, a, b) => literal(a)?.wrapping_sub(literal(b)?),
-                _ => return None,
-            };
-            if !pending.contains(&next) {
-                if pending.len() >= CONTEXT {
+            if self.initial.is_empty() {
+                if rest.len() != self.forwarded {
                     return None;
                 }
-                pending.push(next);
+                for x in rest {
+                    self.word(p, x, fuel)?;
+                }
+                return Some(Step::Return {
+                    call: Some(rest.to_vec()),
+                    output,
+                });
+            }
+            let mut args = rest.to_vec();
+            let selector = args.get_mut(self.control)?;
+            match selector {
+                Binary(Op::Add, a, b) => *selector = Lit(literal(a)?.wrapping_add(literal(b)?)),
+                Binary(Op::Sub, a, b) => *selector = Lit(literal(a)?.wrapping_sub(literal(b)?)),
+                _ => (),
+            }
+            let mut states = Vec::new();
+            Self::targets(p, selector, &mut states, DEPTH, fuel)?;
+            for &next in &states {
+                if !pending.contains(&next) {
+                    if pending.len() >= CONTEXT {
+                        return None;
+                    }
+                    pending.push(next);
+                }
+            }
+            if !matches!(selector, Lit(_)) && !self.choices.iter().any(|(x, _)| x == selector) {
+                self.choices.push((selector.clone(), states));
             }
             for x in rest {
                 self.word(p, x, fuel)?;
             }
-            let mut args = rest.to_vec();
-            args[self.forwarded] = Lit(next);
             Some(args)
         } else {
             None
@@ -155,10 +234,17 @@ pub fn machine(p: &Program, member: usize) -> Option<Machine> {
         return None;
     };
     let forwarded = words.len();
-    let init = xs.get(f.inputs.len()..)?;
+    let control = xs.iter().skip(1).position(|x| matches!(x, Lit(_)))?;
+    let count = xs.len().checked_sub(f.inputs.len())?;
+    let init = xs.get(1 + control..1 + control + count)?;
     if init.is_empty()
+        || control > forwarded
         || words.iter().any(|w| *w != Sort::Word)
-        || (0..f.inputs.len()).any(|i| xs[i] != Slot(i))
+        || xs[..=control]
+            .iter()
+            .chain(&xs[1 + control + count..])
+            .enumerate()
+            .any(|(i, x)| *x != Slot(i))
     {
         return None;
     }
@@ -183,6 +269,8 @@ pub fn machine(p: &Program, member: usize) -> Option<Machine> {
     let mut m = Machine {
         worker: *i,
         forwarded,
+        control,
+        choices: vec![],
         inserts: BTreeSet::new(),
         initial,
         phases: vec![],
@@ -192,7 +280,7 @@ pub fn machine(p: &Program, member: usize) -> Option<Machine> {
     let mut fuel = NORMALIZATION;
     let mut slots = (0..xs.len() + 2).map(Slot).collect::<Vec<_>>();
     while let Some(&phase) = pending.get(m.phases.len()) {
-        slots[1 + forwarded] = Lit(phase);
+        slots[1 + control] = Lit(phase);
         let mut steps = vec![];
         for ((_, fields), arm) in family.variants.iter().zip(arms) {
             let tail = match fields.as_slice() {
@@ -206,4 +294,123 @@ pub fn machine(p: &Program, member: usize) -> Option<Machine> {
         m.phases.push((phase, steps));
     }
     Some(m)
+}
+
+// Direct calls have no literal phase. The same register vector is
+// forwarded to both workers, including the word tested for termination.
+pub struct Forward {
+    pub machine: Machine,
+    pub steps: Vec<Step>,
+    pub terminal: usize,
+    pub empty: usize,
+    pub slot: usize,
+    pub value: i64,
+}
+
+fn returns_tag(step: &Step) -> Option<usize> {
+    match step {
+        Step::Return {
+            call: None,
+            output: Some((tag, xs)),
+        } if xs.is_empty() => Some(*tag),
+        _ => None,
+    }
+}
+
+// Each recursive call of the consumer must retain the excluded-value
+// invariant. Find the dominating source test. Lean rechecks the implication
+// in the corresponding branch of the induction.
+fn preserved(step: &Step, slot: usize, value: i64, excluded: &mut Vec<Value>) -> bool {
+    match step {
+        Step::Test(op, [x, y], yes, no) => {
+            if !preserved(yes, slot, value, excluded) {
+                return false;
+            }
+            if *op == Compare::Eq && y == &Lit(value) {
+                excluded.push(x.clone());
+                let ok = preserved(no, slot, value, excluded);
+                excluded.pop();
+                ok
+            } else {
+                preserved(no, slot, value, excluded)
+            }
+        }
+        Step::Return {
+            call: Some(args), ..
+        } => args.get(slot - 1).is_some_and(|arg| excluded.contains(arg)),
+        Step::Return { call: None, .. } => true,
+    }
+}
+
+pub(super) fn forward(p: &Program, i: usize, prior: Option<&Forward>) -> Option<Forward> {
+    let f = &p.functions[i];
+    let ([Sort::Data(k), words @ ..], Sort::Data(j), Ok(Equations::Cases(arms))) =
+        (f.inputs.as_slice(), f.result, &f.equations)
+    else {
+        return None;
+    };
+    if !linear(p, *k) || !linear(p, j) || words.is_empty() || words.iter().any(|s| *s != Sort::Word)
+    {
+        return None;
+    }
+    let mut m = Machine {
+        worker: i,
+        control: words.len(),
+        forwarded: words.len(),
+        choices: vec![],
+        inserts: BTreeSet::new(),
+        initial: vec![],
+        phases: vec![],
+        helpers: BTreeSet::new(),
+        shifts: BTreeSet::new(),
+    };
+    let mut fuel = NORMALIZATION;
+    let mut steps = vec![];
+    let mut terminal = None;
+    let mut guard = None;
+    let variants = &p.families[*k].variants;
+    if variants.len() != arms.len() {
+        return None;
+    }
+    for (tag, ((_, fields), arm)) in variants.iter().zip(arms).enumerate() {
+        let tail = match fields.as_slice() {
+            [] if terminal.is_none() => {
+                terminal = Some(tag);
+                None
+            }
+            [Sort::Word, Sort::Data(_)] => Some(f.inputs.len() + 1),
+            _ => return None,
+        };
+        let step = m.transition(p, arm, tail, &mut vec![], &mut fuel)?;
+        if tail.is_some() {
+            let Step::Test(Compare::Eq, [Slot(slot), Lit(value)], yes, _) = &step else {
+                return None;
+            };
+            let test = (*slot, *value, returns_tag(yes)?);
+            if !(1..=words.len()).contains(slot)
+                || guard.replace(test).is_some_and(|prev| prev != test)
+            {
+                return None;
+            }
+            if prior.is_some() && !preserved(&step, *slot, *value, &mut vec![]) {
+                return None;
+            }
+        }
+        steps.push(step);
+    }
+    let (slot, value, empty) = guard?;
+    let terminal = terminal?;
+    if returns_tag(&steps[terminal]) != Some(empty)
+        || prior.is_some_and(|a| (a.slot, a.value, a.empty) != (slot, value, terminal))
+    {
+        return None;
+    }
+    Some(Forward {
+        machine: m,
+        steps,
+        terminal,
+        empty,
+        slot,
+        value,
+    })
 }

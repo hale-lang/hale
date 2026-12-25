@@ -170,6 +170,17 @@ impl ProofPlan {
             }
         }
         if let Some(c) = spine::composition(p, i, |name| candidate(bytes, name)) {
+            if let spine::Reader::Guarded(g) = &c.second {
+                // This filter only detects an erased final register.
+                if g.slot == g.machine.forwarded
+                    && [c.inner, c.outer].iter().any(|i| {
+                        super::super::super::buffer::carries_register(bytes, &p.functions[*i].name)
+                            != Some(true)
+                    })
+                {
+                    return None;
+                }
+            }
             let copy = copier(p, c.middle);
             return (candidate(bytes, &p.functions[c.inner].name)
                 && candidate(bytes, &copy)
@@ -292,6 +303,14 @@ pub(in super::super::super) fn emit(
                         "artifactBytes LinkedMap{n}_{f}.Prior.entry LinkedMap{n}_{f}.entry"
                     );
                     match &c.second {
+                        spine::Reader::Guarded(_) => {
+                            machine::library(text);
+                            (
+                                c.outer,
+                                1 + forwarded,
+                                format!("ProcessBoth {pair} {}", lean_list(&params)),
+                            )
+                        }
                         spine::Reader::Map(rows) => {
                             if rows.iter().any(|r| !r.following.is_empty())
                                 || matches!(&c.first,spine::Producer::Map(rs) if rs.iter().any(|r| !r.following.is_empty()))
@@ -350,6 +369,9 @@ pub(in super::super::super) fn emit(
                     binding["initial_words"] = json!(m.initial);
                 }
                 binding["prior"] = json!({"structural_worker":c.inner,"symbol":program.functions[c.inner].name,"copier":self::copier(program,c.middle)});
+                if matches!(&c.first, spine::Producer::Forwarded(_)) {
+                    binding["prior"]["forwarded_words"] = json!(forwarded);
+                }
                 if let spine::Producer::Writer(w) = &c.first {
                     binding["prior"]["helpers"] = json!(w.helpers.iter().map(|h|json!({"index":h.function,"symbol":program.functions[h.function].name})).collect::<Vec<_>>());
                 }
@@ -366,6 +388,17 @@ pub(in super::super::super) fn emit(
                 if forwarded > 0 {
                     binding["forwarded_words"] = json!(forwarded);
                 }
+            }
+            let control = match &plan {
+                ProofPlan::Initialized(m) => m.control,
+                ProofPlan::Composed(c) => match &c.second {
+                    spine::Reader::Initialized(m) => m.control,
+                    _ => forwarded,
+                },
+                _ => forwarded,
+            };
+            if control != forwarded {
+                binding["initial_offset"] = json!(control);
             }
             // Carry the already proved unsigned sequence bound onto
             // the very same returned image. No byte-store claim follows.
@@ -392,10 +425,15 @@ pub(in super::super::super) fn emit(
             let (start, subject) = if let ProofPlan::Composed(c) = &plan {
                 let before = format!("{label}_prior");
                 writeln!(text, "namespace Prior").unwrap();
+                let prior_words = if matches!(&c.first, spine::Producer::Forwarded(_)) {
+                    forwarded
+                } else {
+                    0
+                };
                 images(text, program, k, c.middle, false);
                 writeln!(
                     text,
-                    "def entry : HaleWasm.Heap.Spine.Entry := ⟨{},{},{},{},0⟩",
+                    "def entry : HaleWasm.Heap.Spine.Entry := ⟨{},{},{},{},{prior_words}⟩",
                     lean_list(program.functions[c.inner].name.as_bytes()),
                     lean_list(self::copier(program, c.middle).as_bytes()),
                     layout(program, k),
@@ -404,6 +442,9 @@ pub(in super::super::super) fn emit(
                 .unwrap();
                 copy(&before, text, program, c.middle);
                 match &c.first {
+                    spine::Producer::Forwarded(g) => {
+                        machine::forwarded(&before, &before, text, program, k, g, None)
+                    }
                     spine::Producer::Map(rs) => {
                         self::worker(&before, text, program, k, c.inner, rs)
                     }
@@ -417,7 +458,7 @@ pub(in super::super::super) fn emit(
             images(text, program, start, j, !subject.is_empty());
             writeln!(
                 text,
-                "def {evidence} : HaleWasm.Heap.Spine.Entry := ⟨{},{},{},{},{forwarded}⟩\ndef entry := {evidence}",
+                "def {evidence} : HaleWasm.Heap.Spine.Entry := ⟨{},{},{},{},{control}⟩\ndef entry := {evidence}",
                 lean_list(name.as_bytes()),
                 lean_list(copier.as_bytes()),
                 layout(program, start),
@@ -431,6 +472,20 @@ pub(in super::super::super) fn emit(
                 ProofPlan::Composed(c) => {
                     let after = format!("{label}_last");
                     match &c.second {
+                        spine::Reader::Guarded(g) => {
+                            machine::forwarded(
+                                &after,
+                                &label,
+                                text,
+                                program,
+                                start,
+                                g,
+                                Some((c.inner, k)),
+                            );
+                            writeln!(text,"theorem _root_.{label}_map (x : D{k}){bind} :
+    ProcessBoth artifactBytes Prior.entry entry {} (Prior.Input.image x) (Output.image (f{i} x{args})) :=
+  ⟨_, {label}_prior_map x{args}, {after}_map x{args}⟩",lean_list(&params)).unwrap();
+                        }
                         spine::Reader::Map(rows) => {
                             self::worker_map(&after, &label, text, program, start, c.outer, rows);
                             writeln!(
