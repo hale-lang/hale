@@ -3,6 +3,7 @@
 //! independent of the linked instruction stream.
 mod native;
 pub(super) mod program;
+pub(super) mod raster;
 pub(super) mod render;
 use super::*;
 use crate::verbs::lean_evidence::runtime_symbols;

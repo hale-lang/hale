@@ -2060,6 +2060,15 @@ fn subscription_covers(model: &ApplicationModel, s: &hale_model::Subscribe, subj
 // ---------------------------------------------------------- claims and certs
 
 mod artifact;
+
+/// What the native rendering reader is applied to, from a linked file:
+/// the audit of an imported package finds it again there.
+pub(crate) fn render_inputs(
+    target: hale_types::target::TargetSpec,
+    bytes: &[u8],
+) -> Result<crate::verbs::lean_evidence::sampling::RenderInputs, String> {
+    artifact::render_inputs(target, bytes)
+}
 mod expanded;
 mod delivery;
 mod idempotency;

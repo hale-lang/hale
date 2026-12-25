@@ -2509,6 +2509,66 @@ execution remain open. For substitution, give the trace theorem's
 The result preserves accepted tapes and every outcome for the same
 driver and initial state, including error states.
 
+**The linked sampled command.** With `--lean-artifact`, a package whose
+`output.source` is checked can carry `command_rendered` as well. The
+manifest records it in `artifact.command` with the observation
+`ordered_sampled_lines`, the sampling theorem it belongs to and the
+bound member. The theorem is about the linked `main` as the target's
+reader reads it: it writes the sweep's header lines, then one line for
+each cell, in order, and ends with exit code zero. The number on a
+cell's line is a sum with one summand for each draw, and each summand
+equals the source's contribution at that cell for every answer below
+the bound. The summands may be added in another order than the source
+adds them. Together with `c_N_sampling_i_command` and the trace
+theorem, the lines of the linked command on a valid tape are the
+sweep's.
+
+On `wasm32` the reader is `HaleWasm.Raster.readCommand` over the
+module's bytes. On Linux x86-64 and macOS ARM64 it is
+`HaleRaster.Native.read`, which reads `main` in three ways:
+
+- The start of the runtime, the header lines and the teardown run on
+  numbers, with the steps of the native command reader. A header text
+  and the print format are compared with the image's read-only bytes.
+- A cell is read once, from its first instruction, with the registers
+  as inputs. A call of the draw routine with the sweep's bound as its
+  argument is a new input. A branch on a draw is followed on both
+  sides to where they meet. The call that prints the line ends the
+  cell, and the word it prints has to split into one summand for each
+  draw. Any other call, load or store in a cell is refused.
+- The code between cells is read once, as the tests it makes on the
+  registers and what it leaves in them, and is evaluated on the
+  registers' numbers after each cell. It has to arrive at the cell's
+  first instruction once for each cell of the sweep, and then leave
+  for the teardown.
+
+A register that holds an address of the image at the first cell is
+read as that address, and is checked to hold it at every cell. The
+row's `draw` and `cell` are the address of the draw routine and the
+offset in `main` of a cell's first instruction. The reader is given
+them and holds the code to them, so a wrong value is a refused
+reading and not a different theorem. `hale ingest-lean` rebuilds the
+reader's application from the row and checks that `command_rendered`
+is about it.
+
+The row's `requires` lists what the reading is conditional on. For a
+native target: the symbol names and the runtime contracts are
+faithful, `main` is entered once on a valid stack with the registers
+a call preserves, the draws succeed with answers below the bound, and
+`puts` and the signed decimal `printf` write their line and nothing
+else. The runtime is quiescent: the words the image lists as guards,
+the draining flag among them, read zero, so no loop leaves early.
+`open` names what no theorem here covers: the generator's
+distribution, the host's implementation of the output calls, and the
+runtime routines themselves.
+
+The native reader follows scalar integer instructions. A cell that
+uses floating-point arithmetic or a vector register, or that hands
+work to another thread, is not read. A command that is not read is
+left out of `artifact.command`, and `coverage.open_command` gives the
+reason. The standalone members keep their own refinements over every
+word input, which the command theorem does not replace.
+
 For repeated invocations, `c_N_sampling_i_frames` checks the signed
 lines of each frame in the ordered trace. The host state carries across
 frame boundaries. A failed request ends the sequence and retains the
