@@ -432,6 +432,14 @@ fn inventory_with_origins<'a>(
                     return Err(format!("invalid word fit for claim {id}"));
                 }
             }
+            if let Some(fit) = bound.get("conditional_word_fit") {
+                let (root, _) = byte_output::conditions(fit, id, name)?;
+                if bound.get("byte_output").is_none() || bound.get("word_fit").is_some()
+                    || !roots.insert(root)
+                {
+                    return Err(format!("invalid conditional word fit for claim {id}"));
+                }
+            }
             claim["sequence_bound"] = bound.clone();
         }
     }

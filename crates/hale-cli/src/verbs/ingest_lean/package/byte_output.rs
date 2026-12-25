@@ -63,6 +63,52 @@ impl Writer<'_> {
     }
 }
 
+// The only qualified theorem admitted here is the existing implication
+// in this equation namespace. Reconstruct every Lean name from integers.
+pub(super) fn conditions<'a>(
+    fit: &'a Value,
+    id: u64,
+    parent: &str,
+) -> Result<(&'a str, String), String> {
+    let ns = format!("HaleIR.Equations{id}");
+    let root = fit["theorem"]
+        .as_str()
+        .ok_or("missing conditional byte proof")?;
+    let args = super::rows(fit, "requires")?;
+    if args.is_empty()
+        || root != format!("{ns}.conditionalReady")
+        || fit
+            != &json!({"theorem":root, "adapter":format!("{parent}_buffer"), "scope":"model",
+            "proves":"each_word_fits_one_byte", "requires":args})
+    {
+        return Err(format!("invalid conditional byte proof for claim {id}"));
+    }
+    let mut seen = BTreeSet::new();
+    let mut checks = Vec::new();
+    for arg in args {
+        let slot = arg["argument"]
+            .as_u64()
+            .ok_or("missing byte input argument")?;
+        let predicate = arg["predicate"].as_str().ok_or("missing byte predicate")?;
+        if !seen.insert(slot) || arg != &json!({"argument":slot, "predicate":predicate}) {
+            return Err(format!("invalid byte premise for claim {id}"));
+        }
+        if predicate == "byte" {
+            checks.push(format!("({slot}, .byte)"));
+        } else if predicate == "exact_words" {
+            checks.push(format!("({slot}, .words `{ns}.words)"));
+        } else {
+            let family = predicate
+                .strip_prefix("selected_")
+                .and_then(|k| k.parse::<u64>().ok())
+                .filter(|k| predicate == format!("selected_{k}"))
+                .ok_or("invalid byte predicate")?;
+            checks.push(format!("({slot}, .selected `{ns}.selected_{family})"));
+        }
+    }
+    Ok((root, format!("[{}]", checks.join(", "))))
+}
+
 const ADAPTER: &str = "HaleIR.Structural.Output.provides";
 
 fn slot(adapter: &Decl, name: &str) -> Result<usize, String> {
@@ -236,13 +282,20 @@ example : ∀ x, {} := @{}",
             .map(|i| format!("`{ns}.Request.r{i}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let mut observation = |kind: &str, root: &str| {
+        let mut observation = |kind: &str, root: &str, premises: &str| {
             writeln!(checks, "run_cmd Lean.Elab.Command.liftTermElabM do
-  checkOutput `HaleIR.Structural.Output.{kind} `{root} `{ns}.f{reference} `{ns}.source `{ns}.stream {budget} [{calls}]").unwrap();
+  checkOutput `HaleIR.Structural.Output.{kind} `{root} `{ns}.f{reference} `{ns}.source `{ns}.stream {budget} [{calls}] {premises}").unwrap();
         };
-        observation("Provides", name);
-        if let Some(fit) = bound.get("word_fit") {
-            let root = theorem(fit, "theorem")?;
+        observation("Provides", name, "[]");
+        let fit = if let Some(fit) = bound.get("word_fit") {
+            Some((theorem(fit, "theorem")?, "[]".to_owned()))
+        } else {
+            bound
+                .get("conditional_word_fit")
+                .map(|fit| conditions(fit, id, parent))
+                .transpose()?
+        };
+        if let Some((root, premises)) = fit {
             let ready = get(root)?;
             let references = indices(ready.type_uses.iter(), &format!("{ns}.f"));
             // Ready.mk is a constructor. Its argument positions do not
@@ -280,7 +333,7 @@ example : ∀ x, {} := @{}",
                 return Err(format!("byte range dependency mismatch for {root}"));
             }
 
-            observation("Ready", root);
+            observation("Ready", root, &premises);
         }
     }
     if checks.is_empty() {

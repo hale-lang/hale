@@ -3104,9 +3104,28 @@ The generated `selected_K` definitions state the inferred predicates
 over the same inductive types as the source equations. In the presence
 of remaining input premises, `HaleIR.EquationsN.conditionalReady`
 states those implications for every member and the reference. This
-is an auxiliary theorem in the generated package. It supplies no
-unconditional `word_fit` evidence. Closing all premises at the public
-reference permits the usual `_bytes` root.
+is a conditional theorem in the generated package. Closing all premises
+at the public reference permits the usual unconditional `_bytes` root.
+
+When the full set of remaining premises can be represented as byte
+predicates, `sequence_bounds[].conditional_word_fit` identifies that
+existing theorem, its adapter and the ordered `requires` list. Each
+`argument` is the zero-based position in the public signature.
+`byte` requires the word's unsigned value to be below 256.
+`exact_words` requires that bound for every word in the lossless
+output view of the argument. `selected_K` applies the named predicate
+in the claim's equation namespace to that argument. Its constructor
+equations specify exactly which fields are constrained and how the
+predicate recurses. The index K is local to that projection.
+
+Ingestion reconstructs every implication against the compiled reference
+signature. It checks the complete argument and premise vectors on each
+member and the reference, as well as the original adapter and producer
+dependencies. The entry is mutually exclusive with `word_fit`. A premise
+outside these forms leaves the implication in the Lean package without
+a conditional inventory entry. No model or linked claim is added.
+A caller using `Ready.write` must still establish the listed predicates
+and a fitting destination.
 
 In `plan_ranges.hl`, `expand` requires byte-valued `Literal` fields and
 passes unrestricted `Copy` distances to the window and lookup checks.

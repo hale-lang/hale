@@ -3136,6 +3136,33 @@ fn structural_command<'a>(
 /// own dependency list allows.
 const STRUCTURAL_FUNCTIONS: usize = 192;
 
+// Report existing auxiliary implications only if the complete vector of
+// premises is represented. Never drop an index or arithmetic constraint.
+fn byte_premises(p: &hale_types::proof::structural::Proof<'_>) -> Option<Vec<serde_json::Value>> {
+    use hale_model::proof::structural::Sort;
+    use hale_types::proof::structural::range::indexed::Requirement;
+    let plan = p.bytes.as_ref()?.transport.as_ref()?;
+    let output = p.capacity.as_ref()?.result;
+    let f = p.spec.1;
+    if plan.inputs.is_empty() {
+        return None;
+    }
+    plan.inputs
+        .iter()
+        .map(|&j| {
+            if plan.contracts.inputs.get(&(f, j)) != Some(&Requirement::Selected) {
+                return None;
+            }
+            let predicate = match p.program.functions[f].inputs[j] {
+                Sort::Word => "byte".to_owned(),
+                Sort::Data(k) if k == output => "exact_words".to_owned(),
+                Sort::Data(k) => format!("selected_{k}"),
+            };
+            Some(serde_json::json!({"argument": j, "predicate": predicate}))
+        })
+        .collect()
+}
+
 /// The functions a projection defines: those of the claim, then those
 /// only its command calls, such as a digest of a decoded list. The
 /// second part takes no part in the claim's proof, so its rewriting
@@ -3441,6 +3468,12 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                                     record["word_fit"] = serde_json::json!({
                                         "theorem":format!("{parent}_bytes"), "adapter":format!("{parent}_buffer"),
                                         "proves":"each_word_fits_one_byte", "scope":"model"
+                                    });
+                                } else if let Some(requires) = byte_premises(p) {
+                                    record["conditional_word_fit"] = serde_json::json!({
+                                        "theorem": format!("HaleIR.Equations{}.conditionalReady", row.ordinal),
+                                        "adapter": format!("{parent}_buffer"), "scope":"model",
+                                        "proves":"each_word_fits_one_byte", "requires":requires
                                     });
                                 }
                                 sequence_bounds.push(record);

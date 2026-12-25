@@ -46,17 +46,33 @@ private def checkCapacity (root span : Name) (budget : Nat)
       mkAppM ``LE.le #[mkApp (mkConst span) (mkApp (mkConst entry) tuple), size]
     return entry
 
+private inductive BytePremise where
+  | byte
+  | words (read : Name)
+  | selected (predicate : Name)
+
 private def checkOutput (kind root ref source view : Name) (budget : Nat)
-    (requests : List Name) : MetaM Unit := do
+    (requests : List Name) (premises : List (Nat × BytePremise)) : MetaM Unit := do
   checkConjuncts root requests fun leaf => do
     let some call := leaf.getForallBody.getAppArgs[3]?
       | throwError "missing byte request for {root}"
     let some req := call.getAppFn.constName?
       | throwError "missing byte constructor for {root}"
     unless requests.contains req do throwError "unexpected byte request for {root}"
-    checkArguments root ref budget leaf fun xs size =>
-      mkAppM kind #[mkConst source, mkAppN (mkConst req) xs, mkConst view,
+    checkArguments root ref budget leaf fun xs size => do
+      let mut goal ← mkAppM kind #[mkConst source, mkAppN (mkConst req) xs, mkConst view,
         mkAppN (mkConst ref) xs, size]
+      -- Rebuild the same implication on every request, preserving order.
+      -- No manifest text is elaborated as an arbitrary Lean expression.
+      for (slot, premise) in premises.reverse do
+        let some arg := xs[slot]? | throwError "missing byte input {slot} for {root}"
+        let condition ← match premise with
+          | .byte => mkAppM ``LT.lt #[← mkAppM ``BitVec.toNat #[arg], toExpr (256 : Nat)]
+          | .words read => mkAppM `HaleIR.Structural.Output.Exact #[← mkAppM read #[arg]]
+          | .selected predicate => mkAppM predicate #[arg]
+        unless ← isProp condition do throwError "invalid byte predicate for {root}"
+        goal ← mkArrow condition goal
+      return goal
     return req
 
 -- Check the size interpretation on open constructor fields. This also
