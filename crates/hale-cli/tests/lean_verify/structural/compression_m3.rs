@@ -619,3 +619,79 @@ fn history_and_scores_do_not_replace_the_charged_word() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn two_decoders_share_one_output_and_terminal_contract() {
+    let dir = scratch("m3-decoder-contract");
+    copy_deflate(&dir);
+    let src = fs::read_to_string(repo().join("tests/lean/verification/sliding_window.hl")).unwrap();
+    let (base, _) = src.split_once("fn main()").unwrap();
+    // Exercise both call paths and keep all existing claims. The direct
+    // refinement uses the actual results of both projected functions.
+    let base = base.replacen("    baseline,", "    baseline,\n    inflate,", 1);
+    let (functions, claims) = base.split_once("claims {").unwrap();
+    let (prior, last) = claims.split_once("    singlePassBaseline:").unwrap();
+    let last = last.trim_end().strip_suffix('}').unwrap();
+    let src = format!(
+        r#"{functions}group decoders = {{ inflate, inflateSinglePass }};
+group scalarDecoders = {{ inflate }};
+claims {{{prior}    boundedFrame: require refines(all scalarDecoders, baseline);
+    singlePassBaseline:{last}    sameFrame: require refines(all decoders, frameSpec);
+    sameDecoder: require refines(all singlePassDecoders, inflate);
+}}
+
+fn main() {{
+    let end = Octets {{ node: Item::End }};
+    let input = put(136, end);
+    println(status(inflate(input, 2)) + status(inflateSinglePass(input, 2)));
+}}
+"#
+    );
+    let manifest = project(&dir, &src, true, 23, &(0..23).collect::<Vec<_>>());
+    assert_eq!(manifest["theorems"][21]["name"], "sameFrame");
+    assert_eq!(manifest["theorems"][22]["name"], "sameDecoder");
+    let functions = manifest["structural_projections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["ordinal"] == 22)
+        .unwrap()["functions"]
+        .as_array()
+        .unwrap();
+    let entry = |name: &str| {
+        functions
+            .iter()
+            .find(|f| f["name"].as_str().unwrap().rsplit("__").next() == Some(name))
+            .unwrap()["index"]
+            .as_u64()
+            .unwrap()
+    };
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    let direct = proof
+        .lines()
+        .find(|l| l.starts_with("theorem c_22_projection "))
+        .unwrap();
+    let left = entry("inflateSinglePass");
+    let right = entry("inflate");
+    assert!(direct.contains(&format!(
+        "Runs source (.call (.r{left} x0 x1)) value ↔ Runs source (.call (.r{right} x0 x1)) value"
+    )));
+    let bound = manifest["sequence_bounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["ordinal"] == 21)
+        .unwrap();
+    assert_eq!(bound["word_fit"]["theorem"], "c_21_capacity_bytes");
+    // The closed command exercises an invalid header. Its status is
+    // insensitive to room. A shifted capacity still loses all four
+    // dependent open-input refinements and preserves the scalar result.
+    let changed = src.replace(
+        "return readBytesSinglePass(prefix(xs, 0, 0), n);",
+        "return readBytesSinglePass(prefix(xs, 0, 0), n + 1);",
+    );
+    assert_ne!(src, changed);
+    let mismatch = project(&dir, &changed, true, 23, &(0..19).collect::<Vec<_>>());
+    assert_eq!(mismatch["theorems"][18]["name"], "boundedFrame");
+    fs::remove_dir_all(&dir).unwrap();
+}
