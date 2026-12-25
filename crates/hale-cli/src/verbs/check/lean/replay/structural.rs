@@ -3,7 +3,7 @@
 //! never an axiom, evaluator result or application-specific proof script.
 use hale_model::proof::structural::{Equations, Op, Sort, Value};
 use hale_types::proof::structural::{
-    BitLaw, Capacity, Comparison, Derivation, Guarded, Lemma, Prefix, Proof, Recovery,
+    BitLaw, Capacity, Comparison, Derivation, Guarded, Lemma, Prefix, Proof, Recovery, RewriteProof,
 };
 use std::{
     cell::RefCell,
@@ -811,26 +811,6 @@ impl Replay<'_> {
                     writeln!(out, "namespace {ns}").unwrap();
                     let (a, b) = (step.entry, step.reference);
                     let entry = &self.program.functions[a];
-                    let binders = entry
-                        .inputs
-                        .iter()
-                        .enumerate()
-                        .map(|(n, t)| format!(" (x{n} : {})", sort(*t)))
-                        .collect::<String>();
-                    let args = (0..entry.inputs.len())
-                        .map(|n| format!(" x{n}"))
-                        .collect::<String>();
-                    let evidence = self.cached_equality(a, b, &args).unwrap_or_else(|| {
-                        self.evidence_in(out, &child_ns, a, b, &step.proof, "", depth + 1)
-                    });
-                    writeln!(
-                        out,
-                        "theorem equality{binders} : f{a}{args} = f{b}{args} := by
-  {evidence}
-end {ns}"
-                    )
-                    .unwrap();
-                    self.record_equality(a, b, format!("{child_ns}.equality"));
                     let actual = step
                         .args
                         .iter()
@@ -838,7 +818,42 @@ end {ns}"
                         .collect::<String>();
                     let context = term(&step.context);
                     let ty = sort(entry.result);
-                    let mut equality = format!("({ns}.equality{actual})");
+                    let mut equality = match &step.proof {
+                        RewriteProof::Restricted(lemma) => {
+                            // This induction quantifies a projected register. Apply
+                            // it at this site only. Conversion checks the arguments
+                            // on both ends of the enclosing transitivity step.
+                            let Sort::Data(k) = entry.inputs[0] else {
+                                unreachable!()
+                            };
+                            prove(out, &a.to_string(), k, lemma);
+                            writeln!(out, "end {ns}").unwrap();
+                            format!("({ns}.induction_{a}{actual})")
+                        }
+                        RewriteProof::Universal(proof) => {
+                            let binders = entry
+                                .inputs
+                                .iter()
+                                .enumerate()
+                                .map(|(n, t)| format!(" (x{n} : {})", sort(*t)))
+                                .collect::<String>();
+                            let args = (0..entry.inputs.len())
+                                .map(|n| format!(" x{n}"))
+                                .collect::<String>();
+                            let evidence = self.cached_equality(a, b, &args).unwrap_or_else(|| {
+                                self.evidence_in(out, &child_ns, a, b, proof, "", depth + 1)
+                            });
+                            writeln!(
+                                out,
+                                "theorem equality{binders} : f{a}{args} = f{b}{args} := by
+  {evidence}
+end {ns}"
+                            )
+                            .unwrap();
+                            self.record_equality(a, b, format!("{child_ns}.equality"));
+                            format!("({ns}.equality{actual})")
+                        }
+                    };
                     if step.reverse {
                         equality = format!("(Eq.symm {equality})");
                     }

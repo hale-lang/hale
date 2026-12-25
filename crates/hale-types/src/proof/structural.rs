@@ -149,7 +149,15 @@ pub struct Rewrite {
     pub context: Value,
     pub args: Vec<Value>,
     pub reverse: bool,
-    pub proof: Derivation,
+    pub proof: RewriteProof,
+}
+
+/// A local induction may quantify a masked argument. Such an equation
+/// may be instantiated here but never cached as an unrestricted fact.
+#[derive(Debug)]
+pub enum RewriteProof {
+    Universal(Derivation),
+    Restricted(Lemma),
 }
 
 /// One independently proved universal equation used while reducing
@@ -245,7 +253,10 @@ impl Derivation {
             Self::Measure(plan) => plan.steps.len(),
             Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => steps
                 .iter()
-                .map(|step| 1 + step.proof.extra_inductions())
+                .map(|step| match &step.proof {
+                    RewriteProof::Universal(p) => 1 + p.extra_inductions(),
+                    RewriteProof::Restricted(_) => 1,
+                })
                 .sum(),
             Self::Direct(_)
             | Self::Congruence { .. }
@@ -275,7 +286,10 @@ impl Derivation {
                 uses(outer) || steps.iter().any(|s| s.proof.uses_offsets())
             }
             Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => {
-                steps.iter().any(|s| s.proof.uses_offsets())
+                steps.iter().any(|s| match &s.proof {
+                    RewriteProof::Universal(p) => p.uses_offsets(),
+                    RewriteProof::Restricted(lemma) => uses(lemma),
+                })
             }
             _ => false,
         }
@@ -299,7 +313,10 @@ impl Derivation {
             | Self::Precompose { outer: l, .. } => uses(l),
             Self::Measure(m) => !m.laws.is_empty(),
             Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => {
-                steps.iter().any(|s| s.proof.uses_bits())
+                steps.iter().any(|s| match &s.proof {
+                    RewriteProof::Universal(p) => p.uses_bits(),
+                    RewriteProof::Restricted(lemma) => uses(lemma),
+                })
             }
             Self::Compose(c) => uses(&c.outer) || uses(&c.inner),
             Self::FoldPrefixes { helper, cases, .. } => uses(helper) || prefixes(cases),
@@ -932,7 +949,7 @@ pub(super) fn try_refinement<'a>(
                         })
                         .ok_or(why)
                 })
-                .map_err(|why| match reduce::witness(ir, *family, f, spec) {
+                .map_err(|why| match reduce::witness(ir, *family, f, spec, batch.search) {
                     Some(example) => Refusal::Violated(example),
                     None => why.report(&imp.name, &decl.name, exhausted),
                 })?;

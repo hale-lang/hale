@@ -855,6 +855,25 @@ fn main() {}
     // With a carried -1 and next byte 8 the original dividend is -248.
     // Truncating the carry to one byte changes divisibility by 31.
     project(&dir, &src.replace("xs, 0, 0", "xs, 1, -1"), true, 2, &[]);
+    let m = project(&dir, src, false, 2, &[]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    let m = project(&dir, src, true, 2, &[1]);
+    let row = &m["not_emitted"][0];
+    assert_eq!(row["verdict"], "violated");
+    let reason = row["reason"].as_str().unwrap();
+    assert!(reason.contains("More(8, End()), -1, -1"), "{reason}");
+    assert!(reason.contains("returns Missing()") && reason.contains("returns Invalid()"));
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert!(!proof.contains("theorem c_0 :"));
+    assert!(proof.contains("theorem c_1_projection :"));
+    // Discovery must also work without any declared private comparison.
+    let solo = src.replace("headerLaw: require refines(all parsers, fields);", "");
+    assert!(check(&dir, &solo).lines().any(|l| {
+        l.starts_with("theorem induction_") && l.matches("x2 &&& (255#64)").count() == 2
+    }));
+    let unsafe_seed = solo.replace("xs, 0, 0", "xs, 1, 256");
+    let m = project(&dir, &unsafe_seed, true, 1, &[]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -951,5 +970,139 @@ fn main() {}
             .iter()
             .all(|r| r["verdict"] == "violated"));
     }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_refuted_recurrence_can_still_agree_inside_an_initialized_consumer() {
+    let dir = scratch("scoped-comparison");
+    let src = r#"type Readings { node: Reading = Reading::Done; }
+type Reading = enum { Done, Step(Int, Readings), Recalibrate(Int, Readings) };
+
+fn selectChannel(xs: Readings, previous: Int) -> Int {
+    return match xs.node {
+        Reading::Done -> 0,
+        Reading::Step(x, rest) -> if x < 0 {
+            selectChannel(rest, x & 63)
+        } else { (previous * 128 + (x & 127)) % 11 },
+        Reading::Recalibrate(x, rest) -> selectChannel(rest, x & 63),
+    };
+}
+fn reference(xs: Readings, previous: Int) -> Int {
+    return match xs.node {
+        Reading::Done -> 0,
+        Reading::Step(x, rest) -> if x < 0 {
+            reference(rest, x & 63)
+        } else { ((x & 127) | ((previous & 63) << 7)) % 11 },
+        Reading::Recalibrate(x, rest) -> reference(rest, x & 63),
+    };
+}
+
+fn post(y: Int) -> Int { return y + 1; }
+fn read(xs: Readings) -> Int { return post(selectChannel(xs, 2)); }
+fn expected(xs: Readings) -> Int { return post(reference(xs, 2)); }
+group loops = { selectChannel };
+group logs = { read };
+claims {
+    recurrence: require refines(all loops, reference);
+    outer: require refines(all logs, expected);
+}
+fn main() {}
+"#;
+    let first = "    recurrence: require refines(all loops, reference);";
+    let second = "    outer: require refines(all logs, expected);";
+    let reversed = src.replace(&format!("{first}\n{second}"), &format!("{second}\n{first}"));
+    assert_ne!(src, reversed);
+    for (s, proved) in [(src, 1usize), (reversed.as_str(), 0)] {
+        project(&dir, s, false, 2, &[]);
+        let m = project(&dir, s, true, 2, &[proved]);
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        assert!(proof.lines().any(|l| {
+            l.starts_with("theorem induction_") && l.matches("x1 &&& (63#64)").count() == 2
+        }));
+        assert!(!proof.contains("theorem equality "));
+        if lake().is_some() {
+            let (code, out, err) = run(
+                &[
+                    "ingest-lean",
+                    "--fold-imports",
+                    "--package",
+                    "pkg",
+                    "-o",
+                    "audit",
+                ],
+                &dir,
+            );
+            assert_eq!(code, 0, "{out} {err}");
+            let cov: Value =
+                serde_json::from_slice(&fs::read(dir.join("audit/coverage.json")).unwrap())
+                    .unwrap();
+            assert_eq!(cov["package"]["open_ordinals"], json!([1 - proved]));
+            assert_eq!(cov["package"]["model_theorems"], 1);
+            assert_eq!(cov["flagged"], json!([]));
+            fs::remove_dir_all(dir.join("audit")).unwrap();
+        }
+    }
+    project(&dir, &src.replace("xs, 2", "xs, 63"), true, 2, &[1]);
+    // The two resets are both bounded, but one would require a submask
+    // proof at the recursive call. A missing step cannot imply a violation.
+    let mixed = src.replace("rest, x & 63)\n", "rest, x & 15)\n");
+    assert_eq!(mixed.matches("rest, x & 15").count(), 2);
+    let m = project(&dir, &mixed, true, 2, &[]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    assert_eq!(m["not_emitted"][1]["verdict"], "uncertified");
+    for bad in [
+        src.replace("xs, 2", "xs, 64"),
+        src.replace("reference(xs, 2)", "reference(xs, 3)"),
+        src.replace("rest, x & 63", "rest, x"),
+        src.replace("post(reference(xs, 2))", "post(reference(xs, 2)) + 1"),
+        src.replace("fn read(xs: Readings)", "fn read(xs: Readings, n: Int)")
+            .replace(
+                "fn expected(xs: Readings)",
+                "fn expected(xs: Readings, n: Int)",
+            )
+            .replace("xs, 2));", "xs, n));"),
+    ] {
+        let m = project(&dir, &bad, true, 2, &[]);
+        assert!(m["not_emitted"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["verdict"] == "violated"));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn guard_literals_propose_inputs_but_do_not_decide_the_comparison() {
+    let dir = scratch("literal-guard");
+    let src = r#"type Trail { node: Step = Step::Done; }
+type Step = enum { Done, Record(Int, Trail) };
+fn value(xs: Trail) -> Int {
+    return match xs.node {
+        Step::Done -> 0,
+        Step::Record(x, tail) -> if x == 417 { 17 } else { value(tail) },
+    };
+}
+fn other(xs: Trail) -> Int {
+    return match xs.node {
+        Step::Done -> 0,
+        Step::Record(x, tail) -> if x == 417 { 18 } else { other(tail) },
+    };
+}
+group readers = { value };
+claims { reading: require refines(all readers, other); }
+fn main() {}
+"#;
+    let m = project(&dir, src, false, 1, &[]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    let m = project(&dir, src, true, 1, &[]);
+    let row = &m["not_emitted"][0];
+    assert_eq!(row["verdict"], "violated");
+    let reason = row["reason"].as_str().unwrap();
+    assert!(reason.contains("Record(417, Done())"), "{reason}");
+    assert!(reason.contains("returns 17") && reason.contains("returns 18"));
+    project(&dir, &src.replace("{ 18 }", "{ 17 }"), true, 1, &[0]);
     fs::remove_dir_all(dir).unwrap();
 }

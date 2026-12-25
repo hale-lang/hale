@@ -1129,9 +1129,49 @@ fn equation_with_search(
     ))
 }
 
+// Small arbitrary words can miss a parser's interesting branch.
+// Use literals from the actual comparison guards as additional payloads.
+// They only propose inputs. Neither a guard nor a failed proof is evidence
+// of a counterexample.
+fn guard_samples(ir: &Program, functions: [usize; 2], fuel: &mut usize) -> Option<Vec<i64>> {
+    let mut samples = vec![];
+    for f in functions {
+        let Equations::Cases(rows) = ir.functions[f].equations.as_ref().ok()? else {
+            continue;
+        };
+        for row in rows {
+            let mut work = vec![row];
+            while let Some(term) = work.pop() {
+                spend(fuel, 1).ok()?;
+                let Branch(_, test, yes, no) = term else {
+                    continue;
+                };
+                for arg in test.iter() {
+                    if let Lit(x) = arg {
+                        if !matches!(*x, -1..=1) && !samples.contains(x) {
+                            samples.push(*x);
+                            if samples.len() == 8 {
+                                return Some(samples);
+                            }
+                        }
+                    }
+                }
+                work.extend([no.as_ref(), yes.as_ref()]);
+            }
+        }
+    }
+    Some(samples)
+}
+
 // A counterexample is two different closed executions. Exhausting
 // this search says nothing about the existence of other inputs.
-pub(super) fn witness(ir: &Program, family: usize, actual: usize, spec: usize) -> Option<String> {
+pub(super) fn witness(
+    ir: &Program,
+    family: usize,
+    actual: usize,
+    spec: usize,
+    search: bool,
+) -> Option<String> {
     let mut fuel = 65536;
     let variants = &ir.families[family].variants;
     let mut leaves = vec![];
@@ -1200,15 +1240,33 @@ pub(super) fn witness(ir: &Program, family: usize, actual: usize, spec: usize) -
         }
         Some(leaf)
     };
-    let mut run =
-        |f, args: &[Value]| reduce(ir, Apply(f, args.to_vec()), None, DEPTH, &mut fuel).ok();
+    let run = |f, args: &[Value], fuel: &mut usize| {
+        reduce(ir, Apply(f, args.to_vec()), None, DEPTH, fuel).ok()
+    };
     // Sample a second layer as well. A function dropping the tail of
     // a list can agree on every tree of depth one. Cap each frontier
     // and charge both closed executions against the same fuel budget.
-    let mut children = leaves;
-    for _ in 0..2 {
+    let mut children = vec![];
+    let rounds = if search { 3 } else { 2 };
+    for round in 0..rounds {
+        if round == 1 && children.is_empty() {
+            continue;
+        }
+        // Preserve both original frontiers and their budget. Only use
+        // the remaining fuel for shallow inputs drawn from the guards.
+        let probes = if round == 2 {
+            guard_samples(ir, [actual, spec], &mut fuel)?
+        } else {
+            vec![]
+        };
+        let tails = if round == 1 { &children } else { &leaves };
+        let seeds = if round == 2 {
+            probes.len()
+        } else {
+            tails.len().clamp(3, 12)
+        };
         let mut next = vec![];
-        for seed in 0..children.len().clamp(3, 12) {
+        for seed in 0..seeds {
             for (tag, (_, fields)) in variants.iter().enumerate() {
                 // An embedded family is an independent input. A value
                 // from the induction spine never witnesses its type.
@@ -1218,9 +1276,9 @@ pub(super) fn witness(ir: &Program, family: usize, actual: usize, spec: usize) -
                     .map(|(i, t)| {
                         let n = i + seed;
                         if *t == Sort::Data(family) {
-                            return children.get(n % children.len().max(1)).cloned();
+                            return tails.get(n % tails.len().max(1)).cloned();
                         }
-                        extra(*t, [0, 1, -1][n % 3])
+                        extra(*t, probes.get(seed).copied().unwrap_or([0, 1, -1][n % 3]))
                     })
                     .collect::<Option<Vec<_>>>()
                 else {
@@ -1239,7 +1297,7 @@ pub(super) fn witness(ir: &Program, family: usize, actual: usize, spec: usize) -
                     for &t in &inputs[1..] {
                         args.push(extra(t, n)?);
                     }
-                    let (a, b) = (run(actual, &args)?, run(spec, &args)?);
+                    let (a, b) = (run(actual, &args, &mut fuel)?, run(spec, &args, &mut fuel)?);
                     if a != b {
                         let tail = args[1..]
                             .iter()
@@ -1255,13 +1313,13 @@ pub(super) fn witness(ir: &Program, family: usize, actual: usize, spec: usize) -
                         ));
                     }
                 }
-                if fields.iter().any(|t| matches!(t, Sort::Data(_))) && next.len() < 32 {
+                if round == 0
+                    && fields.iter().any(|t| matches!(t, Sort::Data(_)))
+                    && next.len() < 32
+                {
                     next.push(input);
                 }
             }
-        }
-        if next.is_empty() {
-            break;
         }
         children = next;
     }
