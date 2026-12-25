@@ -594,6 +594,9 @@ def later (b : Bytes) (fs : List Int) : Nat → Nat → Bool
     or registers a handler. -/
 def started (b : Bytes) (runs : List (String × List Int)) : Option Launch := do
   let t ← Starts.of b
+  -- What runs before `main` stores nothing over the data either.
+  let (boot,_) ← forwarded (← openModule b)
+  guard (boot.writes.all fun w => t.data.all fun (a,size,_) => w.hi ≤ a || a+size ≤ w.lo)
   let c ← command b
   let runs ← runs.mapM fun (n,zero) => (named b n).map fun f => ((f : Int),zero)
   let (l,stop) ← launched c b t runs 65536 0 {} {}
