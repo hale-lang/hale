@@ -632,6 +632,37 @@ pub struct SampledOutput {
     pub slot: usize,
     /// Word expressions over the draw followed by coordinate indices.
     pub arguments: Vec<Term>,
+    /// The workers and the collector, when no single loop visits the cells.
+    pub crew: Option<SampledCrew>,
+}
+
+/// One worker's `run`: ranges, then a cell's draws, then one message.
+#[derive(Clone, Debug)]
+pub struct SampledTask {
+    /// Positive bounds in outer-to-inner order, all zero based.
+    pub dims: Vec<u64>,
+    /// The coordinates it sends, over the range indices.
+    pub coords: Vec<Term>,
+    /// Draws taken for each cell, a share of the command's.
+    pub draws: u64,
+    /// Update operands over the range indices, then the draw. The
+    /// accumulator's operand is zero.
+    pub arguments: Vec<Term>,
+}
+
+/// Workers that each send `coordinates, partial total` over one topic,
+/// and the locus that adds them into its cells and prints.
+#[derive(Clone, Debug)]
+pub struct SampledCrew {
+    pub header: Vec<SampledLine>,
+    pub tasks: Vec<SampledTask>,
+    /// The collector's cell, over the coordinates of a message.
+    pub index: Term,
+    pub size: u64,
+    /// The number of messages after which the collector prints.
+    pub expect: u64,
+    /// How many of the workers have a thread of their own.
+    pub threads: u64,
 }
 
 /// Source literal passed to a header print, before decimal rendering.
