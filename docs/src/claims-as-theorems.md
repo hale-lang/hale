@@ -219,6 +219,8 @@ In `archive_flags.hl` the same direct update stores the low bit of each of 16 ch
 
 A worker can mix inlined updates and helper calls. For `unboundedReplay` in `ring_telemetry.hl`, when `Record` inlines the update, the proof checks the stored byte, its link to the old history and the copy passed to recursion. An `Echo` that calls the helper after a lookup uses the execution theorem for that call. Changing the byte mask can leave the sample digest unchanged while breaking the universal proof.
 
+In `stored.hl`, `roundtrip` and `delivered` use the retained `encode` entry. Look under `prior.frame` for `blocks`, the `trailer` helper and the initial words `[1, 0, 0]`. The `ProcessWrapped` proof passes the entire encoded result to the initialized reader. It assumes that the caller supplies that same live, immutable image to the second entry. For `detects`, the prefix is inside `corrupt`. A `Pipes` proof follows both calls, starting with `[1, 0, 1]` and ending with two copies of the decoded output. Both proofs keep the flag fixed only while the recursive calls preserve it. In `settled_journal.hl`, the same method checks the opening balance, entry count, fee and every receipt field. Swapping the closing balance and count can leave the printed total unchanged.
+
 ```sh
 # Check linked native and Wasm artifacts end to end
 src=tests/lean/verification/ordinary.hl

@@ -1,0 +1,369 @@
+//! A retained, initialized prefix writer. Derive the induction over the
+//! exact recursive child and the registers that may vary. Resolve each
+//! transition against the decoded worker and both of its boundary frames.
+use super::super::super::super::buffer;
+use super::*;
+use replay::structural_term as term;
+use spine::{Composition, Framed, Piece};
+
+const COMPOSE: &str = r#"
+namespace HaleWasm.Heap.Spine
+
+deriving instance DecidableEq for WriterPlan
+
+def ProcessWrapped (b : Bytes) (writer : Entry) (terminal wrapper : List Nat)
+    (reader : Entry) (args : List HaleWord.W) (x z : Image) : Prop :=
+  ∃ y, Wraps b writer terminal wrapper x y ∧ Processes b reader args y z
+
+end HaleWasm.Heap.Spine
+"#;
+
+pub(super) fn library(out: &mut String) {
+    builder::library(out);
+    if !out.contains(COMPOSE) {
+        out.push_str(COMPOSE);
+    }
+}
+
+pub(super) fn relation(ns: &str) -> String {
+    format!("ProcessWrapped artifactBytes {ns}Prior.entry {ns}Prior.terminal {ns}Prior.wrapper {ns}entry")
+}
+
+pub(super) fn retained(p: &Program, c: &Composition, w: &Framed, bytes: &[u8]) -> bool {
+    let matches = |i: usize, input: bool| {
+        let f = &p.functions[i];
+        buffer::record_signature(bytes, &f.name, input, f.inputs.len() - usize::from(input))
+            == Some(true)
+    };
+    matches(w.worker, true) && matches(w.terminal, false) && matches(c.inner, true)
+}
+
+// Each copy applies to the entire new prefix and its suffix *before*
+// another push. A copy of the final value alone would be insufficient.
+struct Chain {
+    operations: Vec<String>,
+    result: String,
+    steps: String,
+}
+
+fn chain(label: &str, middle: usize, pieces: &[Piece], mut suffix: String) -> Chain {
+    let mut steps = String::new();
+    let mut operations = vec![];
+    for piece in pieces {
+        match piece {
+            Piece::Push(tag, w) => {
+                let word = term(w);
+                operations.push(format!(".push {tag} [some {word}, none]"));
+                writeln!(steps, "  refine Builds.push ?_").unwrap();
+                suffix = format!("(D{middle}.c{tag} {word} {suffix})");
+            }
+            Piece::Copy => {
+                operations.push(".copy".to_owned());
+                writeln!(steps, "  refine Builds.copy ({label}_copy {suffix}) ?_").unwrap();
+            }
+            Piece::Invoke(..) => unreachable!("framed writes only use direct pushes"),
+        }
+    }
+    steps.push_str("  exact Builds.nil\n");
+    Chain {
+        operations,
+        result: suffix,
+        steps,
+    }
+}
+
+fn action(
+    out: &mut String,
+    plans: &[String],
+    index: usize,
+    name: &str,
+    bind: &str,
+    env: &[String],
+    call: &str,
+    ops: &[String],
+) {
+    let slot = index % machine::STAGES_PER_PROOF;
+    let group = index / machine::STAGES_PER_PROOF;
+    writeln!(
+        out,
+        "theorem {name}{bind} :
+    ({}).eval {} = some ({call} {}) := by
+  have hs := congrArg (fun ps : List WriterPlan => ps[{slot}]?.getD .reject) knownStages{group}
+  simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some] at hs
+  rw [hs]",
+        plans[index],
+        lean_list(env),
+        lean_list(ops)
+    )
+    .unwrap();
+    accumulator::simplify_action(
+        out,
+        concat!(
+            ", Piece.mapWords, WriterPlan.eval, BitVec.zero_xor, BitVec.xor_zero, ",
+            "List.cons_append, List.nil_append, List.length_cons, List.length_nil, ",
+            "BitVec.and_comm, BitVec.xor_comm"
+        ),
+        "framed writer",
+    );
+}
+
+fn applied(args: &[String]) -> String {
+    args.iter().map(|x| format!(" {x}")).collect()
+}
+
+fn binders(vars: &str) -> String {
+    if vars.is_empty() {
+        String::new()
+    } else {
+        format!(" ({} : BitVec 64)", vars.trim())
+    }
+}
+
+pub(super) fn emit(
+    label: &str,
+    out: &mut String,
+    p: &Program,
+    input: usize,
+    c: &Composition,
+    w: &Framed,
+) {
+    let middle = w.middle;
+    let dynamic = w
+        .fixed
+        .iter()
+        .enumerate()
+        .filter_map(|(j, &fixed)| (!fixed).then_some(j))
+        .collect::<Vec<_>>();
+    let free = dynamic
+        .iter()
+        .map(|j| format!(" x{}", j + 1))
+        .collect::<String>();
+    let bind = binders(&free);
+    let initial = w
+        .initial
+        .iter()
+        .map(|n| term(&Value::Lit(*n)))
+        .collect::<Vec<_>>();
+    let mut regs = initial.clone();
+    for j in &dynamic {
+        regs[*j] = format!("x{}", j + 1);
+    }
+    let generalize = if free.is_empty() {
+        String::new()
+    } else {
+        format!(" generalizing{free}")
+    };
+    let payload = format!("x{}", w.initial.len() + 1);
+    writeln!(
+        out,
+        "def terminal : List Nat := {}
+def wrapper : List Nat := {}
+set_option cbv.maxSteps 1000000
+set_option maxRecDepth 32768
+set_option linter.unusedSimpArgs false
+set_option linter.unusedVariables false",
+        lean_list(p.functions[w.terminal].name.as_bytes()),
+        lean_list(p.functions[c.inner].name.as_bytes())
+    )
+    .unwrap();
+    let mut plans = vec!["readSeed artifactBytes entry terminal".to_owned()];
+    plans.extend((0..w.arms.len()).map(|t| format!("readFold artifactBytes entry terminal {t}")));
+    if !w.inline {
+        plans.push("readWrapped artifactBytes entry terminal wrapper".to_owned());
+    }
+    machine::known_stages(out, &plans);
+    let mut cases = String::new();
+    for (tag, arm) in w.arms.iter().enumerate() {
+        let args = arm.arguments.iter().map(term).collect::<Vec<_>>();
+        let mut env = regs.clone();
+        let (vars, call, source, tail, rule) = if let Some(end) = &arm.terminal {
+            env.insert(0, "(0#64)".to_owned());
+            let seed = chain(
+                label,
+                middle,
+                &end.pieces,
+                format!("D{middle}.c{}", end.empty),
+            );
+            action(
+                out,
+                &plans,
+                0,
+                &format!("seedAction{tag}"),
+                &bind,
+                &args,
+                &format!(".seed {}", end.empty),
+                &seed.operations,
+            );
+            writeln!(
+                out,
+                "theorem seed{tag}{bind} :
+    Seeds artifactBytes entry terminal {} (Output.image {}) := by
+  refine .seed rfl (seedAction{tag}{free}) ?_
+{}",
+                lean_list(&args),
+                seed.result,
+                seed.steps
+            )
+            .unwrap();
+            writeln!(cases, "  | c{tag} => exact step{tag}{free}").unwrap();
+            (
+                free.clone(),
+                ".finish",
+                format!("D{input}.c{tag}"),
+                seed.result,
+                format!(".finish rfl rfl (action{tag}{free}) (seed{tag}{free})"),
+            )
+        } else {
+            env.insert(0, payload.clone());
+            let next = dynamic.iter().map(|j| args[*j].clone()).collect::<Vec<_>>();
+            let ys = format!("(f{} xs{})", w.worker, applied(&args));
+            writeln!(
+                cases,
+                "  | c{tag} {payload} xs ih => exact step{tag}{free} {payload} xs (ih{})",
+                applied(&next)
+            )
+            .unwrap();
+            (
+                format!("{free} {payload}"),
+                ".recur",
+                format!("(D{input}.c{tag} {payload} xs)"),
+                ys,
+                format!(".recur rfl rfl (action{tag}{free} {payload}) ih"),
+            )
+        };
+        let built = chain(label, middle, &arm.pieces, tail.clone());
+        let mut vars = binders(&vars);
+        action(
+            out,
+            &plans,
+            tag + 1,
+            &format!("action{tag}"),
+            &vars,
+            &env,
+            &format!("{call} {}", lean_list(&args)),
+            &built.operations,
+        );
+        if arm.terminal.is_none() {
+            write!(vars," (xs : D{input}) (ih : Folds artifactBytes entry terminal {} (Input.image xs) (Output.image {tail}))",lean_list(&args)).unwrap();
+        }
+        writeln!(
+            out,
+            "theorem step{tag}{vars} :
+    Folds artifactBytes entry terminal {} (Input.image {source}) (Output.image {}) := by
+  refine {rule} ?_
+{}",
+            lean_list(&regs),
+            built.result,
+            built.steps
+        )
+        .unwrap();
+    }
+    writeln!(
+        out,
+        "theorem _root_.{label}_all (x : D{input}){bind} :
+    Folds artifactBytes entry terminal {} (Input.image x) (Output.image (f{} x{})) := by
+  induction x{generalize} with
+{cases}",
+        lean_list(&regs),
+        w.worker,
+        applied(&regs)
+    )
+    .unwrap();
+    let prefix = chain(
+        label,
+        middle,
+        &w.prefix,
+        format!("(f{} x{})", w.worker, applied(&initial)),
+    );
+    let init = dynamic
+        .iter()
+        .map(|j| initial[*j].clone())
+        .collect::<Vec<_>>();
+    let start = format!("(f{} x{})", w.worker, applied(&initial));
+    writeln!(
+        out,
+        "theorem _root_.{label}_start (x : D{input}) :
+    Folds artifactBytes entry terminal {} (Input.image x) (Output.image {start}) :=
+  {label}_all x{}",
+        lean_list(&initial),
+        applied(&init)
+    )
+    .unwrap();
+    if w.inline {
+        writeln!(
+            out,
+            "def assembled (x : D{input}) := {}
+def operations : List (Piece HaleWord.W) := {}
+theorem _root_.{label}_map (x : D{input}) :
+    Builds artifactBytes entry [] operations (Output.image {start}) (Output.image (assembled x)) := by
+{}",
+            prefix.result,
+            lean_list(&prefix.operations),
+            prefix.steps
+        )
+        .unwrap();
+        return;
+    }
+    action(
+        out,
+        &plans,
+        plans.len() - 1,
+        "wrapperAction",
+        "",
+        &[],
+        &format!(".recur {}", lean_list(&initial)),
+        &prefix.operations,
+    );
+    writeln!(
+        out,
+        "theorem _root_.{label}_map (x : D{input}) :
+    Wraps artifactBytes entry terminal wrapper (Input.image x) (Output.image (f{} x)) := by
+  refine .wrap wrapperAction ({label}_start x) ?_
+{}",
+        c.inner, prefix.steps
+    )
+    .unwrap();
+}
+
+pub(super) fn piped(ns: &str, arity: usize) -> String {
+    format!("Pipes artifactBytes {ns}Prior.entry {ns}Prior.terminal {ns}entry {arity} {ns}Prior.wrapper")
+}
+
+// The caller returns the reader's result through two arena boundaries,
+// the inlined initializer and the caller itself. No standalone invocation
+// of the prefix is claimed on this path.
+pub(super) fn pipe(
+    out: &mut String,
+    label: &str,
+    input: usize,
+    c: &Composition,
+    w: &Framed,
+    m: &spine::Machine,
+) {
+    let words = machine::words(m);
+    let arity = m.initial.len();
+    let seed = lean_list(
+        &w.initial
+            .iter()
+            .map(|v| term(&Value::Lit(*v)))
+            .collect::<Vec<_>>(),
+    );
+    let caller = c.inner;
+    let rel = piped("", arity);
+    writeln!(
+        out,
+        "set_option cbv.maxSteps 1000000 in
+set_option maxRecDepth 32768 in
+theorem pipeAction :
+    readPiped artifactBytes Prior.entry Prior.terminal entry {arity} Prior.wrapper =
+    some ({seed}, Prior.operations, {words}, [.copy, .copy]) := by
+  conv => lhs; checkedPlan
+  rfl
+theorem _root_.{label}_map (x : D{input}) :
+    {rel} (Prior.Input.image x) (Output.image (f{caller} x)) := by
+  refine .fold pipeAction ({label}_prior_start x) ({label}_prior_map x)
+    ({label}_last_map (Prior.assembled x)) ?_
+  exact .copy ({label}_copy (f{caller} x)) (.copy ({label}_copy (f{caller} x)) .nil)"
+    )
+    .unwrap();
+}

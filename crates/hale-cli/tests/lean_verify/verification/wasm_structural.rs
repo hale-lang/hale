@@ -2452,21 +2452,200 @@ def main (args : List String) : IO Unit := do
 // replay and the forged checksum independent of test order.
 fn build_stored_reader(tag: &str) -> PathBuf {
     let dir = fixture("stored.hl", tag);
+    build_derived(&dir);
+    check_export(&dir, "0\n");
+    dir
+}
+
+// The four universal laws each carry a separate induction. Keep the
+// original module and all executable declarations, and check one entire
+// claim per kernel run so the tests can be scheduled independently.
+fn stored_claim(name: &str, tag: &str) -> PathBuf {
+    let dir = build_stored_reader(tag);
+    let src = fs::read_to_string(dir.join("main.hl")).unwrap();
+    let wanted = format!("{name}: require refines(");
+    let single = src
+        .lines()
+        .filter(|l| !l.contains("require refines(") || l.trim_start().starts_with(&wanted))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(single.matches("require refines(").count(), 1);
+    fs::write(dir.join("main.hl"), format!("{single}\n")).unwrap();
+    dir
+}
+
+#[test]
+fn stored_compositions_keep_all_original_laws_and_capacity_slots() {
+    if !available() {
+        return;
+    }
+    let dir = build_stored_reader("wasm-stored-inventory");
     let (code, out, err) = run(
         &[
-            "build",
-            "--lean-derive",
+            "verify",
             "main.hl",
             "--target",
             "wasm32",
-            "-o",
+            "--lean-derive",
+            "--lean",
+            "pkg",
+            "--lean-artifact",
             "app.wasm",
         ],
         &dir,
     );
     assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    assert_eq!(a["coverage"]["whole_program"], false);
+    let rows = a["bindings"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    for (n, (name, arity)) in [("corrupt", 1), ("scan", 6), ("stream", 7), ("stream", 7)]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(rows[n]["ordinal"], n);
+        assert_eq!(rows[n]["symbol"], name);
+        assert_eq!(a["entries"][n]["arity"], arity);
+        if n >= 2 {
+            assert_eq!(rows[n]["capacity"], format!("c_{n}_capacity"));
+            assert_eq!(rows[n]["initial_offset"], 0);
+            assert_eq!(rows[n]["forwarded_words"], 1);
+        }
+    }
+    let file = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert!(file.contains("from LinkedMap0_"));
+    assert!(file.contains("from LinkedMap2_"));
+}
+
+fn check_stored_composition(claim: &str, tag: &str, inline: bool) {
+    if !available() {
+        return;
+    }
+    let dir = stored_claim(claim, tag);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let b = &m["artifact"]["bindings"][0];
+    let prior = &b["prior"];
+    let frame = &prior["frame"];
+    assert_eq!(prior["symbol"], if inline { "corrupt" } else { "encode" });
+    assert_eq!(frame["symbol"], "blocks");
+    assert_eq!(frame["terminal_symbol"], "trailer");
+    assert_eq!(
+        frame["initial_words"],
+        serde_json::json!([1, 0, u8::from(inline)])
+    );
+    assert_eq!(b["initial_words"], serde_json::json!([0, 0, 0, 1, 0]));
+    if inline {
+        assert_eq!(frame["reader_symbol"], "scan");
+    } else {
+        assert!(frame.get("reader_symbol").is_none());
+    }
+    if claim == "delivered" {
+        assert_eq!(b["capacity"], "c_0_capacity");
+        assert_eq!(b["initial_offset"], 0);
+    }
+    audit_results(&dir, "app.wasm", &m, "frame_checked", None);
+    let mut wrong = m.clone();
+    wrong["artifact"]["bindings"][0]["prior"]["frame"]["initial_words"][2] =
+        serde_json::json!(u8::from(!inline));
+    audit_results(
+        &dir,
+        "app.wasm",
+        &wrong,
+        "switched_flag",
+        Some("recursive image evidence"),
+    );
+}
+#[test]
+fn a_corrupt_frame_uses_the_inline_writer_and_both_reader_copies() {
+    check_stored_composition("detects", "wasm-piped-detects", true);
+}
+#[test]
+fn a_stored_writer_replays_the_unbounded_round_trip() {
+    check_stored_composition("roundtrip", "wasm-wrapped-roundtrip", false);
+}
+#[test]
+fn a_stored_writer_replays_delivery_at_every_capacity() {
+    check_stored_composition("delivered", "wasm-wrapped-delivery", false);
+}
+#[test]
+fn a_different_nonzero_flag_still_reports_corruption_but_fails_the_caller_proof() {
+    if !available() {
+        return;
+    }
+    let dir = stored_claim("detects", "wasm-piped-flag");
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(
+        &dir,
+        &bytes,
+        &[0x20, 0, 0x20, 1, 0x42, 1, 0x42, 0, 0x42, 1, 0x10],
+        9,
+        2,
+    );
     check_export(&dir, "0\n");
-    dir
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("Artifact.lean:"),
+        "{out} {err}"
+    );
+    assert_eq!(
+        manifest(&dir)["artifact"]["bindings"][0]["prior"]["frame"]["initial_words"],
+        serde_json::json!([1, 0, 1])
+    );
+}
+#[test]
+fn journal_receipt_binds_every_field_even_when_the_printed_total_is_unchanged() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("settled_journal.hl", "wasm-journal-balance");
+    build_derived(&dir);
+    execute(&dir, 299, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let frame = &m["artifact"]["bindings"][0]["prior"]["frame"];
+    assert_eq!(frame["symbol"], "writeLines");
+    assert_eq!(frame["terminal_symbol"], "seal");
+    assert_eq!(frame["initial_words"], serde_json::json!([11, 0, 7]));
+    audit_results(&dir, "app.wasm", &m, "journal_checked", None);
+    let mut wrong = m.clone();
+    wrong["artifact"]["bindings"][0]["prior"]["frame"]["terminal_symbol"] =
+        serde_json::json!("archive");
+    audit_results(
+        &dir,
+        "app.wasm",
+        &wrong,
+        "journal_wrong_terminal",
+        Some("invalid writer or reader symbol"),
+    );
+    // Exchange just the stored balance and count in the terminal helper.
+    // Both are still included in the same sum printed by the command.
+    let mut bytes = fs::read(dir.join("app.wasm")).unwrap();
+    let site = |i: u8| {
+        let pattern = [0x22, 6, 0x20, i, 0x37, 0, 4, 0x20, 6];
+        let mut positions = bytes
+            .windows(pattern.len())
+            .enumerate()
+            .filter(|(_, xs)| *xs == pattern);
+        let p = positions.next().unwrap().0;
+        assert!(positions.next().is_none());
+        p + 3
+    };
+    let pair = (site(1), site(2));
+    bytes.swap(pair.0, pair.1);
+    fs::write(dir.join("app.wasm"), bytes).unwrap();
+    execute(&dir, 299, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("linked framed writer"),
+        "{out} {err}"
+    );
 }
 
 #[test]
@@ -2474,24 +2653,21 @@ fn stored_reader_checks_checksum_and_trailing_capacity_for_arbitrary_streams() {
     if !available() {
         return;
     }
-    let dir = build_stored_reader("wasm-stored-capacity");
+    let dir = stored_claim("bounded", "wasm-stored-capacity");
     let (code, out, err) = verify(&dir);
     assert_eq!(code, 0, "{out} {err}");
     let m = manifest(&dir);
     let a = &m["artifact"];
-    assert_eq!(
-        a["coverage"]["model_only_ordinals"],
-        serde_json::json!([0, 1, 3])
-    );
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
     assert_eq!(a["coverage"]["whole_program"], false);
     assert_eq!(a["entries"][0]["arity"], 7);
     let b = &a["bindings"][0];
-    assert_eq!(b["ordinal"], 2);
+    assert_eq!(b["ordinal"], 0);
     assert_eq!(b["symbol"], "stream");
     assert_eq!(b["forwarded_words"], 1);
     assert_eq!(b["initial_offset"], 0);
     assert_eq!(b["initial_words"], serde_json::json!([0, 0, 0, 1, 0]));
-    assert_eq!(b["capacity"], "c_2_capacity");
+    assert_eq!(b["capacity"], "c_0_capacity");
     audit_results(&dir, "app.wasm", &m, "stored_checked", None);
     check_stored_writer(&dir);
 
@@ -2522,7 +2698,7 @@ fn stored_reader_rejects_a_changed_checksum_modulus_despite_matching_output() {
     if !available() {
         return;
     }
-    let dir = build_stored_reader("wasm-stored-modulus");
+    let dir = stored_claim("bounded", "wasm-stored-modulus");
     // Change the modulus for the second checksum sum. All of main's
     // payloads are too short to distinguish the two divisors.
     let bytes = fs::read(dir.join("app.wasm")).unwrap();
