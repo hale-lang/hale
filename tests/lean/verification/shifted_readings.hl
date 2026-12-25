@@ -1,0 +1,52 @@
+// Shift the readings before clipping the stream. The bias is a word
+// like the budget, but only the second word limits the result.
+type Line { node: Link = Link::End; }
+type Link = enum { End, Item(Int, Line) };
+
+fn item(x: Int, xs: Line) -> Line { return Line { node: Link::Item(x, xs) }; }
+fn shifted(xs: Line, bias: Int) -> Line {
+    return match xs.node {
+        Link::End -> Line { node: Link::End },
+        Link::Item(x, rest) -> Line { node: Link::Item(x + bias, shifted(rest, bias)) },
+    };
+}
+fn limit(xs: Line, room: Int) -> Line {
+    return match xs.node {
+        Link::End -> Line { node: Link::End },
+        Link::Item(x, rest) -> if room == 0 {
+            Line { node: Link::End }
+        } else {
+            Line { node: Link::Item(x, limit(rest, room - 1)) }
+        },
+    };
+}
+fn expected(xs: Line, bias: Int, room: Int) -> Line {
+    return limit(shifted(xs, bias), room);
+}
+fn collect(xs: Line, bias: Int, room: Int, phase: Int) -> Line {
+    return match xs.node {
+        Link::End -> Line { node: Link::End },
+        Link::Item(x, rest) -> if room == 0 {
+            Line { node: Link::End }
+        } else {
+            Line { node: Link::Item(x + (bias + phase), collect(rest, bias, room - 1, 0)) }
+        },
+    };
+}
+fn sample(xs: Line, bias: Int, room: Int) -> Line { return collect(xs, bias, room, 0); }
+group samplers = { sample };
+claims {
+    bounded: require refines(all samplers, expected);
+}
+
+fn first(xs: Line) -> Int {
+    return match xs.node {
+        Link::End -> 0,
+        Link::Item(x, rest) -> x,
+    };
+}
+fn main() {
+    let xs = item(6, item(11, Line { node: Link::End }));
+    println(first(collect(xs, 2, 1, 5)) + first(collect(xs, 1, 1, -3)));
+    println(first(sample(xs, 2, 1)) + first(sample(xs, 7, 0)) + first(sample(xs, 5, 2)));
+}

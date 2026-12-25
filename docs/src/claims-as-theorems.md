@@ -1584,15 +1584,14 @@ the partial code through all nine states and checks the complete result
 and its length against `n` interpreted as unsigned. For instance, a
 reserved code encountered with no room still returns the reserved-code
 status. The capacity check applies when emitting a literal. The
-constructor-frame assumptions above apply. The separate round-trip
-claims still need the encoder. The same pass checks paired counters
+constructor-frame assumptions above apply. The same pass checks paired counters
 and flag words in `tests/lean/verification/bounded_samples.hl`.
 
 The second claim starts with arbitrary octets, writes their 8- or
 9-bit codes and a seven-bit end marker, and reads the resulting tape
 back. The proof recovers every low byte in order, including the suffix
 after a change in code width. It does not assume padding after the end
-marker. Run both checks with
+marker. Run the source checks with
 
 ```sh
 hale verify tests/lean/verification/literal_run.hl --lean run-proof --lean-derive --check-lean run-proof
@@ -1604,6 +1603,32 @@ agrees with decoding followed by limiting on every tape. Another proves
 that decoding an encoded input recovers all its low bytes. Substitution
 through the limit gives the exact prefix and terminal status. There is
 a separate bound on the length of that prefix.
+
+To check all three claims against the retained Wasm32 functions, run
+
+```sh
+src=tests/lean/verification/literal_run.hl
+hale build "$src" --target wasm32 -o literals.wasm
+hale verify "$src" --target wasm32 --lean-derive --lean linked-literals --lean-artifact literals.wasm --check-lean linked-literals
+hale ingest-lean --fold-imports --package linked-literals --artifact literals.wasm -o literal-audit
+```
+
+The linked proof of `recovered` follows `encode`, then `read` starting
+with both registers zero. For `boundedRecovery` the same tape goes to
+`scan` with the original capacity and two zero registers. Both proofs
+check the actual calls to `seven`, `eight` and `nine`, including every
+intermediate copy. For instance, a build can store a constant one as
+the first bit of a nine-bit code. The proof checks that the caller
+passes a word from 400 through 511 on this branch. It gives no license
+to replace the high bit on unrestricted inputs to `nine`.
+
+These conclusions require the retained entries and their copiers,
+a live immutable tape between stages and the same resource assumptions
+as `bounded`. They leave the exported caller and writes to a physical
+output buffer open. In `tests/lean/verification/faders.hl` the same
+rule checks a five-tick lighting ramp followed by a sampler. Changing
+the peak breaks the proof even though the console still prints the
+same number of samples.
 
 For another use of this reasoning, see
 `tests/lean/verification/telemetry.hl`. Two packet formats carry
