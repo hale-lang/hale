@@ -13,10 +13,13 @@ inductive Piece (α : Type) where
   | copy
   deriving Repr, DecidableEq
 
-def Piece.atWord (x : W) : Piece Term → Piece W
-  | .push k fs => .push k (fs.map (Option.map (Term.eval 128 (fun _ => 8) (environment [x]))))
-  | .invoke i t => .invoke i (t.eval 128 (fun _ => 8) (environment [x]))
+def Piece.mapWords (ev : Term → W) : Piece Term → Piece W
+  | .push k fs => .push k (fs.map (Option.map ev))
+  | .invoke i t => .invoke i (ev t)
   | .copy => .copy
+
+def Piece.atWord (x : W) : Piece Term → Piece W :=
+  Piece.mapWords (Term.eval 128 (fun _ => 8) (environment [x]))
 
 private structure Group where
   code : Code
@@ -145,6 +148,195 @@ theorem BuildsWith.ofSteps {b e names i w x y ts}
   | some ops =>
     simp only [found, Option.map_some, Option.some.injEq] at h
     exact ⟨ops,found,h.symm ▸ steps⟩
+
+/- A stateful writer obtains its suffix from a fresh end node, a
+   terminal helper, or the recursive call. Once that suffix exists the
+   ordinary prefix reader checks every store and copy through return. -/
+inductive WriterAction (α : Type) where
+  | seed (tag : Nat) (ops : List (Piece α))
+  | finish (args : List α) (ops : List (Piece α))
+  | recur (args : List α) (ops : List (Piece α))
+  deriving Repr, DecidableEq
+
+inductive WriterPlan where
+  | action (a : WriterAction Term)
+  | srem (slot : Nat) (dividend : Term) (divisor : Nat) (next : WriterPlan)
+  | reject
+  deriving Repr
+
+def WriterPlan.eval (xs : List W) : WriterPlan → Option (WriterAction W)
+  | .reject => none
+  | .srem i v k next =>
+    if xs.length == i then
+      let x := Term.eval 128 (fun _ => 8) (environment xs) v
+      next.eval (xs ++ [x.srem (BitVec.ofNat 64 k)])
+    else none
+  | .action a =>
+    let ev := Term.eval 128 (fun _ => 8) (environment xs)
+    let ops := List.map (Piece.mapWords ev)
+    match a with
+    | .seed tag ps => some (.seed tag (ops ps))
+    | .finish ws ps => some (.finish (ws.map ev) (ops ps))
+    | .recur ws ps => some (.recur (ws.map ev) (ops ps))
+
+private inductive WriterFrame where
+  | seed
+  | fold (tag : Nat) (fields : List Bool)
+  | wrap (name : List Nat)
+
+-- The first copy in a terminal helper can cover both the first push
+-- and the fresh empty suffix. Both rows must be separate and consume
+-- the entire write set. Keep the head symbolic, including flag tests.
+private def seedCopy (g : Group) (s : Prefix) (args : List Term) :
+    Option (Nat × Prefix) := do
+  let t := s.frame
+  let [v,a] := args | none
+  let some .arena := t.get a | none
+  let h ← inspect g.code.output t (← t.get v)
+  if h.fields.isEmpty then
+    guard (t.writes.length == 2)
+    return (h.tag,s.produced [.copy])
+  let some r@(.block ..) := h.link | none
+  let z ← inspect g.code.output t r
+  guard (z.fields.isEmpty && t.writes.length == 4+h.fields.length)
+  guard ([h.wrapper,h.payload,z.wrapper,z.payload].eraseDups.length == 4)
+  return (z.tag,s.produced [.copy,.push h.tag h.fields])
+
+private def suffixCall (g : Group) (endId : Nat) (mode : WriterFrame)
+    (s : Prefix) (i : Int) (args : List Term) (rest : Tree) :
+    Option (WriterAction Term) := do
+  let t := s.frame
+  if let .seed := mode then
+    let some copier := g.code.copy | none
+    guard (i == copier)
+    let (tag,u) ← seedCopy g s args
+    return .seed tag (← pieces g rest u)
+  guard t.writes.isEmpty
+  let a::vs := args | none
+  let some .arena := t.get a | none
+  guard (i == endId || i == g.code.self)
+  let ops ← pieces g rest (s.produced [])
+  if i == endId then
+    let .fold _ [] := mode | none
+    return .finish (← vs.mapM (scalar t)) ops
+  let x::ws := vs | none
+  match mode with
+  | .fold _ [false,true] =>
+    let some .child := t.get x | none
+  | .wrap _ =>
+    let some .wrapper := t.get x | none
+  | _ => none
+  return .recur (← ws.mapM (scalar t)) ops
+
+private def beforeSuffix (g : Group) (mode : WriterFrame) (s : Prefix) (e : Event) :
+    Option Prefix := do
+  match e with
+  | .load a k =>
+    let .fold tag fs := mode | none
+    return s.record (some (← readSlot tag fs k (← address s.frame a)))
+  | .call i _ [] =>
+    let _ ← g.code.roles.lookup i
+    part g s e
+  | .store .. =>
+    let .seed := mode | none
+    part g s e
+  | _ => none
+
+private def writerWalk (g : Group) (endId : Nat) (mode : WriterFrame) (slots : Nat) :
+    Tree → Prefix → WriterPlan
+  | .step (.call (-129) [v,.lit k] []) rest,s =>
+    match scalar s.frame v with
+    | some x =>
+      if k > 0 && k < 2^64 then
+        .srem slots x k (writerWalk g endId mode (slots+1) rest (s.record (some (.scalar (.arg slots)))))
+      else .reject
+    | none => .reject
+  | .step ev rest,s =>
+    match beforeSuffix g mode s ev with
+    | some t => writerWalk g endId mode slots rest t
+    | none =>
+      match ev with
+      | .call i args [] =>
+        match suffixCall g endId mode s i args rest with
+        | some a => .action a
+        | none => .reject
+      | _ => .reject
+  | .branch cond y n,s =>
+    match test s.frame cond with
+    | some c =>
+      if fixed c.a && fixed c.b then
+        if c.holds 128 (fun _ => 8) (environment [])
+        then writerWalk g endId mode slots y s
+        else writerWalk g endId mode slots n s
+      else .reject
+    | none => .reject
+  | _,_ => .reject
+
+private def writerBody (b : Bytes) (e : Entry) (terminal : List Nat) (mode : WriterFrame) :
+    Option WriterPlan := do
+  let n := e.forwarded
+  guard (n ≤ 30)
+  let m ← openModule b
+  let worker ← privateIndex b e.name
+  let last ← privateIndex b terminal
+  let copier ← privateIndex b e.copier
+  let roles ← Trace.roles b
+  let ws := List.replicate n 126
+  let _ ← entryBody m worker ([96,2+n,127,127] ++ ws ++ [1,127])
+  let _ ← entryBody m last ([96,1+n,127] ++ ws ++ [1,127])
+  let _ ← entryBody m copier [96,2,127,127,1,127]
+  let regs := fun start => (List.range n).map fun i => Cell.scalar (.arg (start+i))
+  let (f,args,slots,extra) ← match mode with
+    | .seed => pure (last,.arena :: regs 0,n,[])
+    | .fold _ _ => pure (worker,[.arena,.wrapper] ++ regs 1,n+1,[])
+    | .wrap name => do
+      let wrap ← privateIndex b name
+      let _ ← entryBody m wrap [96,2,127,127,1,127]
+      pure (wrap,[.arena,.wrapper],0,[wrap])
+  let ids := worker :: last :: copier :: extra
+  guard (ids.eraseDups.length == ids.length && ids.all fun i => (roles.lookup (i : Int)).isNone)
+  let create := roles.findSome? fun (i,r) => match r with
+    | .create => some i.toNat
+    | _ => none
+  let tree ← Trace.structuralBody b f [0] create
+  let g : Group := ⟨⟨worker,some copier,roles,e.output⟩,[],tree⟩
+  return writerWalk g last mode slots tree {frame := {args,child := true}}
+
+def readSeed (b : Bytes) (e : Entry) (terminal : List Nat) : WriterPlan :=
+  (writerBody b e terminal .seed).getD .reject
+
+def readFold (b : Bytes) (e : Entry) (terminal : List Nat) (tag : Nat) : WriterPlan :=
+  match e.input[tag]? with
+  | some fs => (writerBody b e terminal (.fold tag fs)).getD .reject
+  | none => .reject
+
+def readWrapped (b : Bytes) (e : Entry) (terminal name : List Nat) : WriterPlan :=
+  (writerBody b e terminal (.wrap name)).getD .reject
+
+inductive Seeds (b : Bytes) (e : Entry) (terminal : List Nat) (args : List W) : Image → Prop where
+  | seed {tag ops y} :
+      args.length = e.forwarded →
+      (readSeed b e terminal).eval args = some (.seed tag ops) →
+      Builds b e [] ops (.node tag []) y →
+      Seeds b e terminal args y
+
+inductive Folds (b : Bytes) (e : Entry) (terminal : List Nat) : List W → Image → Image → Prop where
+  | finish {args tag ws ops x y} :
+      args.length = e.forwarded → Fits e .worker ⟨tag,[]⟩ →
+      (readFold b e terminal tag).eval (0::args) = some (.finish ws ops) →
+      Seeds b e terminal ws x → Builds b e [] ops x y →
+      Folds b e terminal args (.node tag []) y
+  | recur {args tag w ws ops xs x y} :
+      args.length = e.forwarded → Fits e .worker ⟨tag,[some w,none]⟩ →
+      (readFold b e terminal tag).eval (w::args) = some (.recur ws ops) →
+      Folds b e terminal ws xs x → Builds b e [] ops x y →
+      Folds b e terminal args (.node tag [.word w,.ref xs]) y
+
+inductive Wraps (b : Bytes) (e : Entry) (terminal name : List Nat) (input : Image) : Image → Prop where
+  | wrap {args ops x y} :
+      (readWrapped b e terminal name).eval [] = some (.recur args ops) →
+      Folds b e terminal args input x → Builds b e [] ops x y →
+      Wraps b e terminal name input y
 
 -- A dispatch row is the exact helper index, its word and its suffix
 -- (none for the recursive result, some tag for a nullary constructor).
