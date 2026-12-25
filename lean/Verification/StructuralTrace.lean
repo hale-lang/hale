@@ -36,7 +36,7 @@ def Plan.eval (xs : List W) : Plan → Option Row
   | .expand .. | .suffix .. | .resume .. | .reject => none
 
 private inductive Cell where
-  | arena | scratch | wrapper | payload | child | result | copied
+  | arena | scratch | wrapper | payload | child | result | copied | held
   | block (site bytes : Nat)
   | scalar (expr : Term)
 
@@ -103,7 +103,7 @@ private def put (s : Frame) (a : Term) (k : Nat) (v : Term) : Option Frame := do
     | 8 => (scalar s v).map Cell.scalar
     | _ => none
   match k,d,c with
-  | 4,_,.block .. | 4,0,.scalar (.lit _) | 4,_,.result | 8,_,.scalar _ => guard (d != 0 || k == 4)
+  | 4,_,.block .. | 4,0,.scalar (.lit _) | 4,_,.result | 4,_,.held | 8,_,.scalar _ => guard (d != 0 || k == 4)
   | _,_,_ => none
   return {s with writes := ((id,d),c) :: s.writes}
 

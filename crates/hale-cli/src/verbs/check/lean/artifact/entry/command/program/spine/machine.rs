@@ -26,7 +26,7 @@ pub(super) fn words(m: &Machine) -> String {
     lean_list(&v)
 }
 
-fn action(step: &Step) -> String {
+pub(super) fn action(step: &Step) -> String {
     match step {
         Step::Test(op, [a, b], y, n) => format!(
             "(if {} then {} else {})",
@@ -45,10 +45,16 @@ fn action(step: &Step) -> String {
             let r = output.as_ref().map_or("none".into(), |(tag, fs)| {
                 format!("(some {})", row(*tag, fs))
             });
-            format!(
-                "some (.resume {} {r})",
-                lean_list(&args.iter().map(term).collect::<Vec<_>>())
-            )
+            let words = if let [Value::Construct(_, tag, items), rest @ ..] = args.as_slice() {
+                // The frame checks the link to the old accumulator.
+                // Retain the new tag and value alongside the registers.
+                let mut words = vec![format!("({tag}#64)"), term(&items[0])];
+                words.extend(rest.iter().map(term));
+                words
+            } else {
+                args.iter().map(term).collect()
+            };
+            format!("some (.resume {} {r})", lean_list(&words))
         }
         _ => unreachable!("a transition either returns an output or recurs"),
     }

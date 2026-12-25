@@ -29,6 +29,8 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         if !structural
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.Runs")
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.Processes")
+            && !uses.type_uses.contains("HaleWasm.Heap.Spine.Accumulates")
+            && row["observation"] != "accumulating-recursive-image"
             && row["observation"] != "initialized-recursive-image"
             && row["observation"] != "recursive-image"
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.Composed")
@@ -64,6 +66,12 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             .filter(|e| e["invocation"] == exec);
         let entry = es.next().ok_or("missing recursive invocation")?;
         let evidence = label("spine", &serde_json::json!([row, entry]));
+        let accumulating = row["observation"] == "accumulating-recursive-image";
+        if accumulating != row.get("query").is_some() {
+            return Err(format!(
+                "missing or unexpected accumulator query for {root}"
+            ));
+        }
         let initialized = row["observation"] == "initialized-recursive-image";
         let composed = row["observation"] == "composed-recursive-image";
         let adapter = row.get("structural_adapter");
@@ -84,10 +92,13 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             None => 0,
             Some(n) => n
                 .as_u64()
-                .filter(|n| (initialized || adapter.is_some()) && (1..30).contains(n))
+                .filter(|n| {
+                    (initialized || accumulating || adapter.is_some()) && (1..30).contains(n)
+                })
                 .ok_or("invalid forwarded words")? as usize,
         };
-        let vars = (1..=forwarded).map(|i| format!("x{i}")).collect::<Vec<_>>();
+        let arguments = forwarded + usize::from(accumulating);
+        let vars = (1..=arguments).map(|i| format!("x{i}")).collect::<Vec<_>>();
         let extra = vars.iter().map(|v| format!(" {v}")).collect::<String>();
         let law = if forwarded == 0 { "f" } else { "entry" };
         if forwarded > 0 {
@@ -96,7 +107,49 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
                 writeln!(tests,"example : ∀ x{extra}, {source}.entry{index} (x, {tuple}) = {source}.f{index} x{extra} := fun x{extra} => rfl").unwrap();
             }
         }
-        let (arity, relation, expected, induction) = if initialized {
+        let mut state = String::new();
+        let (arity, relation, expected, induction) = if accumulating {
+            let q = &row["query"];
+            let index = q["index"].as_u64().ok_or("missing query function")?;
+            let name = q["symbol"]
+                .as_str()
+                .filter(|n| !n.is_empty())
+                .ok_or("missing query name")?;
+            let key = q["argument"]
+                .as_u64()
+                .filter(|n| (2..=arguments as u64).contains(n))
+                .ok_or("invalid query argument")?;
+            let lookup = theorem(q, "theorem")?;
+            if lookup != format!("c_{id}_f{f}_query")
+                || index == i
+                || symbol == name
+                || row.get("structural_worker").is_some()
+                || row.get("initial_words").is_some()
+                || !projected
+                    .iter()
+                    .any(|x| x["index"] == index && x["name"] == name)
+                || !ds.get(&exec).is_some_and(|d| d.proof_uses.contains(lookup))
+                || !ds
+                    .get(lookup)
+                    .is_some_and(|d| d.type_uses.contains("HaleWasm.Heap.Spine.Reads"))
+            {
+                return Err(format!("invalid accumulator query for {root}"));
+            }
+            writeln!(tests,"
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkImage `{ns}.State.image `{ns}.query `HaleWasm.Heap.Spine.Query.layout
+example : {ns}.entry.forwarded = {forwarded} := rfl
+example : {ns}.query.name = {} := rfl
+example : {ns}.query.key = {} := rfl
+example : ∀ h k, HaleWasm.Heap.Spine.Reads artifactBytes {ns}.entry {ns}.query ({ns}.State.image h) k ({source}.f{index} h k) := @{lookup}", lean_list(name.as_bytes()), key-2).unwrap();
+            state = format!(" ({ns}.State.image x1) {}", lean_list(&vars[1..]));
+            (
+                arguments + 1,
+                format!("Accumulates artifactBytes {ns}.entry {ns}.query"),
+                i,
+                exec.clone(),
+            )
+        } else if initialized {
             let worker = row["structural_worker"]
                 .as_u64()
                 .ok_or("missing recursive worker")?;
@@ -286,7 +339,9 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image x) ({ns}.O
                 exec.clone(),
             )
         };
-        let linked_type = if writer {
+        let linked_type = if accumulating {
+            "HaleWasm.Heap.Spine.Accumulates"
+        } else if writer {
             "HaleWasm.Heap.Spine.ProcessWrites"
         } else if adapter.is_some() {
             "HaleWasm.Heap.Spine.ProcessAfter"
@@ -340,7 +395,7 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image x) ({ns}.O
         if let Some(b) = bound.filter(|_| forwarded > 0) {
             let slot = b["argument"]
                 .as_u64()
-                .filter(|n| (1..=forwarded as u64).contains(n))
+                .filter(|n| (1 + u64::from(accumulating)..=arguments as u64).contains(n))
                 .ok_or("invalid recursive capacity argument")?;
             let name = theorem(b, "theorem")?;
             if row["capacity"] != name
@@ -372,8 +427,8 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 example : {ns}.entry.name = {} := rfl
 example : {ns}.entry.copier = {} := rfl
 example : ∀ x, {run} .copy ({output} x) ({output} x) := @{copy}
-example : ∀ x{extra}, HaleWasm.Heap.Spine.{relation} ({subject} x) ({output} ({source}.f{i} x{extra})) := @{exec}
-example : ∀ x{extra}, HaleWasm.Heap.Spine.{relation} ({subject} x) ({output} ({source}.f{r} x{extra})){limit} := @{root}",
+example : ∀ x{extra}, HaleWasm.Heap.Spine.{relation} ({subject} x){state} ({output} ({source}.f{i} x{extra})) := @{exec}
+example : ∀ x{extra}, HaleWasm.Heap.Spine.{relation} ({subject} x){state} ({output} ({source}.f{r} x{extra})){limit} := @{root}",
             lean_list(symbol.as_bytes()),
             lean_list(copier.as_bytes())
         )

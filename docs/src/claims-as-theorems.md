@@ -2387,6 +2387,34 @@ status for every history and requested span. The capacity argument
 has zero-based index 2, so its separate root is `c_0_capacity_arg2`.
 This standalone operation assumes a parsed match and a 32 KiB window.
 
+The Wasm32 proof starts at the retained `copy(n, h, room, d)` and
+checks the separate lookup `at(h, d)`. Both arguments `n` and `h` can be
+arbitrary finite lists. The two words `room` and `d` can have any bit
+pattern. The linked proof checks that the lookup uses the distance,
+and that the next history begins with the emitted byte and points
+back to the current history. If both the distance and the remaining
+capacity are zero, the result of a requested copy is `BadDistance`.
+An empty request still returns `Done`.
+
+```sh
+src=tests/lean/verification/history.hl
+hale build "$src" --target wasm32 -o history.wasm
+hale verify "$src" --target wasm32 --lean-derive --lean linked-copy --lean-artifact history.wasm --check-lean linked-copy
+hale ingest-lean --fold-imports --package linked-copy --artifact history.wasm -o copy-audit
+```
+
+As with the literal reader, this requires well-formed immutable inputs,
+a live parent arena, successful noninterfering allocation and sufficient
+resources. The proof concerns the returned list and its length. The
+caller, a concrete output buffer and the parser supplying the match
+need separate evidence.
+
+In `tests/lean/verification/feedback.hl` a mixer records an adjusted
+level while displaying the low three bits of a previous level. The
+same rule has to check both values. Changing just the adjustment
+changes a later frame and fails verification even when the printed
+first levels agree.
+
 To drop the fixed 32 KiB history assumption, replace the two-pass
 Adler-32 inspection with a single-pass online decoder, check the RFC
 1951 §3.2.5 code tables against explicit specifications and packed

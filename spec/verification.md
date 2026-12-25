@@ -7361,6 +7361,36 @@ as an unsigned word. A terminal result itself consumes no slot. The
 separate model adapter's byte-range and buffer premises remain in
 force. There is no credit for writes into caller-owned storage here.
 
+An `accumulating-recursive-image` binding describes a worker with two
+constructor arguments followed by `forwarded_words` scalar words. The
+first argument drives the recursion. The second holds an immutable
+list. Both initial images are arbitrary and every referenced suffix
+must remain live. The binding's `query` names the projected function,
+linked symbol, theorem and zero-based index of the scalar key in
+the original argument list. A capacity position uses the same numbering.
+
+`StructuralAccumulator.lean` defines two relations. `Reads` checks
+the query on arbitrary states and keys by descent through the list.
+Its result may replace the value of an actual call only at the
+current state and the same key. `Accumulates` checks the worker by
+induction on its primary input, generalizing over all states and
+registers. A step may return a terminal record or emit a record and
+recur on the immediate child. The recursive call must use a fresh
+checked state record with the old list as its tail. Its tag, value
+and remaining arguments come from the linked instructions. The
+output and the new state need not use the same word. The proof
+checks the copier on the entire result. The word rules include
+the equivalence of retaining all bits under a low mask and an
+unsigned upper bound for that mask.
+
+Ingestion reconstructs all three images and their layouts and checks
+the original tuple entry, the query theorem and dependency, the
+argument positions and any bound on the returned sequence. Erased
+arguments, mutations of existing history cells, alternative links,
+multiple independent query keys and unverified lookup bodies are
+outside this rule. The constructor-frame assumptions continue to
+apply. No placement in a physical sliding window follows.
+
 When other evidence binds and the command cannot be followed,
 `coverage.open_command` gives the reason. When the command is the only
 possible evidence, that reason is an error. `ingest-lean --package`

@@ -1290,3 +1290,93 @@ fn composed_roster_checks_even_the_unobserved_team_member() {
         "{out} {err}"
     );
 }
+
+#[test]
+fn overlapping_copies_preserve_the_previous_history_and_capacity() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("history.hl", "wasm-history");
+    build(&dir);
+    check_export(&dir, "0\n");
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    assert_eq!(a["coverage"]["whole_program"], false);
+    assert_eq!(a["entries"][0]["arity"], 4);
+    let b = &a["bindings"][0];
+    assert_eq!(b["observation"], "accumulating-recursive-image");
+    assert_eq!(b["symbol"], "copy");
+    assert_eq!(b["query"]["symbol"], "at");
+    assert_eq!(b["query"]["argument"], 3);
+    assert_eq!(b["forwarded_words"], 2);
+    assert_eq!(b["capacity"], "c_0_capacity_arg2");
+    audit_results(&dir, "app.wasm", &m, "checked", None);
+
+    let mut lost = m.clone();
+    lost["artifact"]["bindings"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("query");
+    audit_results(
+        &dir,
+        "app.wasm",
+        &lost,
+        "missing",
+        Some("unexpected accumulator query"),
+    );
+    let mut swapped = m.clone();
+    swapped["artifact"]["bindings"][0]["query"]["argument"] = serde_json::json!(2);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &swapped,
+        "wrong_key",
+        Some("recursive image evidence"),
+    );
+
+    // Replace the zero-extending byte load with a full word. All
+    // histories in main contain only bytes, but the claim is universal.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x31, 0, 4], 0, 0x29);
+    check_export(&dir, "0\n");
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("linked query"),
+        "{out} {err}"
+    );
+}
+
+#[test]
+fn wrong_state_update_fails_even_if_only_the_first_level_is_printed() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("feedback.hl", "wasm-feedback");
+    build(&dir);
+    execute(&dir, 8, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let b = &m["artifact"]["bindings"][0];
+    assert_eq!(b["symbol"], "adjust");
+    assert_eq!(b["query"]["symbol"], "previous");
+    assert_eq!(b["query"]["argument"], 2);
+    assert_eq!(b["forwarded_words"], 1);
+    audit_results(&dir, "app.wasm", &m, "accepted", None);
+
+    // The next state changes, even though the first visible level
+    // is computed from the old state and remains unchanged.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x42, 3, 0x7c, 0x37, 0, 4], 1, 4);
+    execute(&dir, 8, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("accumulator update"),
+        "{out} {err}"
+    );
+}
