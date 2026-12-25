@@ -795,7 +795,7 @@ pub(super) fn try_refinement<'a>(
             }
             visit(ir, f, &mut proof.order, &mut active)?;
             let mut exhausted = None;
-            let lemma = reduce::discover(ir, f, spec, &mut proof.order)
+            let lemma = reduce::discover_with_search(ir, f, spec, &mut proof.order, batch.search)
                 .or_else(|why| {
                     let rows = batch.reuse.hints.get_or_init(|| hints(model, table, ir, false));
                     reduce::rewrite::search(ir, f, spec, &mut proof.order, rows)
