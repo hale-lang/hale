@@ -701,9 +701,27 @@ order of draws, sends and deliveries, the program prints nothing or one
 image, and that image is the reference's for the answers the workers
 took. Start both workers with `first: 0`, or print after 63 messages,
 and the theorem is gone from the package. `claim_crew.hl` splits the
-draws of each cell between three workers instead. The proof is about the
-source. It assumes that a message arrives unchanged and at most once, and
-it doesn't show that every message arrives.
+draws of each cell between three workers instead. The proof assumes that
+a message arrives unchanged and at most once, and it doesn't show that
+every message arrives.
+
+On macOS ARM64 and Linux x86-64 you can check the threads' machine code
+too. Pass the linked program to `--lean-artifact`:
+
+```sh
+src=tests/lean/verification/ray_crew.hl
+hale build "$src" --target-cpu portable --lean-derive -o crew
+hale verify "$src" --lean-derive --lean crew-linked \
+  --lean-artifact crew --check-lean crew-linked
+hale ingest-lean --fold-imports --package crew-linked --artifact crew -o crew-audit
+```
+
+`crew_thread_0` and `crew_thread_1` read each thread's code and compare the
+messages it sends with its worker's part of the image. `crew_collector` does
+the same for the handler. `command_rendered` puts them together: in any
+order of their steps, the image is one the reference allows. The row's
+`requires` lists what this takes from the runtime, such as `main` starting
+each thread once. The code of `main` that does so is not read.
 
 To check the linked Wasm32 command as well, build the same source
 with the same target and supply the emitted module.

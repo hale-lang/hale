@@ -492,6 +492,17 @@ fn inventory_with_origins<'a>(
                         || crew["workers"].as_u64().is_none_or(|n| {
                             n == 0 || crew["threads"].as_u64().is_none_or(|t| t > n)
                         })
+                        || crew["tasks"].as_array().is_none_or(|tasks| {
+                            crew["workers"].as_u64() != Some(tasks.len() as u64)
+                                || tasks.iter().any(|t| {
+                                    !t["locus"].is_string()
+                                        || !t["fields"].is_u64()
+                                        || !t["draws"].is_u64()
+                                })
+                        })
+                        || !["collector", "handler", "topic"].iter().all(|k| crew[*k].is_string())
+                        || !crew["counter"].is_u64()
+                        || !crew["payload"].is_array()
                         || !roots.insert(theorem(crew, "theorem")?)
                         || !roots.insert(theorem(crew, "sums")?)
                     {

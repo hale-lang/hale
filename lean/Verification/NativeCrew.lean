@@ -675,7 +675,49 @@ def sysForms : Forms where
       let imm ← byte 1
       guard (imm < 128)
       return .go (pc+2) {s with sp := s.sp-8, saved := (s.sp-8,.lit imm) :: s.saved}
+    if byte 0 == some 0x66 || byte 0 == some 0x2e then
+      -- Padding: XCHG AX,AX, or a NOP with prefixes that mean nothing.
+      if im.fetch (im.start+pc) 2 == some 0x9066 then return .go (pc+2) s
+      let n ← (List.range 8).find? fun i => byte i != some 0x66 && byte i != some 0x2e
+      guard (im.fetch (im.start+pc+n) 2 == some 0x1f0f)
+      let m ← byte (n+2)
+      guard (m / 64 == 1 || m / 64 == 2)
+      return .go (pc+n+3 + (if m % 8 == 4 then 1 else 0) + (if m / 64 == 1 then 1 else 4)) s
     let rex := match byte 0 with | some b => if b / 16 == 4 then b - 0x40 else 0 | none => 0
+    if rex ≥ 8 && byte 1 == some 0xff && (byte 2).any (· ≥ 0xc0) && (byte 3 == some 0x74 || byte 3 == some 0x75 ||
+        byte 3 == some 0x0f && (byte 4 == some 0x84 || byte 4 == some 0x85)) then
+      -- INC or DEC r64 and then JE or JNE, as one step. The branch takes
+      -- whether the result is zero. No comparison is left here either.
+      let which ← byte 2
+      let r := which % 8 + 8 * (rex % 2)
+      guard (r != 4 && which / 8 % 8 < 2)
+      let v := (s.get r).offset (if which / 8 % 8 == 0 then 1 else -1)
+      let short := byte 3 != some 0x0f
+      let next := pc + (if short then 5 else 9)
+      let d ← if short then (byte 4).map (HaleTrace.signed · 8)
+        else (im.fetch (im.start+pc+5) 4).map (HaleTrace.signed · 32)
+      let to := (next:Int) + d
+      guard (0 ≤ to && to < im.size)
+      let s := {s.put r v with flags := none}
+      let zero := (if short then byte 3 else byte 4).any (· % 2 == 0)
+      return .fork ⟨8,v,.lit 0,.eq⟩ (if zero then to.toNat else next) (if zero then next else to.toNat) s
+    if rex ≥ 8 && byte 1 == some 0x01 && (byte 5).any (fun b => b == 0x48 || b == 0x49) then
+      -- ADD r64,r64 and then CMOVS or CMOVNS r64,r64, as one step. The
+      -- move takes the sign of the sum. ADD leaves no comparison: a
+      -- signed order would need its overflow as well.
+      let add ← byte 2
+      let rex' ← byte 3
+      let move ← byte 6
+      guard (add ≥ 0xc0 && byte 4 == some 0x0f && move ≥ 0xc0 && rex' / 8 == 9)
+      let r := add % 8 + 8 * (rex % 2)
+      let q := add / 8 % 8 + 8 * (rex / 4 % 2)
+      let to := move / 8 % 8 + 8 * (rex' / 4 % 2)
+      let from_ := move % 8 + 8 * (rex' % 2)
+      guard (r != 4 && q != 4 && to != 4 && from_ != 4)
+      let sum := HaleTrace.Term.add (s.get r) (s.get q)
+      let s := s.put r sum
+      let (yes,no) := if byte 5 == some 0x48 then (s.get from_,s.get to) else (s.get to,s.get from_)
+      return .go (pc+7) {s.put to (.pick 8 .lt sum (.lit 0) yes no) with flags := none}
     let p := if rex == 0 then 0 else 1
     let op ← byte p
     guard (op == 0x89 || op == 0x03 || op == 0x83)

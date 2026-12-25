@@ -192,11 +192,12 @@ pub(in crate::verbs) fn linked_crew(index: usize, row: &Value, code: &Value) -> 
             "each message is delivered at most once, with the bytes that were sent",
             "the handler runs one message at a time, and nothing else writes the collector",
             "no worker or collector is quarantined or draining, and the runtime's guard words read zero",
-            "the named runtime services change no word that a worker or the handler holds",
+            "the runtime services around them, with the arguments they are given, change no word that a worker or the handler holds",
             "successful bounded draws, each answer returned to one caller",
             "successful puts and signed decimal printf with trailing newline and no other output"],
-        "open":["entry_that_starts_the_workers","every_message_is_delivered","generator_distribution",
-            "host_implementation","runtime_implementation"]
+        "open":["entry_that_starts_the_workers","thread_after_its_last_message",
+            "every_message_is_delivered","generator_distribution","host_implementation",
+            "runtime_implementation"]
     })
 }
 
