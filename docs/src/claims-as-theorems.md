@@ -1625,6 +1625,20 @@ finite field comparison for biased sensor readings. The sign test runs
 on the recovered signed value. The proof checks the complete stream,
 including the recursive tail.
 
+In `tests/lean/verification/calibrated_line.hl`, both passes receive
+the same starting phase. The first adds seven to each retained reading.
+The second reserves the last position before phase 15. The compiler
+checks the result for every finite line and every initial phase,
+including words that wrap before reaching 15.
+
+The proof uses a fact about the value between the calls. At phase 15
+the first pass produces an empty line. On any branch where the second
+pass recurses, the next phase differs from 15. This justifies the
+second pass on the inputs it actually receives. The package records
+the number of forwarded words on both entries. The intermediate value
+must remain live and immutable between the two calls, and the usual
+arena, stack, memory and allocation assumptions still apply.
+
 The fixed-code literal reader in `tests/lean/verification/literal_run.hl`
 starts at the first code of a block and takes one bit from each input
 cell. It handles adjacent 8- and 9-bit literals without byte alignment.
@@ -2007,6 +2021,30 @@ The measurement log in `tests/lean/verification/measurements.hl`
 instead counts emitted readings and skips resets. A shared mistake in
 the two implementations can leave equality intact while losing this
 independent length bound.
+
+The following commands check the bounded reader in the linked Wasm32 module.
+
+```sh
+src=tests/lean/verification/stored.hl
+hale build "$src" --lean-derive --target wasm32 -o stored.wasm
+hale verify "$src" --target wasm32 --lean-derive --lean linked-stored --lean-artifact stored.wasm --check-lean linked-stored
+hale ingest-lean --fold-imports --package linked-stored --artifact stored.wasm -o linked-stored-audit
+```
+
+For `bounded`, the compiler checks `stream(xs, 0, 0, 0, 1, 0, room)`
+with arbitrary input and capacity. It follows all 13 reader phases,
+including the header check, stored lengths and complements, both
+running sums, trailer and end of input. A late checksum error retains
+the entire decoded prefix. The length bound uses the same returned
+list. The encoder, round trip and deliberately corrupted writer remain
+model results in this build.
+
+This entry proof assumes valid Wasm32, faithful private symbols,
+well-formed immutable input, a live parent arena, fresh aligned
+disjoint allocations, noninterfering arena operations and sufficient
+memory and stack. It leaves the exported call path and physical
+output storage open. The unrelated `cycle_offsets.hl` program checks
+a signed remainder after a change of control state.
 
 ### A caller-owned byte buffer
 
