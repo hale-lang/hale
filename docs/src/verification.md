@@ -1,217 +1,179 @@
-# Verification & Model-Checking Reference
+# Verification Guide
 
-Hale verifies programs at two levels:
-1. **Runtime substrate verification:** The C runtime (`lotus`) concurrency primitives are exhaustively model-checked with [GenMC](https://github.com/MPI-SWS/genmc).
-2. **Compile-time whole-program verification:** `hale check` enforces bus topology checks, thread-placement rules, arena memory bounds, transitive effect contracts, and architectural `claims`.
+Hale verifies ordinary `.hl` programs without a separate specification language, borrow checker, or handwritten proof scripts. You write regular functions, loci, and declarative `claims { }` blocks; the compiler builds one canonical [Application Model](./the-model.md), evaluates every structural rule and claim, and—when asked—emits machine-checkable proof packages that Lean 4 can replay against the model and against selected native (`x86-64`, `ARM64`) or WebAssembly (`wasm32`) artifacts.
 
-For the exhaustive specification of every static check, see [`spec/verification.md`](https://github.com/hale-lang/hale/blob/main/spec/verification.md).
+For the normative specification of every check and proof rule, see [`spec/verification.md`](https://github.com/hale-lang/hale/blob/main/spec/verification.md).
 
 ---
 
-## 1. Runtime Substrate Model-Checking (GenMC)
+## 1. The Programmer Workflow
 
-Hale's C runtime (`lotus`) uses pthreads and C11 atomics. Its core cross-thread protocols are transcribed into standalone C11 models and checked exhaustively across all legal memory-model interleavings by GenMC in CI. Every model is paired with a negative control (removing a barrier or atomic ordering) to verify that GenMC catches the resulting race or use-after-free.
+Verification scales incrementally from sub-second compile-time checks to independent kernel replay:
 
-| Runtime Primitive | Verified Properties |
-|---|---|
-| **Lock-free hashmap** | Concurrent `enter` / `drain` / `grow` protocol safety |
-| **Hashmap iteration** | Table growth occurring between iteration steps (verified under sequential consistency; see limitations below) |
-| **Pinned mailbox** | Lock-free MPSC ring buffer and wake-when-parked handshake |
-| **Cooperative pool queue** | MPSC ring buffer and worker wakeup protocol |
-| **Bus queue** | Cooperative-pool conditional lock and concurrent grow-during-drain |
-| **Arena subregion lock** | Parent locus child-slot freelist concurrency |
-| **Failure cascade** | Deferred failure delivery during parent birth, child/violation retention until `on_failure` returns, queued run cancellation, and memory retention while an off-pool `run()` is active |
+```mermaid
+flowchart LR
+    code["1. Ordinary Hale + claims { }"] --> check["2. hale check / hale verify"]
+    check --> model["ApplicationModel + verdicts"]
+    model -->|"--lean-derive"| derive["3. Opt-in lemma & induction search"]
+    derive -->|"--lean pkg --check-lean pkg"| lean["4. Optional Lean 4 replay"]
+    code -->|"hale build"| bin["Native (x86-64 / ARM64) or Wasm32"]
+    bin -->|"--lean-artifact"| lean
+    lean -->|"hale ingest-lean --package"| audit["5. Dependency & term audit"]
+```
 
-### Scope and Limitations of the GenMC Models
-
-See [`verification/README.md`](https://github.com/hale-lang/hale/blob/main/verification/README.md) for the live audit inventory:
-
-- **Hand-transcribed models:** Models are hand-maintained transcriptions of the protocol atomics in `lotus`, not mechanically extracted from the production C files.
-- **Hashmap iterator memory ordering:** The hashmap iterator model passes under sequential consistency (`-sc`) but reports a use-after-free under GenMC's release-acquire model; closing that gap is tracked in the audit log.
-- **Safety vs. liveness:** GenMC verifies memory safety and assertions, not liveness (condition variables are stubbed). Liveness, absence of deadlock during teardown, and handler-boundary release queues are covered by the runtime deadline, lifecycle-trace, and ASan test suites.
-
----
-
-## 2. Default Compile-Time Checks (`hale check`)
-
-### What the ownership proofs cover
-
-A child can borrow storage from a live owner because the owner must wait
-for its children before releasing its arena. A message can outlive its
-publisher. The queue must therefore keep an independent payload and a
-receiver can take a fresh copy. Lean checks that a handle obtained this
-way names a live arena, even when the same instance index is used again.
-
-For race freedom, each instance's ordinary accesses must run in one
-serial domain. A mutable byte belongs to one instance at a time. Multiple
-domains can read a frozen message once publication has synchronized with
-them. Reuse must wait for those reads. Without synchronization, a read
-and a write on different domains can race even if there is only one writer.
-
-These are conditional results. `hale check` enforces placement rules for
-direct calls, but those checks alone cannot certify every access. For
-example, the cross-pool check allows inline scalar stores and field reads.
-The compiler and runtime still have to preserve loans, make the required
-copies, account for aliases and synchronize handoffs. To check the
-[proofs and counterexamples](https://github.com/hale-lang/hale/blob/main/lean/HaleCore/Language/Ownership.lean),
-run `lake build` in `lean/HaleCore`.
-
-In a linked record package, look for `ownership` in each artifact
-entry. The theorem uses a live allocation map for the receiver and its
-records. It checks the full eight bytes of each word and requires a
-bound on what runtime calls can change. A loan to a child prevents
-inferring exclusive access just from the owner's lifetime.
-
-For a keyed handler, `runtime.abort` names the separate proof for a
-failed publication. It establishes one attempt and no marker store.
-A visible external reply remains possible unless the dispatch contract
-excludes one. Both results are conditional. Run `hale ingest-lean` on
-the package to include the named roots in the dependency audit.
-
-### Bus Topology & Design Rules
-
-| Check | Severity | Condition Flagged |
+| Stage | Command | What It Checks |
 |---|---|---|
-| **Subject type mismatch** | Error | Two declarations or bindings disagree on a topic's payload type |
-| **Intra-locus re-entrant publish** | Error | Direct synchronous self-publish cycle with no queued hop |
-| **No locus-return** | Error | A locus method returns a managed locus value (violating single-tree ownership / CQRS) |
-| **Codec purity** | Error | A bus codec's `encode`/`decode` reaches `syscall`, `block`, or `publish` |
-| **`ring_layout` conformance** | Error | A foreign shared-memory ring layout has overlapping fields or invalid offsets |
-| **Orphan topic** | Warning | A topic has publishers but no subscribers (or vice versa) in a closed binary |
-| **Bus queue cycle** | Warning | A publish-subscribe cycle across loci that can spin indefinitely |
-| **Unthrottled publish loop** | Warning | Publishing inside an unbounded loop without a sleep/yield/blocking gate |
+| **1. Fast static check** | `hale check <seed>` | Typechecking, bus/placement rules, arena escape survey, `@effects` / `@budget` contracts, `@sealed` / `std::secret` confinement, and `claims { }` evaluation. Warnings are advisory. |
+| **2. Strict CI gate** | `hale verify <seed>` | Same single-model check, except **every** finding or warning fails the exit code. |
+| **3. Deeper proof synthesis** | `hale verify <seed> --lean-derive` | Opts into bounded algebraic normalization, guarded signed-word intervals, structural induction, and forward/backward intermediate lemma synthesis (`hale build --lean-derive` / `hale run --lean-derive` also accept the flag). |
+| **4. Diagnose open proofs** | `hale verify <seed> --json` | Emits machine-readable diagnostics (`proof.kind`, `proof.obligation`, `proof.assumptions`, `proof.budgets`, `proof.unsupported`) when a claim cannot yet be closed. |
+| **5. Export & check in Lean** | `hale verify <seed> --lean pkg [--lean-derive] --check-lean pkg` | Writes a self-contained Lean 4 package (`pkg/`) and runs `lake build` under the pinned `lean-toolchain` to verify every emitted theorem at the kernel level. `--lean-check pkg` verifies byte-for-byte freshness in CI. |
+| **6. Check linked code** | `hale build <seed> [-o app \| --target wasm32 -o app.wasm]`<br>`hale verify <seed> [--target wasm32] --lean pkg --lean-derive --lean-artifact <app> --check-lean pkg` | Decodes the linked ELF, Mach-O, or Wasm binary into `Artifact.lean` and proves that supported functions, methods, array routines, or closed commands preserve their source claims. |
+| **7. Audit & independent replay** | `hale ingest-lean --fold-imports --package pkg [--artifact <app>] -o audit`<br>`hale verify audit/main.hl` | Audits the compiled Lean dependency cone against trust policies (`no_sorry`, `no_custom_axiom`, `no_native_decide`, `no_unsafe`, `no_hole`) and summarizes model vs. linked coverage in `audit/coverage.json`. Exported terms can also be replayed via `leanchecker` and `lean4lean`. |
 
-### Concurrency & Thread Placement Checks
+Verification **composes across partially verified systems**: if one function uses an unsupported construct or external `@ffi("c")` call, only claims that depend on that behavior remain open (`uncertified` or `model_only_ordinals`). Independent architecture, state, error-bound, and sibling-function guarantees continue to check.
 
-| Check | Severity | Condition Flagged |
+---
+
+## 2. How the Application Model Grounds Every Check
+
+Rather than running ad-hoc AST lints, the compiler frontend derives a single relational **`ApplicationModel`** ([The Application Model](./the-model.md)):
+
+- **One authoritative derivation (`I7`):** Loci, parent-child ownership, syntactic call sites, bus publish/subscribe wires, thread placements, transitive effect masks, transition-system steps (`Sys`), and typed function/method projections are produced once and shared by `hale check`, `DispatchPlan` codegen, `.hale.topology` snapshots, and `--lean` proof packages.
+- **Explicit analysis horizons (`I8`):** Where static analysis hits an opaque boundary—an unresolved function-pointer call, an untyped receiver, a computed bus subject, or a locus spawned dynamically outside `main locus`—the model records an explicit **`Hole`** row naming the hidden relations (`CALLS`, `EFFECTS`, `COSTS`) alongside positive **`Capability`** rows for closed tables. Unresolved code never silently passes a negative law.
+
+---
+
+## 3. Verdicts, Assumptions, and Trust Boundaries
+
+### The Four Verdicts
+
+Every claim and lowered `@effects` / `@budget` contract evaluates to one of four verdicts (`violated`, `uncertified`, and `invalid` all fail `hale check` and `hale verify`):
+
+| Verdict | Meaning | What the Compiler Reports |
 |---|---|---|
-| **Dead bus receiver** | Error | A non-`main` cooperative locus subscribes to a topic *and* makes a blocking call in `run()`, starving its own bus handlers |
-| **Nested long-running child** | Error | A non-`main` locus with its own work holds a `params` child whose `run()` is long-running (delaying parent startup). Fix: hoist the child to `main` with its own placement |
-| **Unowned subscriber locus** | Error | A bus-subscribing locus is instantiated inside a handler without being `accept`ed by an ancestor on all paths, causing it to dissolve when the handler returns |
-| **Blocking on cooperative pool** | Warning | Calling blocking I/O (`recv`, `accept`, `process::run`) on a cooperative pool without `where async_io` |
-| **Cooperative pool starvation** | Warning | Two or more loci on the same cooperative pool have non-terminating `run()` loops (`while true`, `while !self.draining`), preventing later loci in birth order from starting `run()` |
-| **Dropped scope-local delivery** | Warning | A bus subscriber is constructed and dissolved within a single function call on a non-`async_io` cooperative pool, so its handlers never get the thread to run |
+| `holds` | Proved over a complete, hole-free slice of the model. | Passes build; eligible for a theorem `c_<ordinal>` in `Proofs.lean`. |
+| `violated` | Refuted by a concrete path, state transition, or input assignment. | Prints the minimal witness path (`->` calls, `-(publishes "T")->` bus hops) or concrete counterexample values/schedule. |
+| `uncertified` | Well-formed claim, but an analysis `Hole`, unsupported operation, or exhausted search budget prevented proof. | Reports the blocking `Hole` site or `proof.*` obligation/budget breakdown (`not_emitted` in `MANIFEST.json`). |
+| `invalid` | Malformed law or group (unknown member, type mismatch, or vacuous empty group without `may_be_empty`). | Points to the offending declaration with a did-you-mean or vacuity hint. |
+
+### Assumptions and What Remains Trusted
+
+Hale separates **unconditional theorems**, **conditional theorems with explicit premises**, and **trusted boundaries**:
+
+1. **Unconditional model theorems** prove a property over all 64-bit `BitVec 64` inputs, all finite inductive trees/streams, or all modeled graph paths/transitions (`c_<n>` in `Proofs.lean`, plus `derivation_checked` and `c_<n>_runs` in `Derivation.lean`).
+2. **Conditional adapter & target theorems** state their exact external hypotheses in `MANIFEST.json` (`requires`, `host`, `external_transfers`, `sequence_bounds[].byte_output`). Common premises include:
+   - *Memory & lifetime:* live caller arena, non-wrapping byte extents (`base.toNat + 8 * N <= 2^64`), disjointness from the stack frame and read-only inputs, and non-interfering runtime arena routines.
+   - *External stores, devices & hosts:* `Implements` / `ReportsWith` / `Routes` for durable repositories and queues, write-frame confinement on `@ffi("c")` accelerator fallback, uniform RNG draws for Monte Carlo convergence, and faithful host `puts` / `printf` line formatting.
+3. **Trusted computing base:**
+   - **Frontend extraction:** Lean checks proofs over the `Model.lean` tables and typed expression projections emitted by Hale; extracting `ApplicationModel` from `.hl` source is trusted (mitigated by lowering round-trip checks and differential corpus testing in `crates/hale-cli/tests/lean_differential.rs`).
+   - **`HaleCore` & kernel:** The shared Lean definitions in `lean/HaleCore` (such as `check_sound` and `FCert.sound`) and the Lean kernel itself (independently replayable with `leanchecker` and `lean4lean`).
+   - **Binary loader & runtime primitives:** Symbol/section metadata in unstripped ELF, Mach-O, or validated Wasm32 modules, OS image loading, hardware timing, and unverified C/Wasm runtime primitives (`lotus` allocator core, I/O syscalls). Linked proofs on `main` use `"evidence": "instruction-semantics"` (decoding instructions into semantics, never matching brittle byte templates).
 
 ---
 
-## 3. Arena Memory-Bound Proofs & Budgets
+## 4. Verification Across Five Applications
 
-### Default Escape & Loop Survey
+The verification suite in [`tests/lean/verification/`](https://github.com/hale-lang/hale/tree/main/tests/lean/verification) exercises one shared compiler proof pipeline across five representative application domains (plus foundational topology and temporal claims). Every command below runs against landed code on `main`:
 
-On any program with a long-running `run()` loop or bus handler, `hale check` analyzes every loop and handler across the call graph (including imported seeds and reachable `std::*` methods) to detect allocations that escape into a long-lived arena and accumulate across iterations:
+```sh
+# 1. Stateful repository service & keyed bus sessions
+hale verify tests/lean/verification/settings.hl --lean settings-pkg --lean-derive --check-lean settings-pkg
+hale verify tests/lean/verification/session_keys.hl --lean session-pkg --lean-derive --check-lean session-pkg
 
-- **Automatically proven safe (no warning):**
-  - Bounded loops (`while i < N` where the counter is ranked).
-  - Allocations inside a locus method's **per-call scratch region** that do not escape to `self` or the return value.
-  - Non-recursive **scratch-local free functions** (functions taking/returning only primitives/`String` that construct no structs and call no locus methods), whose temporaries are freed on return.
-  - String/accumulator loops (`out = out + piece(i)`) inside a method or scratch-local helper where intermediate values are reclaimed on return.
-  - **Whole-field replacement** (`self.last = "seen " + id`), where the runtime retires the previous field value and reuses its arena block (whereas `self.log = self.log + line` appends and is flagged).
-- **Acknowledging intentional growth:**
-  - `@bounded_by(record)` (preferred): Documents the external domain bound that caps growth and silences the warning.
-  - `@unbounded`: Acknowledges unbounded growth that is not yet bounded by a known input.
-- **Inspecting memory analysis:**
-  - `--dump-alloc-summary`: Prints per-function allocation behavior, scratch-local status, and `@bounded_by` tags.
-  - `--report-unbounded-use`: Lists every `@bounded_by` and `@unbounded` annotation and which warnings it silences.
-  - `--no-warn-unbounded-alloc`: Disables the advisory for a run.
+# 2. Expression compiler (recursive AST -> stack bytecode + linked binary/Wasm command)
+hale build tests/lean/verification/expression.hl -o target/expr
+hale verify tests/lean/verification/expression.hl --lean expr-pkg --lean-derive \
+  --lean-artifact target/expr --check-lean expr-pkg
 
-### Opt-In Hard Ceilings (`@budget` & `--check-resource-budget`)
+# 3. DEFLATE / zlib compression (multi-block frames, sliding window, overlapping copies, Wasm stream workers)
+hale verify tests/lean/verification/zlib.hl --lean zlib-pkg --lean-derive --check-lean zlib-pkg
+hale verify tests/lean/verification/sliding_window.hl --lean win-pkg --lean-derive --check-lean win-pkg
+hale build tests/lean/verification/literal_run.hl --target wasm32 -o target/literals.wasm
+hale verify tests/lean/verification/literal_run.hl --target wasm32 --lean lit-wasm --lean-derive \
+  --lean-artifact target/literals.wasm --check-lean lit-wasm
 
-- **`@budget(alloc_per_call = N)`:** Hard compile error if a function or its transitive callees perform more than `N` arena allocations per invocation (`N = 0` certifies a zero-allocation hot path).
-- **`--check-resource-budget budget.toml`:** Static ceiling gate on OS threads, cooperative pools, file descriptors, and bus subjects spawned by `main`.
+# 4. Ray tracer (Monte Carlo expectations, multi-worker crew schedules, linked P2 renderer)
+hale verify tests/lean/verification/ray_crew.hl --lean crew-pkg --lean-derive --check-lean crew-pkg
+hale build tests/lean/verification/rays.hl -o target/rays
+hale verify tests/lean/verification/rays.hl --lean rays-pkg --lean-derive \
+  --lean-artifact target/rays --check-lean rays-pkg
 
----
-
-## 4. Transitive Effect Contracts & Architectural Claims
-
-### Function & Phase Effect Contracts
-
-Functions can forbid or restrict side effects with `@effects(...)` or shorthands (`@no_syscall`, `@no_block`, `@deterministic`, `@no_ffi`, `@no_publish`, `@no_spawn`, `@no_recursion`), and loci can restrict lifecycle phases with `@phase_effects(birth: {alloc}, run: {})`.
-
-- Checked transitively across direct calls, method calls, imported libraries, and all concrete loci satisfying an `interface` slot.
-- **Fails closed:** Any unclassified or unknown external call violates the contract rather than being assumed pure.
-
-See **[Effect Contracts & Resource Budgets](./effects.md)** for full details.
-
-### Whole-Program `claims`
-
-A `main locus` or `constitution` can assert compile-time laws over `group` declarations:
-
-```hale,fragment
-claims {
-    isolated:   forbid reaches(delta_wing, gamma_wing);
-    gated_io:   forbid reaches(app, effects(syscall)) avoiding safe_io;
-    attributed: require attributed(all syscall);
-    one_llm:    bound llm <= 1 on paths from planners;
-    wired:      require subscribes(some delta_wing, topic t::Tasks);
-    single_pub: count publishers(topic t::Tasks) == 1;
-}
+# 5. Quantized inference (signed error intervals, multi-stage pipelines, @ffi fallback, linked arrays)
+hale verify tests/lean/verification/rounded_layer.hl --lean layer-pkg --lean-derive --check-lean layer-pkg
+hale verify tests/lean/verification/accelerated_classifier.hl --lean accel-pkg --lean-derive --check-lean accel-pkg
+hale build tests/lean/verification/settlement.hl --target-cpu portable -o target/settlement
+hale verify tests/lean/verification/settlement.hl --lean settle-pkg --lean-derive \
+  --lean-artifact target/settlement --check-lean settle-pkg
 ```
 
-When a claim fails, `hale check` prints the exact **witness path** in your source identifiers. Topology models can be exported and diffed in CI using `hale check --dump-topology` and `--check-topology <baseline>`. See **[Architectural Claims & Topology Proofs](./claims.md)**. Beside it, `hale check --dump-requirements` exports what the program needs from its environment: today the secrets it reads, held to a DNA manifest's `[dna.secrets]` ([Declared Secrets](./dna/skin.md#declared-secrets)).
+### Coverage Table: Model Proofs, Linked Evidence, and Open Gaps
+
+| Domain & Examples | Model Proofs (`hale verify [--lean-derive]`) | Linked Evidence (`--lean-artifact` on `x86-64` / `ARM64` & `wasm32`) | Open Gaps & Explicit Assumptions |
+|---|---|---|---|
+| **Architecture, Data-Flow & Temporal**<br>`pilot.hl`, `families.hl`, `logging.hl`, `watch.hl` | `forbid reaches` (`via`, `during`, `avoiding`), `only edges`, `bound`, `require subscribes/publishes/sealed/listens/attributed/separate_domains/no_silent_loss`, `forbid builds/flows`, `cover`, `count`, temporal `always`/`before`/`forbid concurrent`/`eventually`/`conserves`; `derivation_checked` & `c_<n>_runs`. | `c_<n>_bytes` reachability isolation on retained native functions (`ordinary.hl`, `normalize.hl`) and `wasm32-env-notify-v1` exports (`quote.hl`). | Built-in `@budget` dimensions, imported-main flow laws, and non-integer key filters stay in `not_emitted`; indirect calls / computed subjects without static resolution fail closed (`uncertified`). |
+| **1. Stateful Service & Keyed Sessions**<br>`settings.hl`, `store.hl`, `lease.hl`, `session.hl`, `session_keys.hl` | Receiver `ensures`/`preserves`/`invariant` (with automatic parent/child & `bounded`-list invariant inference), `linearizable`, `@idempotent` & inferred retry (`lost_retry_F`, `private_history_F`, `failure_theorem`), and `exactly_once(..., session)` over arbitrary key interleavings (plus recovery counterexamples). | `handles_N` / `repeats_N` / `c_N_method_M_linked` (`HaleTrace.Upholds` & payload-free fallible `HaleTrace.Sends`) across repository, seam, and API handler (`settings.hl`, `store.hl`, `record.hl`); Wasm paired `caller_segments`; native & Wasm `keyed-handler` `c_0_runs` (`session.hl`) and Wasm `keyed-sender` (`retry.hl`). | Standalone methods returning multi-field records (`Store::create`/`put`), payload-carrying error enums, and non-inlined parent-to-child fallible calls (`lease.hl`) are `open` at the linked layer. Assumes serialized live receiver access; durable crash recovery requires external store/queue contracts. |
+| **2. Expression Compiler**<br>`expression.hl`, `stop_sheet.hl`, `freight.hl` | Structural induction (`induction_`) over all finite `Expr` trees with continuation/stack generalization (`compiled` refines `interpret`), 6-function `c_0_projection`, `c_0_command`, universal `c_0_outcome` substitution, and `word_transfers`. | `command_checked` & `command_prints` on `x86-64`, `ARM64`, and `wasm32`: decodes arena-allocated ASTs and `returned_values` lists, follows linked loops/calls against `command_calls`, checks assertions, and proves exit `0` + printed word. | Linked command proof covers the concrete `main` input; universal equivalence for *all* finite expressions stays a model theorem (`model_only_ordinals`). Trusts runtime arena allocator, assertion counter, and host decimal `printf`. |
+| **3. zlib / DEFLATE Compression**<br>`zlib.hl`, `dynamic_block.hl`, `sliding_window.hl`, `overlap_codec.hl`, `rfc_tables.hl`, `window_reading.hl`, `literal_run.hl`, `stored.hl`, `history.hl` | Universal scalar vs. streaming equivalence across stored, fixed, and dynamic Huffman blocks; negotiated `256..=32768` sliding window & single-pass online Adler-32 (`inflateSinglePass`); periodic overlapping matches (`length > distance`) & `compactOverlap` round trips; exact malformed-input precedence; output length & byte-fit (`c_N_capacity_bytes` / `Ready`). | Universal `HaleWord.bits_agree` (`lengths.hl` on native & Wasm), native `.rodata` table & finite-bit proofs (`rfc_tables.hl`, `tariff.hl`), native guarded overlapping buffer loops (`berths.hl`, `pattern_fill.hl`), Wasm32 universal `recursive-image` / `composed-recursive-image` / `recursive-scalar` / `initialized-recursive-image` stream workers & window lookups (`fixed_stream.hl`, `length_stream.hl`, `window_reading.hl`, `literal_run.hl`, `stored.hl`, `history.hl`), and closed-command frame runs. | Universal multi-block `zlib.hl` / `inflateSinglePass` claims remain model-only (`model_only_ordinals`); linked full-frame runs check concrete `main` frames (native whole-frame replay takes 2k–25k steps). Wasm linked stream & window-query proofs cover retained component workers under live immutable copy/arena premises, leaving caller entry selection and physical output-buffer writes open; `FDICT` payloads are outside the profile. |
+| **4. Ray Tracer**<br>`rays.hl`, `ray_crew.hl`, `claim_crew.hl` | Pixel/ray `refines` & `ensures` bounds, overflow-free chunk capacity, Monte Carlo expectation/MSE/convergence, 3D depth-slab occlusion & camera reconstruction, `HaleIR.Sampling.Close` tolerance transfer, 323-call I/O trace, schedule-independent multi-worker bus rendering (`c_0_sampling_0_crew`), and binary64 `HaleRound` / `HaleRaster.Numeric` contract. | Native (`x86-64`, `ARM64`) and `wasm32` `command_rendered` on `rays.hl`: checks startup, P2 header, `8x8` loop backedges, decomposition into 4 `lotus_rand_next_int(4)` summands per cell matching `reference` across all 64 cells × 4 draws, line output, and exit `0`, plus `_bytes` word proofs. | Linked `command_rendered` is single-threaded integer-only (`coverage.open_command` on float, SIMD, or threads): no binary/Wasm reader extracts `HaleRaster.Numeric` float shades yet, and `ray_crew.hl` multi-worker proofs are model-only. RNG uniformity, atomic `puts`/`printf`, and bus delivery liveness are explicit assumptions. |
+| **5. Quantized Inference**<br>`quantized.hl`, `weights.hl`, `packed_weights.hl`, `layer.hl`, `rounded_layer.hl`, `spectral_filter_bank.hl`, `accelerated_classifier.hl`, `simd_subband_gate.hl`, `settlement.hl` | Wrapping-safe 64-bit signed quantization error bounds, bilinear/shift/clamp composition, sum reassociation, fixed-array `bounds_F` / `store_F` / `bytes_F` / `execution_F`, multi-call `trajectory_*` frames, read-only memory-mapped weights (`HaleIR.Buffer.Mapped`), and two-stage `pipeline_P` / `@ffi("c")` NPU fallback (`pipeline_accel_P`) with unconditional Stage-2 `[0, 255]` saturation. | Scalar/packed-word `_bytes` refinement (`quantized.hl`, `dither.hl`), native (`x86-64`, `ARM64`) `carries_F` under `artifact.buffers` (`settlement.hl`, guarded loop copies, 2-/4-word vector moves in `conveyor.hl`), and `HaleTrace.Quantized.LinkedRun` across `x86-64` (SSE2/SSE4.1/AVX2) and `ARM64` (NEON) 64-bit lane SIMD preserving quantized transfer bounds, mapped-weight spans, two-stage pipelines, and `@ffi("c")` fallback/saturation. | Sub-64-bit packed SIMD lane arithmetic (int8 MACs, AVX-512), LLVM `memcpy`/`memset`-lowered loops, and Wasm32 `artifact.buffers` (`carries_F`) array stores remain open at the linked layer. Unseparated aliasing two-stage wrappers require conditional `pipeline_P`; `@ffi("c")` device behavior and mapped-weight lifetimes are host contracts. |
 
 ---
 
-## 5. Secret Confinement (`@sealed` & `std::secret`)
+## 5. Default Compile-Time & Runtime Substrate Guarantees
 
-Hale enforces secret handling through **state confinement** (`@sealed`), **effect classification** (`secret_use`), and **single-statement reveal rules**, rather than heuristic taint analysis.
+Even before you write a `claims { }` block, `hale check` enforces structural ownership, bus/placement safety, memory bounds, and secret confinement, backed by runtime `closure` invariants and GenMC model-checked C11 concurrency primitives.
 
-### 1. Confining State with `@sealed`
+### Ownership, Bus Topology, and Concurrency Checks
 
-Annotating a locus with `@sealed` makes its `params` fields private to its own methods (including across generic specializations and parameter defaults). Combine `@sealed` with `require sealed(all vaults);` in `claims` to guarantee every secret-holding locus is sealed.
+A child locus can borrow storage from a live parent because teardown cascades depth-first before releasing the parent's arena; bus messages outlive publishers through independent payload copies (`lean/HaleCore/Language/Ownership.lean`). `hale check` enforces the static conditions these proofs rely on:
 
-Run `hale check --sealable` on any existing project to see which loci can be marked `@sealed` immediately without breaking callers.
+| Category | Check | Severity | Condition Flagged |
+|---|---|---|---|
+| **Bus & Ownership** | Subject type mismatch | Error | Two declarations or bindings disagree on a topic's payload type |
+| **Bus & Ownership** | Intra-locus re-entrant publish | Error | Direct synchronous self-publish cycle with no queued hop |
+| **Bus & Ownership** | No locus-return | Error | A locus method returns a managed locus value (single-tree ownership / CQRS) |
+| **Bus & Ownership** | Codec purity | Error | A bus codec's `encode`/`decode` reaches `syscall`, `block`, or `publish` |
+| **Bus & Ownership** | `ring_layout` conformance | Error | Foreign shared-memory ring layout has overlapping fields or invalid offsets |
+| **Bus & Ownership** | Orphan topic / queue cycle / unthrottled publish | Warning | Closed-world topic lacks a publisher or subscriber; cross-locus pub/sub spin cycle; unbounded publish loop with no yield/blocking gate |
+| **Placement** | Dead bus receiver | Error | Non-`main` cooperative locus subscribes to a topic *and* blocks in `run()` |
+| **Placement** | Nested long-running child | Error | Non-`main` locus with work holds a `params` child whose `run()` is long-running |
+| **Placement** | Unowned subscriber locus | Error | Bus subscriber instantiated in a handler without being `accept`ed on all paths |
+| **Placement** | Blocking / starvation / dropped scope-local delivery | Warning | Blocking I/O on a non-`async_io` cooperative pool; multiple non-terminating `run()` loops on one pool; scope-local subscriber dissolved before delivery |
 
-### 2. Built-In Secret Containers (`std::secret::Signer` & `Credential`)
+### Arena Memory-Bound Proofs & Hard Ceilings
 
-Instead of passing raw key bytes through `main`, pass the *source name* to `std::secret::Signer` or `std::secret::Credential` so the secret material enters the program already inside a `@sealed` locus:
+On any program with a long-running `run()` loop or bus handler, `hale check` surveys the call graph (including imported seeds and `std::*` bodies) for allocations that escape into a long-lived arena across iterations:
 
-```hale,fragment
-locus ApiClient {
-    params {
-        // Loaded at birth from $SIGNING_KEY (optionally decoded with `decode: "base64"`):
-        signer: std::secret::Signer = std::secret::Signer { env_var: "SIGNING_KEY" };
-        // Resolved fresh on each privileged call from Vault or local vault dir:
-        token:  std::secret::Credential = std::secret::Credential { vault: "api-token" };
-    }
+- **Proven bounded automatically:** ranked bounded loops (`while i < N`), temporaries confined to a locus method's per-call scratch region or a non-recursive scratch-local free function, and whole-field replacements (`self.last = "seen " + id`, which retires and reuses the prior field block, whereas `self.log = self.log + line` grows and is flagged).
+- **Annotations & inspection:** tag intentional domain-bounded growth with `@bounded_by(record)` (or `@unbounded`), inspect summaries with `--dump-alloc-summary` and `--report-unbounded-use`, and enforce hard compile-time ceilings with [`@budget(alloc_per_call = N)`](./effects.md) (`N = 0` certifies zero-allocation hot paths) or `--check-resource-budget budget.toml`.
 
-    fn call(url: std::http::Url, body: Bytes) -> std::http::ClientResponse fallible(std::http::HttpError) {
-        return std::http::request(std::http::ClientRequest {
-            method: "POST",
-            url: url,
-            headers: "Authorization: Bearer " + self.token.reveal_text(),
-            body: body
-        }) or raise;
-    }
-}
-```
+<a id="5-secret-confinement-sealed--stdsecret"></a>
 
-| Type / Method | Behavior |
+### Secret Confinement (`@sealed` & `std::secret`)
+
+Hale enforces secret safety through **state confinement** (`@sealed`), **effect classification** (`secret_use`), and **single-statement wire reveal rules** rather than heuristic taint tracking:
+
+- **`@sealed` loci:** Annotating a locus `@sealed` makes its `params` private to its own methods (discover candidates with `hale check --sealable` and enforce across groups with `require sealed(all vaults);`).
+- **`std::secret::Signer` & `std::secret::Credential`:** Load secret material by *source name* (`env_var`, `file`, or `vault`) directly into a sealed container. Export environment secret dependencies with `hale check --dump-requirements` ([Declared Secrets](./dna/skin.md#declared-secrets)).
+
+| Operation | Confinement Rule |
 |---|---|
-| `std::secret::Signer { env_var: "...", decode: "base64" }` | Reads key at `birth`. Exposes `sign(bytes)` (`@effects(is: {secret_use})`). Raw key never leaves the locus. |
-| `std::secret::Credential { env_var: "..." \| file: "..." \| vault: "..." }` | Holds a token or password. `vault: "<name>"` resolves on each call from `HALE_VAULT_ADDR` (`GET <addr>/v1/secret/<name>` with `HALE_VAULT_TOKEN`) or local directory `HALE_VAULT_DIR` / `~/.cache/hale/vault`. |
-| `cred.fingerprint()` / `cred.sign_ed25519(m)` / `cred.ed25519_public()` / `cred.sign_hybrid(m)` / `cred.hybrid_public()` | Safe operations that never expose the underlying secret bytes. `sign_hybrid` is the Ed25519 + ML-DSA-65 composite over the same credential, its Ed25519 half the key `ed25519_public` answers. |
-| `cred. matches(candidate)` | Constant-time full-value comparison (`==` and slice comparisons are rejected). |
-| `cred.write_private(path)` | Writes the secret to a `0600` file in a private directory without revealing it to caller code. |
-| `cred.reveal()` / `cred.reveal_text()` | **Single-statement wire rule:** Must be called inside a locus method and consumed in the *same statement* by an outbound wire payload (HTTP request `body` or `headers`, never `url`), `matches`, or a `@secret` parameter. May pass only through pure transforms (`+`, `std::url::encode`, `std::json::escape_string`, hashes). Cannot be bound to `let`, matched, stored, logged, or returned. On its way there it may pass through the value functions: the encodings (`std::hex::encode`, `std::text::base64::encode`), the hashes (`std::crypto::hmac_sha256` and the other SHA-2 forms) and percent-encoding, which is how an AWS SigV4 signature or a Basic-Auth header is built from a credential. |
+| `Signer.sign(bytes)`, `cred.fingerprint()`, `cred.sign_ed25519(m)`, `cred.sign_hybrid(m)` | Safe operations (`@effects(is: {secret_use})`); raw secret bytes never leave the locus. |
+| `cred.matches(candidate)` | Constant-time full-value comparison (`==` and slice checks are refused). |
+| `cred.write_private(path)` | Writes to a `0600` file in a private directory without exposing bytes to caller code. |
+| `cred.reveal()` / `cred.reveal_text()` | **Single-statement wire rule:** Valid only inside a locus method and consumed in the *same statement* by an outbound wire payload (HTTP `body` or `headers`, never `url`), `matches`, or a `@secret` parameter via pure value transforms (`+`, hex/base64/URL/JSON encoding, SHA-2 / HMAC). Cannot be bound to `let`, branched on, stored, logged, or returned. |
+
+### Runtime State Invariants (`closure`) and Substrate Model-Checking (GenMC)
+
+- **Runtime `closure` invariants:** Any locus can declare continuous state invariants (`closure balanced { self.debits ~~ self.credits within 0.01d; }`) checked across lifecycle transitions or triggered inline via `violate`, transitioning immediately to `drain` and bubbling to the parent's `on_failure` policy ([Supervision & Structural Failure](./services/failure.md)).
+- **GenMC C11 substrate verification:** Core cross-thread atomics in the C runtime (`lotus`)—lock-free hashmap `enter`/`drain`/`grow`, hashmap iteration (`-sc`), pinned mailboxes, cooperative pool queues, bus queues, arena subregion freelists, and failure cascades—are checked exhaustively across legal memory-model interleavings by [GenMC](https://github.com/MPI-SWS/genmc) in CI, each paired with a negative control. Models are hand-maintained transcriptions verifying safety/assertions (see [`verification/README.md`](https://github.com/hale-lang/hale/blob/main/verification/README.md) for current release-acquire audit notes on hashmap iteration; teardown liveness is covered by deadline, lifecycle-trace, and ASan suites).
 
 ---
 
-## 6. Runtime State Invariants (`closure`)
+## Where to Go Next
 
-Alongside compile-time checks, any locus can declare runtime `closure` assertions checked automatically across lifecycle transitions or triggered inline via `violate`:
-
-```hale,fragment
-closure balanced {
-    self.debits ~~ self.credits within 0.01d;
-}
-```
-
-When a closure invariant fails, execution immediately transitions the locus into `drain` and routes the violation upward to the parent locus's `on_failure` policy (`restart`, `restart_in_place`, or `bubble`). See **[Supervision & Structural Failure](./services/failure.md)**.
-
----
-
-## 7. Soundness and Analysis Boundaries
-
-1. **Sound over-approximation (fails closed):** Whenever the static analyzer encounters an unresolvable call or unclassified symbol, it refuses certification (`uncertified` or build error) rather than assuming safety.
-2. **Closed-world horizon:** Static guarantees hold up to explicit external boundaries (`@ffi("c")`, network/IPC sockets, OS filesystems).
-3. **Source-level cost models:** `@budget(alloc_per_call = N)` and resource budgets count source-level arena operations and placement declarations prior to LLVM inlining.
+- **[The Application Model](./the-model.md)** — How `ApplicationModel`, `Hole`s, `Capability` rows, and quantitative scenarios are derived (`hale model dump`).
+- **[Effect Contracts & Resource Budgets](./effects.md)** — Function- and phase-level `@effects`, `@no_block`, `@deterministic`, and `@budget`.
+- **[Claims & Compiler-Generated Proofs](./claims.md)** — Full syntax, semantics, and compiler proof strategies for architectural, temporal, functional, stateful, and session claims, plus constitutions and `.hale.topology` snapshots.
+- **[Linked Preservation & Lean Replay](./claims-as-theorems.md)** — Exporting Lean 4 theorem packages, preserving claims onto native and Wasm binaries (`--lean-artifact`), auditing dependencies (`hale ingest-lean`), and replaying proof terms independently.
