@@ -33,3 +33,11 @@ private def checkPrint (root source request reference : Name) : MetaM Unit := do
           mkForallFVars (#[H, O] ++ decoders) spec
   unless Kernel.isDefEqGuarded (← getEnv) {} actual expected do
     throwError "structural print type mismatch for {root}"
+
+-- Compare elaborated bodies before reduction. Two different inspectors
+-- can produce the very same report on a closed input.
+private def checkWasmInspector (actual expected : Name) : MetaM Unit := do
+  let .defnInfo a ← getConstInfo actual | throwError "expected a definition for {actual}"
+  let .defnInfo e ← getConstInfo expected | throwError "expected a definition for {expected}"
+  unless a.value == e.value do
+    throwError "Wasm returned-value inspection mismatch for {actual}"
