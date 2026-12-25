@@ -232,17 +232,43 @@ fn copies_and_nested_calls_keep_their_linked_entries() {
 fn an_entry_in_vector_registers_is_open_with_the_reason() {
     let dir = linked("layer.hl", "linked-layer");
     let (code, text) = verify(&dir, "app", false);
-    if cfg!(target_arch = "aarch64") {
-        assert_eq!(code, 0, "{text}");
-        assert_eq!(row(&manifest(&dir), "layer")["status"], "linked");
+    assert_eq!(code, 0, "{text}");
+    let m = manifest(&dir);
+    let entry = row(&m, "layer").clone();
+    assert_eq!(entry["status"], "linked");
+    assert_eq!(
+        m["artifact"]["quantized_transfers"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        m["artifact"]["mapped_weights"].as_array().unwrap().len(),
+        1
+    );
+
+    // An unfollowed 32-bit subword lane SIMD instruction in `layer` leaves
+    // the entry open with the vector-register reason; with no other linked
+    // claim, no package can be certified.
+    let mut bytes = fs::read(dir.join("app")).unwrap();
+    let at = entry["offset"].as_u64().unwrap() as usize;
+    let subword: &[u8] = if cfg!(target_arch = "aarch64") {
+        // add v0.4s, v0.4s, v1.4s
+        &[0x00, 0x84, 0xa1, 0x4e]
     } else {
-        // The claim has no linked proof either, so there is no package.
-        assert_ne!(code, 0, "{text}");
-        assert!(
-            text.contains("`layer` has no linked proof") && text.contains("vector registers"),
-            "{text}"
-        );
-    }
+        // pmulld xmm0, xmm1
+        &[0x66, 0x0f, 0x38, 0x40, 0xc1]
+    };
+    bytes[at..at + subword.len()].copy_from_slice(subword);
+    fs::write(dir.join("subword"), bytes).unwrap();
+    fs::remove_dir_all(dir.join("pkg")).unwrap();
+    let (code, text) = verify(&dir, "subword", false);
+    assert_ne!(code, 0, "{text}");
+    assert!(
+        text.contains("`layer` has no linked proof") && text.contains("vector registers"),
+        "{text}"
+    );
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -753,5 +779,383 @@ fn an_array_entry_and_a_native_method_share_one_package() {
     let (code, text) = audit(&dir, "app", "graph");
     assert_eq!(code, 0, "{text}");
     assert!(text.contains(" 0 flagged"), "{text}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// Unseen four-lane quantized SIMD pipeline, read-only mapped weights, and
+/// immutable `.rodata` vector constants preserve their linked contracts and
+/// refuse binary or manifest mutations (`simd_subband_gate.hl`).
+#[test]
+fn quantized_simd_pipeline_and_rodata_preserve_linked_contracts() {
+    if lake().is_none() {
+        return;
+    }
+
+    // 1. Unseen 4-lane SIMD lidar denoiser + gain gate (`simd_subband_gate.hl`).
+    let dir = linked("simd_subband_gate.hl", "linked-simd-subband-gate");
+    let (code, text) = verify(&dir, "app", true);
+    assert_eq!(code, 0, "{text}");
+    let m = manifest(&dir);
+    assert_eq!(m["artifact"]["profile"], "hale-buffer-v1");
+    assert_eq!(m["artifact"]["bindings"], json!([]));
+    let denoise = row(&m, "denoise_echo_quad").clone();
+    let gate = row(&m, "threshold_echo_quad").clone();
+    assert_eq!(denoise["status"], "linked", "{denoise}");
+    assert_eq!(gate["status"], "linked", "{gate}");
+    assert!(!denoise["rodata"].as_array().unwrap().is_empty(), "{denoise}");
+    assert_eq!(
+        m["artifact"]["quantized_transfers"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        m["artifact"]["mapped_weights"].as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(
+        m["artifact"]["buffer_pipelines"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        m["artifact"]["buffer_pipelines"][0]["theorem"],
+        "linked_pipeline_7"
+    );
+
+    let (code, text) = audit(&dir, "app", "graph");
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains(" 0 flagged"), "{text}");
+    let summary: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("graph/coverage.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        summary["package"]["linked_quantized_transfers"],
+        m["artifact"]["quantized_transfers"]
+    );
+    assert_eq!(
+        summary["package"]["linked_mapped_weights"],
+        m["artifact"]["mapped_weights"]
+    );
+    assert_eq!(
+        summary["package"]["linked_buffer_pipelines"],
+        m["artifact"]["buffer_pipelines"]
+    );
+    let (code, out, err) = run(&["verify", "graph/main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+
+    // Direct kernel checks on SIMD instruction forms, `.rodata` spans,
+    // bounded helper call depth, and `storesOnly` output-port confinement.
+    check_examples(&dir, "quantized_simd_entries");
+
+    // Independent external kernel replay (`leanchecker --fresh Main`).
+    let lake_bin = lake().unwrap();
+    let has_checker = std::process::Command::new(&lake_bin)
+        .current_dir(dir.join("pkg"))
+        .args(["env", "which", "leanchecker"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if has_checker {
+        let checked = std::process::Command::new(&lake_bin)
+            .current_dir(dir.join("pkg"))
+            .args(["env", "leanchecker", "--fresh", "Main"])
+            .output()
+            .unwrap();
+        assert!(
+            checked.status.success(),
+            "leanchecker rejected Main: {}{}",
+            String::from_utf8_lossy(&checked.stdout),
+            String::from_utf8_lossy(&checked.stderr)
+        );
+    }
+
+    // Forged manifest reports for linked quantized transfers, mapped weights,
+    // or pipelines are refused with `.lean` files untouched.
+    let manifest_path = dir.join("pkg/MANIFEST.json");
+    let original_manifest = fs::read_to_string(&manifest_path).unwrap();
+    for (label, forge) in [
+        (
+            "transfer-thm",
+            Box::new(|f: &mut Value| {
+                f["artifact"]["quantized_transfers"][0]["theorem"] = json!("carries_1");
+            }) as Box<dyn Fn(&mut Value)>,
+        ),
+        (
+            "mapped-port",
+            Box::new(|f: &mut Value| {
+                f["artifact"]["mapped_weights"][0]["output_port"] = json!(0);
+            }),
+        ),
+        (
+            "pipeline-thm",
+            Box::new(|f: &mut Value| {
+                f["artifact"]["buffer_pipelines"][0]["theorem"] = json!("pipeline_7");
+            }),
+        ),
+    ] {
+        let mut forged = m.clone();
+        forge(&mut forged);
+        fs::write(&manifest_path, serde_json::to_string(&forged).unwrap()).unwrap();
+        let (code, text) = audit(&dir, "app", &format!("forged-{label}"));
+        assert_ne!(code, 0, "{label}: {text}");
+    }
+
+    // Matching file digest (`app` untouched), mismatched address/offset pairs:
+    // even when another offset in `app` holds the exact same 8-byte constant as
+    // `rodata[0]` (e.g. the adjacent lane of a splatted SIMD vector constant),
+    // `ingest-lean --artifact` resolves `rodata[0].address` and entry windows
+    // through the image's segments and rejects the mismatched file offset.
+    let app_bytes = fs::read(dir.join("app")).unwrap();
+    let denoise_idx = m["artifact"]["buffers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|r| r["symbol"] == "denoise_echo_quad")
+        .unwrap();
+    let (ro_idx, dup_ro_off) = denoise["rodata"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .find_map(|(idx, item)| {
+            let off = item["offset"].as_u64().unwrap() as usize;
+            let word = &app_bytes[off..off + 8];
+            (0..=app_bytes.len() - 8)
+                .find(|&cand| cand != off && &app_bytes[cand..cand + 8] == word)
+                .map(|dup| (idx, dup))
+        })
+        .expect("at least one SIMD rodata constant has a second identical 8-byte copy in app");
+    let entry_off = denoise["offset"].as_u64().unwrap();
+    for (label, expected_err, forge_map) in [
+        (
+            "rodata-dup-offset",
+            "rodata mapping does not match manifest",
+            Box::new(move |f: &mut Value| {
+                f["artifact"]["buffers"][denoise_idx]["rodata"][ro_idx]["offset"] =
+                    json!(dup_ro_off);
+            }) as Box<dyn Fn(&mut Value)>,
+        ),
+        (
+            "entry-offset-mismatch",
+            "entry mapping does not match manifest",
+            Box::new(move |f: &mut Value| {
+                f["artifact"]["buffers"][denoise_idx]["offset"] = json!(entry_off + 4);
+            }),
+        ),
+    ] {
+        let mut forged = m.clone();
+        forge_map(&mut forged);
+        fs::write(&manifest_path, serde_json::to_string(&forged).unwrap()).unwrap();
+        let (code, text) = audit(&dir, "app", &format!("forged-{label}"));
+        assert_ne!(code, 0, "{label}: {text}");
+        assert!(text.contains(expected_err), "{label}: {text}");
+    }
+    fs::write(&manifest_path, original_manifest).unwrap();
+
+    // Mutating a `.rodata` constant loaded by `denoise_echo_quad` is refused
+    // by `ingest-lean --artifact` against the clean package.
+    let mut ro_bytes = fs::read(dir.join("app")).unwrap();
+    let ro_off = denoise["rodata"][0]["offset"].as_u64().unwrap() as usize;
+    ro_bytes[ro_off] ^= 1;
+    fs::write(dir.join("bad-rodata"), ro_bytes).unwrap();
+    let (code, text) = audit(&dir, "bad-rodata", "bad-rodata-graph");
+    assert_ne!(code, 0, "{text}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A rehashed package that strengthens `LinkedRun.Ready` (`e.reg 0 = 0`) or
+/// alters `LinkedRun.Exec` still builds `Main` in Lean (`carries_F` and the
+/// generic transfer types still hold), and is refused by `ingest-lean`
+/// component checking on definitional equality of `Ready` and `Exec`.
+#[test]
+fn rehashed_linked_run_with_altered_ready_or_exec_fails_component_check() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = linked("layer.hl", "linked-rehashed-run");
+    let (code, text) = verify(&dir, "app", true);
+    assert_eq!(code, 0, "{text}");
+    let m = manifest(&dir);
+    let manifest_path = dir.join("pkg/MANIFEST.json");
+    let artifact_path = dir.join("pkg/Artifact.lean");
+    let orig_artifact = fs::read_to_string(&artifact_path).unwrap();
+
+    let stronger_ready = orig_artifact
+        .replace(
+            "  Ready e v := Placed regs v e.reg",
+            "  Ready e v := Placed regs v e.reg ∧ e.reg 0 = 0",
+        )
+        .replace(
+            "obtain ⟨y, after, hrun, hmeets⟩ := hcarries e v m placed",
+            "obtain ⟨y, after, hrun, hmeets⟩ := hcarries e v m placed.1",
+        )
+        .replace(
+            "have hrw := storesOnly_meetsRW honly sp e v m placed",
+            "have hrw := storesOnly_meetsRW honly sp e v m placed.1",
+        );
+    assert_ne!(orig_artifact, stronger_ready);
+
+    let altered_exec = orig_artifact
+        .replace(
+            "  Exec e R Wset m post := MeetsRW R Wset quiet sp post t e 0 (fun _ => 8) m",
+            "  Exec e R Wset m post := True → MeetsRW R Wset quiet sp post t e 0 (fun _ => 8) m",
+        )
+        .replace("  mono h got := got.mono h", "  mono h got _ := (got trivial).mono h")
+        .replace(
+            "  frame hsub got := got.frame hsub",
+            "  frame hsub got _ := (got trivial).frame hsub",
+        )
+        .replace(
+            "  congr same got := got.congr same",
+            "  congr same got _ := (got trivial).congr same",
+        )
+        .replace(
+            "      (meets_and_meetsRW hmeets hrw).mono (fun _ _ h => h.1)⟩",
+            "      fun _ => (meets_and_meetsRW hmeets hrw).mono (fun _ _ h => h.1)⟩",
+        );
+    assert_ne!(orig_artifact, altered_exec);
+
+    for (label, field_projection, altered) in [
+        ("stronger-ready", ".Ready", stronger_ready),
+        ("altered-exec", ".Exec", altered_exec),
+    ] {
+        fs::write(&artifact_path, &altered).unwrap();
+        let digest: String = openssl::sha::sha256(altered.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let mut rehashed = m.clone();
+        rehashed["files"]["Artifact.lean"] = json!(digest);
+        fs::write(&manifest_path, serde_json::to_string(&rehashed).unwrap()).unwrap();
+        let (code, text) = audit(&dir, "app", label);
+        assert_ne!(code, 0, "{label}: {text}");
+        assert!(
+            text.contains("Build completed successfully")
+                && text.contains(field_projection)
+                && text.contains("could not confirm component coverage against the imported transfer"),
+            "{label}: {text}"
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// Mutating either a SIMD right-shift immediate (`>> 4` -> `>> 3`) or a
+/// vector `.rodata` constant in `simd_subband_gate.hl` is refused by Lean
+/// during fresh `--check-lean` proof replay.
+#[test]
+fn mutated_simd_instructions_and_rodata_are_refused_by_lean() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = linked("simd_subband_gate.hl", "linked-simd-mutations");
+    let (code, text) = verify(&dir, "app", false);
+    assert_eq!(code, 0, "{text}");
+    let denoise = row(&manifest(&dir), "denoise_echo_quad").clone();
+
+    let mut shift_bytes = fs::read(dir.join("app")).unwrap();
+    let (shift_from, shift_to): (&[u8], &[u8]) = if cfg!(target_arch = "aarch64") {
+        // ushr v0.2d, v0.2d, #4 -> ushr v0.2d, v0.2d, #3
+        (&[0x00, 0x04, 0x7c, 0x6f], &[0x00, 0x04, 0x7d, 0x6f])
+    } else {
+        // vpsrlq $4, %ymm0, %ymm0 -> vpsrlq $3, %ymm0, %ymm0
+        (&[0xc5, 0xfd, 0x73, 0xd0, 0x04], &[0xc5, 0xfd, 0x73, 0xd0, 0x03])
+    };
+    patched(&mut shift_bytes, &denoise, shift_from, shift_to);
+    fs::write(dir.join("bad-shift"), shift_bytes).unwrap();
+    let (code, text) = verify(&dir, "bad-shift", true);
+    assert_ne!(code, 0, "{text}");
+    assert!(text.contains("artifact proof refused"), "{text}");
+
+    let mut ro_bytes = fs::read(dir.join("app")).unwrap();
+    let ro_off = denoise["rodata"][0]["offset"].as_u64().unwrap() as usize;
+    ro_bytes[ro_off] ^= 1;
+    fs::write(dir.join("bad-rodata"), ro_bytes).unwrap();
+    let (code, text) = verify(&dir, "bad-rodata", true);
+    assert_ne!(code, 0, "{text}");
+    assert!(text.contains("artifact proof refused"), "{text}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// Two-stage accelerated quantized pipeline and mapped dispatch preserve
+/// their linked contracts across fallback and untrusted Stage-1 device
+/// execution (`accelerated_classifier.hl`).
+#[test]
+fn accelerated_quantized_pipeline_and_mapped_dispatch_preserve_linked_contracts() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = linked("accelerated_classifier.hl", "linked-accel-classifier");
+    let (code, text) = verify(&dir, "app", true);
+    assert_eq!(code, 0, "{text}");
+    let m = manifest(&dir);
+    assert_eq!(row(&m, "stage1_embed_fallback")["status"], "linked");
+    assert_eq!(row(&m, "stage2_head")["status"], "linked");
+    assert_eq!(
+        m["artifact"]["mapped_weights"][0]["dispatches"][0]["theorem"],
+        "linked_mapped_dispatch_17_9_18"
+    );
+    assert_eq!(
+        m["artifact"]["buffer_pipelines"][0]["accelerated_stage1"]["theorem"],
+        "linked_pipeline_accel_1"
+    );
+    let (code, text) = audit(&dir, "app", "graph");
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains(" 0 flagged"), "{text}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// Bounded intra-image private helper calls (`rounded_layer.hl`: `apply` ->
+/// `approximate`) preserve linked quantized contracts and refuse helper-window
+/// byte tampering.
+#[test]
+fn intra_image_helper_calls_preserve_linked_quantized_contracts() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = linked("rounded_layer.hl", "linked-rounded-layer");
+    let (code, text) = verify(&dir, "app", true);
+    assert_eq!(code, 0, "{text}");
+    let m = manifest(&dir);
+    let apply = row(&m, "apply").clone();
+    assert_eq!(apply["status"], "linked");
+    let helpers = apply["helpers"].as_array().unwrap();
+    assert_eq!(helpers.len(), 1, "{apply}");
+    assert_eq!(helpers[0]["symbol"], "approximate");
+    let (code, text) = audit(&dir, "app", "graph");
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains(" 0 flagged"), "{text}");
+
+    // Matching file digest (`app` untouched), mismatched helper `(address, offset)`
+    // pair is refused by segment/symbol window resolution during ingestion.
+    let manifest_path = dir.join("pkg/MANIFEST.json");
+    let original_manifest = fs::read_to_string(&manifest_path).unwrap();
+    let apply_idx = m["artifact"]["buffers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|r| r["symbol"] == "apply")
+        .unwrap();
+    let hoff = helpers[0]["offset"].as_u64().unwrap() as usize;
+    let mut forged_helper = m.clone();
+    forged_helper["artifact"]["buffers"][apply_idx]["helpers"][0]["offset"] = json!(hoff + 4);
+    fs::write(
+        &manifest_path,
+        serde_json::to_string(&forged_helper).unwrap(),
+    )
+    .unwrap();
+    let (code, text) = audit(&dir, "app", "forged-helper-offset");
+    assert_ne!(code, 0, "{text}");
+    assert!(
+        text.contains("helper mapping does not match manifest"),
+        "{text}"
+    );
+    fs::write(&manifest_path, original_manifest).unwrap();
+
+    let mut helper_bytes = fs::read(dir.join("app")).unwrap();
+    helper_bytes[hoff] ^= 1;
+    fs::write(dir.join("bad-helper"), helper_bytes).unwrap();
+    let (code, text) = audit(&dir, "bad-helper", "bad-helper-graph");
+    assert_ne!(code, 0, "{text}");
     fs::remove_dir_all(dir).unwrap();
 }

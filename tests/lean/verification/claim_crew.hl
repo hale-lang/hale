@@ -1,0 +1,69 @@
+// Simulated claims for twelve policies, by region and age band. Three
+// adjusters share the draws of every policy: one takes four, the others
+// one each. A deductible can make a contribution negative.
+fn reference(region: Int, sum: Int, roll: Int, band: Int) -> Int {
+    if roll + region < band { return sum - 15; }
+    return sum + 120;
+}
+
+fn severity(region: Int, band: Int, roll: Int) -> Int {
+    if roll + region >= band { return 120; }
+    return -15;
+}
+
+fn settle(region: Int, sum: Int, roll: Int, band: Int) -> Int {
+    return severity(region, band, roll) + sum;
+}
+
+group severities = { severity };
+group adjusters = { settle };
+
+type Paid { amount: Int; band: Int; region: Int; }
+topic Settled { payload: Paid; }
+
+locus Adjuster {
+    params { rolls: Int = 1; }
+    bus { publish Settled; }
+    run() {
+        for band in 0..4 {
+            for region in 0..3 {
+                let mut sum = 0;
+                for n in 0..self.rolls {
+                    let roll = std::rand::next_int(7);
+                    sum = settle(region, sum, roll, band);
+                }
+                Settled <- Paid { region: region, band: band, amount: sum };
+            }
+        }
+    }
+}
+
+locus Ledger {
+    params { count: Int = 0; paid: [Int; 12] = [0; 12]; }
+    bus { subscribe Settled as post; }
+    fn post(p: Paid) {
+        let row = p.region * 4;
+        self.paid[row + p.band] = self.paid[row + p.band] + p.amount;
+        self.count = self.count + 1;
+        if self.count == 36 {
+            println("paid by region and band");
+            for i in 0..12 { println(self.paid[i]); }
+        }
+    }
+}
+
+main locus Office {
+    claims {
+        priced: require refines(all adjusters, reference);
+        bounded: require ensures(all severities, result >= -15 && result <= 120);
+    }
+    params {
+        ledger: Ledger = Ledger { };
+        senior: Adjuster = Adjuster { rolls: 4 };
+        second: Adjuster = Adjuster { };
+        third: Adjuster = Adjuster { };
+    }
+    placement { senior: pinned; second: pinned; third: pinned; }
+}
+
+fn main() { Office { }; }
