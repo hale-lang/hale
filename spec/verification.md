@@ -8628,7 +8628,12 @@ load results, so a copy can read what it just wrote. A malformed input
 return must preserve exactly the bytes that the source preserves.
 
 The reader lifts wrapping i32 addition, subtraction, exclusive or and
-left shifts up to an eight-byte access with zero memory offset.
+left shifts up to a memory access with zero offset. Loads can read a
+full word or zero-extend one, two or four bytes into an i64. Stores
+write a full word. The reader also follows one level of direct calls
+to defined helpers returning an i64. The typed operands initialize
+fresh locals. Each helper shares the caller's memory and event numbers.
+An imported function cannot serve as a helper.
 `WasmArrayProof.lean` uses the shared proof that every touched byte
 belongs to a declared array. Under
 `declared_bytes_inside_initial_wasm_memory`, truncating those addresses
@@ -8636,6 +8641,23 @@ to 32 bits preserves each load and store and all the bytes fit.
 The caller also supplies `live_layout`. The three named runtime calls
 above must return and preserve declared arrays. The proof assumes no
 separation between array parameters.
+
+For a supported quantized transfer, `WasmLinked.lean` instantiates
+`HaleTrace.Quantized.LinkedRun` from `carries_F`. The shared store
+checker restricts writes to the output port. The Wasm proof transports
+that restriction to the actual 32-bit addresses, including intermediate
+stores in a helper. With a mapped weight span disjoint from the output,
+no such store targets the weights. Quiet runtime calls still require
+their frame contract.
+
+`linked_run_F` uses `Placed` and `WasmFits` for the invocation and
+`MeetsRW` for execution on the truncated tree. Ingestion checks both
+definitions against the original bytes. Linked transfers read the
+reported signed component bounds from the resulting heap. A pipeline
+requires both linked stages and the declared placement and frame
+premises. Accelerator success still requires a device discrepancy
+contract for an end-to-end error bound. The physical mapping, device
+implementation and host behavior remain external.
 
 A linked row records the Wasm ABI, argument locals, runtime roles and
 premises. Ingestion checks `carries_F` against the symbol bytes and
