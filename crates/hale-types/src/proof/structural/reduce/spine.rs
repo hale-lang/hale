@@ -406,6 +406,8 @@ pub use history::{state_guard, Prepend, StateGuard};
 mod stream;
 pub use stream::{Stream, StreamArm};
 
+mod delivery;
+pub use delivery::{payload_prefix, PrefixArm, PrefixStep};
 mod caller;
 pub use caller::{reader_uses, Reach, ReaderUse};
 mod framed;

@@ -381,15 +381,29 @@ fn tally(log: Readings) -> Int {
         SampleCell::Push(x, rest) -> x + tally(rest),
     };
 }
+fn untilMarker(log: Readings) -> Readings {
+    return match log.node {
+        SampleCell::Empty -> Readings { node: SampleCell::Empty },
+        SampleCell::Push(x, rest) -> if x == 0 {
+            Readings { node: SampleCell::Empty }
+        } else {
+            Readings { node: SampleCell::Push(x, untilMarker(rest)) }
+        },
+    };
+}
 fn publishLatest(log: Readings, n: Int) -> Readings {
-    return trimmedDrop(clampReadings(log), n);
+    return untilMarker(trimmedDrop(clampReadings(log), n));
 }
 fn main() {
     let end = Readings { node: SampleCell::Empty };
-    let samples = pushReading(95, pushReading(3, end));
+    let samples = pushReading(45, pushReading(3, end));
     println(tally(publishLatest(samples, 3)) + tally(publishLatest(samples, 2)));
 }"#;
-    for (tag, mask) in [("prepared-history", "255"), ("wide-history", "4095")] {
+    for (tag, mask, word) in [
+        ("prepared-history", "255", "x"),
+        ("rewritten-history", "255", "x & 63"),
+        ("wide-history", "4095", "x"),
+    ] {
         let dir = fixture("ring_telemetry.hl", tag);
         let path = dir.join("main.hl");
         let src = fs::read_to_string(&path).unwrap();
@@ -398,9 +412,10 @@ fn main() {
             "x & 255, clampReadings",
             &format!("x & {mask}, clampReadings"),
         );
+        let law = law.replace("Push(x, untilMarker", &format!("Push({word}, untilMarker"));
         fs::write(&path, format!("{prefix}{law}\n")).unwrap();
         build_derived(&dir);
-        execute(&dir, 193, 0);
+        execute(&dir, 93, 0);
         let (code, out, err) = verify(&dir);
         assert_eq!(code, 0, "{out} {err}");
         let m = manifest(&dir);
@@ -423,6 +438,9 @@ fn main() {
         let ready = &site["prepared"];
         assert_eq!(ready["producer"], index("clampReadings"));
         assert_eq!(ready["requires"], json!(["address_and_room_fit"]));
+        // Changing a returned word loses only the prefix proof.
+        // Publication of the reader result remains valid.
+        assert_eq!(ready.get("delivery").is_some(), word == "x");
         let mut wrong = m.clone();
         wrong["artifact"]["byte_transfers"][0]["source_calls"][0]["prepared"]["producer"] =
             index("keepRecent");
@@ -434,7 +452,8 @@ fn main() {
             Some("missing producer dependencies"),
         );
         let mut promoted = m.clone();
-        promoted["artifact"]["bindings"][0]["theorem"] = ready["theorem"].clone();
+        let result = ready.get("delivery").unwrap_or(&ready["theorem"]);
+        promoted["artifact"]["bindings"][0]["theorem"] = result.clone();
         audit_results(
             &dir,
             "app.wasm",
@@ -445,15 +464,14 @@ fn main() {
         // A valid proof restricted to a single horizon no longer
         // promises publication for every call.
         let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
-        let (before, after) = artifact
-            .split_once(ready["theorem"].as_str().unwrap())
-            .unwrap();
-        let restricted = after.replacen(" : type_of%", " (_only : x1 = 2#64) : type_of%", 1);
-        assert_ne!(after, restricted);
-        reject_restriction(
-            &dir,
-            &m,
-            &format!("{before}{}{restricted}", ready["theorem"].as_str().unwrap()),
+        let name = result.as_str().unwrap();
+        let (before, after) = artifact.split_once(&format!("theorem {name}")).unwrap();
+        let restricted = after.replacen(
+            "(x1 : BitVec 64) :",
+            "(x1 : BitVec 64) (_only : x1 = 2#64) :",
+            1,
         );
+        assert_ne!(after, restricted);
+        reject_restriction(&dir, &m, &format!("{before}theorem {name}{restricted}"));
     }
 }

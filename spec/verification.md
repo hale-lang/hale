@@ -3176,6 +3176,22 @@ producer, a remaining producer premise or an unsupported projection
 leaves the original conditional publication intact. This is still
 publication of F's result before C's postprocessing.
 
+An optional `prepared.delivery` root extends the observation to C's
+own result. It proves that C returns a prefix of the reader's word list
+and publishes C's count, terminal and payload under the same destination
+condition. A header error can drop all bytes. A checksum failure can
+return a different terminal after an unchanged prefix. Publication uses
+the original memory and requires no intermediate write.
+
+The compiler checks every arm along the path from the reader result
+through enclosing calls. A step can return its input, choose a terminal,
+or emit the unchanged head and recurse on that input's tail with new
+registers. The proof checks both arms of a conditional. Substitution of a
+different payload leaves this prefix obligation open, preserving any
+proofs of the inner publication and execution. Ingestion checks the
+prefix and final publication against the enclosing call and the
+reader's actual arguments. These roots remain source evidence.
+
 In `plan_ranges.hl`, `expand` requires byte-valued `Literal` fields and
 passes unrestricted `Copy` distances to the window and lookup checks.
 An arbitrary public plan may contain a literal of 511. The producer

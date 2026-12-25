@@ -61,6 +61,14 @@ impl<'a> Roots<'a> {
                         "theorem":format!("{root}_prepared"),"producer":producer,
                         "requires":["address_and_room_fit"]});
                     self.0.insert(proof);
+                    if prepared.get("delivery").is_some() {
+                        let delivery = super::theorem(prepared, "delivery")?;
+                        if delivery != format!("{root}_delivered") || !roots.insert(delivery) {
+                            return Err(format!("invalid delivery for {root}"));
+                        }
+                        source["prepared"]["delivery"] = serde_json::json!(delivery);
+                        self.0.insert(delivery);
+                    }
                 }
                 if path.len() > 16
                     || path.iter().any(|i| !i.is_u64())

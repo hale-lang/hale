@@ -51,7 +51,7 @@ private def readerBody (f : Name) (args : Array Expr) : MetaM Expr := do
   return (d.value.beta args).consumeMData
 
 private def checkReaderUse (proof publication run source outer request member reference : Name)
-    (path : List Name) (prepared : Option (Name × Name × Name)) : MetaM Unit := do
+    (path : List Name) (prepared : Option (Name × Name × Name × Option (Name × Name))) : MetaM Unit := do
   let caller :: rest := path | throwError "empty reader path"
   let types := (← getConstInfo caller).type
   let statement := (← getConstInfo proof).type
@@ -88,7 +88,7 @@ private def checkReaderUse (proof publication run source outer request member re
         eq applied published &&
         eq observed (mkApp original.appFn! expected) do
       throwError "source reader observation mismatch for {proof}"
-    if let some (result, producer, supplies) := prepared then
+    if let some (result, producer, supplies, delivery) := prepared then
       -- Drop just the checked premise on the actual producer. The
       -- universal destination quantifiers and Fits condition survive.
       unless args.size > 0 && args[0]!.isAppOf producer && published.isAppOfArity ``And 2 do
@@ -107,3 +107,15 @@ private def checkReaderUse (proof publication run source outer request member re
         unless !expected.hasFVar && Kernel.isDefEqGuarded env {}
             (← getConstInfo supplies).type expected do
           throwError "wrong producer guarantee for {result}"
+      if let some (finalName, words) := delivery then
+        -- The output must be the enclosing call, including its own
+        -- terminal and count in every occurrence of the memory contract.
+        let raw := mkAppN (mkConst reference) args
+        let finalValue := mkAppN (mkConst caller) xs
+        let payload := mkConst words
+        let relation ← mkAppM ``List.IsPrefix #[mkApp payload finalValue, mkApp payload raw]
+        let write := rest.replace fun e => if e == raw then some finalValue else none
+        let both := mkApp2 (mkConst ``And) relation write
+        unless write != rest && Kernel.isDefEqGuarded env {}
+            (← getConstInfo finalName).type (← mkForallFVars xs both) do
+          throwError "wrong final observation for {finalName}"

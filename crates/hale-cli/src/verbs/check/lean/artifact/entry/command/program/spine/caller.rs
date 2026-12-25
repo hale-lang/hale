@@ -3,6 +3,20 @@
 use super::*;
 use crate::verbs::check::lean::structural_functions;
 
+pub(super) fn arguments(types: &[Sort]) -> (String, String) {
+    let mut bind = String::new();
+    let mut inputs = String::new();
+    for (j, ty) in types.iter().enumerate() {
+        let ty = match ty {
+            Sort::Word => "BitVec 64".to_owned(),
+            Sort::Data(k) => format!("D{k}"),
+        };
+        write!(bind, " (x{j} : {ty})").unwrap();
+        write!(inputs, " x{j}").unwrap();
+    }
+    (bind, inputs)
+}
+
 pub(super) fn emit(
     out: &mut String,
     p: &Proof<'_>,
@@ -17,16 +31,7 @@ pub(super) fn emit(
         let caller = site.path[0];
         let function = &p.program.functions[caller];
         let root = format!("{label}_via_{caller}");
-        let mut bind = String::new();
-        let mut inputs = String::new();
-        for (j, ty) in function.inputs.iter().enumerate() {
-            let ty = match ty {
-                Sort::Word => "BitVec 64".to_owned(),
-                Sort::Data(k) => format!("D{k}"),
-            };
-            write!(bind, " (x{j} : {ty})").unwrap();
-            write!(inputs, " x{j}").unwrap();
-        }
+        let (bind, inputs) = arguments(&function.inputs);
         let args: Vec<_> = site.arguments.iter().map(replay::structural_term).collect();
         let tuple = args.join(", ");
         let values = args.join(" ");
@@ -57,6 +62,9 @@ theorem {root}{bind} :
                     format!("({root}{inputs}).2.1.2 (Prepared{index}.established {actual})");
                 writeln!(out,"open HaleIR.Equations{n} in\ntheorem {root}_prepared{bind} : type_of% ({apply}) := {apply}").unwrap();
                 observation["prepared"] = json!({"theorem":format!("{root}_prepared"),"producer":index,"requires":["address_and_room_fit"]});
+                if let Some(delivered) = delivery::emit(out, p, n, &site, &root) {
+                    observation["prepared"]["delivery"] = json!(delivered);
+                }
             }
         }
         uses.push(observation);

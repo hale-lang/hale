@@ -38,7 +38,7 @@ pub(super) fn artifact_root<'a>(row: &'a Value, key: &str) -> Result<&'a str, St
     {
         return Err(format!("source reader use {name} cannot certify another role"));
     }
-    if role.ends_with("_publish") || role.ends_with("_prepared") {
+    if role.ends_with("_publish") || role.ends_with("_prepared") || role.ends_with("_delivered") {
         return Err(format!("publication {name} cannot certify another role"));
     }
     if role.ends_with("_observed") {

@@ -1278,6 +1278,7 @@ fn main() {{
     for site in uses {
         assert_eq!(site["prepared"]["requires"], serde_json::json!(["address_and_room_fit"]));
         assert_eq!(site["prepared"]["producer"], uses[0]["prepared"]["producer"]);
+        assert!(site["prepared"]["delivery"].is_string());
     }
     assert!(uses.iter().any(|s| s["path"].as_array().unwrap().len() == 2));
 

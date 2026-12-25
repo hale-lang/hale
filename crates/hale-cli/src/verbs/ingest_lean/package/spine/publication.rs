@@ -91,7 +91,28 @@ pub(super) fn check(
             if !deps.contains(term) || !deps.contains(&supplies) {
                 return Err(format!("missing producer dependencies for {proof}"));
             }
-            producer = format!("(some (`{proof}, `{ns}.f{j}, `{supplies}))");
+            let final_use = if prepared.get("delivery").is_some() {
+                let delivery = theorem(prepared, "delivery")?;
+                let edges = &ds
+                    .get(delivery)
+                    .ok_or("missing delivery theorem")?
+                    .proof_uses;
+                if ![
+                    term,
+                    proof,
+                    &run_name,
+                    "HaleIR.Structural.Output.publishPrefix",
+                ]
+                .iter()
+                .all(|dep| edges.contains(*dep))
+                {
+                    return Err(format!("missing delivery dependency for {delivery}"));
+                }
+                format!("some (`{delivery}, `{ns}.words)")
+            } else {
+                "none".to_owned()
+            };
+            producer = format!("(some (`{proof}, `{ns}.f{j}, `{supplies}, {final_use}))");
         }
         let names = path
             .iter()
