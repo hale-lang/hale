@@ -723,6 +723,21 @@ order of their steps, the image is one the reference allows. The row's
 `requires` lists what this takes from the runtime, such as `main` starting
 each thread once. The code of `main` that does so is not read.
 
+A Wasm32 module has one thread, and the target refuses `pinned`. Leave out
+the `placement` line and the same workers run one after another:
+
+```sh
+mkdir -p crew-wasm && sed '/^ *placement/d' "$src" > crew-wasm/main.hl
+hale build crew-wasm/main.hl --target wasm32 --lean-derive -o crew.wasm
+hale verify crew-wasm/main.hl --target wasm32 --lean-derive --lean crew-module \
+  --lean-artifact crew.wasm --check-lean crew-module
+hale ingest-lean --fold-imports --package crew-module --artifact crew.wasm -o crew-wasm-audit
+```
+
+The theorems have the same names. Here the part of `main` that starts the
+workers is read as well: which workers it runs, with which fields, which
+handler it registers, and that the image starts at zero.
+
 To check the linked Wasm32 command as well, build the same source
 with the same target and supply the emitted module.
 
