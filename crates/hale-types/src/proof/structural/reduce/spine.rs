@@ -183,7 +183,7 @@ pub fn rows(program: &Program, member: usize) -> Option<Vec<Row>> {
 }
 
 mod accumulator;
-pub use accumulator::{accumulator, Accumulator};
+pub use accumulator::{accumulator, lookup, Accumulator, Lookup};
 mod builder;
 pub use builder::{Choice, Helper, Piece, Writer};
 mod machine;

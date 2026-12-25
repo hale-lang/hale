@@ -90,8 +90,11 @@ example : arm (patch (patch armFive 8 nop) 16 [0x33,0x08,0x01,0x8b]) = none := b
 -- A shift by four bits is the shift, added.
 example : arm (patch armFive 16 [0x73,0x12,0x13,0x8b]) =
     some (.add (.input 0) (.shl (.input 0) 4)) := by decide +kernel
--- An arithmetic shift of the second operand is outside the reader.
-example : arm (patch armFive 16 [0x73,0x12,0x93,0x8b]) = none := by decide +kernel
+-- An arithmetic shift of the second operand is read; reserved shift=3 (ror) is refused.
+example : arm (patch armFive 16 [0x73,0x12,0x93,0x8b]) =
+    some (.add (.input 0) (.add (.shr (.bxor (.input 0) (.lit (BitVec.ofNat 64 (2^63)))) 4)
+      (.lit (BitVec.ofInt 64 (-(2^59)))))) := by decide +kernel
+example : arm (patch armFive 16 [0x73,0x12,0xd3,0x8b]) = none := by decide +kernel
 -- A shift by one is three times the argument.
 example : arm (patch armFive 16 [0x73,0x06,0x13,0x8b]) =
     some (.add (.input 0) (.add (.input 0) (.input 0))) := by decide +kernel
@@ -133,7 +136,7 @@ example : returns (readSysV 0 [] [0x48,0x8d,0x04,0x75,0,0,0,0,0xc3]) =
 -- not followed.
 example : returns (readSysV 0 [] [0x48,0x8d,0x84,0x74,0,0,0,0,0xc3]) = none := by decide +kernel
 example : returns (readSysV 0 [] [0x48,0x8d,0x24,0x76,0xc3]) = none := by decide +kernel
--- lsl x0,x1,#1 and #3; ret. A left shift by four is not followed. The
+-- lsl x0,x1,#1, #3 and #4; ret. Sign-extending sbfiz is not followed. The
 -- same instruction with a shift by none is a right shift by zero, and
 -- lsr x0,x1,#5 a right shift by five.
 example : returns (readARM 0 [] [0x20,0xf8,0x7f,0xd3,0xc0,0x03,0x5f,0xd6]) =
@@ -141,7 +144,9 @@ example : returns (readARM 0 [] [0x20,0xf8,0x7f,0xd3,0xc0,0x03,0x5f,0xd6]) =
 example : returns (readARM 0 [] [0x20,0xf0,0x7d,0xd3,0xc0,0x03,0x5f,0xd6]) =
     some (.add (.add (.add (.arg 1) (.arg 1)) (.add (.arg 1) (.arg 1)))
       (.add (.add (.arg 1) (.arg 1)) (.add (.arg 1) (.arg 1)))) := by decide +kernel
-example : returns (readARM 0 [] [0x20,0xec,0x7c,0xd3,0xc0,0x03,0x5f,0xd6]) = none := by
+example : returns (readARM 0 [] [0x20,0xec,0x7c,0xd3,0xc0,0x03,0x5f,0xd6]) =
+    some (.shl (.band (.arg 1) (.lit (2^60 - 1))) 4) := by decide +kernel
+example : returns (readARM 0 [] [0x20,0xec,0x7c,0x93,0xc0,0x03,0x5f,0xd6]) = none := by
   decide +kernel
 example : returns (readARM 0 [] [0x20,0xfc,0x40,0xd3,0xc0,0x03,0x5f,0xd6]) =
     some (.shr (.arg 1) 0) := by decide +kernel
@@ -154,21 +159,25 @@ example : returns (readARM 0 [] [0x20,0x2c,0x44,0xd3,0xc0,0x03,0x5f,0xd6]) =
     some (.band (.shr (.arg 1) 4) (.lit 255)) := by decide +kernel
 example : returns (readARM 0 [] [0x20,0x2c,0x44,0x93,0xc0,0x03,0x5f,0xd6]) = none := by
   decide +kernel
--- add x0,x1,x2,lsl #3; ret. A right shift of the same register is not followed.
+-- add x0,x1,x2,lsl #3 and lsr #3; ret. Reserved shift=3 is not followed.
 example : returns (readARM 0 [] [0x20,0x0c,0x02,0x8b,0xc0,0x03,0x5f,0xd6]) =
     some (.add (.arg 1) (.add (.add (.add (.arg 2) (.arg 2)) (.add (.arg 2) (.arg 2)))
       (.add (.add (.arg 2) (.arg 2)) (.add (.arg 2) (.arg 2))))) := by decide +kernel
-example : returns (readARM 0 [] [0x20,0x0c,0x42,0x8b,0xc0,0x03,0x5f,0xd6]) = none := by
+example : returns (readARM 0 [] [0x20,0x0c,0x42,0x8b,0xc0,0x03,0x5f,0xd6]) =
+    some (.add (.arg 1) (.shr (.arg 2) 3)) := by decide +kernel
+example : returns (readARM 0 [] [0x20,0x0c,0xc2,0x8b,0xc0,0x03,0x5f,0xd6]) = none := by
   decide +kernel
 
 -- mul x0,x1,x2; ret, and imul rax,rsi; ret. madd x0,x1,x2,x3 adds a
--- fourth register to the product. msub, which subtracts the product
--- from it, is not followed.
+-- fourth register to the product and msub subtracts the product from it;
+-- smulh (the high word of a 128-bit product) is not followed.
 example : returns (readARM 0 [] [0x20,0x7c,0x02,0x9b,0xc0,0x03,0x5f,0xd6]) =
     some (.mul (.arg 1) (.arg 2)) := by decide +kernel
 example : returns (readARM 0 [] [0x20,0x0c,0x02,0x9b,0xc0,0x03,0x5f,0xd6]) =
     some (.add (.arg 3) (.mul (.arg 1) (.arg 2))) := by decide +kernel
-example : returns (readARM 0 [] [0x20,0x8c,0x02,0x9b,0xc0,0x03,0x5f,0xd6]) = none := by
+example : returns (readARM 0 [] [0x20,0x8c,0x02,0x9b,0xc0,0x03,0x5f,0xd6]) =
+    some (.sub (.arg 3) (.mul (.arg 1) (.arg 2))) := by decide +kernel
+example : returns (readARM 0 [] [0x20,0x7c,0x42,0x9b,0xc0,0x03,0x5f,0xd6]) = none := by
   decide +kernel
 example : returns (readSysV 0 [] [0x48,0x0f,0xaf,0xc6,0xc3]) =
     some (.mul (.arg 0) (.arg 6)) := by decide +kernel
@@ -186,10 +195,12 @@ example : returns (readSysV 0 [] [0x48,0x89,0xf0, 0x48,0xc1,0xf8,0x3f, 0xc4,0xe2
     some (.pick 8 .lt (.arg 6) (.lit 0) (.lit 0) (.arg 6)) := by decide +kernel
 example : returns (readSysV 0 [] [0x48,0x89,0xf0, 0x48,0xc1,0xf8,0x3f, 0xc3]) =
     some (.pick 8 .lt (.arg 6) (.lit 0) (.lit (2^64-1)) (.lit 0)) := by decide +kernel
--- ANDN with the mask of another register, and a shift by 62.
+-- ANDN with the mask of another register is refused; sar by 62 is read and ror is refused.
 example : returns (readSysV 0 [] [0x48,0x89,0xf0, 0x48,0xc1,0xf8,0x3f, 0xc4,0xe2,0xf8,0xf2,0xc2, 0xc3]) =
     none := by decide +kernel
-example : returns (readSysV 0 [] [0x48,0x89,0xf0, 0x48,0xc1,0xf8,0x3e, 0xc3]) = none := by
+example : returns (readSysV 0 [] [0x48,0x89,0xf0, 0x48,0xc1,0xf8,0x3e, 0xc3]) =
+    some ((Term.arg 6).ashr 62) := by decide +kernel
+example : returns (readSysV 0 [] [0x48,0x89,0xf0, 0x48,0xc1,0xc8,0x3e, 0xc3]) = none := by
   decide +kernel
 -- That term is the word with its negative values cleared.
 example (x : W) : (Term.pick 8 .lt (.arg 1) (.lit 0) (.lit 0) (.arg 1)).eval 31 (fun _ => 8)
