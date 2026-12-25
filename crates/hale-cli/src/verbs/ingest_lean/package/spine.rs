@@ -1,5 +1,6 @@
 //! Check universal structural bindings against the imported group.
 //! A projection, copy theorem or closed command cannot occupy a member slot.
+mod update;
 mod word;
 use super::{ordinal, rows, theorem, BTreeMap, Decl, Value};
 use crate::verbs::lean_evidence::{label, lean_list};
@@ -585,10 +586,12 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{relation} ({subject} x){state} ({ou
         )
         .unwrap();
     }
-    if groups.is_empty() {
+    let updates = update::checks(m, ds)?;
+    if groups.is_empty() && updates.is_empty() {
         return Ok(tests);
     }
     let mut out = include_str!("../../../../../../lean/Verification/CheckMap.lean").to_owned();
+    out.push_str(&updates);
     for (id, (reference, width, members)) in groups {
         let law = if width == 0 { "f" } else { "entry" };
         let pairs = members

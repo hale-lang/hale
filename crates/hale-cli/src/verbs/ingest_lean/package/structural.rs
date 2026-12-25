@@ -10,6 +10,11 @@ use std::fmt::Write;
 // when that name has not been selected as a model root elsewhere.
 pub(super) fn artifact_root<'a>(row: &'a Value, key: &str) -> Result<&'a str, String> {
     let name = theorem(row, key)?;
+    if name.starts_with("structural_update_")
+        && (key != "update_execution" || row["profile"] != "structural-update")
+    {
+        return Err(format!("state update {name} cannot certify a caller"));
+    }
     if name.starts_with("structural_words_")
         && (key != "word_execution" || row["profile"] != "structural-word")
     {

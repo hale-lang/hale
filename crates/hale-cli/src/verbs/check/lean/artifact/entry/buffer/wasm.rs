@@ -135,6 +135,25 @@ fn operands(body: &mut Bytes<'_>, op: u8) -> Option<()> {
 // inputs cannot be the requested arena and words. As for the array
 // filter, only the checked reader can establish an execution.
 pub(in super::super) fn word_signature(bytes: &[u8], symbol: &str, arity: usize) -> Option<bool> {
+    signature(bytes, symbol, |params, results| {
+        matches!(params, [0x7f, words @ ..] if words.len() == arity && words.iter().all(|b| *b == 0x7e))
+            && results == [0x7e]
+    })
+}
+
+// Arena, new word, history, control word. Decline a specialized
+// signature without treating this filter as instruction evidence.
+pub(in super::super) fn update_signature(bytes: &[u8], symbol: &str) -> Option<bool> {
+    signature(bytes, symbol, |params, results| {
+        params == [0x7f, 0x7e, 0x7f, 0x7e] && results == [0x7f]
+    })
+}
+
+fn signature(
+    bytes: &[u8],
+    symbol: &str,
+    check: impl FnOnce(&[u8], &[u8]) -> bool,
+) -> Option<bool> {
     let bodies = Bodies::read(bytes)?;
     let mut names = bodies.names.iter().filter(|(_, name)| **name == symbol.as_bytes());
     let (&index, _) = names.next()?;
@@ -162,8 +181,7 @@ pub(in super::super) fn word_signature(bytes: &[u8], symbol: &str, arity: usize)
         let params = part(&mut types)?.0;
         let results = part(&mut types)?.0;
         if i == signature {
-            return Some(matches!(params, [0x7f, words @ ..] if words.len() == arity && words.iter().all(|b| *b == 0x7e))
-                && results == [0x7e]);
+            return Some(check(params, results));
         }
     }
     None

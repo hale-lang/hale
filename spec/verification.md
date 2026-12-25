@@ -7410,6 +7410,24 @@ about the worker still needs independent evidence of its linked calls,
 arguments, state changes and result. A separate claim on the helper
 itself keeps its own entry and binding.
 
+The optional `artifact.state_updates` array records a retained history
+update reached from the same kind of structural worker. Its source
+arguments are a word, a history and a control word. The `update_execution`
+root pairs source execution with `HaleWasm.Heap.Spine.Updates` on the
+same arguments and complete result image. It quantifies over arbitrary
+well-formed histories, including nonempty histories at the reset value.
+
+One path returns the empty constructor directly. On the other path,
+the source branch excludes the reset value, discharging the input
+condition of a guarded recursive pass. The proof checks the actual
+pass arguments, each recursive transition, the new head, the link to
+the pass result and the copy of the entire constructed value. The word
+calculation uses wrapping 64-bit semantics. Ingestion checks the worker
+and helper identities, pass, copier, layouts, originating calls and
+proof dependencies. The usual live immutable input, private symbol,
+stack, memory and arena assumptions for recursive maps apply. This
+component gives no linked credit to its caller or to a length bound.
+
 A Wasm32 `initialized-recursive-image` binding uses the same frame
 interpretation and assumptions for a retained recursive worker. The
 source member must be a single application of the worker to the

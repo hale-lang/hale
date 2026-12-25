@@ -661,10 +661,15 @@ fn inventory_with_origins<'a>(
                 }
             }
         }
-        if a.get("word_helpers").is_some() {
-            for helper in rows(a, "word_helpers")? {
-                if !roots.insert(origins.read(helper, "word_execution")?) {
-                    return Err("duplicate structural word helper".into());
+        for (key, root) in [
+            ("word_helpers", "word_execution"),
+            ("state_updates", "update_execution"),
+        ] {
+            if a.get(key).is_some() {
+                for helper in rows(a, key)? {
+                    if !roots.insert(origins.read(helper, root)?) {
+                        return Err(format!("duplicate structural helper in {key}"));
+                    }
                 }
             }
         }

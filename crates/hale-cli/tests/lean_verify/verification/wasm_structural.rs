@@ -1537,7 +1537,7 @@ fn retained_words_do_not_promote_the_stream_caller() {
         ),
     )
     .unwrap();
-    let (symbol, _) = build_window(&dir);
+    let (symbol, copier) = build_window(&dir);
     execute(&dir, 2, 0);
     // Projection proposes the three arbitrary words of the real helper
     // but the outer worker has no execution proof yet.
@@ -1565,6 +1565,15 @@ fn retained_words_do_not_promote_the_stream_caller() {
         .find(|h| h["ordinal"] == 14 && h["symbol"] == symbol)
         .unwrap();
     assert_eq!(helper["arity"], 3);
+    let update = a["state_updates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["ordinal"] == 14 && e["symbol"] == "pushBounded")
+        .unwrap();
+    assert_eq!(update["pass_symbol"], "trimStep");
+    assert_eq!(update["copier"], copier);
+    assert_eq!(update["structural_worker"], helper["structural_worker"]);
     assert!(a["coverage"]["model_only_ordinals"]
         .as_array()
         .unwrap()
@@ -1957,6 +1966,67 @@ fn word_helper_preserves_its_own_claim_and_leaves_the_caller_open() {
     assert_ne!(code, 0, "{out} {err}");
     assert!(
         format!("{out}{err}").contains("Artifact.lean"),
+        "{out} {err}"
+    );
+}
+
+#[test]
+fn history_update_checks_its_tail_and_cannot_bind_the_caller() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("phase_journal.hl", "wasm-log-update");
+    build(&dir);
+    execute(&dir, 26, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    let updates = a["state_updates"].as_array().unwrap();
+    assert_eq!(updates.len(), 1);
+    let u = &updates[0];
+    assert_eq!(u["symbol"], "record");
+    assert_eq!(u["pass_symbol"], "retain");
+    assert_eq!(u["ordinal"], 0);
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([0]));
+    assert_eq!(a["bindings"], serde_json::json!([]));
+    audit_results(&dir, "app.wasm", &m, "checked", None);
+    for (field, bad) in [
+        ("pass_symbol", serde_json::json!("record")),
+        ("structural_worker", u["structural_member"].clone()),
+        ("copier", u["pass_symbol"].clone()),
+    ] {
+        let mut wrong = m.clone();
+        wrong["artifact"]["state_updates"][0][field] = bad;
+        audit_results(
+            &dir,
+            "app.wasm",
+            &wrong,
+            field,
+            Some("structural state update mismatch"),
+        );
+    }
+    let mut promoted = m.clone();
+    promoted["artifact"]["bindings"] = serde_json::json!([{
+        "theorem":u["update_execution"], "ordinal":0
+    }]);
+    audit_results(&dir, "app.wasm", &promoted, "promoted", Some("state update"));
+
+    // Give the new sample to the recursive pass instead of the phase.
+    // The command reads only the head. The universal image includes the tail.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(
+        &dir,
+        &bytes,
+        &[0x20, 0, 0x20, 2, 0x20, 3, 0x10, 0x82, 0x80, 0x80, 0x80, 0, 0x21, 4],
+        5,
+        1,
+    );
+    execute(&dir, 26, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("could not verify the linked history update"),
         "{out} {err}"
     );
 }

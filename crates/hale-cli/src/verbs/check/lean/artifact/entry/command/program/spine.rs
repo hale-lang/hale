@@ -3,6 +3,7 @@
 mod accumulator;
 mod builder;
 mod component;
+mod update;
 mod lookup;
 mod machine;
 use super::*;
@@ -216,6 +217,18 @@ fn images(text: &mut String, p: &Program, k: usize, j: usize, prior: bool) {
     }
 }
 
+#[derive(Default)]
+pub(in super::super::super) struct Components {
+    pub words: Vec<serde_json::Value>,
+    pub updates: Vec<serde_json::Value>,
+}
+
+impl Components {
+    pub fn is_empty(&self) -> bool {
+        self.words.is_empty() && self.updates.is_empty()
+    }
+}
+
 pub(in super::super::super) fn emit(
     checks: &hale_types::proof::Evaluation<'_, '_>,
     table: &ClaimIrTable,
@@ -224,8 +237,8 @@ pub(in super::super::super) fn emit(
     text: &mut String,
     entries: &mut Vec<serde_json::Value>,
     bindings: &mut Vec<serde_json::Value>,
-) -> Vec<serde_json::Value> {
-    let mut helpers = Vec::new();
+) -> Components {
+    let mut helpers = Components::default();
     for t in theorems {
         let n = t.ordinal;
         let Some(ClaimIr::Proof(q)) = table.rows.iter().find(|r| r.ordinal == n).map(|r| &r.law)
@@ -241,7 +254,8 @@ pub(in super::super::super) fn emit(
         let [Evidence::Structural(proof)] = evidence.as_slice() else {
             continue;
         };
-        component::emit(n, proof, bytes, text, &mut helpers);
+        component::emit(n, proof, bytes, text, &mut helpers.words);
+        update::emit(n, proof, bytes, text, &mut helpers.updates);
         let program = proof.program;
         let k = proof.family;
         let reference = proof.spec.1;

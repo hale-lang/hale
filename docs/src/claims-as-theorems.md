@@ -1619,6 +1619,15 @@ result is checked for arbitrary words, including negative values. This
 proof leaves open whether the linked decoder calls that helper with
 the right arguments. Check `bindings` for the decoder's own proof.
 
+In `tests/lean/verification/phase_journal.hl`, the recorder clears the
+journal at phase 17. Otherwise it prepends a calibrated reading to a
+retained portion of the old journal. The printed result uses only the
+newest reading. The `update_execution` theorem in `artifact.state_updates`
+also checks the history underneath it, including the phase passed to
+`retain` and the copy of the assembled journal. It assumes a live,
+immutable input and successful arena operations. The enclosing scan
+still needs a separate proof of its linked calls.
+
 The fixed-code literal reader in `tests/lean/verification/literal_run.hl`
 starts at the first code of a block and takes one bit from each input
 cell. It handles adjacent 8- and 9-bit literals without byte alignment.
