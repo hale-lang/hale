@@ -37,7 +37,9 @@ example : (pair.collected [⟨one 10,[2]⟩]).prints = [] := by decide +kernel
    as an assumption about the runtime. -/
 example : ¬ ∃ s, Reaches pair s ∧ s.arrived.map Sent.job = [one 1, one 1] := by
   rintro ⟨s,run,same⟩
-  have all := (complete run rfl).2 (by simpa using congrArg List.length same)
+  have all := (complete run rfl).2 (by
+    show s.arrived.length = 2
+    simpa using congrArg List.length same)
   have jobs := all.2.2
   rw [same] at jobs
   have cells := (jobs.map fun j : Job => j.value [1]).mem_iff (a := 10)
