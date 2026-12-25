@@ -4220,7 +4220,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         extra.push_str(&format!("  \"obligations\": [{}],\n", obligations.join(", ")));
     }
     if !transfers.is_empty() {
-        extra.push_str(&format!("  \"external_transfers\": {},\n", serde_json::Value::Array(transfers)));
+        extra.push_str(&format!("  \"external_transfers\": {},\n", serde_json::json!(transfers)));
     }
     if !buffers.is_empty() {
         extra.push_str(&format!("  \"buffers\": {},\n", serde_json::Value::Array(buffers)));
@@ -4229,10 +4229,10 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         extra.push_str(&format!("  \"array_routines\": {},\n", serde_json::Value::Array(array_steps)));
     }
     if !mapped_weights.is_empty() {
-        extra.push_str(&format!("  \"mapped_weights\": {},\n", serde_json::Value::Array(mapped_weights)));
+        extra.push_str(&format!("  \"mapped_weights\": {},\n", serde_json::json!(mapped_weights)));
     }
     if !buffer_pipelines.is_empty() {
-        extra.push_str(&format!("  \"buffer_pipelines\": {},\n", serde_json::Value::Array(buffer_pipelines)));
+        extra.push_str(&format!("  \"buffer_pipelines\": {},\n", serde_json::json!(buffer_pipelines)));
     }
     if !projections.is_empty() {
         extra.push_str(&format!("  \"structural_projections\": {},\n", serde_json::json!(projections)));
@@ -4253,7 +4253,23 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     }
     if let Some(path) = opts.artifact {
         let (mut module, artifact) =
-            artifact::emit(snap, path, model, &replay_checks, &table, &p, &theorems, &model_of, &stable, &lifecycle, &states, &sampled)?;
+            artifact::emit(
+                snap,
+                path,
+                model,
+                &replay_checks,
+                &table,
+                &p,
+                &theorems,
+                &model_of,
+                &stable,
+                &lifecycle,
+                &states,
+                &sampled,
+                &transfers,
+                &mapped_weights,
+                &buffer_pipelines,
+            )?;
         for part in replay::buffer::TRACE {
             if files["Proofs.lean"].contains(part) {
                 module = module.replace(part, "");

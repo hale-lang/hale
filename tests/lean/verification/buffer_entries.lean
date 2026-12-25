@@ -170,14 +170,13 @@ example : [0x03,0x0b,0x23,0x2b].map (fun op =>
 -- mov eax,[rsi] and movzx eax, byte ptr [rsi].
 example : [sys [0x8b,0x06] 0 64 0xffffffff80000001, sys [0x0f,0xb6,0x06] 0 64 0x1ff] =
     [some 0x80000001, some 0xff] := by decide +kernel
--- mov rax,rdi, then and eax,imm32; and rax,imm32. A literal that the
--- 64-bit form would sign-extend is not read.
+-- mov rax,rdi, then and eax,imm32; and rax,signext(imm32).
 example : [
     sys [0x48,0x89,0xf8,0x25,0xff,0x0f,0,0] 0xfffffffffffff123 0 0,
     sys [0x48,0x89,0xf8,0x25,0,0,0,0x80] 0xffffffff80000001 0 0,
     sys [0x48,0x89,0xf8,0x48,0x25,0xff,0x0f,0,0] 0xfffffffffffff123 0 0,
     sys [0x48,0x89,0xf8,0x48,0x25,0,0,0,0x80] 0xffffffff80000001 0 0
-  ] = [some 0x123, some 0x80000000, some 0x123, none] := by decide +kernel
+  ] = [some 0x123, some 0x80000000, some 0x123, some 0xffffffff80000000] := by decide +kernel
 -- and edi,imm32; mov rax,rdi.
 example : sys [0x81,0xe7,0xff,0x0f,0,0,0x48,0x89,0xf8] 0xfffffffffffff123 0 0 = some 0x123 := by
   decide +kernel
@@ -187,8 +186,9 @@ example : [0x9b227c20,0x9ba27c20,0x9b220420,0x9ba20420,0x9b020420].map
     (arm · 0x5ffffffff 0x700000002) =
     [some (BitVec.ofInt 64 (-2)), some 0x1fffffffe, some 0x5fffffffd, some 0x7fffffffd,
      some (0x5ffffffff * 0x700000002 + 0x5ffffffff)] := by decide +kernel
--- msub, smsubl and umsubl are not read.
-example : [0x9b028420,0x9b228420,0x9ba28420].map (arm · 5 7) = [none,none,none] := by
+-- msub, smsubl and umsubl x0,w1/x1,w2/x2,x1: x1 - x1 * x2.
+example : [0x9b028420,0x9b228420,0x9ba28420].map (arm · 5 7) =
+    [some (BitVec.ofInt 64 (-30)), some (BitVec.ofInt 64 (-30)), some (BitVec.ofInt 64 (-30))] := by
   decide +kernel
 
 /-! A base with a scaled index. The address is part of the event. -/

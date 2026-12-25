@@ -99,15 +99,17 @@ impl Discovery<'_> {
         let output = if reading {
             if let Apply(i, args) = v {
                 if *i == index {
-                    let [Slot(tail), next] = args.as_slice() else {
+                    let [Slot(tail), next @ ..] = args.as_slice() else {
                         return None;
                     };
-                    if *tail != child? {
+                    if *tail != child? || args.len() != self.p.functions[index].inputs.len() {
                         return None;
                     }
-                    self.word(next, true, DEPTH)?;
+                    for word in next {
+                        self.word(word, true, DEPTH)?;
+                    }
                     return Some(Step::Return {
-                        call: Some(vec![next.clone()]),
+                        call: Some(next.to_vec()),
                         output: None,
                     });
                 }
@@ -217,6 +219,82 @@ pub fn accumulator(p: &Program, member: usize) -> Option<Accumulator> {
         key,
         reads,
         steps,
+        helpers: d.helpers,
+        masks: d.masks,
+    })
+}
+
+/// A scalar query over the exact image returned by a first pass. The
+/// first pass can take a subset of the source words. Preserve argument
+/// indices in call order, even when all of the types are identical.
+pub struct Lookup {
+    pub producer: Forward,
+    pub slots: Vec<usize>,
+    pub state: usize,
+    pub query: usize,
+    pub reads: Vec<Step>,
+    pub helpers: BTreeSet<usize>,
+    pub masks: BTreeSet<u64>,
+}
+
+/// Project only a direct composition. No source result, call, signed
+/// guard or register can be inferred from a closed invocation.
+pub fn lookup(p: &Program, member: usize) -> Option<Lookup> {
+    let f = p.functions.get(member)?;
+    let ([Sort::Data(_), words @ ..], Sort::Word, Ok(Equations::Return(Apply(i, args)))) =
+        (f.inputs.as_slice(), f.result, &f.equations)
+    else {
+        return None;
+    };
+    let [Apply(first, xs), query_words @ ..] = args.as_slice() else {
+        return None;
+    };
+    let [Slot(0), forwarded @ ..] = xs.as_slice() else {
+        return None;
+    };
+    let producer = p.functions.get(*first)?;
+    let query = p.functions.get(*i)?;
+    let Sort::Data(state) = producer.result else {
+        return None;
+    };
+    if words.is_empty()
+        || words.iter().any(|s| *s != Sort::Word)
+        || query_words.len() != words.len()
+        || query_words
+            .iter()
+            .enumerate()
+            .any(|(n, x)| *x != Slot(n + 1))
+        || query.result != Sort::Word
+        || query.inputs.first() != Some(&Sort::Data(state))
+        || query.inputs.get(1..)? != words
+        || producer.inputs.first() != f.inputs.first()
+        || producer.inputs.len() != xs.len()
+    {
+        return None;
+    }
+    let slots = forwarded
+        .iter()
+        .map(|x| match x {
+            Slot(n) if (1..=words.len()).contains(n) => Some(*n),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let producer = machine::forward(p, *first, None)?;
+    let mut d = Discovery {
+        p,
+        member,
+        selection: None,
+        fuel: NORMALIZATION,
+        helpers: BTreeSet::new(),
+        masks: BTreeSet::new(),
+    };
+    let reads = d.arms(*i)?;
+    Some(Lookup {
+        producer,
+        slots,
+        state,
+        query: *i,
+        reads,
         helpers: d.helpers,
         masks: d.masks,
     })

@@ -111,8 +111,8 @@ def clearLanes (s : State) (first : Nat) : State :=
 def scalar (n : Option Next) : Option Next :=
   let plain (s : State) := s.lanes.isEmpty && s.tops.isEmpty
   match n with
-  | some (.go _ s) | some (.emit _ _ s) | some (.emit2 _ _ _ s) | some (.emits _ _ s)
-  | some (.fork _ _ _ s) => if plain s then n else none
+  | some (.go _ s) | some (.jump _ _ _ s) | some (.emit _ _ s) | some (.emit2 _ _ _ s)
+  | some (.emits _ _ s) | some (.fork _ _ _ s) => if plain s then n else none
   | n => n
 
 /-- One of the words a wider load or store moves. -/
@@ -1084,6 +1084,7 @@ def follow (c : Code) (step : Nat → State → Option Move) : Nat → Nat → S
     | some (.next (.emit e p s)) => .step e (go (pc+p) s)
     | some (.next (.emit2 e f p s)) => .step e (.step f (go (pc+p) s))
     | some (.next (.emits es p s)) => es.foldr .step (go (pc+p) s)
+    | some (.next (.jump ..)) => .stuck pc
     | some (.next (.fork ..)) => .stuck pc
     | some (.next (.done t)) => t
     | some (.fork t yes no s) => .branch t (go yes s) (go no s)
