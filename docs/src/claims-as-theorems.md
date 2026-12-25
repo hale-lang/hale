@@ -1567,6 +1567,20 @@ finite field comparison for biased sensor readings. The sign test runs
 on the recovered signed value. The proof checks the complete stream,
 including the recursive tail.
 
+In `tests/lean/verification/calibrated_line.hl`, both passes receive
+the same starting phase. The first adds seven to each retained reading.
+The second reserves the last position before phase 15. The compiler
+checks the result for every finite line and every initial phase,
+including words that wrap before reaching 15.
+
+The proof uses a fact about the value between the calls. At phase 15
+the first pass produces an empty line. On any branch where the second
+pass recurses, the next phase differs from 15. This justifies the
+second pass on the inputs it actually receives. The package records
+the number of forwarded words on both entries. The intermediate value
+must remain live and immutable between the two calls, and the usual
+arena, stack, memory and allocation assumptions still apply.
+
 The fixed-code literal reader in `tests/lean/verification/literal_run.hl`
 starts at the first code of a block and takes one bit from each input
 cell. It handles adjacent 8- and 9-bit literals without byte alignment.

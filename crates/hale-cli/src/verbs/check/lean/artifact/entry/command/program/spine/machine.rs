@@ -148,24 +148,31 @@ fn transition(
         "0".into()
     };
     let arity = vars.len();
-    vars.insert(0, x);
-    let (stage, suffix) = match state {
-        Some(state) => (
-            format!("stage artifactBytes entry {tag} ({state}#64) {arity}"),
-            format!("_{state}"),
-        ),
-        None => (
-            format!("forwardedStage artifactBytes entry {tag}"),
-            String::new(),
-        ),
+    let registers = lean_list(&vars);
+    let row = if has_word {
+        format!("⟨{tag},[some {x},none]⟩")
+    } else {
+        format!("⟨{tag},[]⟩")
     };
-    writeln!(
-        out,
-        "theorem step{tag}{suffix}{bind}{guard} :\n    act {} ({stage}) = {} := by",
-        lean_list(&vars),
-        action(step)
-    )
-    .unwrap();
+    vars.insert(0, x);
+    let env = lean_list(&vars);
+    let rhs = action(step);
+    if let Some(phase) = state {
+        writeln!(out,"theorem step{tag}_{phase}{bind} :\n    act {env} (stage artifactBytes entry {tag} ({phase}#64) {arity}) = {rhs} := by").unwrap();
+    } else {
+        // Prove the frame equation with the module abstract. Repeated
+        // conversion between advance and act under a split would force
+        // the kernel to normalize the whole linked module in each arm.
+        writeln!(
+            out,
+            "private theorem unfoldStep{tag} (b : HaleWasm.Bytes){bind} :
+    advance b entry {row} {registers} = act {env} (forwardedStage b entry {tag}) := rfl
+theorem step{tag}{bind}{guard} :
+    advance artifactBytes entry {row} {registers} = {rhs} := by
+  rw [unfoldStep{tag}]"
+        )
+        .unwrap();
+    }
     let group = index / STAGES_PER_PROOF;
     let slot = index % STAGES_PER_PROOF;
     writeln!(

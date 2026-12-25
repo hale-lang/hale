@@ -7263,8 +7263,8 @@ the final link to be the recursive result. The bound on this traversal
 is the number of writes in the frame. The induction still quantifies
 over inputs of arbitrary finite length.
 
-A `composed-recursive-image` binding applies to a projected member
-whose result is exactly `g(f(x))`. Both functions must have retained
+The parameterless form of a `composed-recursive-image` binding applies
+to a projected member whose result is exactly `g(f(x))`. Both functions must have retained
 entries and checked copy helpers. `HaleWasm.Heap.Spine.Composed`
 relates input and output when one intermediate image is both the
 complete result of the first invocation and the input of the second.
@@ -7282,6 +7282,25 @@ Every member needs its own composition proof. This establishes a
 sequence of entry invocations. Reachability, routing by an actual
 caller, a separately retained wrapper or fused code require their
 own proofs.
+
+For `g(f(x, w), w)`, the projection must pass the entire vector of
+word parameters `w` in order to both functions. The positive counts
+`prior.forwarded_words` and `forwarded_words` must match.
+`HaleWasm.Heap.Spine.ProcessBoth` requires two finite executions with
+that vector and one common intermediate image. Each step decodes all
+registers symbolically. Each recursive invocation gets the argument
+vector computed by the linked body. Arithmetic wraps at 64 bits.
+
+A second worker may rely on a fact about its input. For a shared test
+against a constant, the producer must return the terminal constructor
+whenever the tested word equals that constant. The compiler proves
+this from every producer equation. The consumer induction reinstates
+the implication at every recursive call, using the branch conditions
+on the updated word. The importer checks the consumer theorem on
+the producer's actual result and both inductions against the linked
+entries. No extra precondition reaches the caller. This rule gives no
+guarantee for the consumer on unreachable inputs or for a worker
+specialized to one caller's fixed register values.
 
 A Wasm32 `initialized-recursive-image` binding uses the same frame
 interpretation and assumptions for a retained recursive worker. The
