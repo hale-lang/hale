@@ -1902,6 +1902,28 @@ fn retained_stream_binds_the_exact_query_update_and_word_helper() {
 }
 
 #[test]
+fn partially_inlined_updates_keep_the_independent_command() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("ring_telemetry.hl", "wasm-mixed-prepend");
+    let src = fs::read_to_string(dir.join("main.hl")).unwrap();
+    let (prefix, _) = src.split_once("    let s1 = sealStep").unwrap();
+    fs::write(
+        dir.join("main.hl"),
+        format!(
+            "{prefix}    println(traceDigest(unboundedReplay(ev0, 4, 2)) + traceDigest(unboundedReplay(ev0, 2, 1)));
+}}
+"
+        ),
+    )
+    .unwrap();
+    // Echo retains the update call, but Record copies a newly
+    // constructed row inline. A named helper proof cannot cover both.
+    observed_command(&dir, 752, 4, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], &[]);
+}
+
+#[test]
 fn a_direct_history_links_the_stored_flags_and_the_complete_tail() {
     if !available() {
         return;

@@ -1715,8 +1715,9 @@ bit of each of 16 channels and can replay an earlier sample. The first
 sample prints correctly even if the stored flags are wrong. The proof
 also checks the packed word, the entire copied archive and each echo.
 Both direct updates take two arguments. Neither has a trim pass or a
-checksum helper. If the compiler inlines the update and no separately
-checkable entry survives, this proof path leaves the claim model-only.
+checksum helper. If the compiler inlines the update on one path,
+a proof of the named helper on another path cannot establish both.
+The command and source theorems remain independently checkable.
 
 The fixed-code literal reader in `tests/lean/verification/literal_run.hl`
 starts at the first code of a block and takes one bit from each input

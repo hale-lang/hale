@@ -7538,6 +7538,10 @@ linked copy of the entire new row and tail. The history entry names
 the prepend itself. Both `pass` and `pass_symbol` must be absent.
 Ingestion requires a binding for the enclosing worker and checks the
 member, worker and update calls in the same source projection.
+A retained update name does not establish that every branch calls
+it. When the worker directly calls the distinct history copier, this
+path declines the binding. An inlined construction requires separate
+evidence of its stores, link and copy.
 
 A guarded prepend (arity 3) also takes a control word. Its reset path
 returns the empty constructor even on nonempty input. On the other path,
