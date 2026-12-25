@@ -764,6 +764,19 @@ arithmetic, a vector register or another thread is not read: the
 command is then left open, with the reason in
 `coverage.open_command`.
 
+For a renderer that shades in floating point, the package states what
+such a cell will be held to, in `HaleRaster.Numeric`. A shade is the
+comparisons and values one draw's contribution is made of, as
+floating-point operations in the order the code performs them, each
+rounded to the nearest binary64 value. `errorsB` checks, at all 64
+positions and all four answers, that every comparison comes out as in
+the exact scene and that the chosen value is within a tolerance of the
+scene's. A shade that multiplies each value by the double nearest one
+tenth and then by ten is refused at tolerance zero and accepted at one
+part in 2^44: the two roundings are visible. No reader produces a
+shade from linked code yet, so this is a statement to meet and not yet
+a linked claim.
+
 The proof in `c_0_sampling_0_frames` reads the signed totals directly
 from the lines in the trace. Each new frame starts with the host state
 left by the preceding one. If any frame stops early, no pixel gets a
