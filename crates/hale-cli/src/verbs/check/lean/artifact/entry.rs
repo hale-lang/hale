@@ -709,7 +709,10 @@ pub(super) fn emit<'a>(
             include_str!("../../../../../../../lean/Verification/Storage.lean"))
     };
     let mut text = format!("import Proofs\n\n{WORD}\n{memory}\n{HEAP}\n");
-    let render = wasm && sampled.iter().any(|row| row["output"]["source"]["status"] == "checked");
+    let render = wasm
+        && sampled
+            .iter()
+            .any(|row| row["output"]["source"]["status"] == "checked" || crewed(row));
     if wasm {
         if !bytes.starts_with(b"\0asm\x01\0\0\0") {
             return Err("expected a Wasm v1 module".into());
