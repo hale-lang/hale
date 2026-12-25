@@ -27,8 +27,8 @@ private def narrowed : List Nat :=
 
 example :
     ((reach (arm.arch (image narrowed)) [] none 16 0
-        (tidy (arm.arch (image narrowed)) {sp := depth}) 0).map
-      fun (p, s, top) => (p, extent s, top)) = some (12, 4, 8) := by
+        (tidy (arm.arch (image narrowed)) {sp := depth}) {} 0).map
+      fun (p, s, _, top) => (p, extent s, top)) = some (12, 4, 8) := by
   decide +kernel
 
 /-! The code between cells follows no instruction that writes the stack:
@@ -40,8 +40,8 @@ private def counted : List Nat :=
 
 example :
     ((ways (arm.arch (image counted)) [] 64 (tidy (arm.arch (image counted)) {sp := depth}) 16 0
-        (tidy (arm.arch (image counted)) {sp := depth})).map
-      fun | .stop p regs => (p, regs.map (·.1)) | .test _ _ _ => (0, [])) = some (4, [9]) := by
+        (tidy (arm.arch (image counted)) {sp := depth}) {}).map
+      fun | .stop p regs _ _ => (p, regs.map (·.1)) | _ => (0, [])) = some (4, [9]) := by
   decide +kernel
 
 /-! Evaluating a shift of a literal: the low 64 bits are shifted. -/
@@ -75,5 +75,5 @@ private def loaded : List Nat := word 0xf94007e9 ++ word 0x94000080
 
 example :
     ((body (arm.arch (image loaded)) (image loaded) 0 4 0 [] 0 [] (· == 4612) [(8, 8, 3000)]).map
-      fun (p, s, top) => (p, s.get 9, top)) = some (4, .arg 3000, 16) := by
+      fun (p, s, _, top) => (p, s.get 9, top)) = some (4, .arg 3000, 16) := by
   decide +kernel

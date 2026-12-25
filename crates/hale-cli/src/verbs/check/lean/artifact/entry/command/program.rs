@@ -265,6 +265,63 @@ fn tables(
     Ok(found)
 }
 
+/// The eight-byte constants x86-64 code reads with VEX scalar
+/// instructions at a RIP displacement, the operands of the
+/// floating-point forms the raster reader runs. A displacement counts
+/// from the instruction's end, after an immediate byte where the form
+/// has one: VCMPSD's predicate and VBLENDVPD's register. An address
+/// found in the middle of another instruction only adds true bytes.
+fn vex_operands(w: &Window<'_>) -> BTreeSet<u64> {
+    let mut formed = BTreeSet::new();
+    let b = w.bytes;
+    for i in 0..b.len() {
+        // The opcode, the ModRM byte and where the displacement starts.
+        let (op, modrm, at, map3) = match b[i] {
+            0xc5 if i + 8 <= b.len() => (b[i + 2], b[i + 3], i + 4, false),
+            0xc4 if i + 9 <= b.len() => (b[i + 3], b[i + 4], i + 5, b[i + 1] & 0x1f == 3),
+            _ => continue,
+        };
+        if modrm & 0xc7 != 5 {
+            continue;
+        }
+        let d = i32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+        let extra = u64::from(op == 0xc2 || (map3 && op == 0x4b));
+        let end = w.address + at as u64 + 4 + extra;
+        formed.insert(end.wrapping_add_signed(d.into()));
+    }
+    formed
+}
+
+/// The constants of `vex_operands` as Lean literals, eight bytes each,
+/// with the data `constants` gives: what the raster reader of a
+/// command that shades in floating point reads.
+pub(in super::super) fn float_constants(
+    file: &object::File<'_>,
+    w: &Window<'_>,
+    arm: bool,
+) -> Result<String, String> {
+    let mut rows = tables(file, w, arm)?;
+    if !arm {
+        for a in vex_operands(w) {
+            for segment in file.segments().filter(native::immutable) {
+                let data = segment.data().map_err(|e| e.to_string())?;
+                let Some(bytes) = a
+                    .checked_sub(segment.address())
+                    .and_then(|o| data.get(o as usize..o as usize + 8))
+                else {
+                    continue;
+                };
+                rows.push((a, bytes.to_vec()));
+            }
+        }
+    }
+    let rows = rows
+        .iter()
+        .map(|(a, d)| format!("({a},{},{})", d.len(), number(d)))
+        .collect::<Vec<_>>();
+    Ok(lean_list(&rows))
+}
+
 /// The same data as Lean literals: address, size and bytes.
 pub(in super::super) fn constants(
     file: &object::File<'_>,

@@ -14,15 +14,31 @@ def sysMore (im : Image) (pc : Nat) (s : State) : Option HaleTrace.Next := do
     -- against zero.
     let imm ← im.fetch (im.start + pc + 1) 1
     return .go (pc+2) {s with flags := some ⟨1, .band (s.get 0) (.lit imm), .lit 0, .eq⟩}
+  if op == 0x48 || op == 0x49 then
+    -- SAR r64,1 and SAR r64,imm8: the word shifted right, with the sign
+    -- filled in from the top, as ARM64's ASR. The flags it writes are
+    -- not followed.
+    let code ← im.fetch (im.start + pc + 1) 1
+    let m ← im.fetch (im.start + pc + 2) 1
+    guard ((code == 0xd1 || code == 0xc1) && m / 8 == 0x1f)
+    let r := m % 8 + (if op == 0x49 then 8 else 0)
+    guard (r != 4)
+    let (k, len) ← if code == 0xd1 then pure (1, 3) else do
+      pure ((← im.fetch (im.start + pc + 3) 1) % 64, 4)
+    guard (k > 0)
+    let x := s.get r
+    let low := HaleTrace.Term.shr x k
+    let top := HaleTrace.Term.lit (2^64 - 2^(64 - k))
+    return .go (pc+len) {s.put r (.pick 8 .lt x (.lit 0) (.bor low top) low) with
+      flags := none, carry := none}
   none
 
-def sys (tls : List (Nat × Nat)) : Target where
+def sys (tls : List (Nat × Nat)) (data : List (Nat × Nat × Nat) := []) : Target where
   arch im :=
     { registers := 16
       keep := HaleTrace.preserved
       step := fun pc s =>
-        (stepAt im 15 (fun base code => HaleTrace.step base [] [] code) pc s).orElse
-          fun _ => sysMore im pc s
+        stepAt im 15 (fun base code => HaleTrace.step base [] [] code) (sysMore im) pc s
       call := fun pc =>
         if im.fetch (im.start + pc) 1 == some 0xe8 then
           (im.fetch (im.start + pc + 1) 4).map fun d =>
@@ -30,7 +46,14 @@ def sys (tls : List (Nat × Nat)) : Target where
         else none
       first := 7
       printed := fun s => some (s.get 6)
-      ready := fun s => fold (s.get 0) == .lit 0 }
+      ready := fun s => fold (s.get 0) == .lit 0
+      -- Scalar binary64 arithmetic with VEX prefixes, its constants in
+      -- `data`. No XMM register survives a call.
+      float := fun pc s f =>
+        let fetch := fun i => im.fetch (im.start + i) 1
+        (sysFloat im.start data fetch pc s f).orElse fun _ => sysBranch fetch pc s f
+      floatKeep := []
+      floatCount := 16 }
   initial im :=
     { pc := im.start
       tlsOffsets := tls

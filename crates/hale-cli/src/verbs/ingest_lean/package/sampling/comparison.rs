@@ -268,6 +268,16 @@ pub(in crate::verbs::ingest_lean::package) fn confirm(
                     "HaleWasm.Raster",
                     crate::verbs::lean_evidence::sampling::reader(id, slot),
                 )
+            } else if command["arithmetic"] == "binary64" {
+                (
+                    "HaleRaster.Float",
+                    crate::verbs::lean_evidence::sampling::native_float_reader(
+                        id,
+                        slot,
+                        nat(command, "draw")?,
+                        nat(command, "cell")?,
+                    ),
+                )
             } else {
                 (
                     "HaleRaster",

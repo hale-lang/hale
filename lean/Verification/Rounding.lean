@@ -328,6 +328,87 @@ theorem printed_close (B g : Rat) (vs : List Rat) (bound : ∀ v ∈ vs, v.abs �
   unfold printed at tri drop ⊢
   grind
 
+/-! From the machine values of the draws to the exact scene: a
+    tolerance on each draw's value carries through to the printed
+    number. -/
+
+private theorem sum_near (η : Rat) (v c : Nat → Rat) (xs : List Nat)
+    (near : ∀ x ∈ xs, (v x - c x).abs ≤ η) :
+    ((xs.map v).sum - (xs.map c).sum).abs ≤ (xs.length : Rat) * η := by
+  induction xs with
+  | nil =>
+    simp
+    decide +kernel
+  | cons x xs ih =>
+    have hx := near x (by simp)
+    have rest := ih (fun w hw => near w (List.mem_cons_of_mem x hw))
+    have tri := abs_add (v x - c x) ((xs.map v).sum - (xs.map c).sum)
+    have eq : v x - c x + ((xs.map v).sum - (xs.map c).sum) =
+        (v x + (xs.map v).sum) - (c x + (xs.map c).sum) := by grind
+    rw [eq] at tri
+    have cast : (((x :: xs).length : Nat) : Rat) = (xs.length : Rat) + 1 := by simp
+    simp only [List.map_cons, List.sum_cons]
+    rw [cast]
+    grind
+
+/-- Dropping the fraction of a number within a half of `N + 1/2`, for a
+    whole number `N` that is not negative, gives `N`. -/
+theorem toInt_near (N : Int) (z : Rat) (nonneg : 0 ≤ N) (near : (z - (N + 1/2)).abs < 1/2) :
+    toInt z = N := by
+  have lo : (N : Rat) < z := by
+    rcases Rat.le_total (a := 0) (b := z - (N + 1/2)) with s | s
+    · rw [Rat.abs_of_nonneg s] at near; grind
+    · rw [Rat.abs_of_nonpos s] at near; grind
+  have hi : z < (N : Rat) + 1 := by
+    rcases Rat.le_total (a := 0) (b := z - (N + 1/2)) with s | s
+    · rw [Rat.abs_of_nonneg s] at near; grind
+    · rw [Rat.abs_of_nonpos s] at near; grind
+  have zpos : ¬ z < 0 := by
+    have : (0 : Rat) ≤ N := by exact_mod_cast nonneg
+    grind
+  unfold toInt
+  simp only [zpos, ite_false]
+  have f1 := Rat.floor_le z
+  have f2 := Rat.lt_floor_add_one z
+  rw [Rat.intCast_add, Rat.intCast_one] at f2
+  have a1 : z.floor < N + 1 := by
+    have : (z.floor : Rat) < (N : Rat) + 1 := by grind
+    exact_mod_cast this
+  have a2 : N < z.floor + 1 := by
+    have : (N : Rat) < (z.floor : Rat) + 1 := by grind
+    exact_mod_cast this
+  omega
+
+theorem sum_scaled (g : Rat) (v : Nat → Rat) (xs : List Nat) :
+    (xs.map fun x => v x * g).sum = (xs.map v).sum * g := by
+  induction xs with
+  | nil => simp
+  | cons x xs ih =>
+    simp only [List.map_cons, List.sum_cons]
+    rw [ih]
+    grind
+
+/-- Values within `η` each, scaled, add up to within `n * η`. -/
+theorem scaled_near (η g : Rat) (v c : Nat → Rat) (xs : List Nat)
+    (near : ∀ x ∈ xs, (v x * g - c x).abs ≤ η) :
+    ((xs.map v).sum * g - (xs.map c).sum).abs ≤ (xs.length : Rat) * η := by
+  have h := sum_near η (fun x => v x * g) c xs near
+  rw [sum_scaled] at h
+  exact h
+
+/-! Reading a binary64 value from its bits. -/
+
+/-- The value of a binary64 bit pattern: zero, or a normal number. A
+    subnormal number, an infinity and a NaN have none here. -/
+def ofBits (b : Nat) : Option Rat :=
+  let exponent : Nat := b / 2^52 % 2048
+  let fraction : Nat := b % 2^52
+  if exponent == 0 then (if fraction == 0 then some 0 else none)
+  else if exponent == 2047 then none
+  else
+    let m : Rat := ((2^52 + fraction : Nat) : Rat) * HaleRound.two ((exponent : Int) - 1075)
+    some (if b / 2^63 % 2 == 1 then -m else m)
+
 section Examples
 
 /-- The binary64 values nearest one tenth, two tenths and three tenths. -/
@@ -356,5 +437,166 @@ example : drift 1 4 < 11 / 2^53 := by decide +kernel
 example : slack 1 (255 / 4) 4 < 1 + 1 / 2^40 := by decide +kernel
 
 end Examples
+
+/-! Binary64 rounding of any finite result. `rnd` rounds to 53
+    significant bits at any size: that is the machine's rounding of a
+    result in the normal range. Below it the machine rounds to a
+    multiple of the least subnormal value, and from 2^1024 up it has no
+    finite number. A linked cell's arithmetic is read with these. -/
+
+/-- The least subnormal binary64 value. -/
+def tiny : Rat := two (-1074)
+
+/-- A value at least zero rounded to the nearest binary64 value, a tie
+    to the even one: as `rn64` from the least normal value up, and to a
+    multiple of `tiny` below it. -/
+def rnF (x : Rat) : Rat :=
+  if x < two (-1022) then (nearest (x / tiny) : Rat) * tiny else rn64 x
+
+/-- The nearest binary64 value to a finite result, its sign kept. -/
+def rndF (x : Rat) : Rat := if x < 0 then -(rnF (-x)) else rnF x
+
+/-- A rounded result the machine has as a number: one below 2^1024 in
+    size. An overflow has none. -/
+def finite (r : Rat) : Option Rat := if r.abs < two 1024 then some r else none
+
+def addF (x y : Rat) : Option Rat := finite (rndF (x + y))
+def subF (x y : Rat) : Option Rat := finite (rndF (x - y))
+def mulF (x y : Rat) : Option Rat := finite (rndF (x * y))
+def divF (x y : Rat) : Option Rat := if y = 0 then none else finite (rndF (x / y))
+
+theorem tiny_pos : 0 < tiny := two_pos _
+
+theorem rnF_close (x : Rat) (h : 0 ≤ x) : (rnF x - x).abs ≤ x / 2^53 + tiny / 2 := by
+  have tp := tiny_pos
+  have q : 0 ≤ x / 2^53 := by rw [Rat.div_def]; exact Rat.mul_nonneg h (by decide +kernel)
+  have t2 : 0 ≤ tiny / 2 := by
+    rw [Rat.div_def]; exact Rat.mul_nonneg (Rat.le_of_lt tp) (by decide +kernel)
+  unfold rnF
+  split
+  · have ne : tiny ≠ 0 := by grind
+    have cancel := Rat.div_mul_cancel (a := x) ne
+    obtain ⟨c1, c2⟩ := nearest_close (x / tiny)
+    have e : (nearest (x / tiny) : Rat) * tiny - x =
+        ((nearest (x / tiny) : Rat) - x / tiny) * tiny := by
+      grind
+    rw [e, abs_mul, Rat.abs_of_nonneg (Rat.le_of_lt tp)]
+    have b : ((nearest (x / tiny) : Rat) - x / tiny).abs ≤ 1/2 := by
+      rcases Rat.le_total (a := 0) (b := (nearest (x / tiny) : Rat) - x / tiny) with s | s
+      · rw [Rat.abs_of_nonneg s]; grind
+      · rw [Rat.abs_of_nonpos s]; grind
+    have m := Rat.mul_le_mul_of_nonneg_right b (Rat.le_of_lt tp)
+    have half : (1/2 : Rat) * tiny = tiny / 2 := by grind
+    grind
+  · obtain ⟨lo, hi⟩ := rn64_close x h
+    rcases Rat.le_total (a := 0) (b := rn64 x - x) with s | s
+    · rw [Rat.abs_of_nonneg s]; grind
+    · rw [Rat.abs_of_nonpos s]; grind
+
+/-- A finite result rounded is within one part in 2^53 of the exact
+    one and half the least subnormal value. -/
+theorem rndF_close (x : Rat) : (rndF x - x).abs ≤ x.abs / 2^53 + tiny / 2 := by
+  unfold rndF
+  split
+  · have pos : 0 ≤ -x := by grind
+    have c := rnF_close (-x) pos
+    rw [Rat.abs_of_nonpos (by grind : x ≤ 0)]
+    rcases Rat.le_total (a := 0) (b := -(rnF (-x)) - x) with s | s
+    · rw [Rat.abs_of_nonneg s]
+      rcases Rat.le_total (a := 0) (b := rnF (-x) - -x) with u | u
+      · rw [Rat.abs_of_nonneg u] at c; grind
+      · rw [Rat.abs_of_nonpos u] at c; grind
+    · rw [Rat.abs_of_nonpos s]
+      rcases Rat.le_total (a := 0) (b := rnF (-x) - -x) with u | u
+      · rw [Rat.abs_of_nonneg u] at c; grind
+      · rw [Rat.abs_of_nonpos u] at c; grind
+  · have pos : 0 ≤ x := by grind
+    rw [Rat.abs_of_nonneg pos]
+    exact rnF_close x pos
+
+/-- A result below 2^1024 is a number the machine has. -/
+theorem finite_some (r : Rat) (h : r.abs < two 1024) : finite r = some r := by
+  unfold finite; simp [h]
+
+/-- How large the machine's affine image of a number can be: the
+    number within `D` of one at most `S` in size, scaled by `g` and
+    offset by `h`, each rounded. -/
+def affineSize (D S g h : Rat) : Rat :=
+  ((S + D) * g.abs + (S + D) * g.abs / 2^53 + tiny / 2) + h.abs +
+    (((S + D) * g.abs + (S + D) * g.abs / 2^53 + tiny / 2) + h.abs) / 2^53 + tiny / 2
+
+/-- How far that image can be from the exact one. -/
+def affineError (D S g h : Rat) : Rat :=
+  D * g.abs + (S + D) * g.abs / 2^53 + tiny / 2 +
+    (((S + D) * g.abs + (S + D) * g.abs / 2^53 + tiny / 2) + h.abs) / 2^53 + tiny / 2
+
+private theorem div53 {a b : Rat} (h : a ≤ b) : a / 2^53 ≤ b / 2^53 := by
+  rw [Rat.div_def, Rat.div_def]
+  exact Rat.mul_le_mul_of_nonneg_right h (by decide +kernel)
+
+private theorem div53_nonneg {a : Rat} (h : 0 ≤ a) : 0 ≤ a / 2^53 := by
+  rw [Rat.div_def]; exact Rat.mul_nonneg h (by decide +kernel)
+
+/-- The machine's affine image of a number it holds, in finite
+    arithmetic: where `t` is within `D` of an exact `e` of size at most
+    `S`, and the image stays below 2^1024, the machine has a number for
+    it, within `affineError` of `e * g + h`. -/
+theorem affineF_close (t e g h D S : Rat) (near : (t - e).abs ≤ D) (size : e.abs ≤ S)
+    (room : affineSize D S g h < two 1024) :
+    ∃ y, (mulF t g).bind (fun p => addF p h) = some y ∧
+      (y - (e * g + h)).abs ≤ affineError D S g h := by
+  have g0 := abs_nonneg g
+  have h0 := abs_nonneg h
+  have t2 : 0 ≤ tiny / 2 := by
+    rw [Rat.div_def]; exact Rat.mul_nonneg (Rat.le_of_lt tiny_pos) (by decide +kernel)
+  have tsize : t.abs ≤ S + D := by
+    have tri := abs_add (t - e) e
+    have eq : t - e + e = t := by grind
+    rw [eq] at tri
+    grind
+  have product : (t * g).abs ≤ (S + D) * g.abs := by
+    rw [abs_mul]; exact Rat.mul_le_mul_of_nonneg_right tsize g0
+  have drifted : (t - e).abs * g.abs ≤ D * g.abs := Rat.mul_le_mul_of_nonneg_right near g0
+  have r1 := rndF_close (t * g)
+  have p1 := div53 product
+  unfold affineSize at room
+  unfold affineError
+  generalize hP : (S + D) * g.abs = P at *
+  generalize hp : rndF (t * g) = p at *
+  have psize : p.abs ≤ P + P / 2^53 + tiny / 2 := by
+    have tri := abs_add (p - t * g) (t * g)
+    have eq : p - t * g + t * g = p := by grind
+    rw [eq] at tri
+    grind
+  have SD : 0 ≤ S + D := by
+    have := abs_nonneg e
+    have := abs_nonneg (t - e)
+    grind
+  have Pn : 0 ≤ P / 2^53 := by
+    have : 0 ≤ P := by rw [← hP]; exact Rat.mul_nonneg SD g0
+    exact div53_nonneg this
+  generalize hQ : P + P / 2^53 + tiny / 2 = Q at *
+  have r2 := rndF_close (p + h)
+  have shsize : (p + h).abs / 2^53 ≤ (Q + h.abs) / 2^53 :=
+    div53 (Rat.le_trans (abs_add p h) (by grind))
+  generalize hy : rndF (p + h) = y at *
+  have ysize : y.abs ≤ Q + h.abs + (Q + h.abs) / 2^53 + tiny / 2 := by
+    have tri := abs_add (y - (p + h)) (p + h)
+    have eq : y - (p + h) + (p + h) = y := by grind
+    rw [eq] at tri
+    have := abs_add p h
+    grind
+  have Qn : 0 ≤ (Q + h.abs) / 2^53 := div53_nonneg (by have := abs_nonneg p; grind)
+  have proom : p.abs < two 1024 := by grind
+  have yroom : y.abs < two 1024 := by grind
+  refine ⟨y, ?_, ?_⟩
+  · simp only [mulF, addF, hp, finite_some _ proom, Option.bind_some, hy, finite_some _ yroom]
+  · have tri := abs_add (y - (p + h)) (p - t * g)
+    have tri2 := abs_add (y - (p + h) + (p - t * g)) (t * g - e * g)
+    have eq : y - (p + h) + (p - t * g) + (t * g - e * g) = y - (e * g + h) := by grind
+    rw [eq] at tri2
+    have eg : t * g - e * g = (t - e) * g := by grind
+    rw [eg, abs_mul] at tri2
+    grind
 
 end HaleRound

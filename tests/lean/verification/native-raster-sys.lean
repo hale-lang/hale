@@ -25,8 +25,8 @@ private def narrowed : List Nat :=
 
 example :
     ((reach ((sys []).arch (image narrowed)) [] none 16 0
-        (tidy ((sys []).arch (image narrowed)) {sp := depth}) 0).map
-      fun (p, s, top) => (p, extent s, top)) = some (15, 4, 8) := by
+        (tidy ((sys []).arch (image narrowed)) {sp := depth}) {} 0).map
+      fun (p, s, _, top) => (p, extent s, top)) = some (15, 4, 8) := by
   decide +kernel
 
 /-! The code between cells follows no instruction that writes the stack:
@@ -39,8 +39,8 @@ private def counted : List Nat :=
 example :
     ((ways ((sys []).arch (image counted)) [] 64
         (tidy ((sys []).arch (image counted)) {sp := depth}) 16 0
-        (tidy ((sys []).arch (image counted)) {sp := depth})).map
-      fun | .stop p regs => (p, regs.map (·.1)) | .test _ _ _ => (0, [])) = some (3, [12]) := by
+        (tidy ((sys []).arch (image counted)) {sp := depth}) {}).map
+      fun | .stop p regs _ _ => (p, regs.map (·.1)) | _ => (0, [])) = some (3, [12]) := by
   decide +kernel
 
 /-! Evaluating a shift of a literal: the low 64 bits are shifted. -/
@@ -76,5 +76,5 @@ private def loaded : List Nat := [0x48, 0x8b, 0x4c, 0x24, 0x08, 0xe8, 0, 2, 0, 0
 example :
     ((body ((sys []).arch (image loaded)) (image loaded) 0 4 0 [] 0 [] (· == 4618)
         [(8, 8, 3000)]).map
-      fun (p, s, top) => (p, s.get 1, top)) = some (5, .arg 3000, 16) := by
+      fun (p, s, _, top) => (p, s.get 1, top)) = some (5, .arg 3000, 16) := by
   decide +kernel

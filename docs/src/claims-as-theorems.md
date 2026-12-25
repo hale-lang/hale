@@ -804,10 +804,40 @@ nothing else. The runtime is taken to be quiescent. Each loop tests
 the runtime's draining flag before it goes round again, and the
 reader takes that word, like the other guard words of the image, to
 be zero. The generator's distribution, the host's output calls and
-the runtime routines stay open. A cell that uses floating-point
-arithmetic, a vector register or another thread is not read: the
-command is then left open, with the reason in
-`coverage.open_command`.
+the runtime routines stay open. A command the reader cannot read is
+left open, with the reason in `coverage.open_command`.
+
+A native cell may also shade in binary64. `tests/lean/verification/rays-shaded.hl`
+keeps the ray tracer's members and claims and replaces `main`: each
+draw's radiance is a tenth of the integer one, added in a `Float`
+total, and the line is `Int(total * 10.0 + 0.5)`. The integer source is
+verified against that program's linked file:
+
+```sh
+hale build rays-shaded.hl --lean-derive -o shaded
+hale verify rays.hl --lean-derive --lean shaded-native \
+  --lean-artifact shaded --check-lean shaded-native
+hale ingest-lean --fold-imports --package shaded-native --artifact shaded -o shaded-audit
+```
+
+The members are bound as before. `main` computes in binary64, so the
+row says `"arithmetic": "binary64"` and `command_rendered` is
+`HaleRaster.Float.Corresponds` over `HaleRaster.Native.readFloat`: the
+same statement as for the integer build, that the linked command
+prints the sweep's lines on every valid tape. The reader keeps the
+floating-point registers, and the lanes of a vector register, beside
+the integer ones. Each operation is its exact result rounded to the
+nearest binary64 value, subnormal results included, and an overflow or
+an out-of-range conversion has no value. The check runs every cell at
+every answer of each draw. It finds the cell's own bounds, and it
+accepts the cell only where the whole print's rounding error stays
+below a half, so the rounded line is the integer sum exactly. The
+compilers disagree again: on ARM64 the total is a chain of scalar
+additions, a build with four independent draws adds two lanes at a
+time, and the x86-64 portable build keeps the total in a stack slot
+between draws. The row adds one premise, that the processor rounds to
+nearest with ties to even in its default environment. Wasm32 builds
+that compute in binary64 are not read yet.
 
 For a renderer that shades in floating point, the package states what
 such a cell will be held to, in `HaleRaster.Numeric`. A shade is the
@@ -818,8 +848,10 @@ positions and all four answers, that every comparison comes out as in
 the exact scene and that the chosen value is within a tolerance of the
 scene's. A shade that multiplies each value by the double nearest one
 tenth and then by ten is refused at tolerance zero and accepted at one
-part in 2^44: the two roundings are visible. No reader produces a
-shade from linked code yet, so this is a statement to meet and not yet
+part in 2^44: the two roundings are visible. The linked binary64
+reading above holds a cell to the sweep's lines exactly. No reader
+produces this tolerance's shade from linked code yet, so for a cell
+whose rounding moves its line, this is a statement to meet and not yet
 a linked claim.
 
 The proof in `c_0_sampling_0_frames` reads the signed totals directly
