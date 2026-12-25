@@ -129,8 +129,11 @@ fn transition(
     state: Option<u64>,
     step: &Step,
     index: usize,
-    guard: &str,
+    excluded: Option<(usize, i64)>,
 ) {
+    let guard = excluded
+        .map(|(slot, value)| format!(" (ne : x{slot} ≠ {})", term(&Value::Lit(value))))
+        .unwrap_or_default();
     let word = m.initial.len() + m.forwarded + 1;
     let last = if has_word { word } else { word - 1 };
     let mut vars = (1..=last)
@@ -217,15 +220,17 @@ theorem step{tag}{bind}{guard} :
         // A worker with no fixed phase uses the proven guard directly.
         // General contradiction search can try to normalize a large
         // wrapped constant when a changed instruction disagrees.
-        let assumptions = if guard.is_empty() {
-            ""
+        let (assumptions, search) = if let Some((slot, _)) = excluded {
+            // A retained comparison may normalize its literal differently
+            // from the source. Only substitute the tested register.
+            (
+                "ne, ite_false, ",
+                format!(" | (subst x{slot}; exact (ne rfl).elim)"),
+            )
+        } else if state.is_some() {
+            ("", " | contradiction | (exfalso; omega)".into())
         } else {
-            "ne, ite_false, "
-        };
-        let search = if state.is_some() {
-            " | contradiction | (exfalso; omega)"
-        } else {
-            ""
+            ("", String::new())
         };
         writeln!(out,"  simp (config := {{decide := true, ground := true}}) {discharge}only [{assumptions}act, Plan.eval, HaleTrace.Test.holds, HaleTrace.Rel.test,
     HaleTrace.Term.eval, environment, HaleTrace.mask, ite_true, List.getElem?_cons_zero,
@@ -396,7 +401,7 @@ pub(super) fn worker(
                 Some(phase),
                 step,
                 pos * variants.len() + tag,
-                "",
+                None,
             );
         }
         let mut values = register.clone();
@@ -526,12 +531,8 @@ pub(super) fn forwarded(
     .unwrap();
     known_stages(out, &stages);
     for (tag, step) in flow.steps.iter().enumerate() {
-        let guard = if guarded && tag != end {
-            format!(" (ne : x{n} ≠ {bound})")
-        } else {
-            String::new()
-        };
-        transition(out, m, tag, tag != end, None, step, tag, &guard);
+        let excluded = (guarded && tag != end).then_some((n, flow.value));
+        transition(out, m, tag, tag != end, None, step, tag, excluded);
     }
     let all = if guarded {
         format!("{label}_all")
