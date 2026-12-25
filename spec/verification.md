@@ -7183,7 +7183,9 @@ the observation is the complete returned image.
   Concrete allocation success, an equivalence with the concrete heap
   interpreter and reachability from an exported command remain separate.
 * Ingestion checks the imported group, member and reference identities,
-  the three theorem types and their source and copy dependencies. An
+  the three theorem types and their source and copy dependencies.
+  It reconstructs both layouts and every image equation from the
+  imported inductive types using arbitrary field variables. An
   evidence label binds each entry, its assumptions and the binding row.
   An absent member prevents group credit.
 

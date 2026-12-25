@@ -541,6 +541,41 @@ fn wasm_rejects_a_wrong_returned_list_even_if_the_observer_repairs_it() {
     rejects_returned(&dir);
 }
 
+// A changed observer can typecheck and preserve all field types. The
+// audit must reconstruct the individual slots from the imported family.
+fn reject_swapped_image(dir: &Path) {
+    let m = manifest(dir);
+    let f = &m["artifact"]["bindings"][0]["function"];
+    let pkg = dir.join("pkg");
+    let audit = fs::read_to_string(repo().join("lean/Verification/CheckMap.lean")).unwrap();
+    let probe = format!(
+        "import Lean
+import Main
+{audit}
+open HaleIR.Equations0
+def swapped : D2 → HaleWasm.Heap.Image
+  | .c0 => .node 0 []
+  | .c1 a b tail => .node 1 [.word b, .word a, .ref (swapped tail)]
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkImage `swapped `LinkedMap0_{f}.entry `HaleWasm.Heap.Spine.Entry.output"
+    );
+    fs::write(dir.join("ImageCheck.lean"), probe).unwrap();
+    let result = std::process::Command::new(lake().unwrap())
+        .current_dir(&pkg)
+        .args(["env", "lean", "../ImageCheck.lean"])
+        .output()
+        .unwrap();
+    let log = format!(
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(
+        !result.status.success() && log.contains("incorrect recursive image"),
+        "{log}"
+    );
+}
+
 #[test]
 fn wasm_fixed_stream_checks_symbols_and_widths_on_both_paths() {
     if !available() {
@@ -568,6 +603,7 @@ fn main() {{
             // The optimized member and its copy survive with the full
             // signature. Neither round-trip wrapper has a linked entry.
             observed_command(&dir, 24, 1, &[1], &[0]);
+            reject_swapped_image(&dir);
             let path = dir.join("app.wasm");
             let mut module = fs::read(&path).unwrap();
             // Change only the symbol for reserved prefixes. Neither
