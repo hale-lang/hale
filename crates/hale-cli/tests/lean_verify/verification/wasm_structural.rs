@@ -1590,7 +1590,7 @@ def main (args : List String) : IO Unit := do
 }
 
 #[test]
-fn retained_words_do_not_promote_the_stream_caller() {
+fn retained_stream_binds_the_exact_query_update_and_word_helper() {
     if !available() {
         return;
     }
@@ -1612,8 +1612,8 @@ fn retained_words_do_not_promote_the_stream_caller() {
     .unwrap();
     let (symbol, copier, _) = build_window(&dir);
     execute(&dir, 2, 0);
-    // Projection proposes the three arbitrary words of the real helper
-    // but the outer worker has no execution proof yet.
+    // This checks the projected inventory. Only the kernel can accept
+    // the actual plan and the stream induction over arbitrary inputs.
     let (code, out, err) = run(
         &[
             "verify",
@@ -1647,10 +1647,101 @@ fn retained_words_do_not_promote_the_stream_caller() {
     assert_eq!(update["pass_symbol"], "trimStep");
     assert_eq!(update["copier"], copier);
     assert_eq!(update["structural_worker"], helper["structural_worker"]);
-    assert!(a["coverage"]["model_only_ordinals"]
+    let stream = a["bindings"]
         .as_array()
         .unwrap()
-        .contains(&serde_json::json!(14)));
+        .iter()
+        .find(|e| e["ordinal"] == 14)
+        .unwrap();
+    assert_eq!(stream["observation"], "stateful-recursive-image");
+    assert_eq!(stream["symbol"], "streamCheckedWindow");
+    assert_eq!(stream["initial_words"], serde_json::json!([1, 0]));
+    assert_eq!(stream["forwarded_words"], 3);
+    assert_eq!(stream["state"]["word"], helper["word_execution"]);
+    assert_eq!(stream["state"]["update"], update["update_execution"]);
+    assert_eq!(stream["state"]["symbol"], "windowLoad");
+    assert_eq!(stream["state"]["arity"], 2);
+    let open = a["coverage"]["model_only_ordinals"].as_array().unwrap();
+    assert!(!open.contains(&serde_json::json!(14)));
+    // The other owner of the same update has a different worker.
+    assert!(open.contains(&serde_json::json!(9)));
+}
+
+#[test]
+fn a_replayed_sample_must_use_the_same_history_in_every_read() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("replay_journal.hl", "wasm-replay-journal");
+    let (code, out, err) = run(
+        &[
+            "build",
+            "--lean-derive",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "-o",
+            "app.wasm",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    execute(&dir, 26, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    let position = a["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|e| e["ordinal"] == 1)
+        .unwrap();
+    let stream = &a["bindings"][position];
+    assert_eq!(stream["observation"], "stateful-recursive-image");
+    assert_eq!(stream["symbol"], "process");
+    assert_eq!(stream["initial_words"], serde_json::json!([6, 5]));
+    assert_eq!(stream["state"]["symbol"], "recall");
+    assert_eq!(stream["state"]["nested"], serde_json::json!([]));
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    audit_results(&dir, "app.wasm", &m, "verified", None);
+
+    let mut changed = m.clone();
+    changed["artifact"]["bindings"][position]["initial_words"] = serde_json::json!([5, 6]);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &changed,
+        "swapped",
+        Some("recursive image evidence mismatch"),
+    );
+    let mut foreign = m.clone();
+    foreign["artifact"]["bindings"][position]["state"]["update"] = stream["state"]["word"].clone();
+    audit_results(
+        &dir,
+        "app.wasm",
+        &foreign,
+        "foreign",
+        Some("missing stream update"),
+    );
+
+    // Change just the final recall's phase to the expected score. The
+    // printed head, update, calibration entry and earlier reads all survive.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(
+        &dir,
+        &bytes,
+        &[0x20, 4, 0x10, 0x85, 0x80, 0x80, 0x80, 0, 0x7c, 0x10],
+        1,
+        5,
+    );
+    execute(&dir, 26, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("Artifact.lean"),
+        "{out} {err}"
+    );
 }
 
 #[test]
@@ -2083,7 +2174,13 @@ fn history_update_checks_its_tail_and_cannot_bind_the_caller() {
     promoted["artifact"]["bindings"] = serde_json::json!([{
         "theorem":u["update_execution"], "ordinal":0
     }]);
-    audit_results(&dir, "app.wasm", &promoted, "promoted", Some("state update"));
+    audit_results(
+        &dir,
+        "app.wasm",
+        &promoted,
+        "promoted",
+        Some("state update"),
+    );
 
     // Give the new sample to the recursive pass instead of the phase.
     // The command reads only the head. The universal image includes the tail.
@@ -2091,7 +2188,9 @@ fn history_update_checks_its_tail_and_cannot_bind_the_caller() {
     mutate_word(
         &dir,
         &bytes,
-        &[0x20, 0, 0x20, 2, 0x20, 3, 0x10, 0x82, 0x80, 0x80, 0x80, 0, 0x21, 4],
+        &[
+            0x20, 0, 0x20, 2, 0x20, 3, 0x10, 0x82, 0x80, 0x80, 0x80, 0, 0x21, 4,
+        ],
         5,
         1,
     );
