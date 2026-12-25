@@ -1,5 +1,6 @@
 //! Bind a whole group of recursive constructor maps. Neither a call from
 //! main nor a closed source request is required or used as a premise.
+mod accumulator;
 mod builder;
 mod machine;
 use super::*;
@@ -158,6 +159,7 @@ enum ProofPlan {
     Direct(Vec<Row>),
     Composed(spine::Composition),
     Initialized(spine::Machine),
+    Accumulating(spine::Accumulator),
 }
 
 impl ProofPlan {
@@ -173,6 +175,12 @@ impl ProofPlan {
                 && candidate(bytes, &copy)
                 && candidate(bytes, &p.functions[c.worker()].name))
             .then_some(Self::Composed(c));
+        }
+        if candidate(bytes, &p.functions[i].name) {
+            if let Some(a) = spine::accumulator(p, i) {
+                return candidate(bytes, &p.functions[a.query].name)
+                    .then_some(Self::Accumulating(a));
+            }
         }
         let m = spine::machine(p, i)?;
         candidate(bytes, &p.functions[m.worker].name).then_some(Self::Initialized(m))
@@ -243,10 +251,18 @@ pub(in super::super::super) fn emit(
                 text.push_str(TRACE);
             }
             let f = id.index();
-            let forwarded = program.functions[*i].inputs.len() - 1;
-            let params = machine::params(forwarded);
+            let state = if let ProofPlan::Accumulating(a) = &plan {
+                Some(a.state)
+            } else {
+                None
+            };
+            let arguments = program.functions[*i].inputs.len() - 1;
+            let forwarded = arguments - usize::from(state.is_some());
+            let params = machine::params(arguments);
             let args = params.iter().map(|v| format!(" {v}")).collect::<String>();
-            let bind = if args.is_empty() {
+            let bind = if let Some(s) = state {
+                format!(" (x1 : D{s}) ({} : BitVec 64)", params[1..].join(" "))
+            } else if args.is_empty() {
                 String::new()
             } else {
                 format!(" ({args} : BitVec 64)")
@@ -257,6 +273,10 @@ pub(in super::super::super) fn emit(
                 format!("(x, {})", params.join(", "))
             };
             let (worker, arity, relation) = match &plan {
+                ProofPlan::Accumulating(_) => {
+                    accumulator::library(text);
+                    (*i,arguments+1,format!("Accumulates artifactBytes LinkedMap{n}_{f}.entry LinkedMap{n}_{f}.query"))
+                }
                 ProofPlan::Direct(rows) => {
                     if rows.iter().any(|r| !r.following.is_empty()) {
                         machine::library(text);
@@ -334,6 +354,11 @@ pub(in super::super::super) fn emit(
                     binding["prior"]["helpers"] = json!(w.helpers.iter().map(|h|json!({"index":h.function,"symbol":program.functions[h.function].name})).collect::<Vec<_>>());
                 }
             }
+            if let ProofPlan::Accumulating(a) = &plan {
+                binding["observation"] = json!("accumulating-recursive-image");
+                binding["forwarded_words"] = json!(forwarded);
+                binding["query"] = json!({"index":a.query,"symbol":program.functions[a.query].name,"argument":a.key,"theorem":format!("{label}_query")});
+            }
             if let ProofPlan::Initialized(m) = &plan {
                 binding["observation"] = json!("initialized-recursive-image");
                 binding["structural_worker"] = json!(worker);
@@ -349,7 +374,7 @@ pub(in super::super::super) fn emit(
             if let Some(c) = proof
                 .capacity
                 .as_ref()
-                .filter(|c| (1..=forwarded).contains(&c.budget))
+                .filter(|c| (1 + usize::from(state.is_some())..=arguments).contains(&c.budget))
             {
                 let capacity = c.theorem(n);
                 let suffix = ".2".repeat(proof.entries.len());
@@ -401,6 +426,7 @@ pub(in super::super::super) fn emit(
             .unwrap();
             copy(&label, text, program, j);
             match &plan {
+                ProofPlan::Accumulating(a) => accumulator::emit(&label, text, program, k, *i, a),
                 ProofPlan::Direct(rows) => self::worker(&label, text, program, k, *i, rows),
                 ProofPlan::Composed(c) => {
                     let after = format!("{label}_last");
@@ -439,12 +465,17 @@ pub(in super::super::super) fn emit(
                     machine::worker(&label, &label, text, program, k, *i, m)
                 }
             }
+            let held = if state.is_some() {
+                format!(" ({ns}.State.image x1) {}", lean_list(&params[1..]))
+            } else {
+                String::new()
+            };
             writeln!(
                 text,
                 "end {ns}
 open HaleIR.Equations{n} {ns} in
 theorem {root} (x : D{k}){bind} :
-    HaleWasm.Heap.Spine.{relation} ({ns}.{subject}Input.image x) ({ns}.Output.image (f{reference} x{args})){limit} := by
+    HaleWasm.Heap.Spine.{relation} ({ns}.{subject}Input.image x){held} ({ns}.Output.image (f{reference} x{args})){limit} := by
 {establish}  have same : f{i} x{args} = f{reference} x{args} := c_{n}.2.2{member}.1 {input} trivial
   rw [← same]
   exact {label}_map x{args}"
