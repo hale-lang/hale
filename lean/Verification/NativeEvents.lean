@@ -987,7 +987,10 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       | _ => Term.fresh (64 * s.site + 40)
     let args := [7,6,2,1,8,9].map s.get ++ [seventh]
     if let some calleeCode := s.helpers.lookup target then
-      guard (!s.exposed && !args.any Term.hasFrame && !args.any Term.hasMarker &&
+      let copied := [7,6,2,1,8,9,0,10,11]
+      let copiedTerms := copied.map s.get
+      guard (!s.exposed && !seventh.hasFrame && !seventh.hasMarker &&
+        !copiedTerms.any Term.hasFrame && !copiedTerms.any Term.hasMarker &&
         s.callStack.length < 4 && target ≥ 0)
       let sRaised := s.raise s.sp
       let tag := 500000 + s.callSeq * 64
@@ -996,7 +999,7 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
         saved := sRaised.saved, frame := sRaised.frame, exposed := sRaised.exposed,
         tag := tag, keptRegs := preserved.map fun r => (r, s.get r)
       }
-      let calleeRegs := ([7,6,2,1,8,9,0,10,11].map fun r => (r, s.get r)) ++
+      let calleeRegs := (copied.map fun r => (r, s.get r)) ++
         (preserved.map fun r => (r, .arg (tag + r)))
       return .jump target.toNat calleeCode 0
         {s with regs := calleeRegs, sp := 0, saved := [], frame := [], flags := none,
@@ -1761,7 +1764,9 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     guard (s.sp % 16 == 0)
     let args := [0,1,2,3,4,5,6].map s.get
     if let some calleeCode := s.helpers.lookup target then
-      guard (!s.exposed && !args.any Term.hasFrame && !args.any Term.hasMarker &&
+      let copied := List.range 18
+      let copiedTerms := copied.map s.get
+      guard (!s.exposed && !copiedTerms.any Term.hasFrame && !copiedTerms.any Term.hasMarker &&
         s.callStack.length < 4 && target ≥ 0)
       let sRaised := s.raise s.sp
       let tag := 500000 + s.callSeq * 64
@@ -1770,7 +1775,7 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
         saved := sRaised.saved, frame := sRaised.frame, exposed := sRaised.exposed,
         tag := tag, keptRegs := preserved.map fun r => (r, s.get r)
       }
-      let calleeRegs := ((List.range 18).map fun r => (r, s.get r)) ++
+      let calleeRegs := (copied.map fun r => (r, s.get r)) ++
         ((30 :: preserved).map fun r => (r, .arg (tag + r)))
       return .jump target.toNat calleeCode 0
         {s with regs := calleeRegs, sp := 0, saved := [], frame := [], flags := none,

@@ -964,6 +964,82 @@ fn quantized_simd_pipeline_and_rodata_preserve_linked_contracts() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// A rehashed package that strengthens `LinkedRun.Ready` (`e.reg 0 = 0`) or
+/// alters `LinkedRun.Exec` still builds `Main` in Lean (`carries_F` and the
+/// generic transfer types still hold), and is refused by `ingest-lean`
+/// component checking on definitional equality of `Ready` and `Exec`.
+#[test]
+fn rehashed_linked_run_with_altered_ready_or_exec_fails_component_check() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = linked("layer.hl", "linked-rehashed-run");
+    let (code, text) = verify(&dir, "app", true);
+    assert_eq!(code, 0, "{text}");
+    let m = manifest(&dir);
+    let manifest_path = dir.join("pkg/MANIFEST.json");
+    let artifact_path = dir.join("pkg/Artifact.lean");
+    let orig_artifact = fs::read_to_string(&artifact_path).unwrap();
+
+    let stronger_ready = orig_artifact
+        .replace(
+            "  Ready e v := Placed regs v e.reg",
+            "  Ready e v := Placed regs v e.reg ∧ e.reg 0 = 0",
+        )
+        .replace(
+            "obtain ⟨y, after, hrun, hmeets⟩ := hcarries e v m placed",
+            "obtain ⟨y, after, hrun, hmeets⟩ := hcarries e v m placed.1",
+        )
+        .replace(
+            "have hrw := storesOnly_meetsRW honly sp e v m placed",
+            "have hrw := storesOnly_meetsRW honly sp e v m placed.1",
+        );
+    assert_ne!(orig_artifact, stronger_ready);
+
+    let altered_exec = orig_artifact
+        .replace(
+            "  Exec e R Wset m post := MeetsRW R Wset quiet sp post t e 0 (fun _ => 8) m",
+            "  Exec e R Wset m post := True → MeetsRW R Wset quiet sp post t e 0 (fun _ => 8) m",
+        )
+        .replace("  mono h got := got.mono h", "  mono h got _ := (got trivial).mono h")
+        .replace(
+            "  frame hsub got := got.frame hsub",
+            "  frame hsub got _ := (got trivial).frame hsub",
+        )
+        .replace(
+            "  congr same got := got.congr same",
+            "  congr same got _ := (got trivial).congr same",
+        )
+        .replace(
+            "      (meets_and_meetsRW hmeets hrw).mono (fun _ _ h => h.1)⟩",
+            "      fun _ => (meets_and_meetsRW hmeets hrw).mono (fun _ _ h => h.1)⟩",
+        );
+    assert_ne!(orig_artifact, altered_exec);
+
+    for (label, field_projection, altered) in [
+        ("stronger-ready", ".Ready", stronger_ready),
+        ("altered-exec", ".Exec", altered_exec),
+    ] {
+        fs::write(&artifact_path, &altered).unwrap();
+        let digest: String = openssl::sha::sha256(altered.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let mut rehashed = m.clone();
+        rehashed["files"]["Artifact.lean"] = json!(digest);
+        fs::write(&manifest_path, serde_json::to_string(&rehashed).unwrap()).unwrap();
+        let (code, text) = audit(&dir, "app", label);
+        assert_ne!(code, 0, "{label}: {text}");
+        assert!(
+            text.contains("Build completed successfully")
+                && text.contains(field_projection)
+                && text.contains("could not confirm component coverage against the imported transfer"),
+            "{label}: {text}"
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// Mutating either a SIMD right-shift immediate (`>> 4` -> `>> 3`) or a
 /// vector `.rodata` constant in `simd_subband_gate.hl` is refused by Lean
 /// during fresh `--check-lean` proof replay.
