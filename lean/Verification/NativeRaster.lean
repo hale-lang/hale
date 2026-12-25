@@ -475,8 +475,15 @@ structure Cell where
   leave : Nat
 
 /-- The draws of a cell, from a place to the call that prints. Each draw
-    is a call of the draw routine with the bound as its argument. -/
-def drawn (a : Arch) (im : Image) (draw : Int) (bound count : Nat) :
+    is a call of the draw routine with the bound as its argument. A
+    call of an address in `quiet` is no event of the cell: after it the
+    registers a call may change are words nothing is known of, the
+    result among them, and the registers a call keeps and the frame are
+    as they were. What such a routine does elsewhere is for whoever
+    gives the list to account for. `ends` says which call ends the
+    cell, once all its draws are made. -/
+def drawn (a : Arch) (im : Image) (draw : Int) (bound count : Nat) (quiet : List Int)
+    (ends : Int → Bool) :
     Nat → Nat → Nat → State → Nat → Option (Nat × State × Nat)
   | 0, _, _, _, _ => none
   | fuel+1, k, pc, s, top =>
@@ -491,19 +498,49 @@ def drawn (a : Arch) (im : Image) (draw : Int) (bound count : Nat) :
             let regs := (List.range a.registers).map fun r =>
               (r, if r == 0 then HaleTrace.Term.arg (drawAt k)
                   else if a.keep.contains r then s.get r else .fresh (64*k + r))
-            drawn a im draw bound count fuel (k+1) next
+            drawn a im draw bound count quiet ends fuel (k+1) next
               {s with regs, flags := none, carry := none, lanes := []} top
           else none
-        else if k == count && target ≥ 0 &&
-            im.services.lookup target.toNat == some .print then some (p, s, top)
+        else if k == count && ends target then some (p, s, top)
+        else if quiet.contains target then
+          -- The unknown words of this call are named past those of the
+          -- draws, by how many such calls came before it.
+          let regs := (List.range a.registers).map fun r =>
+            (r, if a.keep.contains r then s.get r
+                else .fresh (64 * (count + 1 + s.site) + r))
+          drawn a im draw bound count quiet ends fuel k next
+            {s with regs, flags := none, carry := none, lanes := [], site := s.site + 1} top
         else none
 
-/-- Read the cell at `enter`. `pins` are the registers read as addresses
-    of the image. -/
+/-- The state a cell is read from: the stack pointer at `depth`, the
+    pinned registers as their addresses, every other register as an
+    input under its own number, and each slot of `slots` as an input
+    under the number given with it. A slot is its offset in bytes above
+    the stack pointer and its width: a word the frame holds when the
+    cell is entered, which the cell may load. -/
+def entered (a : Arch) (pins : List (Nat × Nat)) (slots : List (Nat × Nat × Nat)) : State :=
+  tidy a {sp := depth, regs := pins.map fun (r, at_) => (r, .image at_),
+          frame := slots.map fun (o, bytes, name) => (depth + o, bytes, .arg name)}
+
+/-- The code of a cell, from its first instruction to the call that
+    ends it: the place of that call, the state there, with the
+    arguments of the call in their registers and the frame as it
+    stands, and how far above the stack pointer the code has a slot at
+    any point, the slots it was given included. This is the reading a
+    cell that prints is built on, for a cell that ends another way. -/
+def body (a : Arch) (im : Image) (draw : Int) (bound count : Nat) (pins : List (Nat × Nat))
+    (enter : Nat) (quiet : List Int) (ends : Int → Bool) (slots : List (Nat × Nat × Nat)) :
+    Option (Nat × State × Nat) :=
+  let initial := entered a pins slots
+  drawn a im draw bound count quiet ends (count + 257) 0 enter initial (extent initial)
+
+/-- Read the cell at `enter`, which ends in the print of its line.
+    `pins` are the registers read as addresses of the image. -/
 def cell (a : Arch) (im : Image) (draw : Int) (bound count : Nat) (pins : List (Nat × Nat))
-    (enter : Nat) : Option Cell := do
-  let initial : State := {sp := depth, regs := pins.map fun (r, at_) => (r, .image at_)}
-  let (p, s, span) ← drawn a im draw bound count (count + 1) 0 enter (tidy a initial) 0
+    (enter : Nat) (quiet : List Int := []) : Option Cell := do
+  let initial := entered a pins []
+  let (p, s, span) ← body a im draw bound count pins enter quiet
+    (fun target => target ≥ 0 && im.services.lookup target.toNat == some .print) []
   let (_, leave) ← a.call p
   let .image format := fold (s.get a.first) | none
   guard (format ≥ 0 && im.formats.contains format.toNat && a.ready s && s.sp == depth)
@@ -511,7 +548,7 @@ def cell (a : Arch) (im : Image) (draw : Int) (bound count : Nat) (pins : List (
   let order := (List.range count).map drawAt ++ List.range a.registers
   let e ← HaleTrace.Term.expr order (fold total)
   let terms ← split count e
-  let kept := a.keep.filter fun r => fold (s.get r) == (tidy a initial).get r
+  let kept := a.keep.filter fun r => fold (s.get r) == initial.get r
   return ⟨terms, (others count e).eraseDups, kept, span, format.toNat, leave⟩
 
 /-! ### The command -/
@@ -715,10 +752,11 @@ def cells (t : Target) (a : Arch) (im : Image) (c : Cell) (way : Way) (pins : Li
     exit code. `draw` is the draw routine, `enter` the first
     instruction of the cell as an offset in `main`, and `data` the
     read-only bytes of the image at the addresses `main` forms. The
-    first two are checked by what the code then does. -/
+    first two are checked by what the code then does. `quiet` lists
+    calls a cell may make that are no event of it. -/
 def read (t : Target) (im : Image) (draw : Nat)
     (data : List (Nat × Nat × Nat)) (header : List String) (axes : List Nat)
-    (bound draws enter : Nat) : Option Execution := do
+    (bound draws enter : Nat) (quiet : List Int := []) : Option Execution := do
   let [height, width] := axes | none
   guard (height > 0 && width > 0 && bound > 0 && bound < 2^63 && draws > 0)
   let a := t.arch im
@@ -728,7 +766,7 @@ def read (t : Target) (im : Image) (draw : Nat)
     | some v => if v ≥ HaleCommand.relocated 0 && v < HaleCommand.resolver 0
         then some (r, v - HaleCommand.relocated 0) else none
     | none => none
-  let c ← cell a im draw bound draws pins enter
+  let c ← cell a im draw bound draws pins enter quiet
   guard (holds im first c.format decimal)
   -- The code between cells is read once, from where a cell leaves
   -- off, with the pinned registers as the addresses the cell left

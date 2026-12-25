@@ -2569,6 +2569,51 @@ left out of `artifact.command`, and `coverage.open_command` gives the
 reason. The standalone members keep their own refinements over every
 word input, which the command theorem does not replace.
 
+**The numerical contract of a cell.** Where a package's visibility
+theorem is checked, a native package also carries `HaleRaster.Numeric`:
+what a cell that shades in floating point is held to. No reader
+supplies it from linked code yet, and `command_rendered` still refuses
+floating-point instructions. The contract is stated so that the
+readers of each target, and a composition of cells, have one statement
+to meet.
+
+- A `Num` is a number as the code computes it: its operations in their
+  order, on constants and on signed words converted. Its machine value
+  is each operation's exact result rounded to the nearest binary64
+  value, a tie to the even neighbour (`HaleRound.rnd`). A rounded value
+  is within one part in 2^53 of the exact one (`rnd_close`).
+- A `Shade` is what one draw contributes: guards in order, each a
+  comparison of two numbers with the number chosen where it hits, and
+  the number chosen where none does. At a cell's registers and one
+  value of the draw it gives the `Visibility.Reading` a numerical
+  implementation owes: for each guard the score, which is the right
+  number less the left as the machine has them, and for each
+  alternative its value.
+- `errorsB` decides `Visibility.Errors` by evaluation at every cell and
+  every value of the draw: each score is exact or off by less than the
+  gap it stands for, so each comparison comes out as in the exact
+  scene, and the chosen value is within `η` of the scene's result.
+  `errors_checked` is its soundness.
+
+`Errors` is the premise of the source side's `accurate` and `image`,
+which bound the image's error at `δ + η`. The contract covers `η`.
+For `δ`, the rounding model bounds a sum whose additions are each
+rounded: the machine's sum of `n` numbers of size at most `B` is
+within `HaleRound.drift B n` of the exact sum (`total_close`), a
+number the kernel computes. Scaling by an exact factor adds a part in
+2^53 of the product (`mul_close`), and dropping the fraction moves a
+number by less than one (`toInt_close`). Together: the whole number a
+cell prints from the machine values of its draws is within
+`HaleRound.slack B g n` of their exact sum scaled by `g`
+(`printed_close`). That is a statement about the machine values. How
+far each of those is from the exact scene is what `Errors` bounds.
+
+The rounding is a model over the rationals. It leaves out a result
+that overflows, a result below the normal range, a NaN and the sign of
+a zero, and it takes the processor's default floating-point
+environment for granted. A proof that uses it has to keep its values
+in the normal range, or zero.
+
 For repeated invocations, `c_N_sampling_i_frames` checks the signed
 lines of each frame in the ordered trace. The host state carries across
 frame boundaries. A failed request ends the sequence and retains the
