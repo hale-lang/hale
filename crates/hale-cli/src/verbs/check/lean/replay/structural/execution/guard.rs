@@ -23,9 +23,13 @@ pub(super) fn emit(prior: &str, p: &Proof<'_>, ns: &str) -> (String, String, Str
         let prefix = format!("calls_{member}_");
         let (control, input, state, stop) = (g.control, g.input, g.state, literal(g.stop));
         let empty = format!("D{}.c{}", g.family, g.empty);
-        writeln!(out, "namespace {ns}
+        writeln!(
+            out,
+            "namespace {ns}
 open HaleIR.Structural
-set_option maxRecDepth 4096").unwrap();
+set_option maxRecDepth 4096"
+        )
+        .unwrap();
         let mut bound = String::new();
         let mut conclusion = String::new();
         let mut initial_size = String::new();
@@ -36,7 +40,9 @@ set_option maxRecDepth 4096").unwrap();
             let size = format!("historySpan_{member}");
             let unfold = super::super::limiting_definitions(&c);
             super::super::span(&mut out, p, &c, &size);
-            writeln!(out, "theorem reserve_{member} (xs : D{k}) (n : BitVec 64) (nz : n ≠ 0#64) :
+            writeln!(
+                out,
+                "theorem reserve_{member} (xs : D{k}) (n : BitVec 64) (nz : n ≠ 0#64) :
     {size} (f{pass} xs n) + 1 ≤ n.toNat := by
   induction xs generalizing n <;> simp only [{unfold}]
   all_goals repeat' split
@@ -48,7 +54,9 @@ theorem retained_{member} (x : BitVec 64) (xs : D{k}) (n : BitVec 64) :
   · simp only [f{update}, ite_eq_left h]
     exact Nat.zero_le _
   · simp only [f{update}, ite_eq_right h]
-    exact reserve_{member} xs n h").unwrap();
+    exact reserve_{member} xs n h"
+            )
+            .unwrap();
             bound = format!(" ∧ {size} x{state} ≤ initial.toNat");
             conclusion = format!(" ∧ {size} y{state} ≤ x{input}.toNat");
             initial_size = ", Nat.zero_le _".to_owned();
