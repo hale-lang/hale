@@ -1702,3 +1702,58 @@ fn the_second_pass_only_requires_inputs_reachable_from_the_first() {
         "{out} {err}"
     );
 }
+
+#[test]
+fn scalar_query_checks_the_producers_argument_and_each_recurring_word() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("window_reading.hl", "wasm-window-reading");
+    build(&dir);
+    execute(&dir, 5, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    assert_eq!(a["coverage"]["whole_program"], false);
+    let b = &a["bindings"][0];
+    assert_eq!(b["observation"], "recursive-scalar");
+    assert_eq!(b["symbol"], "scan");
+    assert_eq!(b["forwarded_words"], 2);
+    assert_eq!(b["prior"]["symbol"], "front");
+    assert_eq!(b["prior"]["arguments"], serde_json::json!([2]));
+    audit_results(&dir, "app.wasm", &m, "checked", None);
+
+    // Both slots have the right type. Only the second one was passed.
+    let mut changed = m.clone();
+    changed["artifact"]["bindings"][0]["prior"]["arguments"] = serde_json::json!([1]);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &changed,
+        "wrong_word",
+        Some("recursive image evidence"),
+    );
+    let mut changed = m;
+    changed["artifact"]["bindings"][0]["prior"]["arguments"] = serde_json::json!([3]);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &changed,
+        "missing_word",
+        Some("invalid scalar producer argument"),
+    );
+
+    // Change only the remaining length passed to the child. This does
+    // not change the command output or the producer's bytecode.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x20, 3, 0x42, 0x7f, 0x7c, 0x10], 3, 0);
+    execute(&dir, 5, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("could not verify the linked query"),
+        "{out} {err}"
+    );
+}
