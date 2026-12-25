@@ -150,6 +150,15 @@ fn float_cell(main: &Window<'_>, arm: bool, cell: u64) -> bool {
 }
 
 /// The native cell reader and all it is built on.
+/// The rounding model and the numerical contract of a cell.
+pub(super) fn numeric(text: &mut String) {
+    for lib in [ROUNDING, NUMERIC] {
+        if !text.contains(lib) {
+            text.push_str(lib);
+        }
+    }
+}
+
 /// The reader of cells without a native target.
 pub(super) fn shared(text: &mut String) {
     session::events(text);
@@ -162,6 +171,7 @@ pub(super) fn shared(text: &mut String) {
     }
 }
 
+/// The native cell reader and all it is built on.
 pub(super) fn libraries(text: &mut String, target: TargetSpec, arm: bool) {
     machine(text, target);
     session::events(text);
