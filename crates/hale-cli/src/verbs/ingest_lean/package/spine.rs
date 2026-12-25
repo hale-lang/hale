@@ -147,6 +147,9 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         writeln!(
             tests,
             "
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkImage `{input} `{ns}.entry `HaleWasm.Heap.Spine.Entry.input
+  checkImage `{output} `{ns}.entry `HaleWasm.Heap.Spine.Entry.output
 example : {ns}.entry.name = {} := rfl
 example : {ns}.entry.copier = {} := rfl
 example : ∀ x, {run} .copy ({output} x) ({output} x) := @{copy}

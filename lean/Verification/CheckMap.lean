@@ -20,3 +20,38 @@ private def checkMap (claim reference : Name) (members : List (Nat × Name)) : M
       throwError "incorrect function identity for {claim}"
     tail := tail.appArg!
   unless tail.isAppOfArity `List.nil 1 do throwError "incomplete linked group for {claim}"
+
+-- Recover the full image from the constructor types, independent of
+-- the producer's definitions. Check open field variables, including
+-- field order and the recursive edge, even for unobserved outputs.
+private def checkImage (image entry projection : Name) : MetaM Unit := do
+  let f := mkConst image
+  let some family := (← getConstInfo image).type.bindingDomain!.constName?
+    | throwError "expected inductive family for {image}"
+  let info ← getConstInfoInduct family
+  let env ← getEnv
+  let mut layout : List (List Bool) := []
+  for ctor in info.ctors, tag in [:info.ctors.length] do
+    let fields ← forallTelescope (← getConstInfo ctor).type fun xs _ => do
+      let mut flags := []
+      let mut images := []
+      for x in xs do
+        let t ← inferType x
+        if t.isConstOf family then
+          flags := true :: flags
+          images := mkApp (mkConst `HaleWasm.Heap.Image.ref) (mkApp f x) :: images
+        else
+          unless Kernel.isDefEqGuarded env {} t (mkApp (mkConst `BitVec) (toExpr (64 : Nat))) do
+            throwError "unexpected field of {ctor}"
+          flags := false :: flags
+          images := mkApp (mkConst `HaleWasm.Heap.Image.word) x :: images
+      let fs ← mkListLit (mkConst `HaleWasm.Heap.Image) images.reverse
+      let expected := mkApp2 (mkConst `HaleWasm.Heap.Image.node) (toExpr tag) fs
+      let actual := mkApp f (mkAppN (mkConst ctor) xs)
+      unless Kernel.isDefEqGuarded env {} (← mkLambdaFVars xs actual) (← mkLambdaFVars xs expected) do
+        throwError "incorrect recursive image for {ctor}"
+      return flags.reverse
+    layout := fields :: layout
+  let actual := mkApp (mkConst projection) (mkConst entry)
+  unless Kernel.isDefEqGuarded env {} actual (toExpr layout.reverse) do
+    throwError "incorrect recursive layout for {image}"
