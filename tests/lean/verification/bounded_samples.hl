@@ -29,7 +29,9 @@ fn observe(xs: Queue, free: Int, part: Int, counter: Int) -> Reports {
         } else { Reports { node: Report::Done } },
         Reading::Item(x, rest) -> if part != 0 {
             if free != 0 {
-                Reports { node: Report::Sample((counter << 3) | (x & 7), observe(rest, free - 1, 0, 0)) }
+                Reports {
+                    node: Report::Sample((counter << 3) | (x & 7), observe(rest, free - 1, 0, 0)),
+                }
             } else { Reports { node: Report::Full } }
         } else { observe(rest, free, 1, x) },
     };
