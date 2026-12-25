@@ -185,14 +185,42 @@ example :
 
 -- Caller stack-frame addresses in non-argument registers cannot alias the
 -- callee's reset frame across helper calls:
--- 1) ARM64 X7 holding caller `SP + 16` (`.frame (-16)`, where caller stored 1)
+-- 1) ARM64 X7 or X18 holding caller `SP + 16` (`.frame (-16)`, where caller stored 1)
 --    into a helper that allocates 16 bytes, stores 2 at its own SP (`.frame (-16)`),
---    and loads X0 from `[X7]` must be refused (`none`) rather than returning `some 2`.
+--    and loads X0 from `[X7]` or `[X18]` must be refused (`none`).
 example :
-    armExt []
+    [armExt []
       [(0x2000, armWords [0xd10043ff, 0xd2800048, 0xf90003e8, 0xf94000e0, 0x910043ff, 0xd65f03c0])]
       [0xa9be7bfd, 0x910043e7, 0xd2800028, 0xf9000be8, 0x940003fc, 0xa8c27bfd]
-      0 0 = none := by decide +kernel
+      0 0,
+     armExt []
+      [(0x2000, armWords [0xd10043ff, 0xd2800048, 0xf90003e8, 0xf9400240, 0x910043ff, 0xd65f03c0])]
+      [0xa9be7bfd, 0x910043f2, 0xd2800028, 0xf9000be8, 0x940003fc, 0xa8c27bfd]
+      0 0] = [none, none] := by decide +kernel
+
+-- 1b) ARM64 volatile X18 (`r = 18`) is copied into helper calls and clobbered
+--     on return rather than falling back to `.arg 18`: setting `X18 = 1` before
+--     call 1 and `X18 = 2` before call 2 into `mov x0, x18; ret` yields
+--     `2 - 1 = 1` (never collapsing to `0`), and omitting the second write
+--     produces a fresh post-call term rather than `0`.
+example :
+    (armExt [] [(0x2000, armWords [0xaa1203e0, 0xd65f03c0])]
+      [0xa9be7bfd, 0xa90153f3,
+       0xd2800032, 0x940003fd,
+       0xaa0003f4,
+       0xd2800052, 0x940003fa,
+       0xcb140000,
+       0xa94153f3, 0xa8c27bfd]
+      0 0 == some 1) &&
+    (match followARMExt 0x1000 [] [] [] [(0x2000, armWords [0xaa1203e0, 0xd65f03c0])]
+        (armWords [0xa9be7bfd, 0xa90153f3,
+                   0xd2800032, 0x940003fd,
+                   0xaa0003f4,
+                   0x940003fb,
+                   0xcb140000,
+                   0xa94153f3, 0xa8c27bfd, 0xd65f03c0]) with
+     | .ret (.sub (.fresh _) (.lit 1)) => true
+     | _ => false) = true := by decide +kernel
 
 -- 2) SysV x86-64 R10 holding caller `RSP + 8` (`.frame (-16)`, where caller stored 1)
 --    into a helper that allocates 16 bytes, stores 2 at its own `[RSP]`, and loads

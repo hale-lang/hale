@@ -1772,7 +1772,7 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     guard (s.sp % 16 == 0)
     let args := [0,1,2,3,4,5,6].map s.get
     if let some calleeCode := s.helpers.lookup target then
-      let copied := List.range 18
+      let copied := List.range 19
       let copiedTerms := copied.map s.get
       guard (!s.exposed && !copiedTerms.any Term.hasFrame && !copiedTerms.any Term.hasMarker &&
         s.callStack.length < 4 && target ≥ 0)
