@@ -3,6 +3,7 @@
 //! word, and construct its state with a helper that resets at that word.
 //! This is discovery only. The execution proof checks the calls again.
 use super::*;
+use crate::proof::structural::Capacity;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct StateGuard {
@@ -209,6 +210,22 @@ pub struct Prepend {
 }
 
 impl StateGuard {
+    /// A full reset at zero and a single prepend over a pass reserving
+    /// one slot imply a bound on every new history, even for an arbitrary
+    /// prior history. A nonzero pause mark only supplies the reset fact.
+    pub fn retained_bound(&self, p: &Program) -> Option<(usize, Capacity)> {
+        if self.stop != 0 || self.updates.len() != 1 {
+            return None;
+        }
+        let update = *self.updates.first()?;
+        let pass = self.prepend(p, update)?.pass.machine.worker;
+        let c = Capacity::discover(p, pass, true)?;
+        if c.limiter != pass || c.input != self.family || c.result != self.family {
+            return None;
+        }
+        Some((update, c.reserve_one(p)?))
+    }
+
     /// An update either returns the reset state, or emits a head above the
     /// result of a recursive pass on the original history. The non-reset
     /// branch supplies the same premise as a preceding bounded pass.

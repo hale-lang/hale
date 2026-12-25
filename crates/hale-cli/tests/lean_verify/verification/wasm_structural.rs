@@ -1806,6 +1806,14 @@ fn retained_stream_binds_the_exact_query_update_and_word_helper() {
     assert_eq!(update["pass_symbol"], "trimStep");
     assert_eq!(update["copier"], copier);
     assert_eq!(update["structural_worker"], helper["structural_worker"]);
+    let trimmed = a["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["ordinal"] == 1)
+        .unwrap();
+    assert_eq!(trimmed["symbol"], "trimStep");
+    assert_eq!(trimmed["capacity"], "c_1_capacity");
     let stream = a["bindings"]
         .as_array()
         .unwrap()

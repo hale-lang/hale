@@ -2591,6 +2591,17 @@ signed-offset interval and multi-stage rules, see
 `tests/lean/verification/ring_telemetry.hl` and
 `tests/lean/verification/packet_bursts.hl`.
 
+Two different limits apply in the sliding-window example.
+`c_14_capacity` counts the output cells against the caller's room.
+The call invariant in `c_14_projection` counts the retained history
+against the window. With an empty window the update resets the
+history. Otherwise the trim step must leave room for the new head.
+Look for `historySpan_` in the projection and `reserve_` in its
+supporting proofs in `Proofs.lean`. `c_1_capacity` also bounds the
+result of `trimLaw` on arbitrary histories. These counts do not
+guarantee that an unmasked word fits in one byte or that allocations
+succeed.
+
 These are theorems about the source. To check a linked file as well,
 give `main` one input and print one word, then build the file and verify
 it with `--lean-artifact`. For `rfc_tables.hl` the linked table entries

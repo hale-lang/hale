@@ -2975,6 +2975,28 @@ Removing either optional byte report leaves the capacity check active.
 An unbounded reference may still admit a refinement proof without
 this additional theorem.
 
+With derived search, the limiting traversal can return a constructor
+through a nonrecursive helper whose fields are parameters. Discovery
+substitutes each actual argument at its declared field position. The
+capacity induction unfolds exactly those definitions. Public bounds
+and the internal length bounds for indexed reads use the same check.
+A helper constructing two cells cannot justify a one-slot charge.
+
+For a recursive worker initialized with empty history, a bound on
+the emitted result and a bound on retained history are independent.
+When all updates use a single zero-reset prepend, the compiler can
+also check the length of the history at every reachable worker call.
+It checks the guard on the current count and, for each emission by
+the trimming traversal, a second guard on the decremented count.
+Induction under a nonzero limit shows the trimmed length plus one
+fits the original unsigned limit. Thus prepending a head fits, and
+the zero branch resets to empty.
+The call invariant in `c_N_projection` measures the actual carried
+history against the original control argument. A missing spare slot or
+a nonzero reset marker leaves only this extra bound unavailable. This
+count concerns logical cells. It places no bound on cumulative arena
+allocation, copy cost, stack use or the range of the retained words.
+
 A bounded result with a single recursive constructor carrying one word
 and one tail also admits a lossless byte-buffer view. The payload and
 tail can appear in either order. Reading back the written bytes with
