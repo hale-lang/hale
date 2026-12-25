@@ -20,4 +20,3 @@ private def checkMap (claim reference : Name) (members : List (Nat × Name)) : M
       throwError "incorrect function identity for {claim}"
     tail := tail.appArg!
   unless tail.isAppOfArity `List.nil 1 do throwError "incomplete linked group for {claim}"
-

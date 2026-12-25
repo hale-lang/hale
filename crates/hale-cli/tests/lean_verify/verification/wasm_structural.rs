@@ -568,10 +568,31 @@ fn main() {{
             // The optimized member and its copy survive with the full
             // signature. Neither round-trip wrapper has a linked entry.
             observed_command(&dir, 24, 1, &[1], &[0]);
-            // A word load has the same result type and immediate format
-            // as i64.load8_u. Its high bytes change the encoded symbols.
             let path = dir.join("app.wasm");
             let mut module = fs::read(&path).unwrap();
+            // Change only the symbol for reserved prefixes. Neither
+            // literal in main exercises the altered arm.
+            let mut reserved = module.clone();
+            let positions = reserved
+                .windows(4)
+                .enumerate()
+                .filter_map(|(i, op)| (op == [0x42, 0x80, 4, 0x21]).then_some(i))
+                .collect::<Vec<_>>();
+            assert_eq!(positions.len(), 1);
+            reserved[positions[0] + 1] = 0x81;
+            fs::write(&path, reserved).unwrap();
+            execute(&dir, 24, 0);
+            let (code, out, err) = verify(&dir);
+            let log = format!("{out}{err}");
+            assert_ne!(code, 0, "{log}");
+            assert!(log.contains("Artifact.lean"), "{log}");
+            assert!(
+                !log.contains("linked calls, data or printed result disagree"),
+                "{log}"
+            );
+
+            // A word load has the same result type and immediate format
+            // as i64.load8_u. Its high bytes change the encoded symbols.
             let loads: Vec<_> = module
                 .windows(3)
                 .enumerate()
