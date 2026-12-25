@@ -654,10 +654,13 @@ pub struct SampledTask {
 /// and the locus that adds them into its cells and prints.
 #[derive(Clone, Debug)]
 pub struct SampledCrew {
+    /// The lines the collector prints before its cells.
     pub header: Vec<SampledLine>,
+    /// The workers, in the order `main` declares them.
     pub tasks: Vec<SampledTask>,
     /// The collector's cell, over the coordinates of a message.
     pub index: Term,
+    /// The number of cells it holds and prints.
     pub size: u64,
     /// The number of messages after which the collector prints.
     pub expect: u64,
