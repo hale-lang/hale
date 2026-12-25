@@ -33,6 +33,9 @@ pub(super) fn emit<'a>(
     lifecycle: &[serde_json::Value],
     inferred_states: &[serde_json::Value],
     sampled: &[serde_json::Value],
+    transfers: &[serde_json::Value],
+    mapped_weights: &[serde_json::Value],
+    buffer_pipelines: &[serde_json::Value],
 ) -> Result<(String, serde_json::Value), String> {
     let target = snap
         .demand_target()
@@ -50,6 +53,9 @@ pub(super) fn emit<'a>(
         lifecycle,
         inferred_states,
         sampled,
+        transfers,
+        mapped_weights,
+        buffer_pipelines,
     )? {
         return Ok(package);
     }

@@ -148,7 +148,7 @@ pub(in super::super) fn carries_register(bytes: &[u8], symbol: &str) -> Option<b
                     return Some(true);
                 }
             }
-            0x28 | 0x36 => {
+            0x28 | 0x31 | 0x36 => {
                 body.read_uleb128().ok()?;
                 body.read_uleb128().ok()?;
             }
