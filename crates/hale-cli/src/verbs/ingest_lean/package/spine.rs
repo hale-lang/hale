@@ -26,7 +26,10 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         let structural = ds
             .get(&claim)
             .is_some_and(|d| d.type_uses.contains("HaleIR.ReturnsLike"));
+        let scalar = row["observation"] == "recursive-scalar";
         if !structural
+            && !scalar
+            && !uses.type_uses.contains("HaleWasm.Heap.Spine.ReadAfter")
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.Runs")
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.Processes")
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.Accumulates")
@@ -60,7 +63,11 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             .ok_or("missing recursive copier")?;
         let ns = format!("LinkedMap{id}_{f}");
         let exec = format!("c_{id}_f{f}_map");
-        let copy = format!("c_{id}_f{f}_copy");
+        let refinement = if scalar {
+            format!("c_{id}_f{f}_query")
+        } else {
+            format!("c_{id}_f{f}_copy")
+        };
         let source = format!("HaleIR.Equations{id}");
         let mut es = rows(a, "entries")?
             .iter()
@@ -87,7 +94,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             return Err(format!("invalid shared registers for {root}"));
         }
         if (writer && adapter.is_none())
-            || composed != row.get("prior").is_some()
+            || (composed || scalar) != row.get("prior").is_some()
             || (adapter.is_some() && !composed)
             || (composed && adapter.is_some() != row.get("initial_words").is_some())
         {
@@ -103,7 +110,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             Some(n) => n
                 .as_u64()
                 .filter(|n| {
-                    (initialized || accumulating || shared || adapter.is_some())
+                    (initialized || accumulating || shared || scalar || adapter.is_some())
                         && (1..30).contains(n)
                 })
                 .ok_or("invalid forwarded words")? as usize,
@@ -126,7 +133,93 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             }
         }
         let mut state = String::new();
-        let (arity, relation, expected, induction) = if accumulating {
+        let (arity, relation, expected, induction) = if scalar {
+            let prior = &row["prior"];
+            let inner = prior["structural_worker"]
+                .as_u64()
+                .ok_or("missing scalar producer")?;
+            let first = prior["symbol"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or("missing scalar producer symbol")?;
+            let worker = row["structural_worker"]
+                .as_u64()
+                .ok_or("missing scalar query")?;
+            let slots = rows(prior, "arguments")?;
+            if slots.is_empty()
+                || slots.len() > 7
+                || forwarded == 0
+                || forwarded > 7
+                || [inner, worker].contains(&i)
+                || inner == worker
+                || first == symbol
+                || prior.get("helpers").is_some()
+                || prior.get("forwarded_words").is_some()
+                || row.get("capacity").is_some()
+                || row.get("initial_words").is_some()
+                || m["sequence_bounds"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|b| b["ordinal"] == id)
+            {
+                return Err(format!("invalid scalar query arguments for {root}"));
+            }
+            let args = slots
+                .iter()
+                .map(|slot| {
+                    slot.as_u64()
+                        .filter(|n| (1..=forwarded as u64).contains(n))
+                        .map(|n| format!("x{n}"))
+                        .ok_or("invalid scalar producer argument")
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let pass = args.join(" ");
+            let subset = lean_list(&args);
+            let all = lean_list(&vars);
+            let previous = format!("c_{id}_f{f}_prior_map");
+            let prior_copy = format!("c_{id}_f{f}_prior_copy");
+            let query = &refinement;
+            let requires = |a: &str, b: &str| ds.get(a).is_some_and(|d| d.proof_uses.contains(b));
+            if !projected
+                .iter()
+                .any(|x| x["index"] == inner && x["name"] == first)
+                || !requires(&exec, &previous)
+                || !requires(&previous, &prior_copy)
+                || ![inner, worker]
+                    .iter()
+                    .all(|j| requires(&format!("{source}.f{i}"), &format!("{source}.f{j}")))
+                || !ds
+                    .get(query)
+                    .is_some_and(|d| d.type_uses.contains("HaleWasm.Heap.Spine.ReadsWords"))
+            {
+                return Err(format!("missing scalar query dependency for {root}"));
+            }
+            writeln!(tests,"
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkImage `{ns}.Prior.Input.image `{ns}.Prior.entry `HaleWasm.Heap.Spine.Entry.input
+  checkImage `{ns}.Prior.Output.image `{ns}.Prior.entry `HaleWasm.Heap.Spine.Entry.output
+example : {ns}.Prior.entry.name = {} := rfl
+example : {ns}.Prior.entry.copier = {} := rfl
+example : {ns}.Prior.entry.forwarded = {} := rfl
+example : {ns}.entry.name = {} := rfl
+example : {ns}.entry.arity = {forwarded} := rfl
+example : ∀ x, HaleWasm.Heap.Spine.Runs artifactBytes {ns}.Prior.entry .copy ({ns}.Prior.Output.image x) ({ns}.Prior.Output.image x) := @{prior_copy}
+example : ∀ x{extra}, {source}.f{i} x{extra} = {source}.f{worker} ({source}.f{inner} x {pass}){extra} := fun x{extra} => rfl
+example : ∀ x{extra}, HaleWasm.Heap.Spine.ReadsWords artifactBytes {ns}.Prior.entry {ns}.entry ({ns}.Prior.Output.image x) {all} ({source}.f{worker} x{extra}) := @{query}",
+                lean_list(first.as_bytes()),lean_list(copier.as_bytes()),args.len(),lean_list(symbol.as_bytes())).unwrap();
+            let own = (1..=args.len())
+                .map(|j| format!("w{j}"))
+                .collect::<Vec<_>>();
+            let own_args = own.join(" ");
+            writeln!(tests,"example : ∀ x {own_args}, HaleWasm.Heap.Spine.Processes artifactBytes {ns}.Prior.entry {} ({ns}.Prior.Input.image x) ({ns}.Prior.Output.image ({source}.f{inner} x {own_args})) := @{previous}",lean_list(&own)).unwrap();
+            (
+                arguments + 1,
+                format!("ReadAfter artifactBytes {ns}.Prior.entry {ns}.entry {subset} {all}"),
+                worker,
+                exec.clone(),
+            )
+        } else if accumulating {
             let q = &row["query"];
             let index = q["index"].as_u64().ok_or("missing query function")?;
             let name = q["symbol"]
@@ -386,7 +479,9 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
                 exec.clone(),
             )
         };
-        let linked_type = if accumulating {
+        let linked_type = if scalar {
+            "HaleWasm.Heap.Spine.ReadAfter"
+        } else if accumulating {
             "HaleWasm.Heap.Spine.Accumulates"
         } else if shared {
             "HaleWasm.Heap.Spine.ProcessBoth"
@@ -412,7 +507,7 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
             || es.next().is_some()
             || entry["function"] != f
             || entry["symbol"] != symbol
-            || entry["refinement"] != copy
+            || entry["refinement"] != refinement
             || root != format!("c_{id}_f{f}_bytes")
             || !uses.proof_uses.contains(&claim)
             || !uses.proof_uses.contains(&exec)
@@ -422,7 +517,7 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
                 .is_some_and(|d| d.proof_uses.contains(&format!("{ns}.{evidence}")))
             || !ds
                 .get(&induction)
-                .is_some_and(|d| d.proof_uses.contains(&copy))
+                .is_some_and(|d| d.proof_uses.contains(&refinement))
         {
             return Err(format!("recursive image evidence mismatch for {root}"));
         }
@@ -434,6 +529,12 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
             || members.insert(f, format!("{law}{i}")).is_some()
         {
             return Err(format!("inconsistent recursive group for {claim}"));
+        }
+        if scalar {
+            for (idx, proof) in [(i, exec.as_str()), (r, root)] {
+                writeln!(tests,"example : ∀ x{extra}, HaleWasm.Heap.Spine.{relation} ({ns}.Prior.Input.image x) ({source}.f{idx} x{extra}) := @{proof}").unwrap();
+            }
+            continue;
         }
         let mut limit = String::new();
         let bound = m["sequence_bounds"]
@@ -475,7 +576,7 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkImage `{output} `{ns}.entry `HaleWasm.Heap.Spine.Entry.output
 example : {ns}.entry.name = {} := rfl
 example : {ns}.entry.copier = {} := rfl
-example : ∀ x, {run} .copy ({output} x) ({output} x) := @{copy}
+example : ∀ x, {run} .copy ({output} x) ({output} x) := @{refinement}
 example : ∀ x{extra}, HaleWasm.Heap.Spine.{relation} ({subject} x){state} ({output} ({source}.f{i} x{extra})) := @{exec}
 example : ∀ x{extra}, HaleWasm.Heap.Spine.{relation} ({subject} x){state} ({output} ({source}.f{r} x{extra})){limit} := @{root}",
             lean_list(symbol.as_bytes()),
