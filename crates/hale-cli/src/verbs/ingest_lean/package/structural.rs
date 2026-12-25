@@ -33,6 +33,11 @@ pub(super) fn artifact_root<'a>(row: &'a Value, key: &str) -> Result<&'a str, St
         .is_some_and(|(i, r)| i.parse::<u64>().is_ok() && r.parse::<u64>().is_ok());
     // Bytes and capacity describe the model even when the optional
     // projection inventory has been removed.
+    if role.ends_with("_member_bytes") {
+        return Err(format!(
+            "partial group proof {name} cannot certify another role"
+        ));
+    }
     if role.starts_with("capacity") {
         return Err(format!("model proof {name} is not an artifact binding"));
     }

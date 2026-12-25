@@ -21,7 +21,15 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
     let a = &m["artifact"];
     let mut groups = BTreeMap::new();
     let mut tests = word::checks(m, ds)?;
-    for row in a["bindings"].as_array().into_iter().flatten() {
+    let partial = a["partial_groups"].as_array().into_iter().flatten();
+    let members = partial
+        .clone()
+        .flat_map(|group| group["members"].as_array().into_iter().flatten());
+    let complete = a["bindings"].as_array().into_iter().flatten();
+    for (row, subset) in complete
+        .map(|r| (r, false))
+        .chain(members.map(|r| (r, true)))
+    {
         let id = ordinal(row)?;
         let claim = format!("c_{id}");
         let root = theorem(row, "theorem")?;
@@ -32,6 +40,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         let scalar = row["observation"] == "recursive-scalar";
         let streaming = row["observation"] == "stateful-recursive-image";
         if !structural
+            && !subset
             && !streaming
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.Streams")
             && !scalar
@@ -524,6 +533,7 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
         } else {
             "HaleWasm.Heap.Spine.Runs"
         };
+        let suffix = if subset { "member_bytes" } else { "bytes" };
         if !structural
             || !projected
                 .iter()
@@ -536,7 +546,7 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
             || entry["function"] != f
             || entry["symbol"] != symbol
             || entry["refinement"] != refinement
-            || root != format!("c_{id}_f{f}_bytes")
+            || root != format!("c_{id}_f{f}_{suffix}")
             || !uses.proof_uses.contains(&claim)
             || !uses.proof_uses.contains(&exec)
             || !uses.type_uses.contains(linked_type)
@@ -611,6 +621,26 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{relation} ({subject} x){state} ({ou
             lean_list(copier.as_bytes())
         )
         .unwrap();
+    }
+    // Check the partition against the *entire* original law below. The
+    // unchecked identities cannot complete a binding or fill a proof slot.
+    for group in partial {
+        let id = ordinal(group)?;
+        let (_, width, members) = groups.get_mut(&id).ok_or("missing partial group")?;
+        let law = if *width == 0 { "f" } else { "entry" };
+        for missing in rows(group, "unbound")? {
+            let f = missing["function"]
+                .as_u64()
+                .ok_or("missing unbound function")?;
+            let i = missing["structural_member"]
+                .as_u64()
+                .ok_or("missing unbound member")?;
+            if missing != &serde_json::json!({"function":f,"structural_member":i})
+                || members.insert(f, format!("{law}{i}")).is_some()
+            {
+                return Err(format!("invalid unbound member for c_{id}"));
+            }
+        }
     }
     let updates = update::checks(m, ds)?;
     if groups.is_empty() && updates.is_empty() {

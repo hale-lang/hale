@@ -7352,6 +7352,23 @@ sequence of entry invocations. Reachability, routing by an actual
 caller, a separately retained wrapper or fused code require their
 own proofs.
 
+If only a proper subset of the recursive image members has an entry
+proof, `artifact.partial_groups` can record that subset separately.
+Each record contains the claim `ordinal`, the checked `members` and
+the remaining `unbound` pairs of function and structural member
+indices. Each checked member uses its position in the original group,
+its own entry, and a `c_N_fF_member_bytes` theorem over all inputs.
+The usual signature, image, component and reference checks apply.
+Ingestion checks the union of the two disjoint lists against the
+complete group and reference in the imported `ReturnsLike` type.
+A missing identity, a changed function index or a role substitution
+invalidates the inventory.
+
+The claim row in the ingestion report retains `partial_group`. This
+evidence contributes no binding, linked claim or public linked alias.
+The ordinal remains model-only at group level. A closed command proof
+and a checked member cannot discharge an unbound member's obligation.
+
 For `g(f(x, w), w)`, the projection must pass the entire vector of
 word parameters `w` in order to both functions. The positive counts
 `prior.forwarded_words` and `forwarded_words` must match.

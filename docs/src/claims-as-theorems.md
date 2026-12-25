@@ -1579,9 +1579,20 @@ Both paths must return the specified sequence of symbols and widths,
 ending in symbol 256 with width 7. The intermediate sequence must
 remain live and immutable between calls. The proof covers those calls
 in order under the same frame assumptions. It does not establish
-how a caller selects the entries. A build retaining only one reader
-leaves the group claim open. The score classification and award passes
-in `tests/lean/verification/ranked_scores.hl` use the same reasoning.
+how a caller selects the entries.
+
+Suppose the binary retains `encode` and `optimized` but drops `read`.
+The compiler can still check the optimized round trip for every
+finite input. In `MANIFEST.json`, find the ordinal for `literals`
+under `artifact.partial_groups`. Its `members` list gives the checked
+path and its theorem in `Artifact.lean`. The `unbound` list identifies
+the other path. The group stays in `model_only_ordinals` until both
+paths have linked proofs. The same distinction applies to stored
+lengths in `length_stream.hl`. A successful command on one input
+cannot supply a missing path.
+
+The score classification and award passes in
+`tests/lean/verification/ranked_scores.hl` use the same reasoning.
 
 `tests/lean/verification/signed_samples.hl` uses the same induction and
 finite field comparison for biased sensor readings. The sign test runs

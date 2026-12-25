@@ -220,13 +220,14 @@ fn images(text: &mut String, p: &Program, k: usize, j: usize, prior: bool) {
 
 #[derive(Default)]
 pub(in super::super::super) struct Components {
+    pub partial_groups: Vec<serde_json::Value>,
     pub words: Vec<serde_json::Value>,
     pub updates: Vec<serde_json::Value>,
 }
 
 impl Components {
     pub fn is_empty(&self) -> bool {
-        self.words.is_empty() && self.updates.is_empty()
+        self.words.is_empty() && self.updates.is_empty() && self.partial_groups.is_empty()
     }
 }
 
@@ -271,15 +272,19 @@ pub(in super::super::super) fn emit(
         if !candidate(bytes, &copier) {
             continue;
         }
-        let Some(plans) = proof
-            .entries
-            .iter()
-            .map(|(_, i, _)| ProofPlan::discover(program, *i, bytes))
-            .collect::<Option<Vec<_>>>()
-        else {
-            continue;
-        };
-        for (position, ((id, i, _), plan)) in proof.entries.iter().zip(plans).enumerate() {
+        // Keep the original positions in ReturnsLike, even when an earlier
+        // member was removed at link time. Only a complete group can bind.
+        let mut unbound = Vec::new();
+        let mut plans = Vec::new();
+        for (position, (id, i, _)) in proof.entries.iter().enumerate() {
+            if let Some(plan) = ProofPlan::discover(program, *i, bytes) {
+                plans.push((position, id, i, plan));
+            } else {
+                unbound.push(json!({"function":id.index(),"structural_member":i}));
+            }
+        }
+        let mut members = Vec::new();
+        for (position, id, i, plan) in plans {
             if !text.contains(TRACE) {
                 wasm::libraries(text, false);
                 text.push_str(TRACE);
@@ -373,7 +378,11 @@ pub(in super::super::super) fn emit(
             let name = &program.functions[worker].name;
             let ns = format!("LinkedMap{n}_{f}");
             let label = format!("c_{n}_f{f}");
-            let root = format!("{label}_bytes");
+            let root = if unbound.is_empty() {
+                format!("{label}_bytes")
+            } else {
+                format!("{label}_member_bytes")
+            };
             let mut entry = json!({"function":f,"symbol":name,"abi":"hale-arena","arity":arity,"evidence":"instruction-semantics",
                 "requires":REQUIRES,"invocation":format!("{label}_map"),"refinement":format!("{label}_copy")});
             let mut binding = json!({"ordinal":n,"function":f,"symbol":name,"theorem":root,"observation":"recursive-image",
@@ -560,7 +569,16 @@ theorem {root} (x : D{k}){bind} :
             )
             .unwrap();
             entries.push(entry);
-            bindings.push(binding);
+            if unbound.is_empty() {
+                bindings.push(binding);
+            } else {
+                members.push(binding);
+            }
+        }
+        if !members.is_empty() {
+            helpers.partial_groups.push(json!({
+                "ordinal":n, "members":members, "unbound":unbound
+            }));
         }
     }
     helpers

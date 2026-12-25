@@ -642,6 +642,31 @@ fn inventory_with_origins<'a>(
                 .unwrap()
                 .push(binding.clone());
         }
+        // Per-member theorems remain available for replay. Neither the
+        // group's linked verdict nor its public binding follows from them.
+        if a.get("partial_groups").is_some() {
+            for group in rows(a, "partial_groups")? {
+                let id = ordinal(group)?;
+                let claim = claims
+                    .get_mut(&id)
+                    .filter(|r| r["model"].is_string() && r.get("partial_group").is_none())
+                    .ok_or_else(|| format!("invalid or duplicate partial group for {id}"))?;
+                let members = rows(group, "members")?;
+                if linked.contains(&id) || members.is_empty() || rows(group, "unbound")?.is_empty()
+                {
+                    return Err(format!(
+                        "expected a proper subset of the linked group for {id}"
+                    ));
+                }
+                for member in members {
+                    let root = origins.member(member, id)?;
+                    if !roots.insert(root) {
+                        return Err(format!("duplicate partial group member {root}"));
+                    }
+                }
+                claim["partial_group"] = group.clone();
+            }
+        }
         if let Some(command) = a.get("command") {
             roots.insert(origins.read(command, "theorem")?);
             for key in ["prints", "input_frame", "calls"] {

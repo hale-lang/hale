@@ -671,6 +671,28 @@ fn initialized_reader_checks_control_and_carried_values() {
     }
 }
 
+fn retained_round_trip(dir: &Path, reader: &str) {
+    let m = manifest(dir);
+    let group = &m["artifact"]["partial_groups"][0];
+    assert_eq!(group["ordinal"], 1);
+    assert_eq!(group["members"].as_array().unwrap().len(), 1);
+    assert_eq!(group["unbound"].as_array().unwrap().len(), 1);
+    let row = &group["members"][0];
+    assert_eq!(row["symbol"], reader);
+    assert_eq!(row["prior"]["symbol"], "encode");
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("graph/coverage.json")).unwrap()).unwrap();
+    assert_eq!(report["package"]["claim_rows"][1]["partial_group"], *group);
+    assert_eq!(
+        report["package"]["claim_rows"][1]["bindings"],
+        serde_json::json!([])
+    );
+    assert!(report["roots"]
+        .as_array()
+        .unwrap()
+        .contains(&row["theorem"]));
+}
+
 #[test]
 fn wasm_follows_both_stored_length_readers_and_a_discarded_word() {
     if !available() {
@@ -694,8 +716,10 @@ fn main() {{
         fs::write(&path, &src).unwrap();
         if reader == "direct" {
             returned_command(&dir, 12817, 1, &[0, 1]);
+            retained_round_trip(&dir, "scalar");
         } else {
             observed_command(&dir, 12817, 1, &[1], &[0]);
+            retained_round_trip(&dir, "packed");
             let m = manifest(&dir);
             let b = &m["artifact"]["bindings"][0];
             assert_eq!(b["symbol"], "packed");
@@ -881,6 +905,7 @@ fn main() {{
             // The optimized member and its copy survive with the full
             // signature. Neither round-trip wrapper has a linked entry.
             observed_command(&dir, 24, 1, &[1], &[0]);
+            retained_round_trip(&dir, "optimized");
             reject_swapped_image(&dir);
             let path = dir.join("app.wasm");
             let mut module = fs::read(&path).unwrap();
@@ -919,6 +944,7 @@ fn main() {{
             rejects_returned(&dir);
         } else {
             returned_command(&dir, 24, 1, &[0, 1]);
+            retained_round_trip(&dir, "read");
         }
     }
 }
@@ -1211,6 +1237,67 @@ fn fixed_stream_links_both_round_trips_and_requires_both_members() {
     let last = rows.iter().rposition(|b| b["ordinal"] == 1).unwrap();
     rows.remove(last);
     audit_results(&dir, "app.wasm", &missing, "dropped", Some("linked group"));
+}
+
+#[test]
+fn a_missing_first_member_does_not_hide_the_second_or_complete_the_group() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("ranked_scores.hl", "wasm-one-score");
+    let path = dir.join("main.hl");
+    let src = fs::read_to_string(&path).unwrap().replace(
+        "group submissions = { grade };",
+        "fn alternate(xs: Scores) -> Results { return expected(xs); }\n\
+         group submissions = { alternate, grade };",
+    );
+    fs::write(path, src).unwrap();
+    build(&dir);
+    execute(&dir, 3, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["bindings"], serde_json::json!([]));
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([0]));
+    let g = &a["partial_groups"][0];
+    assert_eq!(g["ordinal"], 0);
+    let row = &g["members"][0];
+    assert_eq!(row["prior"]["symbol"], "classify");
+    assert_eq!(row["symbol"], "award");
+    audit_results(&dir, "app.wasm", &m, "only_grade", None);
+
+    let mut promoted = m.clone();
+    promoted["artifact"]["bindings"] = g["members"].clone();
+    promoted["artifact"]
+        .as_object_mut()
+        .unwrap()
+        .remove("partial_groups");
+    audit_results(
+        &dir,
+        "app.wasm",
+        &promoted,
+        "promoted",
+        Some("partial group proof"),
+    );
+
+    // Keep the checked member exactly as emitted. A fabricated missing
+    // identity must still fail against the actual imported ReturnsLike.
+    let mut forged = m.clone();
+    forged["artifact"]["partial_groups"][0]["unbound"][0]["function"] = serde_json::json!(99999);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &forged,
+        "forged",
+        Some("incorrect function identity"),
+    );
+
+    // A different footer still prints the same number of ranks.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x42, 25, 0x37, 0, 4], 1, 26);
+    execute(&dir, 3, 0);
+    rejects(&dir);
 }
 
 #[test]
