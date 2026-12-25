@@ -125,9 +125,12 @@ def handler (b : HaleWasm.Bytes) : Bool :=
         on("crewCollector"),
     );
     let mut change = |what: &str, reading: &str, part: &[u8], slot: usize, to: u8, kernel: bool| {
+        // The first is in `run`, the handler or `main`. The private
+        // functions after them have the summand too, and nothing here
+        // calls those.
         let pos = bytes
             .windows(part.len())
-            .rposition(|w| w == part)
+            .position(|w| w == part)
             .unwrap_or_else(|| panic!("no instruction for: {what}"))
             + slot;
         let mask = bytes[pos] ^ to;
