@@ -5,6 +5,10 @@ use super::*;
 
 pub struct Row {
     pub tag: usize,
+    /// More constructed rows between this record and its recursive result.
+    pub following: Vec<(usize, Vec<Option<Value>>)>,
+    /// A closed child constructed at termination, without a recursive call.
+    pub suffix: Option<(usize, Vec<Option<Value>>)>,
     pub fields: Vec<Option<Value>>,
     /// Input slot one in the projected fields denotes the masked word.
     pub window: Option<(i64, Vec<Option<Value>>)>,
@@ -47,6 +51,47 @@ fn linear(program: &Program, k: usize) -> bool {
     })
 }
 
+// Read the output spine in source order and require exactly one
+// recursive edge, on the input child. Pure word expressions on a
+// multi-row path are checked symbolically, without a finite table.
+fn following(
+    p: &Program,
+    member: usize,
+    output: usize,
+    child: usize,
+    mut v: &Value,
+    fuel: &mut usize,
+) -> Option<Vec<(usize, Vec<Option<Value>>)>> {
+    let mut result = Vec::new();
+    while let Construct(k, tag, xs) = v {
+        spend(fuel, 1 + xs.len()).ok()?;
+        if *k != output {
+            return None;
+        }
+        let mut next = None;
+        let mut fields = Vec::new();
+        for (t, x) in p.families[*k].variants[*tag].1.iter().zip(xs) {
+            if *t == Sort::Word {
+                fields.push(Some(x.clone()));
+            } else {
+                next = Some(x);
+                fields.push(None);
+            }
+        }
+        result.push((*tag, fields));
+        v = next?;
+    }
+    matches!(v,Apply(i,args) if *i==member && *args==[Slot(child)]).then_some(result)
+}
+
+fn straight(x: &Value) -> bool {
+    match x {
+        Slot(1) | Lit(_) => true,
+        Binary(op, a, b) => *op != Op::Rem && straight(a) && straight(b),
+        _ => false,
+    }
+}
+
 /// Infer a complete table, never a selected path from a closed command.
 /// The linked interpreter still has to verify every load and field, the
 /// actual window and both the recursive call and the copy.
@@ -68,20 +113,46 @@ pub fn rows(program: &Program, member: usize) -> Option<Vec<Row>> {
         };
         let types = &program.families[output].variants[*tag].1;
         let child = slots.iter().position(|s| *s == Sort::Data(*input));
-        if *k != output || types.contains(&Sort::Data(output)) != child.is_some() {
+        if *k != output || (child.is_some() && !types.contains(&Sort::Data(output))) {
             return None;
         }
         let mut fields = vec![];
+        let mut suffix = None;
+        let mut more = Vec::new();
         for (t, v) in types.iter().zip(values) {
             if *t == Sort::Word {
                 fields.push(Some(v.clone()));
-            } else if matches!(v, Apply(i,args) if *i == member && *args == [Slot(child? + 1)]) {
+            } else if let Some(j) = child {
+                more = following(program, member, output, j + 1, v, &mut fuel)?;
+                fields.push(None);
+            } else if let Construct(family, t, args) = v {
+                if !slots.is_empty()
+                    || *family != output
+                    || program.families[output].variants[*t]
+                        .1
+                        .iter()
+                        .any(|t| *t != Sort::Word)
+                {
+                    return None;
+                }
+                suffix = Some((*t, args.iter().cloned().map(Some).collect()));
                 fields.push(None);
             } else {
                 return None;
             }
         }
-        let window = if slots.is_empty() {
+        let window = if !more.is_empty() {
+            if !matches!(slots.as_slice(), [Sort::Word, Sort::Data(_)])
+                || !fields
+                    .iter()
+                    .chain(more.iter().flat_map(|(_, fs)| fs))
+                    .flatten()
+                    .all(straight)
+            {
+                return None;
+            }
+            None
+        } else if slots.is_empty() {
             None
         } else {
             if !matches!(slots.as_slice(), [Sort::Word] | [Sort::Word, Sort::Data(_)]) {
@@ -102,6 +173,8 @@ pub fn rows(program: &Program, member: usize) -> Option<Vec<Row>> {
         };
         rows.push(Row {
             tag: *tag,
+            following: more,
+            suffix,
             fields,
             window,
         });
@@ -111,3 +184,58 @@ pub fn rows(program: &Program, member: usize) -> Option<Vec<Row>> {
 
 mod machine;
 pub use machine::{machine, Machine, Step};
+
+/// A return of outer(inner(x)). No source or caller can replace either
+/// retained stage. Both must be maps on the very same intermediate type.
+pub struct Composition {
+    pub inner: usize,
+    pub outer: usize,
+    pub middle: usize,
+    pub first: Vec<Row>,
+    pub second: Reader,
+}
+
+pub enum Reader {
+    Map(Vec<Row>),
+    Initialized(Machine),
+}
+
+impl Composition {
+    pub fn worker(&self) -> usize {
+        match &self.second {
+            Reader::Map(_) => self.outer,
+            Reader::Initialized(m) => m.worker,
+        }
+    }
+}
+
+pub fn composition(p: &Program, member: usize) -> Option<Composition> {
+    let f = &p.functions[member];
+    let Ok(Equations::Return(Apply(outer, xs))) = &f.equations else {
+        return None;
+    };
+    let [Apply(inner, ys)] = xs.as_slice() else {
+        return None;
+    };
+    let Sort::Data(middle) = p.functions[*inner].result else {
+        return None;
+    };
+    if ys != &[Slot(0)]
+        || p.functions[*inner].inputs != f.inputs
+        || p.functions[*outer].inputs != [Sort::Data(middle)]
+        || p.functions[*outer].result != f.result
+    {
+        return None;
+    }
+    Some(Composition {
+        inner: *inner,
+        outer: *outer,
+        middle,
+        first: rows(p, *inner)?,
+        second: if let Some(rs) = rows(p, *outer) {
+            Reader::Map(rs)
+        } else {
+            Reader::Initialized(machine(p, *outer).filter(|m| m.forwarded == 0)?)
+        },
+    })
+}

@@ -1550,6 +1550,18 @@ only the sum of widths can have its own proof even if the reader was
 inlined. That command alone leaves the universal claim open at the
 linked level.
 
+When the module also retains `encode`, `read` and the required copiers,
+the `literals` claim has two `composed-recursive-image` bindings. For
+each input, the exact sequence produced by `encode`, including the
+final zero prefix and its terminal node, is the input to each reader.
+Both paths must return the specified sequence of symbols and widths,
+ending in symbol 256 with width 7. The intermediate sequence must
+remain live and immutable between calls. The proof covers those calls
+in order under the same frame assumptions. It does not establish
+how a caller selects the entries. A build retaining only one reader
+leaves the group claim open. The score classification and award passes
+in `tests/lean/verification/ranked_scores.hl` use the same reasoning.
+
 `tests/lean/verification/signed_samples.hl` uses the same induction and
 finite field comparison for biased sensor readings. The sign test runs
 on the recovered signed value. The proof checks the complete stream,
@@ -1857,10 +1869,22 @@ and those four words under `initialized-recursive-image`. The proof
 covers every finite input, including arbitrary high bits, incomplete
 fields and a corrupt complement after any valid prefix. It uses the
 same layout, allocation and resource assumptions as the fixed-prefix
-reader. It does not prove that a caller supplied the initial state,
-or that the encoder and both round-trip paths are linked. In
-`tests/lean/verification/roster.hl` the same rule starts at a different
-state and carries the first member of each team.
+reader. It does not prove that a caller supplied the initial state.
+
+A separate `roundtrip` proof requires the encoder, both reader workers
+and their copiers. The encoder writes four output records for every
+input word. The proof follows each pointer to verify the low byte,
+high byte and their complements. Each reader starts at its declared
+initial state on this exact sequence. Both must recover the low 16
+bits in order and finish at the end of the sequence. A build that
+drops either reader cannot earn this group result.
+
+The same rule in `tests/lean/verification/roster.hl` starts at a
+different state and carries the first member of each team. In
+`tests/lean/verification/trios.hl` each registration generates three
+consecutive IDs before the reader selects a leader. Changing only the
+third ID leaves the leaders and count intact but fails verification of
+the registration step.
 
 The change counter in `tests/lean/verification/samples.hl`
 uses the same reasoning with a previous value and a running count.

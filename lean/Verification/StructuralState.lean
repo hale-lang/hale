@@ -46,6 +46,32 @@ inductive Processes (b : Bytes) (e : Entry) : List W → Image → Image → Pro
     Processes b e more x y → Runs b e .copy (s.image y) v →
     Processes b e args (r.image x) v
 
+-- As for Composed, with a checked initialization of the second stage.
+def ProcessAfter (b : Bytes) (first second : Entry) (args : List W) (x z : Image) : Prop :=
+  ∃ y, Runs b first .worker x y ∧ Processes b second args y z
+
+-- Move a low mask from the right of an equality to the low field
+-- without changing the high field. No value restriction on either word.
+theorem lowEq (k : W) (n : Nat) (hk : k.toNat < 2^n) (x y : W) :
+    ((x &&& k) ||| (y <<< n)) = k ↔
+    (((x ^^^ 18446744073709551615#64) &&& k) ||| (y <<< n)) = 0#64 := by
+  rw [← BitVec.xor_eq_zero_iff]
+  suffices ((x &&& k) ||| (y <<< n)) ^^^ k =
+      ((x ^^^ 18446744073709551615#64) &&& k) ||| (y <<< n) by rw [this]
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  by_cases h : n ≤ i
+  · have no : k.getLsbD i = false := Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le hk (Nat.pow_le_pow_right (by decide) h))
+    simp [no]
+  · have ones : (18446744073709551615#64).getLsbD i = true := by
+      change (BitVec.allOnes 64).getLsbD i = true
+      rw [BitVec.getLsbD_allOnes, decide_eq_true hi]
+    simp [BitVec.getLsbD_shiftLeft,Nat.lt_of_not_ge h,ones]
+    cases x.getLsbD i <;> cases k.getLsbD i <;> rfl
+
+theorem xorSwap (x y z : BitVec 64) : x ^^^ (y ^^^ z) = y ^^^ (x ^^^ z) := by
+  rw [← BitVec.xor_assoc, BitVec.xor_comm x y, BitVec.xor_assoc]
+
 theorem shiftMask (power high low : W) (n : Nat)
     (hp : power = BitVec.twoPow 64 n) (hh : high = low <<< n) (x : W) :
     (x * power) &&& high = (x &&& low) <<< n := by
