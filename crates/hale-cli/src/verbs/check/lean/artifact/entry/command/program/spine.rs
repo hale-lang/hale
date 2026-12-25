@@ -2,6 +2,7 @@
 //! main nor a closed source request is required or used as a premise.
 mod accumulator;
 mod builder;
+mod lookup;
 mod machine;
 use super::*;
 use hale_model::proof::structural::{Program, Value};
@@ -242,6 +243,7 @@ pub(in super::super::super) fn emit(
         let k = proof.family;
         let reference = proof.spec.1;
         let Sort::Data(j) = program.functions[reference].result else {
+            lookup::emit(n, proof, bytes, text, entries, bindings);
             continue;
         };
         let copier = copier(program, j);

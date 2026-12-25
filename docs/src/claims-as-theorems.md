@@ -1594,6 +1594,15 @@ the number of forwarded words on both entries. The intermediate value
 must remain live and immutable between the two calls, and the usual
 arena, stack, memory and allocation assumptions still apply.
 
+In `tests/lean/verification/window_reading.hl`, the call
+`scan(front(xs, room), pos, room)` first copies a prefix and then reads
+a position. The compiler checks that the copy uses `room`, even though
+`pos` has the same type. The scalar proof follows both arguments on
+every child call. It covers the signed position checks, the low twelve
+bits of a reading and the −1 result for an invalid position. It assumes
+the copy stays live and immutable until the query finishes. The two
+entry proofs leave the caller's choice of entries open.
+
 The fixed-code literal reader in `tests/lean/verification/literal_run.hl`
 starts at the first code of a block and takes one bit from each input
 cell. It handles adjacent 8- and 9-bit literals without byte alignment.
