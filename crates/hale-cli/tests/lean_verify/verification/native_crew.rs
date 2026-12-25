@@ -420,12 +420,10 @@ fn threads_that_share_draws_print_only_allowed_images() {
     }
 }
 
-// One after another on macOS ARM64, where the runner has 7 GB.
+/// The macOS ARM64 cases. `native_render` runs them after its own, one
+/// after another: the runner there has 7 GB.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-#[test]
-fn linked_threads_print_only_allowed_images() {
-    if lake().is_some() {
-        rows();
-        draws();
-    }
+pub(super) fn linked() {
+    rows();
+    draws();
 }
