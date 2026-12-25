@@ -214,14 +214,27 @@ theorem step{tag}{bind}{guard} :
     | (repeat' first | rfl | (apply reduceMask; assumption; decide) | (apply congr <;> try rfl))",
             );
         }
-        writeln!(out,"  simp (config := {{decide := true, ground := true}}) {discharge}only [act, Plan.eval, HaleTrace.Test.holds, HaleTrace.Rel.test,
+        // A worker with no fixed phase uses the proven guard directly.
+        // General contradiction search can try to normalize a large
+        // wrapped constant when a changed instruction disagrees.
+        let assumptions = if guard.is_empty() {
+            ""
+        } else {
+            "ne, ite_false, "
+        };
+        let search = if state.is_some() {
+            " | contradiction | (exfalso; omega)"
+        } else {
+            ""
+        };
+        writeln!(out,"  simp (config := {{decide := true, ground := true}}) {discharge}only [{assumptions}act, Plan.eval, HaleTrace.Test.holds, HaleTrace.Rel.test,
     HaleTrace.Term.eval, environment, HaleTrace.mask, ite_true, List.getElem?_cons_zero,
     List.getElem?_cons_succ, Option.getD_some, BitVec.and_allOnes, beq_iff_eq,
     List.map_cons, List.map_nil, Option.map_some, Option.map_none, List.cons_append, List.nil_append, List.length_cons, List.length_nil,
     {extra}, BitVec.or_comm, BitVec.add_comm, BitVec.sub_eq_add_neg, BitVec.slt_iff_toInt_lt, bias{}]
   all_goals
     try simp only [show ∀ a : BitVec 64, a &&& (18446744073709551615#64) = a from fun _ => BitVec.and_allOnes, BitVec.toInt_eq_toNat_cond]
-    repeat' first | (with_reducible rfl) | contradiction | (exfalso; omega) | split{rules}
+    repeat' first | (with_reducible rfl){search} | split{rules}
   all_goals fail \"could not verify the linked transition and its output fields\"",arithmetic(m)).unwrap();
     }
 }
