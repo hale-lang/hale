@@ -20,6 +20,7 @@ mod lifecycle;
 mod methods;
 mod origin;
 mod structural;
+mod spine;
 mod wasm;
 mod wasm_receiver;
 

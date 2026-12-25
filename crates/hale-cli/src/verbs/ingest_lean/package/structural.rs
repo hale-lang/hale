@@ -374,7 +374,8 @@ example : HaleIR.PrintsWord HaleWasm.stdout HaleWasm.status (fun _ : Unit => Tru
         )
         .unwrap();
     }
-    let references = super::origin::references(m, declarations)?;
+    let mut references = super::origin::references(m, declarations)?;
+    references.push_str(&super::spine::checks(m, declarations)?);
     if checks.is_empty() && references.is_empty() {
         return Ok(());
     }

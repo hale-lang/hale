@@ -82,6 +82,7 @@ pub(super) fn named_condition(c: &Condition<usize>, arg: &dyn Fn(usize) -> Strin
 mod position;
 pub(super) mod quantity;
 mod structural;
+pub(super) use structural::term as structural_term;
 pub(in crate::verbs::check::lean) use structural::calls as structural_calls;
 mod invocation;
 mod interval;
