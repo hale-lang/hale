@@ -7702,6 +7702,30 @@ stage signatures. A missing helper or an unverified operation supplies
 no universal binding. All intermediate images must stay live and
 immutable while used.
 
+With `--lean-derive`, an initialized reader with a single forwarded
+capacity can also acquire a `reader_comparison` on its binding. The
+reference must apply the declared observer to a full reader on the
+same input and the unchanged public capacity. Both readers must have
+the same input and result families. The compiler checks the full
+reader's independent initialization, retained worker signature, phases,
+layout and copier using the same transition rules as the bounded reader.
+
+For each input and word budget the additional theorem gives both
+`Processes` results. The first is the full reader's image. The second
+is the image obtained by applying the projected observer to that
+reader's value at the same budget, with span at most the unsigned
+budget. The observer therefore determines the treatment of partial
+output and every terminal. Ingestion checks both direct dependencies,
+the observer and adapter applications in the reference, the argument
+vectors, images and the type of the combined theorem. This is additional
+evidence for the same claim. A missing full reader symbol leaves the
+bounded entry proof available. A decoded transition that disagrees with
+the proposed comparison fails replay.
+
+The comparison concerns independent calls under the entry assumptions.
+It provides no invocation of a linked observer, no requirement to store
+both outputs simultaneously and no equality of unrelated side effects.
+
 A writer that carries words through recursion records a `frame`
 on its own binding or a `prior.frame` when followed by a reader.
 It identifies the projected worker and terminal helper, their retained

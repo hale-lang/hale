@@ -4,6 +4,8 @@ use super::*;
 
 #[path = "wasm_structural/writers.rs"]
 mod writers;
+#[path = "wasm_structural/comparison.rs"]
+mod comparison;
 
 fn available() -> bool {
     // Match the compiler's lookup on distributions with only lld-18.
@@ -462,6 +464,9 @@ fn literal_run_keeps_capacity_universal() {
     assert_eq!(b["initial_words"], serde_json::json!([0, 0]));
     assert_eq!(a["entries"][0]["arity"], 4);
     assert_eq!(b["capacity"], "c_0_capacity");
+    let peer = &b["reader_comparison"];
+    assert_eq!(peer["symbol"], "read");
+    assert_eq!(peer["initial_words"], serde_json::json!([0, 0]));
     audit_results(&dir, "app.wasm", &m, "checked", None);
     let mut altered = m.clone();
     altered["artifact"]["bindings"][0]["capacity"] = serde_json::json!("c_2_capacity");
@@ -2672,6 +2677,10 @@ fn stored_reader_checks_checksum_and_trailing_capacity_for_arbitrary_streams() {
     assert_eq!(b["initial_offset"], 0);
     assert_eq!(b["initial_words"], serde_json::json!([0, 0, 0, 1, 0]));
     assert_eq!(b["capacity"], "c_0_capacity");
+    let peer = &b["reader_comparison"];
+    assert_eq!(peer["symbol"], "scan");
+    assert_eq!(peer["initial_words"], serde_json::json!([0, 0, 0, 1, 0]));
+    assert_ne!(peer["worker"], b["structural_worker"]);
     audit_results(&dir, "app.wasm", &m, "stored_checked", None);
     check_stored_writer(&dir);
 

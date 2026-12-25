@@ -3,6 +3,7 @@
 //! specialized. The remaining registers are quantified anew at every step.
 use super::*;
 
+#[derive(Debug)]
 pub struct Machine {
     pub worker: usize,
     /// Number of forwarded words before the contiguous block of literals.
@@ -19,6 +20,7 @@ pub struct Machine {
     pub shifts: BTreeSet<(u64, u32)>,
 }
 
+#[derive(Debug)]
 pub enum Step {
     Test(Compare, [Value; 2], Box<Step>, Box<Step>),
     // A call without an output node passes the complete result on.

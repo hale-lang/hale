@@ -1,5 +1,6 @@
 //! Check universal structural bindings against the imported group.
 //! A projection, copy theorem or closed command cannot occupy a member slot.
+mod comparison;
 mod framed;
 mod stream;
 mod update;
@@ -41,6 +42,10 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         let scalar = row["observation"] == "recursive-scalar";
         let streaming = row["observation"] == "stateful-recursive-image";
         let wrapped = row["observation"] == "wrapped-recursive-image";
+        let initialized = row["observation"] == "initialized-recursive-image";
+        if row.get("reader_comparison").is_some() && (subset || !initialized) {
+            return Err(format!("unexpected reader comparison for {root}"));
+        }
         if !structural
             && !subset
             && !streaming
@@ -106,7 +111,6 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
                 "missing or unexpected accumulator query for {root}"
             ));
         }
-        let initialized = row["observation"] == "initialized-recursive-image";
         let composed = row["observation"] == "composed-recursive-image";
         let adapter = row.get("structural_adapter");
         let writer = row["prior"].get("helpers").is_some();
@@ -624,6 +628,12 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
             limit = format!(" ∧ {source}.span ({source}.f{r} x{extra}) ≤ x{slot}.toNat");
         } else if row.get("capacity").is_some() {
             return Err(format!("unexpected recursive capacity for {root}"));
+        }
+        if let Some(peer) = row.get("reader_comparison") {
+            if forwarded != 1 || limit.is_empty() {
+                return Err(format!("unexpected reader comparison for {root}"));
+            }
+            comparison::check(&mut tests, ds, projected, row, peer, &relation)?;
         }
         let input = format!("{ns}.Input.image");
         let subject = if composed {

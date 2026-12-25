@@ -657,6 +657,13 @@ fn inventory_with_origins<'a>(
             if binding.get("cost_theorem").is_some() {
                 roots.insert(origins.read(binding, "cost_theorem")?);
             }
+            if let Some(peer) = binding.get("reader_comparison") {
+                let f = binding["function"].as_u64().ok_or("missing compared member")?;
+                let name = origins.comparison(peer, id, f)?;
+                if !roots.insert(name) {
+                    return Err(format!("invalid reader comparison for {id}"));
+                }
+            }
             linked.insert(id);
             row["bindings"]
                 .as_array_mut()

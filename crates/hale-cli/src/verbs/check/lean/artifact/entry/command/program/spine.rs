@@ -2,6 +2,7 @@
 //! main nor a closed source request is required or used as a premise.
 mod accumulator;
 mod builder;
+mod comparison;
 mod component;
 mod framed;
 mod lookup;
@@ -532,6 +533,12 @@ pub(in super::super::super) fn emit(
                 limit = format!(" ∧\n    span (f{reference} x{args}) ≤ x{}.toNat", c.budget);
                 establish = format!("  refine ⟨?_, {capacity}{suffix} x{args}⟩\n");
             }
+            let comparison = match (&plan, &proof.observed_reader) {
+                (ProofPlan::Initialized(m), Some(r)) if unbound.is_empty() => {
+                    comparison::bind(&mut binding, &label, program, m, r, bytes)
+                }
+                _ => None,
+            };
             let evidence = crate::verbs::lean_evidence::label("spine", &json!([binding, entry]));
             let member = ".2".repeat(position);
             writeln!(
@@ -675,6 +682,20 @@ theorem {root} (x : D{k}){bind} :
   exact {label}_map x{args}"
             )
             .unwrap();
+            if let Some(r) = comparison {
+                comparison::emit(
+                    text,
+                    &mut decoded,
+                    program,
+                    k,
+                    j,
+                    n,
+                    &label,
+                    &ns,
+                    r,
+                    &relation,
+                );
+            }
             entries.push(entry);
             if unbound.is_empty() {
                 bindings.push(binding);

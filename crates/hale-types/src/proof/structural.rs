@@ -430,6 +430,8 @@ pub struct Proof<'a> {
     pub bytes: Option<range::Plan>,
     /// Additional execution invariants discovered only by opted-in search.
     pub state_guards: Vec<(usize, spine::StateGuard)>,
+    /// The full reader under the declared capacity observation, if any.
+    pub observed_reader: Option<spine::ObservedReader>,
 }
 
 /// A position in the result type contributing one element to its
@@ -865,6 +867,7 @@ pub(super) fn try_refinement<'a>(
         capacity: None,
         bytes: None,
         state_guards: vec![],
+        observed_reader: None,
     };
     Some((|| {
         use Refusal::{Invalid, Missing};
@@ -924,6 +927,7 @@ pub(super) fn try_refinement<'a>(
                     .find_map(|&(_, member, _)| Capacity::discover(ir, member, true));
             }
             proof.bytes = range::discover(&proof);
+            proof.observed_reader = spine::observed_reader(&proof);
             for &(_, member, _) in &proof.entries {
                 if let Some(guard) = spine::state_guard(ir, member) {
                     proof.state_guards.push((member, guard));

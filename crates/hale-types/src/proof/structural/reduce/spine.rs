@@ -233,6 +233,47 @@ pub use builder::{Choice, Helper, Piece, Writer};
 mod machine;
 pub use machine::{machine, Forward, Machine, Step};
 
+/// A reference of the form observe(read(input), room). Only the
+/// reader runs as a second implementation. The observer is an
+/// ordinary projected definition, including all its terminal cases.
+#[derive(Debug)]
+pub struct ObservedReader {
+    pub adapter: usize,
+    pub observer: usize,
+    pub machine: Machine,
+}
+
+pub(crate) fn observed_reader(proof: &Proof<'_>) -> Option<ObservedReader> {
+    let p = proof.program;
+    let r = proof.spec.1;
+    let bound = proof.capacity.as_ref()?;
+    let f = &p.functions[r];
+    let Ok(Equations::Return(Apply(observer, args))) = &f.equations else {
+        return None;
+    };
+    let [Apply(adapter, xs), Slot(1)] = args.as_slice() else {
+        return None;
+    };
+    let data = Sort::Data(proof.family);
+    if bound.subject != r
+        || bound.budget != 1
+        || f.inputs != [data, Sort::Word]
+        || xs != &[Slot(0)]
+        || p.functions[*adapter].inputs != [data]
+        || p.functions[*adapter].result != f.result
+        || p.functions[*observer].inputs != [f.result, Sort::Word]
+        || p.functions[*observer].result != f.result
+    {
+        return None;
+    }
+    let m = machine(p, *adapter)?;
+    (m.forwarded == 0).then_some(ObservedReader {
+        adapter: *adapter,
+        observer: *observer,
+        machine: m,
+    })
+}
+
 /// A return of outer(inner(x), words...). No source or caller can replace either
 /// retained stage. Both must be maps on the very same intermediate type.
 pub struct Composition {

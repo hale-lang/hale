@@ -203,6 +203,21 @@ theorem step{tag}{bind}{guard} :
         if !rules.is_empty() {
             rules=format!("\n  all_goals\n    try simp only [BitVec.xor_assoc, BitVec.xor_comm, xorSwap{rules}] at *\n    repeat' first | (with_reducible rfl) | contradiction | split");
         }
+        // A reversed signed branch can test y ≤ x for source x < y.
+        // Keep both sides in the signed interpretation before splitting.
+        fn ordered(step: &Step) -> bool {
+            use hale_model::proof::Compare;
+            match step {
+                Step::Test(Compare::Eq | Compare::Ne, _, a, b) => ordered(a) || ordered(b),
+                Step::Test(..) => true,
+                Step::Return { .. } => false,
+            }
+        }
+        let order = if ordered(step) {
+            ", BitVec.sle_iff_toInt_le"
+        } else {
+            ""
+        };
         let mut extra = "moveXor";
         let mut discharge = "";
         if !m.choices.is_empty() {
@@ -236,7 +251,7 @@ theorem step{tag}{bind}{guard} :
     HaleTrace.Term.eval, environment, HaleTrace.mask, ite_true, List.getElem?_cons_zero,
     List.getElem?_cons_succ, Option.getD_some, BitVec.and_allOnes, beq_iff_eq,
     List.map_cons, List.map_nil, Option.map_some, Option.map_none, List.cons_append, List.nil_append, List.length_cons, List.length_nil,
-    {extra}, BitVec.or_comm, BitVec.add_comm, BitVec.sub_eq_add_neg, BitVec.slt_iff_toInt_lt, bias{}]
+    {extra}, BitVec.or_comm, BitVec.add_comm, BitVec.sub_eq_add_neg, BitVec.slt_iff_toInt_lt{order}, bias{}]
   all_goals
     try simp only [show ∀ a : BitVec 64, a &&& (18446744073709551615#64) = a from fun _ => BitVec.and_allOnes, BitVec.toInt_eq_toNat_cond]
     repeat' first | (with_reducible rfl){search} | split{rules}

@@ -14,6 +14,22 @@ impl<'a> Roots<'a> {
         Ok(name)
     }
 
+    // Additional evidence for an already linked claim. Reserve its name
+    // so a comparison cannot double as a standalone entry or command.
+    pub(super) fn comparison(
+        &mut self,
+        peer: &'a Value,
+        id: u64,
+        f: u64,
+    ) -> Result<&'a str, String> {
+        let name = super::theorem(peer, "theorem")?;
+        if name != format!("c_{id}_f{f}_observed") {
+            return Err(format!("invalid reader comparison for {id}"));
+        }
+        self.0.insert(name);
+        Ok(name)
+    }
+
     // A member of an incomplete group has its own root. It cannot
     // substitute for a group binding, command or unrelated entry proof.
     pub(super) fn member(&mut self, row: &'a Value, id: u64) -> Result<&'a str, String> {
