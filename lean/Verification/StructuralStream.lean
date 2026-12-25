@@ -45,7 +45,10 @@ private structure StreamCode where
   code : Code
   query : Nat
   update : Nat
-  word : Nat
+  word : Option Nat
+
+private def StreamCode.isWord (c : StreamCode) (f : Int) : Bool :=
+  c.word.any fun i => f == i
 
 private structure StreamFrame where
   frame : Frame
@@ -70,7 +73,7 @@ private def helper (c : StreamCode) (s : StreamFrame) (f : Int) (args : List Ter
     guard (s.readArgs.all (· == xs))
     return (some (.scalar (.arg (t.args.length-2))),
       {s with readArgs := some xs, events := .query xs :: s.events})
-  if f == c.word then
+  if c.isWord f then
     guard (!s.hasWord)
     let xs ← rest.mapM (scalar t)
     return (some (.scalar (.arg (t.args.length-1))),
@@ -94,7 +97,7 @@ private def streamStep (c : StreamCode) (tag : Nat) (fs : List Bool) (s : Stream
     (e : Event) : Option (Option Cell × StreamFrame) := do
   let t := s.frame
   if let .call f args [] := e then
-    if f == c.query || f == c.update || f == c.word || f == c.code.self then
+    if f == c.query || f == c.update || c.isWord f || f == c.code.self then
       return ← helper c s f args
     -- An inlined expression may create and immediately release an
     -- unused scratch scope. Only the exact handle of the preceding
@@ -154,7 +157,7 @@ def readStream (b : Bytes) (s : Stream) (tag : Nat) : Option StreamPlan := do
   let e := s.worker
   let n := e.forwarded
   let k := s.history.forwarded
-  guard (0 < n && n ≤ 29 && 0 < k && k ≤ 29 && s.query.arity ≤ 30 && s.word.arity ≤ 31)
+  guard (0 < n && n ≤ 29 && k ≤ 29 && s.query.arity ≤ 30 && s.word.arity ≤ 31)
   let fields ← e.input[tag]?
   guard (fields.isEmpty || fields == [true] || fields == [false,true])
   let m ← openModule b
@@ -162,15 +165,23 @@ def readStream (b : Bytes) (s : Stream) (tag : Nat) : Option StreamPlan := do
   let g ← privateIndex b e.copier
   let q ← privateIndex b s.query.name
   let u ← privateIndex b s.update
-  let w ← privateIndex b s.word.name
+  -- An absent word helper has no target index. It cannot authorize a
+  -- call, even if the module happens to contain an unnamed function.
+  let w ← if s.word.name.isEmpty then do
+    guard (s.word.arity == 0)
+    pure none
+  else do
+    let i ← privateIndex b s.word.name
+    let _ ← entryBody m i ([96,1+s.word.arity,127] ++ List.replicate s.word.arity 126 ++ [1,126])
+    pure (some i)
   let rt ← Trace.roles b
-  let ids := [f,g,q,u,w]
+  if k == 0 then guard (s.update == s.history.name && s.history.input == s.history.output)
+  let ids := [f,g,q,u] ++ w.toList
   guard (ids.eraseDups.length == ids.length && ids.all fun i => (rt.lookup (i : Int)).isNone)
   let _ ← entryBody m f ([96,3+n,127,127,126,127] ++ List.replicate (n-1) 126 ++ [1,127])
   let _ ← entryBody m g [96,2,127,127,1,127]
   let _ ← entryBody m q ([96,2+s.query.arity,127,127] ++ List.replicate s.query.arity 126 ++ [1,126])
   let _ ← entryBody m u ([96,3+k,127,126,127] ++ List.replicate k 126 ++ [1,127])
-  let _ ← entryBody m w ([96,1+s.word.arity,127] ++ List.replicate s.word.arity 126 ++ [1,126])
   let create := rt.findSome? fun (i,r) => match r with
     | .create => some i.toNat
     | _ => none
