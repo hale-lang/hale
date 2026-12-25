@@ -221,6 +221,9 @@ structure Calls where
   draw : Int
   bound : Nat
   send : Int
+  -- The number by which the service finds who gets a message, and the
+  -- name it records it under.
+  subject : Nat
   topic : String
   draws : Nat
   enters : List Nat
@@ -418,6 +421,7 @@ def once (a : Arch) (f : Forms) (im : Image) (c : Calls) (l : Loop) (enter : Nat
   let (p,s,_) ← Native.drawn a im c.draw c.bound c.draws [] (· == c.send) (c.draws+1) 0 enter l.state 0
   let (_,next) ← a.call p
   let argument := fun i => fold (s.get (f.arguments.getD i 99))
+  guard (argument 1 == .lit c.subject)
   let .image topic := argument 2 | none
   guard (shows c.data topic (spelled c.topic) && argument 4 == .lit (8*c.order.length))
   let .frame o := argument 3 | none

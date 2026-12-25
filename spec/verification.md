@@ -2390,7 +2390,8 @@ kernel reads each from its bytes:
   as inputs, from each place where cells start: one for a loop, more where
   the compiler unrolled it. The code after a send is read as tests on the
   loop's words. This gives the messages of the thread, in order, each
-  word as an expression over the answers.
+  word as an expression over the answers. Each send has the topic's name
+  and one subject number, by which the runtime finds the subscribers.
 * The handler is read as adding one word of a message to one cell,
   counting the message, and printing the header and the cells at a count.
 * `crew_thread_i` compares a thread with its worker's task: the same
@@ -2400,18 +2401,24 @@ kernel reads each from its bytes:
   threads and this handler can print, in any order of their steps, is one
   the reference allows.
 
-`artifact.command.code` names the functions that were read and the places
-where cells start. An audit with `--artifact` finds the code, the data and
-these names again in the file. `requires` lists what is assumed of the
-rest of the program: that `main` starts each of these threads once, on its
-own locus, and registers this handler alone, on a collector that is zero;
-that a message is delivered at most once and unchanged, one at a time; and
-that the runtime services around these steps, with the arguments they are
-given, leave the words of a worker and of the handler alone. The code that
-starts the threads, what a thread does after its last message, and the
-delivery of every message are in `open`. Code the readers do not follow
-leaves the command open with a reason. That includes workers without a
-thread of their own, and `wasm32`.
+`artifact.command.code` names the functions that were read, the places
+where cells start and the subject number. An audit with `--artifact`
+finds the code, the data and this row again in the file. `requires` lists
+what is assumed of the rest of the program:
+
+* `main` starts each of these threads once, on its own locus, and
+  registers this handler alone under that subject number, on a collector
+  that is zero.
+* The send service delivers a message at most once and unchanged, with
+  the queue, serializer and flags the code gives it. Those arguments are
+  not compared with anything. The handler takes one message at a time.
+* The runtime services around these steps, with the arguments they are
+  given, leave the words of a worker and of the handler alone.
+
+The code that starts the threads, what a thread does after its last
+message, and the delivery of every message are in `open`. Code the readers
+do not follow leaves the command open with a reason. That includes workers
+without a thread of their own, and `wasm32`.
 
 For each coordinate, a fixed population consists of the integers from
 zero up to the exclusive bound. The reference maps each integer and

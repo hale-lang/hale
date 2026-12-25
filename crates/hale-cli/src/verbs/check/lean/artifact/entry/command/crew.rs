@@ -120,6 +120,36 @@ fn starts(run: &Window<'_>, arm: bool, draw: u64, send: u64, quiet: &[u64]) -> V
     found
 }
 
+/// The subject number a worker sends under: the literal last put in the
+/// second argument's register before its first send. The service finds
+/// the subscribers by it.
+fn subject(run: &Window<'_>, arm: bool, send: u64) -> Option<u64> {
+    let (calls, _) = transfers(run, arm);
+    let at = calls.iter().filter(|c| c.1 == send).map(|c| c.0).min()?;
+    let code = &run.bytes[..usize::try_from(at - run.address).ok()?];
+    let word = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    if arm {
+        code.rchunks_exact(4).take(32).map(word).find_map(|w| {
+            if w == 0x2a1f_03e1 {
+                Some(0) // MOV W1,WZR.
+            } else {
+                (w & 0xffe0_001f == 0x5280_0001).then_some(u64::from(w >> 5 & 0xffff))
+            }
+        })
+    } else {
+        (code.len().saturating_sub(96)..code.len())
+            .rev()
+            .find_map(|i| {
+                let b = &code[i..];
+                if b.starts_with(&[0x31, 0xf6]) {
+                    Some(0) // XOR ESI,ESI.
+                } else {
+                    (b[0] == 0xbe && b.len() >= 5).then(|| u64::from(word(&b[1..])))
+                }
+            })
+    }
+}
+
 /// What the readers are applied to, and the names of the code they
 /// read, from the linked file and the names in the source crew's row.
 pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
@@ -173,6 +203,7 @@ pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
     let mut runs = BTreeMap::new();
     let mut taken = BTreeMap::<String, usize>::new();
     let mut threads = vec![];
+    let mut id = None;
     for (i, t) in tasks.iter().enumerate() {
         let locus = text(&t["locus"])?;
         // The locus holds its arena, then its fields, then the counts of
@@ -184,6 +215,11 @@ pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
             let cells = starts(&w, arm, draw, send, &quiet);
             if cells.is_empty() || cells.len() > 64 {
                 return Err(format!("`{run}` has no direct sends, or too many"));
+            }
+            let number = subject(&w, arm, send)
+                .ok_or_else(|| format!("the subject number of `{run}` was not found"))?;
+            if *id.get_or_insert(number) != number {
+                return Err("the workers send under different subject numbers".into());
             }
             let at = runs.len();
             defs.push((format!("crewRun_{at}"), IMAGE, image(&w)));
@@ -254,13 +290,14 @@ pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
             "HaleRaster.Crew.sysForms",
         )
     };
+    let id = id.ok_or("a crew without workers")?;
     for (i, at, zero, starts, draws) in threads {
         defs.push((
             format!("crewThread_{i}"),
             "Option HaleRaster.Crew.Worked",
             format!(
                 "HaleRaster.Crew.threaded {arch} {forms} crewQuiet [{zero}] crewEntry_{i} crewRun_{at}
-    ⟨{draw},{sweep}.domain,{send},{topic},{draws},{starts:?},crewData_{at},crewOrder⟩ {}",
+    ⟨{draw},{sweep}.domain,{send},{id},{topic},{draws},{starts:?},crewData_{at},crewOrder⟩ {}",
                 number(&crew["messages"])?
             ),
         ));
@@ -282,7 +319,10 @@ pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
             role("print")
         ),
     ));
-    Ok((defs, json!({"threads":code, "handler":handler})))
+    Ok((
+        defs,
+        json!({"threads":code, "handler":handler, "subject":id}),
+    ))
 }
 
 pub(super) fn emit(

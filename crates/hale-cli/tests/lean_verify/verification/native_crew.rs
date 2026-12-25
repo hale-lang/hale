@@ -27,8 +27,17 @@ fn audit(dir: &Path, name: &str) -> (i32, String) {
 /// Build the fixture, have the kernel check its linked package, and
 /// audit the package against the file.
 fn check(dir: &Path, workers: usize) {
-    let mut build = vec!["build", "main.hl", "--lean-derive", "-o", "app"];
-    build.extend(tuning(true));
+    // For the portable CPU, so the bytes that are changed below are there
+    // on every machine.
+    let build = [
+        "build",
+        "main.hl",
+        "--lean-derive",
+        "--target-cpu",
+        "portable",
+        "-o",
+        "app",
+    ];
     let (code, out, err) = run(&build, dir);
     assert_eq!(code, 0, "{out} {err}");
     let verify = [
@@ -54,9 +63,10 @@ fn check(dir: &Path, workers: usize) {
         workers
     );
     let requires = command["requires"].to_string();
+    assert!(command["code"]["subject"].is_u64(), "{command}");
     for premise in [
+        "under the named subject number",
         "starts each named thread once",
-        "registers the named handler alone",
         "delivered at most once",
         "one message at a time",
         "with the arguments they are given",
@@ -220,6 +230,15 @@ def handler (im : HaleCommand.Image) (order : List Nat) : Bool :=
             false,
             "the total is sent as a coordinate",
         );
+        // MOV W1,WZR.
+        change(
+            run,
+            &[0xe1, 3, 0x1f, 0x2a],
+            0,
+            0xe2,
+            false,
+            "a send under no known subject",
+        );
         // STR XZR,[X19,#8].
         change(
             entry,
@@ -283,6 +302,15 @@ def handler (im : HaleCommand.Image) (order : List Nat) : Bool :=
             0x38,
             false,
             "the total is sent as a coordinate",
+        );
+        // XOR ESI,ESI.
+        change(
+            run,
+            &[0x31, 0xf6],
+            1,
+            0xff,
+            false,
+            "a send under no known subject",
         );
         // MOV QWORD [RBX+8],0.
         change(
