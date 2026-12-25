@@ -308,6 +308,12 @@ example : gives [0x0f,0x28,0xc1]
 -- a legacy sum keeps the upper half
 example : gives [0x66,0x0f,0xd4,0xc1]
     [[9223372075509481475,25769803785,8589934602,34359738366], [18446744073709551614,18446744073709551615,0,18446744073709551614], [18364758544493064719,81985529216486894,163971058432973790,18282773015276577824]] = true := by decide +kernel
+-- vpmuludq
+example : gives [0xc5,0xfd,0xf4,0xc1]
+    [[21474836470,42949672950,42949672950,21474836470], [0,0,0,0], [9170719104166992352,644224065346935264,644224065346935264,9170719104166992352]] = true := by decide +kernel
+-- vpsrlq
+example : gives [0xc5,0xfd,0x73,0xd1,0x01]
+    [[17179869183,4294967301,8589934591,4611686020574871554], [9223372036854775807,0,9223372036854775807,0], [9141386507638288912,81985529216486895,9182379272246532360,40992764608243447]] = true := by decide +kernel
 
 /-! What is not read. -/
 example : ([
@@ -319,16 +325,16 @@ example : ([
   [0xc5,0xf9,0x7f,0x44,0x24,0x08],
   -- vpaddd
   [0xc5,0xfd,0xfe,0xc1],
-  -- vpmuludq
-  [0xc5,0xfd,0xf4,0xc1],
+  -- vpmulld
+  [0xc4,0xe2,0x7d,0x40,0xc1],
   -- vpshufd that splits words
   [0xc5,0xfd,0x70,0xc1,0x1b],
   -- vperm2i128
   [0xc4,0xe3,0x7d,0x46,0xc1,0x01],
   -- vandnpd
   [0xc5,0xfd,0x55,0xc1],
-  -- vpsrlq
-  [0xc5,0xfd,0x73,0xd1,0x01],
+  -- vpsrld
+  [0xc5,0xfd,0x72,0xd1,0x01],
   -- a register not written
   [0xc5,0xfd,0xd4,0xc5],
   -- an upper half not known

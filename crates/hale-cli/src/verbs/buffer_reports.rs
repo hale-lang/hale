@@ -70,6 +70,7 @@ pub(super) fn unsequenced(id: usize, reason: &str) -> Value {
 
 /// The linked entry held to the ordered routine. Its premises are about
 /// the runtime and the caller, and none is about how two arrays lie.
+#[cfg(test)]
 pub(super) fn linked(
     id: usize,
     symbol: &str,
@@ -77,13 +78,32 @@ pub(super) fn linked(
     runtime: &std::collections::BTreeMap<String, u64>,
     [address, offset, window]: [u64; 3],
 ) -> Value {
-    json!({"function":id,"symbol":symbol,"status":"linked","theorem":format!("carries_{id}"),
+    linked_ext(id, symbol, registers, runtime, [address, offset, window], &[], &[])
+}
+
+pub(super) fn linked_ext(
+    id: usize,
+    symbol: &str,
+    registers: &[u32],
+    runtime: &std::collections::BTreeMap<String, u64>,
+    [address, offset, window]: [u64; 3],
+    rodata: &[Value],
+    helpers: &[Value],
+) -> Value {
+    let mut row = json!({"function":id,"symbol":symbol,"status":"linked","theorem":format!("carries_{id}"),
         "source":format!("source_{id}"),"evidence":"instruction-semantics",
         "observation":"return_and_declared_arrays","bounds":"proved",
         "address":address,"offset":offset,"window":window,"registers":registers,
         "runtime":{"targets":runtime},
         "requires":["live_layout","arrays_outside_entry_frame","runtime_calls_return",
-            "runtime_calls_preserve_declared_arrays"]})
+            "runtime_calls_preserve_declared_arrays"]});
+    if !rodata.is_empty() {
+        row["rodata"] = Value::Array(rodata.to_vec());
+    }
+    if !helpers.is_empty() {
+        row["helpers"] = Value::Array(helpers.to_vec());
+    }
+    row
 }
 
 /// The Wasm module supplies the local types and function indices.
@@ -241,6 +261,123 @@ pub(super) fn pipeline_report(
             "status": "conditional",
             "scope": "any_intermediate_heap",
             "requires": [FITS]
+        }
+    });
+    if let Some(accel) = accelerated_stage1 {
+        row["accelerated_stage1"] = accel;
+    }
+    row
+}
+
+pub(super) fn linked_transfer(id: usize, transfer_theorem: &str, scatter: bool, wasm: bool) -> Value {
+    let frame_premise = if wasm {
+        "declared_bytes_inside_initial_wasm_memory"
+    } else {
+        "arrays_outside_entry_frame"
+    };
+    json!({
+        "function": id,
+        "transfer": transfer_theorem,
+        "theorem": format!("linked_{transfer_theorem}"),
+        "kind": if scatter { "scatter" } else { "word" },
+        "evidence": "instruction-semantics",
+        "status": "conditional",
+        "write_confinement": "proved",
+        "requires": [
+            FITS,
+            "live_layout",
+            frame_premise,
+            "runtime_calls_return",
+            "runtime_calls_preserve_declared_arrays",
+            "private_output",
+            "separate_input_allocations"
+        ]
+    })
+}
+
+pub(super) fn linked_mapped_transfer(
+    id: usize,
+    source_theorem: &str,
+    output_port: usize,
+    eligible_ports: &[usize],
+    dispatches: &[Value],
+    wasm: bool,
+) -> Value {
+    let frame_premise = if wasm {
+        "declared_bytes_inside_initial_wasm_memory"
+    } else {
+        "arrays_outside_entry_frame"
+    };
+    let mut row = json!({
+        "function": id,
+        "source": source_theorem,
+        "theorem": format!("linked_{source_theorem}"),
+        "output_port": output_port,
+        "eligible_ports": eligible_ports,
+        "evidence": "instruction-semantics",
+        "status": "conditional",
+        "mapped_spans_untouched": "proved",
+        "requires": [
+            FITS,
+            "live_layout",
+            frame_premise,
+            "runtime_calls_return",
+            "runtime_calls_preserve_declared_arrays",
+            "output_port_unmapped",
+            "private_output",
+            "arena_output_and_unmapped_inputs",
+            "mapped_spans_disjoint_from_output_span"
+        ]
+    });
+    if !dispatches.is_empty() {
+        row["dispatches"] = Value::Array(dispatches.to_vec());
+    }
+    row
+}
+
+pub(super) fn linked_pipeline_report(
+    id: usize,
+    stage1: usize,
+    stage2: usize,
+    mid_port: usize,
+    out_port: usize,
+    accelerated_stage1: Option<Value>,
+    wasm: bool,
+) -> Value {
+    let frame_premise = if wasm {
+        "declared_bytes_inside_initial_wasm_memory"
+    } else {
+        "arrays_outside_entry_frame"
+    };
+    let mut row = json!({
+        "function": id,
+        "source": format!("pipeline_{id}"),
+        "theorem": format!("linked_pipeline_{id}"),
+        "stage1": stage1,
+        "stage2": stage2,
+        "mid_port": mid_port,
+        "out_port": out_port,
+        "evidence": "instruction-semantics",
+        "status": "conditional",
+        "requires": [
+            FITS,
+            "live_layout",
+            frame_premise,
+            "runtime_calls_return",
+            "runtime_calls_preserve_declared_arrays",
+            "mid_port_ne_out_port",
+            "stage2_non_mid_ports_disjoint_from_mid_port"
+        ],
+        "independent_stage2": {
+            "status": "conditional",
+            "scope": "any_intermediate_heap",
+            "requires": [
+                FITS,
+                "live_layout",
+                frame_premise,
+                "runtime_calls_return",
+                "runtime_calls_preserve_declared_arrays"
+            ]
         }
     });
     if let Some(accel) = accelerated_stage1 {
