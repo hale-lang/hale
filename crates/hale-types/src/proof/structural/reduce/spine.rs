@@ -84,10 +84,11 @@ fn following(
     matches!(v,Apply(i,args) if *i==member && *args==[Slot(child)]).then_some(result)
 }
 
-fn straight(x: &Value) -> bool {
+fn straight(x: &Value, input: usize) -> bool {
     match x {
-        Slot(1) | Lit(_) => true,
-        Binary(op, a, b) => *op != Op::Rem && straight(a) && straight(b),
+        Slot(i) => *i == input,
+        Lit(_) => true,
+        Binary(op, a, b) => *op != Op::Rem && straight(a, input) && straight(b, input),
         _ => false,
     }
 }
@@ -147,7 +148,7 @@ pub fn rows(program: &Program, member: usize) -> Option<Vec<Row>> {
                     .iter()
                     .chain(more.iter().flat_map(|(_, fs)| fs))
                     .flatten()
-                    .all(straight)
+                    .all(|x| straight(x, 1))
             {
                 return None;
             }
@@ -252,7 +253,8 @@ pub fn composition(
         && ys[1..] == *words
     {
         let first = machine::forward(p, *inner, None)?;
-        let second = machine::forward(p, *outer, Some(&first))?;
+        let prior = (first.slot, first.value, first.empty);
+        let second = machine::forward(p, *outer, Some(prior))?;
         return Some(Composition {
             inner: *inner,
             outer: *outer,
@@ -286,4 +288,4 @@ pub fn composition(
 }
 
 mod history;
-pub use history::{state_guard, StateGuard};
+pub use history::{state_guard, Prepend, StateGuard};

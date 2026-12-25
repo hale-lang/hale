@@ -41,10 +41,32 @@ fn carried_state_checks_the_member_and_every_recursive_update() {
     assert_eq!(guard.worker, p.symbols["streamCheckedWindow"]);
     assert_eq!((guard.state, guard.control, guard.stop), (2, 3, 0));
     assert_eq!(
-        guard.updates.into_iter().collect::<Vec<_>>(),
+        guard.updates.iter().copied().collect::<Vec<_>>(),
         [p.symbols["pushBounded"]]
     );
     assert_eq!(guard.input, 2);
+    let update = p.symbols["pushBounded"];
+    let prepend = guard.prepend(&p, update).unwrap();
+    assert_eq!(prepend.tag, 1);
+    assert_eq!(prepend.head, Value::Slot(0));
+    assert_eq!(prepend.pass.machine.worker, p.symbols["trimStep"]);
+    let saved = p.functions[update].equations.clone();
+    let Ok(Equations::Return(Value::Branch(_, _, _, keep))) = &mut p.functions[update].equations
+    else {
+        panic!()
+    };
+    let Value::Apply(_, put) = keep.as_mut() else {
+        panic!()
+    };
+    let Value::Apply(_, trim) = &mut put[1] else {
+        panic!()
+    };
+    trim[1] = Value::Slot(0);
+    assert!(guard.prepend(&p, update).is_none());
+    // The reset invariant alone still holds with the wrong trim argument.
+    assert!(state_guard(&p, member).is_some());
+    p.functions[update].equations = saved;
+
     let original = p.functions[guard.worker].equations.clone();
     let Ok(Equations::Cases(rows)) = &mut p.functions[guard.worker].equations else {
         panic!()
