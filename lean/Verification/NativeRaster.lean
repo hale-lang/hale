@@ -523,18 +523,21 @@ def fjoined (closed : Bool) (l r : Fv) : Fv → Fv → Fv
     be the same. A floating-point register or frame slot whose number
     differs between them is the choice of its two numbers. -/
 def joinFloat (a : Arch) (closed : Bool) (l r : Fv) (x : State) (fx : Floats) (y : State)
-    (fy : Floats) (at_ : Nat := 0) : Option (State × Floats) := do
+    (fy : Floats) : Option (State × Floats) := do
   guard (x.sp == y.sp && x.saved == y.saved && x.exposed == y.exposed)
   -- A word that differs between the two sides is not known after them:
   -- it gets a name of its own, so a reading that uses it later fails
   -- instead of taking either side. The names are past those of draws
-  -- (64k+r), of quiet calls and of dropped words (2^40+i). A slot of the
+  -- (64k+r), of quiet calls and of dropped words (2^40+i), and they are
+  -- numbered by the reading's own count, which each join moves on, so a
+  -- join the reading comes to again names its words anew. A slot of the
   -- frame that differs is gone, so a later load of it is refused.
   let same := fun (e : Int × Nat × Sym) =>
     y.frame.any fun e' => e'.1 == e.1 && e'.2.1 == e.2.1 && fold e'.2.2 == fold e.2.2
-  let x := {x with frame := x.frame.filter same}
+  let n := max x.site y.site
+  let x := {x with frame := x.frame.filter same, site := n + 1}
   let x : State := (List.range a.registers).foldl (fun s i =>
-    if fold (s.get i) == fold (y.get i) then s else s.put i (.fresh (2^41 + 64*at_ + i))) x
+    if fold (s.get i) == fold (y.get i) then s else s.put i (.fresh (2^41 + 64*n + i))) x
   guard (fx.open_ == fy.open_ && fx.dropped == fy.dropped && fx.lanes == fy.lanes)
   -- A register that holds a number on both sides holds their join. One
   -- that has none on a side, a comparison's outcome there, has none
@@ -570,9 +573,12 @@ def Floats.meet (x y : Floats) : Option Floats := do
   let lanes := if x.lanes == y.lanes then x.lanes else []
   let names := (x.regs.map (·.1) ++ y.regs.map (·.1) ++ x.masks.map (·.1) ++ y.masks.map (·.1) ++
     x.lanes.map (·.1) ++ y.lanes.map (·.1) ++ x.lost ++ y.lost).eraseDups
+  -- A register with lanes on either side, where the lanes are not kept,
+  -- has no number after: read as a scalar, its upper lane would be zero.
+  let laned := if x.lanes == y.lanes then [] else x.lanes.map (·.1) ++ y.lanes.map (·.1)
   let special := fun r => masks.any (·.1 == r) || lanes.any (·.1 == r)
   let regs := names.filterMap fun r =>
-    if special r then none else do
+    if special r || laned.contains r then none else do
       let u ← x.read r
       let v ← y.read r
       if u == v then some (r, u) else none
@@ -686,15 +692,15 @@ def reach (a : Arch) (guards : List (Nat × Nat)) (stop : Option Nat) :
           let (q, y, fy, v) ← reach a guards (some p) fuel (max taken fall) s' f' top
           guard (p == q)
           -- `x` is the side that started lower.
-          let (s, f) ← if taken ≤ fall then joinFloat a closed l r x fx y fy p
-            else joinFloat a closed l r y fy x fx p
+          let (s, f) ← if taken ≤ fall then joinFloat a closed l r x fx y fy
+            else joinFloat a closed l r y fy x fx
           return (p, s, f, max u v)
         match met with
         | some (p, s, f, top) => reach a guards stop fuel p s f top
         | none =>
           match reach a guards stop fuel taken s' f' top, reach a guards stop fuel fall s' f' top with
           | some (p, x, fx, u), some (q, y, fy, v) =>
-            if p == q then (joinFloat a closed l r x fx y fy p).map fun (s, f) => (p, s, f, max u v)
+            if p == q then (joinFloat a closed l r x fx y fy).map fun (s, f) => (p, s, f, max u v)
             else none
           | _, _ => none
     | none =>
