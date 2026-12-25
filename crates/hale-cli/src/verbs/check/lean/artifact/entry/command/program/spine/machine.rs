@@ -110,19 +110,31 @@ fn arithmetic(m: &Machine) -> String {
 // the cost of selecting one result from its list.
 const STAGES_PER_PROOF: usize = 16;
 
+fn known_stages(out: &mut String, stages: &[String]) {
+    for (group, plans) in stages.chunks(STAGES_PER_PROOF).enumerate() {
+        writeln!(
+            out,
+            "set_option maxRecDepth 32768 in\nset_option linter.defProp false in\nprivate def knownStages{group} := checkedStages {}",
+            lean_list(plans)
+        )
+        .unwrap();
+    }
+}
+
 fn transition(
     out: &mut String,
     m: &Machine,
     tag: usize,
     has_word: bool,
-    state: u64,
+    state: Option<u64>,
     step: &Step,
     index: usize,
+    guard: &str,
 ) {
     let word = m.initial.len() + m.forwarded + 1;
     let last = if has_word { word } else { word - 1 };
     let mut vars = (1..=last)
-        .filter(|i| *i != m.control + 1)
+        .filter(|i| state.is_none() || *i != m.control + 1)
         .map(|i| format!("x{i}"))
         .collect::<Vec<_>>();
     let bind = if vars.is_empty() {
@@ -137,10 +149,19 @@ fn transition(
     };
     let arity = vars.len();
     vars.insert(0, x);
-    let stage = format!("stage artifactBytes entry {tag} ({state}#64) {arity}");
+    let (stage, suffix) = match state {
+        Some(state) => (
+            format!("stage artifactBytes entry {tag} ({state}#64) {arity}"),
+            format!("_{state}"),
+        ),
+        None => (
+            format!("forwardedStage artifactBytes entry {tag}"),
+            String::new(),
+        ),
+    };
     writeln!(
         out,
-        "theorem step{tag}_{state}{bind} :\n    act {} ({stage}) = {} := by",
+        "theorem step{tag}{suffix}{bind}{guard} :\n    act {} ({stage}) = {} := by",
         lean_list(&vars),
         action(step)
     )
@@ -243,6 +264,7 @@ struct Case<'a> {
     label: &'a str,
     data: usize,
     frame: String,
+    guarded: bool,
 }
 
 impl Case<'_> {
@@ -268,7 +290,16 @@ impl Case<'_> {
                         .map(|a| format!(" {}", term(a)))
                         .collect::<String>();
                     recur = format!("(f{} x{x}{args_tail})", m.worker);
-                    ih = hypothesis(m, args);
+                    ih = if m.initial.is_empty() {
+                        let proof = if self.guarded {
+                            " (by intro forbidden; contradiction)"
+                        } else {
+                            ""
+                        };
+                        format!("(ih{args_tail}{proof})")
+                    } else {
+                        hypothesis(m, args)
+                    };
                 }
                 if let Some((j, fields)) = output {
                     let result = row(*j, fields);
@@ -333,14 +364,7 @@ pub(super) fn worker(
             ));
         }
     }
-    for (group, plans) in stages.chunks(STAGES_PER_PROOF).enumerate() {
-        writeln!(
-            out,
-            "set_option maxRecDepth 32768 in\nset_option linter.defProp false in\nprivate def knownStages{group} := checkedStages {}",
-            lean_list(plans)
-        )
-        .unwrap();
-    }
+    known_stages(out, &stages);
     for (pos, (state, steps)) in m.phases.iter().enumerate() {
         let phase = *state as u64;
         for (tag, step) in steps.iter().enumerate() {
@@ -349,9 +373,10 @@ pub(super) fn worker(
                 m,
                 tag,
                 !variants[tag].1.is_empty(),
-                phase,
+                Some(phase),
                 step,
                 pos * variants.len() + tag,
+                "",
             );
         }
         let mut values = register.clone();
@@ -393,6 +418,7 @@ pub(super) fn worker(
             machine: m,
             label: copy_label,
             data,
+            guarded: false,
             frame: format!("(r := {input}) (x := {child})"),
         };
         writeln!(out, "  | c{tag}{bind} =>").unwrap();
@@ -439,4 +465,117 @@ pub(super) fn worker(
     let first = if m.phases.len() > 1 { ".1" } else { "" };
     writeln!(out,"theorem _root_.{label}_map (x : D{k}){bind} : Processes artifactBytes entry {initial} (Input.image x) (Output.image (f{i} x{params})) :=
   ({label}_all x{rest}){first}").unwrap();
+}
+
+// The second worker can be specialized on the image it receives.
+// Under the induction the excluded register value forces an empty
+// input. No hypothesis is exported to callers of the composition.
+pub(super) fn forwarded(
+    label: &str,
+    copy_label: &str,
+    out: &mut String,
+    p: &Program,
+    k: usize,
+    flow: &spine::Forward,
+    prior: Option<(usize, usize)>,
+) {
+    let m = &flow.machine;
+    let i = m.worker;
+    let Sort::Data(data) = p.functions[i].result else {
+        unreachable!()
+    };
+    let args = params(m.forwarded);
+    let words = lean_list(&args);
+    let vars = args.join(" ");
+    let stages = (0..flow.steps.len())
+        .map(|j| format!("forwardedStage artifactBytes entry {j}"))
+        .collect::<Vec<_>>();
+    let n = flow.slot;
+    let end = flow.terminal;
+    let bound = term(&Value::Lit(flow.value));
+    let guarded = prior.is_some();
+    let inv = if guarded {
+        format!("(x{n} = {bound} → x = D{k}.c{end}) → ")
+    } else {
+        String::new()
+    };
+    writeln!(
+        out,
+        "set_option cbv.maxSteps 1000000\nset_option linter.unusedSimpArgs false"
+    )
+    .unwrap();
+    known_stages(out, &stages);
+    for (tag, step) in flow.steps.iter().enumerate() {
+        let guard = if guarded && tag != end {
+            format!(" (ne : x{n} ≠ {bound})")
+        } else {
+            String::new()
+        };
+        transition(out, m, tag, tag != end, None, step, tag, &guard);
+    }
+    let all = if guarded {
+        format!("{label}_all")
+    } else {
+        format!("{label}_map")
+    };
+    writeln!(
+        out,
+        "theorem _root_.{all} (x : D{k}) : ∀ {vars} : BitVec 64, {inv}
+    Processes artifactBytes entry {words} (Input.image x) (Output.image (f{i} x {vars})) := by
+  induction x with"
+    )
+    .unwrap();
+    let word = m.forwarded + 1;
+    let tail = word + 1;
+    for (tag, step) in flow.steps.iter().enumerate() {
+        let leaf = tag == end;
+        let (frame, bind, head) = if leaf {
+            (
+                format!("(r := ⟨{tag},[]⟩) (x := .word 0)"),
+                String::new(),
+                String::new(),
+            )
+        } else {
+            (
+                format!("(r := ⟨{tag},[some x{word},none]⟩) (x := Input.image x{tail})"),
+                format!(" x{word} x{tail} ih"),
+                format!(" x{word}"),
+            )
+        };
+        writeln!(
+            out,
+            "  | c{tag}{bind} =>\n    intro {vars}{}",
+            if guarded { " valid" } else { "" }
+        )
+        .unwrap();
+        let ne = if guarded && !leaf {
+            writeln!(
+                out,
+                "    have ne : x{n} ≠ {bound} := fun e => by cases valid e"
+            )
+            .unwrap();
+            " ne"
+        } else {
+            ""
+        };
+        writeln!(out, "    have h := step{tag} {vars}{head}{ne}").unwrap();
+        if matches!(step, Step::Test(..)) {
+            writeln!(out, "    simp only [f{i}]").unwrap();
+        }
+        Case {
+            machine: m,
+            label: copy_label,
+            data,
+            frame,
+            guarded,
+        }
+        .emit(out, step, "    ");
+    }
+    if let Some((inner, source)) = prior {
+        writeln!(out,"theorem _root_.{label}_map (x : D{source}) ({vars} : BitVec 64) :
+    Processes artifactBytes entry {words} (Input.image (f{inner} x {vars})) (Output.image (f{i} (f{inner} x {vars}) {vars})) := by
+  apply {all}
+  intro h
+  cases x <;> simp only [f{inner}, h, ite_true]").unwrap();
+    }
 }

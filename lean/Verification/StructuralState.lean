@@ -27,14 +27,23 @@ def act (xs : List W) : Plan → Option Action
     some (.resume (args.map eval) (emit.map fun (j,fs) => ⟨j,fs.map (Option.map eval)⟩))
   | p => (p.eval xs).map Action.stop
 
+-- With no fixed argument, all forwarded words stay symbolic. The
+-- constructor field occupies variable zero even for the terminal tag.
+def forwardedStage (b : Bytes) (e : Entry) (tag : Nat) : Plan :=
+  let regs := (List.range e.forwarded).map fun j => Term.arg (j+1)
+  (readPlan b e .worker tag regs).getD .reject
+
 -- The phase follows the leading forwarded words. Variable zero is the
 -- constructor's first word (zero when absent), followed by registers.
 def advance (b : Bytes) (e : Entry) (r : Row) (args : List W) : Option Action := do
-  let phase ← args[e.forwarded]?
-  let regs := args.take e.forwarded ++ args.drop (e.forwarded+1)
   guard (r.fields.isEmpty || (r.fields.length ≤ 2 && r.fields.head?.join.isSome &&
     (r.fields.length == 1 || r.fields[1]? == some none)))
-  act ((r.words.headD 0)::regs) (stage b e r.tag phase regs.length)
+  if args.length == e.forwarded then
+    act ((r.words.headD 0)::args) (forwardedStage b e r.tag)
+  else
+    let phase ← args[e.forwarded]?
+    let regs := args.take e.forwarded ++ args.drop (e.forwarded+1)
+    act ((r.words.headD 0)::regs) (stage b e r.tag phase regs.length)
 
 inductive Processes (b : Bytes) (e : Entry) : List W → Image → Image → Prop where
   | stop {args r s x v} :
@@ -54,6 +63,11 @@ inductive Processes (b : Bytes) (e : Entry) : List W → Image → Image → Pro
 -- As for Composed, with a checked initialization of the second stage.
 def ProcessAfter (b : Bytes) (first second : Entry) (args : List W) (x z : Image) : Prop :=
   ∃ y, Runs b first .worker x y ∧ Processes b second args y z
+
+-- Both calls receive the original arguments. The intermediate image
+-- must be the actual result of the first call on those arguments.
+def ProcessBoth (b : Bytes) (first second : Entry) (args : List W) (x z : Image) : Prop :=
+  ∃ y, Processes b first args x y ∧ Processes b second args y z
 
 -- Move a low mask from the right of an equality to the low field
 -- without changing the high field. No value restriction on either word.
