@@ -432,10 +432,26 @@ fn literal_run_keeps_capacity_universal() {
     assert_eq!(code, 0, "{out} {err}");
     let m = manifest(&dir);
     let a = &m["artifact"];
-    assert_eq!(
-        a["coverage"]["model_only_ordinals"],
-        serde_json::json!([1, 2])
-    );
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    assert_eq!(a["coverage"]["whole_program"], false);
+    assert_eq!(a["bindings"].as_array().unwrap().len(), 3);
+    for (ordinal, worker, arity) in [(1, "read", 3), (2, "scan", 4)] {
+        let b = &a["bindings"][ordinal];
+        assert_eq!(b["ordinal"], ordinal);
+        assert_eq!(b["symbol"], worker);
+        assert_eq!(b["prior"]["symbol"], "encode");
+        let helpers = b["prior"]["helpers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["symbol"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(helpers, ["seven", "eight", "nine"]);
+        assert_eq!(b["initial_words"], serde_json::json!([0, 0]));
+        assert_eq!(a["entries"][ordinal]["arity"], arity);
+    }
+    assert_eq!(a["bindings"][2]["forwarded_words"], 1);
+    assert_eq!(a["bindings"][2]["capacity"], "c_2_capacity");
     let b = &a["bindings"][0];
     assert_eq!(b["ordinal"], 0);
     assert_eq!(b["symbol"], "scan");
@@ -451,6 +467,115 @@ fn literal_run_keeps_capacity_universal() {
         "app.wasm",
         &altered,
         "another_bound",
+        Some("recursive image evidence"),
+    );
+    let mut missing = m.clone();
+    missing["artifact"]["bindings"][1]["prior"]["helpers"]
+        .as_array_mut()
+        .unwrap()
+        .remove(1);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &missing,
+        "dropped_helper",
+        Some("recursive image evidence"),
+    );
+
+    let mut wrong = m.clone();
+    wrong["artifact"]["bindings"][2]["prior"]["helpers"][0]["symbol"] = serde_json::json!("eight");
+    audit_results(
+        &dir,
+        "app.wasm",
+        &wrong,
+        "wrong_helper",
+        Some("invalid writer helper"),
+    );
+}
+
+#[test]
+fn literal_run_checks_the_specialized_helper_bit() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("literal_run.hl", "wasm-specialized-literals");
+    build(&dir);
+    // The ninth bit is constant only on this helper's call domain.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x42, 1, 0x37, 0, 4, 0x20, 2, 0x41, 1], 1, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("linked writer"),
+        "{out} {err}"
+    );
+}
+
+#[test]
+fn linked_ramp_checks_the_peak_even_when_the_count_is_unchanged() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("faders.hl", "wasm-peak-sampling");
+    build(&dir);
+    execute(&dir, 2, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let b = &m["artifact"]["bindings"][0];
+    assert_eq!(b["prior"]["symbol"], "animate");
+    assert_eq!(b["prior"]["helpers"][0]["symbol"], "ramp");
+    assert_eq!(b["symbol"], "sample");
+    audit_results(&dir, "app.wasm", &m, "checked", None);
+
+    // Change the last tick of every ramp without changing its length.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x20, 1, 0x42, 4, 0x7c, 0x37, 0, 4], 3, 5);
+    execute(&dir, 2, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("linked writer"),
+        "{out} {err}"
+    );
+}
+
+#[test]
+fn recursive_capacity_uses_the_forwarded_budget_after_the_bias() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("shifted_readings.hl", "wasm-shifted-readings");
+    build(&dir);
+    check_export(&dir, "17\n19\n0\n");
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let b = &m["artifact"]["bindings"][0];
+    assert_eq!(b["forwarded_words"], 2);
+    assert_eq!(b["capacity"], "c_0_capacity_arg2");
+    assert_eq!(m["sequence_bounds"][0]["argument"], 2);
+    assert_eq!(m["sequence_bounds"][0]["theorem"], b["capacity"]);
+    audit_results(&dir, "app.wasm", &m, "checked", None);
+
+    // Both inputs are words. Neither a moved model slot nor a relabelled
+    // linked binding may turn the bias into the output bound.
+    let mut moved = m.clone();
+    moved["sequence_bounds"][0]["argument"] = serde_json::json!(1);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &moved,
+        "wrong_slot",
+        Some("invalid sequence bound"),
+    );
+    let mut renamed = m;
+    renamed["artifact"]["bindings"][0]["capacity"] = serde_json::json!("c_0_capacity");
+    audit_results(
+        &dir,
+        "app.wasm",
+        &renamed,
+        "wrong_root",
         Some("recursive image evidence"),
     );
 }
@@ -871,6 +996,57 @@ fn recursive_map_requires_every_field_even_when_main_only_counts() {
     }
 }
 
+#[test]
+fn nested_scratch_requires_the_latest_copy_and_matching_release() {
+    if !available() {
+        return;
+    }
+    // Compare a direct constructor with the equivalent linked code
+    // from factoring it into a helper. The optimizer inlines the helper
+    // but retains both scratch scopes and both calls to the copier.
+    let dir = fixture("score_adjustment.hl", "wasm-nested-copy");
+    let path = dir.join("main.hl");
+    let direct = fs::read_to_string(&path).unwrap();
+    let factored = direct
+        .replace(
+            "fn adjust(",
+            "fn push(x: Int, t: Results) -> Results {
+    return Results { node: ResultRow::Rank(x, t) };
+}
+
+fn adjust(",
+        )
+        .replace(
+            "Results { node: ResultRow::Rank((x & 255) + 7, adjust(rest)) }",
+            "push((x & 255) + 7, adjust(rest))",
+        );
+    fs::write(&path, factored).unwrap();
+    build(&dir);
+    fs::write(path, direct).unwrap();
+    execute(&dir, 2, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["bindings"][0]["symbol"], "adjust");
+    assert_eq!(a["bindings"][0]["observation"], "recursive-image");
+    assert!(a.get("command").is_none());
+    audit_results(&dir, "app.wasm", &m, "nested", None);
+
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    // Both changes leave the printed count intact. Feed the original
+    // wrapper to the outer copy, then separately return the inner copy.
+    mutate_word(&dir, &bytes, &[0x0b, 0x20, 3, 0x20, 0, 0x10], 2, 1);
+    execute(&dir, 2, 0);
+    rejects(&dir);
+    mutate_word(&dir, &bytes, &[0x80, 0x80, 0x80, 0, 0x20, 0, 0x0b], 5, 3);
+    execute(&dir, 2, 0);
+    rejects(&dir);
+    // Destroy the outer handle at the inner release.
+    mutate_word(&dir, &bytes, &[0x21, 3, 0x20, 6, 0x10], 3, 2);
+    rejects(&dir);
+}
+
 fn window_modules(tag: &str) -> PathBuf {
     let dir = scratch(tag);
     let modules = dir.join("deflate");
@@ -1162,6 +1338,422 @@ fn composed_roster_checks_even_the_unobserved_team_member() {
     assert_ne!(code, 0, "{out} {err}");
     assert!(
         format!("{out}{err}").contains("Artifact.lean"),
+        "{out} {err}"
+    );
+}
+
+// Exercise the scalar reader directly, independently of which laws
+// the emitter can compose. Reuse the checked history package's reader
+// on a second, unmodified program with two recursive registers.
+fn check_scalar_query(pkg: &Path) {
+    let dir = window_modules("wasm-scalar-query");
+    fs::copy(
+        repo().join("tests/lean/verification/sliding_window.hl"),
+        dir.join("main.hl"),
+    )
+    .unwrap();
+    let (code, out, err) = run(
+        &[
+            "build",
+            "--lean-derive",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "-o",
+            "app.wasm",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let path = dir.join("app.wasm");
+    let bytes = fs::read(&path).unwrap();
+    // Change only the source of the second recursive argument, so it
+    // passes the decremented distance in both word positions.
+    mutate_word(
+        &dir,
+        &bytes,
+        &[0x20, 2, 0x42, 0x7f, 0x7c, 0x20, 3, 0x42, 0x7f, 0x7c, 0x10],
+        6,
+        2,
+    );
+    fs::rename(&path, dir.join("changed.wasm")).unwrap();
+    // Redirect the child pointer load to the scalar field.
+    mutate_word(
+        &dir,
+        &bytes,
+        &[
+            0x20, 5, 0x41, 12, 0x6a, 0x28, 0, 0, 0x20, 2, 0x42, 0x7f, 0x7c,
+        ],
+        3,
+        4,
+    );
+    fs::write(dir.join("window.wasm"), bytes).unwrap();
+    fs::write(
+        dir.join("ReadScalar.lean"),
+        r#"import Main
+open HaleWasm.Heap.Spine
+
+def readBytes (file : String) : IO HaleWasm.Bytes := do
+  let b ← IO.FS.readBinFile file
+  return ⟨b.size, b.data.foldr (fun x n => n * 256 + x.toNat) 1⟩
+
+def expect (label : String) (ok : Bool) : IO Unit := do
+  unless ok do throw (IO.userError label)
+
+def main (args : List String) : IO Unit := do
+  let [original, changed, badChild] := args | throw (IO.userError "expected three modules")
+  let b ← readBytes original
+  let name := "windowLoad".toList.map Char.toNat
+  let layout := [[], [false, true]]
+  let some p := readScalar b name layout 2 1 | throw (IO.userError "missing scalar body")
+  let some q := readScalar (← readBytes changed) name layout 2 1
+    | throw (IO.userError "missing mutated body")
+  let some r := readScalar (← readBytes badChild) name layout 2 1
+    | throw (IO.userError "missing redirected load")
+  expect "child load" (act [300, 3, 8] r).isNone
+  expect "arity" (readScalar b name layout 1 1).isNone
+  expect "layout" (readScalar b name [[], [false, false]] 2 1).isNone
+  expect "unsigned byte" (act [300, 1, 2] p == some (.stop ⟨0, [some 44]⟩))
+  expect "signed distance" (act [300, -1, 2] p == some (.stop ⟨0, [some 256]⟩))
+  expect "signed remaining" (act [300, 1, -2] p == some (.stop ⟨0, [some 256]⟩))
+  expect "recursive arguments" (act [300, 3, 8] p == some (.resume [2, 7] none))
+  expect "mutated arguments" (act [300, 3, 8] q == some (.resume [2, 2] none))
+"#,
+    )
+    .unwrap();
+    let result = std::process::Command::new(lake().unwrap())
+        .current_dir(pkg)
+        .args(["env", "lean", "--run"])
+        .arg(dir.join("ReadScalar.lean"))
+        .arg(dir.join("window.wasm"))
+        .arg(dir.join("changed.wasm"))
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
+fn overlapping_copies_preserve_the_previous_history_and_capacity() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("history.hl", "wasm-history");
+    build(&dir);
+    check_export(&dir, "0\n");
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    assert_eq!(a["coverage"]["whole_program"], false);
+    assert_eq!(a["entries"][0]["arity"], 4);
+    let b = &a["bindings"][0];
+    assert_eq!(b["observation"], "accumulating-recursive-image");
+    assert_eq!(b["symbol"], "copy");
+    assert_eq!(b["query"]["symbol"], "at");
+    check_scalar_query(&dir.join("pkg"));
+    assert_eq!(b["query"]["argument"], 3);
+    assert_eq!(b["forwarded_words"], 2);
+    assert_eq!(b["capacity"], "c_0_capacity_arg2");
+    audit_results(&dir, "app.wasm", &m, "checked", None);
+
+    let mut lost = m.clone();
+    lost["artifact"]["bindings"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("query");
+    audit_results(
+        &dir,
+        "app.wasm",
+        &lost,
+        "missing",
+        Some("unexpected accumulator query"),
+    );
+    let mut swapped = m.clone();
+    swapped["artifact"]["bindings"][0]["query"]["argument"] = serde_json::json!(2);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &swapped,
+        "wrong_key",
+        Some("recursive image evidence"),
+    );
+
+    // Replace the zero-extending byte load with a full word. All
+    // histories in main contain only bytes, but the claim is universal.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x31, 0, 4], 0, 0x29);
+    check_export(&dir, "0\n");
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("linked query"),
+        "{out} {err}"
+    );
+}
+
+#[test]
+fn wrong_state_update_fails_even_if_only_the_first_level_is_printed() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("feedback.hl", "wasm-feedback");
+    build(&dir);
+    execute(&dir, 8, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let b = &m["artifact"]["bindings"][0];
+    assert_eq!(b["symbol"], "adjust");
+    assert_eq!(b["query"]["symbol"], "previous");
+    assert_eq!(b["query"]["argument"], 2);
+    assert_eq!(b["forwarded_words"], 1);
+    audit_results(&dir, "app.wasm", &m, "accepted", None);
+
+    // The next state changes, even though the first visible level
+    // is computed from the old state and remains unchanged.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x42, 3, 0x7c, 0x37, 0, 4], 1, 4);
+    execute(&dir, 8, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("accumulator update"),
+        "{out} {err}"
+    );
+}
+
+// Each test builds and checks its own module. Keep the successful
+// replay and the forged checksum independent of test order.
+fn build_stored_reader(tag: &str) -> PathBuf {
+    let dir = fixture("stored.hl", tag);
+    let (code, out, err) = run(
+        &[
+            "build",
+            "--lean-derive",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "-o",
+            "app.wasm",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    check_export(&dir, "0\n");
+    dir
+}
+
+#[test]
+fn stored_reader_checks_checksum_and_trailing_capacity_for_arbitrary_streams() {
+    if !available() {
+        return;
+    }
+    let dir = build_stored_reader("wasm-stored-capacity");
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(
+        a["coverage"]["model_only_ordinals"],
+        serde_json::json!([0, 1, 3])
+    );
+    assert_eq!(a["coverage"]["whole_program"], false);
+    assert_eq!(a["entries"][0]["arity"], 7);
+    let b = &a["bindings"][0];
+    assert_eq!(b["ordinal"], 2);
+    assert_eq!(b["symbol"], "stream");
+    assert_eq!(b["forwarded_words"], 1);
+    assert_eq!(b["initial_offset"], 0);
+    assert_eq!(b["initial_words"], serde_json::json!([0, 0, 0, 1, 0]));
+    assert_eq!(b["capacity"], "c_2_capacity");
+    audit_results(&dir, "app.wasm", &m, "stored_checked", None);
+
+    let mut moved = m.clone();
+    moved["artifact"]["bindings"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("initial_offset");
+    audit_results(
+        &dir,
+        "app.wasm",
+        &moved,
+        "wrong_order",
+        Some("recursive image evidence"),
+    );
+    moved["artifact"]["bindings"][0]["initial_offset"] = serde_json::json!(7);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &moved,
+        "past_end",
+        Some("invalid initializer position"),
+    );
+}
+
+#[test]
+fn stored_reader_rejects_a_changed_checksum_modulus_despite_matching_output() {
+    if !available() {
+        return;
+    }
+    let dir = build_stored_reader("wasm-stored-modulus");
+    // Change the modulus for the second checksum sum. All of main's
+    // payloads are too short to distinguish the two divisors.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(
+        &dir,
+        &bytes,
+        &[0x42, 0xf1, 0xff, 0x03, 0x81, 0x20, 7, 0x42, 0x7f, 0x7c],
+        1,
+        0xf0,
+    );
+    check_export(&dir, "0\n");
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("linked transition"),
+        "{out} {err}"
+    );
+}
+
+#[test]
+fn signed_cycle_offsets_must_survive_a_change_of_control_state() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("cycle_offsets.hl", "wasm-cycle-offsets");
+    build(&dir);
+    execute(&dir, 18, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let b = &m["artifact"]["bindings"][0];
+    assert_eq!(b["symbol"], "collect");
+    assert_eq!(b["initial_words"], serde_json::json!([0]));
+    assert_eq!(b["initial_offset"], 0);
+    audit_results(&dir, "app.wasm", &m, "cycle_checked", None);
+    // Replace the signed remainder after a reset with unsigned rem.
+    // The printed readings do not exercise this branch.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(
+        &dir,
+        &bytes,
+        &[0x42, 5, 0x7c, 0x42, 17, 0x81, 0x37, 0, 4],
+        5,
+        0x82,
+    );
+    execute(&dir, 18, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("linked transition"),
+        "{out} {err}"
+    );
+}
+
+#[test]
+fn the_second_pass_only_requires_inputs_reachable_from_the_first() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("calibrated_line.hl", "wasm-calibrated-line");
+    build(&dir);
+    execute(&dir, 17, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    assert_eq!(a["coverage"]["whole_program"], false);
+    let b = &a["bindings"][0];
+    assert_eq!(b["observation"], "composed-recursive-image");
+    assert_eq!(b["symbol"], "release");
+    assert_eq!(b["prior"]["symbol"], "calibrate");
+    assert_eq!(b["forwarded_words"], 1);
+    assert_eq!(b["prior"]["forwarded_words"], 1);
+    audit_results(&dir, "app.wasm", &m, "checked", None);
+
+    // A first call with a different argument vector cannot discharge
+    // a precondition on the actual input to the second worker.
+    let mut moved = m;
+    moved["artifact"]["bindings"][0]["prior"]["forwarded_words"] = serde_json::json!(2);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &moved,
+        "changed",
+        Some("invalid shared registers"),
+    );
+
+    // Advance the first worker by two. The printed head is unchanged.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x42, 1, 0x7c, 0x10], 1, 2);
+    execute(&dir, 17, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("could not verify the linked transition"),
+        "{out} {err}"
+    );
+}
+
+#[test]
+fn scalar_query_checks_the_producers_argument_and_each_recurring_word() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("window_reading.hl", "wasm-window-reading");
+    build(&dir);
+    execute(&dir, 5, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    assert_eq!(a["coverage"]["whole_program"], false);
+    let b = &a["bindings"][0];
+    assert_eq!(b["observation"], "recursive-scalar");
+    assert_eq!(b["symbol"], "scan");
+    assert_eq!(b["forwarded_words"], 2);
+    assert_eq!(b["prior"]["symbol"], "front");
+    assert_eq!(b["prior"]["arguments"], serde_json::json!([2]));
+    audit_results(&dir, "app.wasm", &m, "checked", None);
+
+    // Both slots have the right type. Only the second one was passed.
+    let mut changed = m.clone();
+    changed["artifact"]["bindings"][0]["prior"]["arguments"] = serde_json::json!([1]);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &changed,
+        "wrong_word",
+        Some("recursive image evidence"),
+    );
+    let mut changed = m;
+    changed["artifact"]["bindings"][0]["prior"]["arguments"] = serde_json::json!([3]);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &changed,
+        "missing_word",
+        Some("invalid scalar producer argument"),
+    );
+
+    // Change only the remaining length passed to the child. This does
+    // not change the command output or the producer's bytecode.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x20, 3, 0x42, 0x7f, 0x7c, 0x10], 3, 0);
+    execute(&dir, 5, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("could not verify the linked query"),
         "{out} {err}"
     );
 }

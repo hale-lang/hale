@@ -182,60 +182,105 @@ pub fn rows(program: &Program, member: usize) -> Option<Vec<Row>> {
     (rows.len() == arms.len()).then_some(rows)
 }
 
+mod accumulator;
+pub use accumulator::{accumulator, lookup, Accumulator, Lookup};
+mod builder;
+pub use builder::{Choice, Helper, Piece, Writer};
 mod machine;
-pub use machine::{machine, Machine, Step};
+pub use machine::{machine, Forward, Machine, Step};
 
-/// A return of outer(inner(x)). No source or caller can replace either
+/// A return of outer(inner(x), words...). No source or caller can replace either
 /// retained stage. Both must be maps on the very same intermediate type.
 pub struct Composition {
     pub inner: usize,
     pub outer: usize,
     pub middle: usize,
-    pub first: Vec<Row>,
+    pub first: Producer,
     pub second: Reader,
+}
+
+pub enum Producer {
+    Map(Vec<Row>),
+    Writer(Writer),
+    Forwarded(Forward),
 }
 
 pub enum Reader {
     Map(Vec<Row>),
     Initialized(Machine),
+    Guarded(Forward),
 }
 
 impl Composition {
     pub fn worker(&self) -> usize {
         match &self.second {
-            Reader::Map(_) => self.outer,
+            Reader::Map(_) | Reader::Guarded(_) => self.outer,
             Reader::Initialized(m) => m.worker,
         }
     }
 }
 
-pub fn composition(p: &Program, member: usize) -> Option<Composition> {
+pub fn composition(
+    p: &Program,
+    member: usize,
+    retained: impl Fn(&str) -> bool,
+) -> Option<Composition> {
     let f = &p.functions[member];
     let Ok(Equations::Return(Apply(outer, xs))) = &f.equations else {
         return None;
     };
-    let [Apply(inner, ys)] = xs.as_slice() else {
+    let [Apply(inner, ys), words @ ..] = xs.as_slice() else {
         return None;
     };
     let Sort::Data(middle) = p.functions[*inner].result else {
         return None;
     };
-    if ys != &[Slot(0)]
-        || p.functions[*inner].inputs != f.inputs
-        || p.functions[*outer].inputs != [Sort::Data(middle)]
+    if p.functions[*outer].inputs.first() != Some(&Sort::Data(middle))
+        || p.functions[*outer].inputs.get(1..)? != f.inputs.get(1..)?
+        || words.len() + 1 != f.inputs.len()
+        || words
+            .iter()
+            .enumerate()
+            .any(|(j, w)| *w != Slot(j + 1) || f.inputs[j + 1] != Sort::Word)
         || p.functions[*outer].result != f.result
     {
         return None;
     }
+    if !words.is_empty()
+        && p.functions[*inner].inputs == f.inputs
+        && ys.first() == Some(&Slot(0))
+        && ys[1..] == *words
+    {
+        let first = machine::forward(p, *inner, None)?;
+        let second = machine::forward(p, *outer, Some(&first))?;
+        return Some(Composition {
+            inner: *inner,
+            outer: *outer,
+            middle,
+            first: Producer::Forwarded(first),
+            second: Reader::Guarded(second),
+        });
+    }
+    if ys != &[Slot(0)] || p.functions[*inner].inputs != f.inputs.get(..1)? {
+        return None;
+    }
+    let second = if let Some(rs) = rows(p, *outer) {
+        Reader::Map(rs)
+    } else {
+        Reader::Initialized(machine(p, *outer).filter(|m| m.forwarded == words.len())?)
+    };
+    let first = if let Some(rs) = rows(p, *inner) {
+        Producer::Map(rs)
+    } else if matches!(second, Reader::Initialized(_)) {
+        Producer::Writer(builder::writer(p, *inner, &retained)?)
+    } else {
+        return None;
+    };
     Some(Composition {
         inner: *inner,
         outer: *outer,
         middle,
-        first: rows(p, *inner)?,
-        second: if let Some(rs) = rows(p, *outer) {
-            Reader::Map(rs)
-        } else {
-            Reader::Initialized(machine(p, *outer).filter(|m| m.forwarded == 0)?)
-        },
+        first,
+        second,
     })
 }

@@ -441,6 +441,10 @@ pub struct ByteOutput {
     pub tail: usize,
 }
 
+// Slot zero is the structural input. All other slots are numbered
+// by their position in the original signature, including state inputs.
+const MAX_INPUTS: usize = 8;
+
 impl Capacity {
     /// A second recursive constructor would lose its tag. Extra fields
     /// would disappear on readback. Keep those families length-only.
@@ -465,14 +469,21 @@ impl Capacity {
         }
     }
 
-    /// Bind the position to the replay root. Preserve the original
-    /// two-input name for a bound on argument one.
-    pub fn theorem(&self, ordinal: u32) -> String {
-        if self.budget == 1 {
-            format!("c_{ordinal}_capacity")
-        } else {
-            format!("c_{ordinal}_capacity_arg{}", self.budget)
+    /// The model, linked binding and importer use the same public slot.
+    /// Preserve the original two-input name for a bound on argument one.
+    pub fn theorem_at(ordinal: u64, slot: u64) -> Option<String> {
+        match slot {
+            1 => Some(format!("c_{ordinal}_capacity")),
+            k if (2..MAX_INPUTS as u64).contains(&k) => {
+                Some(format!("c_{ordinal}_capacity_arg{k}"))
+            }
+            _ => None,
         }
+    }
+
+    pub fn theorem(&self, ordinal: u32) -> String {
+        Self::theorem_at(ordinal.into(), self.budget as u64)
+            .expect("a discovered capacity has a projected word slot")
     }
 
     pub(super) fn discover(ir: &Program, reference: usize) -> Option<Self> {
@@ -492,7 +503,7 @@ impl Capacity {
             }
             _ => return None,
         };
-        if f.inputs.get(budget) != Some(&Sort::Word) {
+        if !(1..MAX_INPUTS).contains(&budget) || f.inputs.get(budget) != Some(&Sort::Word) {
             return None;
         }
         // A chain of checked nonrecursive wrappers can change the data

@@ -145,7 +145,7 @@ pub(in crate::proof) fn project(
             || !f.decorators.is_empty()
             || f.rpc.is_some()
             || f.params.is_empty()
-            || f.params.len() > 8
+            || f.params.len() > super::MAX_INPUTS
             || f.params.iter().any(|p| p.default.is_some())
         {
             continue;

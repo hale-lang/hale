@@ -1,5 +1,8 @@
 //! Bind a whole group of recursive constructor maps. Neither a call from
 //! main nor a closed source request is required or used as a premise.
+mod accumulator;
+mod builder;
+mod lookup;
 mod machine;
 use super::*;
 use hale_model::proof::structural::{Program, Value};
@@ -157,6 +160,7 @@ enum ProofPlan {
     Direct(Vec<Row>),
     Composed(spine::Composition),
     Initialized(spine::Machine),
+    Accumulating(spine::Accumulator),
 }
 
 impl ProofPlan {
@@ -166,12 +170,29 @@ impl ProofPlan {
                 return Some(Self::Direct(rows));
             }
         }
-        if let Some(c) = spine::composition(p, i) {
+        if let Some(c) = spine::composition(p, i, |name| candidate(bytes, name)) {
+            if let spine::Reader::Guarded(g) = &c.second {
+                // This filter only detects an erased final register.
+                if g.slot == g.machine.forwarded
+                    && [c.inner, c.outer].iter().any(|i| {
+                        super::super::super::buffer::carries_register(bytes, &p.functions[*i].name)
+                            != Some(true)
+                    })
+                {
+                    return None;
+                }
+            }
             let copy = copier(p, c.middle);
             return (candidate(bytes, &p.functions[c.inner].name)
                 && candidate(bytes, &copy)
                 && candidate(bytes, &p.functions[c.worker()].name))
             .then_some(Self::Composed(c));
+        }
+        if candidate(bytes, &p.functions[i].name) {
+            if let Some(a) = spine::accumulator(p, i) {
+                return candidate(bytes, &p.functions[a.query].name)
+                    .then_some(Self::Accumulating(a));
+            }
         }
         let m = spine::machine(p, i)?;
         candidate(bytes, &p.functions[m.worker].name).then_some(Self::Initialized(m))
@@ -222,6 +243,7 @@ pub(in super::super::super) fn emit(
         let k = proof.family;
         let reference = proof.spec.1;
         let Sort::Data(j) = program.functions[reference].result else {
+            lookup::emit(n, proof, bytes, text, entries, bindings);
             continue;
         };
         let copier = copier(program, j);
@@ -242,10 +264,18 @@ pub(in super::super::super) fn emit(
                 text.push_str(TRACE);
             }
             let f = id.index();
-            let forwarded = program.functions[*i].inputs.len() - 1;
-            let params = machine::params(forwarded);
+            let state = if let ProofPlan::Accumulating(a) = &plan {
+                Some(a.state)
+            } else {
+                None
+            };
+            let arguments = program.functions[*i].inputs.len() - 1;
+            let forwarded = arguments - usize::from(state.is_some());
+            let params = machine::params(arguments);
             let args = params.iter().map(|v| format!(" {v}")).collect::<String>();
-            let bind = if args.is_empty() {
+            let bind = if let Some(s) = state {
+                format!(" (x1 : D{s}) ({} : BitVec 64)", params[1..].join(" "))
+            } else if args.is_empty() {
                 String::new()
             } else {
                 format!(" ({args} : BitVec 64)")
@@ -256,6 +286,10 @@ pub(in super::super::super) fn emit(
                 format!("(x, {})", params.join(", "))
             };
             let (worker, arity, relation) = match &plan {
+                ProofPlan::Accumulating(_) => {
+                    accumulator::library(text);
+                    (*i,arguments+1,format!("Accumulates artifactBytes LinkedMap{n}_{f}.entry LinkedMap{n}_{f}.query"))
+                }
                 ProofPlan::Direct(rows) => {
                     if rows.iter().any(|r| !r.following.is_empty()) {
                         machine::library(text);
@@ -271,18 +305,34 @@ pub(in super::super::super) fn emit(
                         "artifactBytes LinkedMap{n}_{f}.Prior.entry LinkedMap{n}_{f}.entry"
                     );
                     match &c.second {
+                        spine::Reader::Guarded(_) => {
+                            machine::library(text);
+                            (
+                                c.outer,
+                                1 + forwarded,
+                                format!("ProcessBoth {pair} {}", lean_list(&params)),
+                            )
+                        }
                         spine::Reader::Map(rows) => {
-                            if rows.iter().chain(&c.first).any(|r| !r.following.is_empty()) {
+                            if rows.iter().any(|r| !r.following.is_empty())
+                                || matches!(&c.first,spine::Producer::Map(rs) if rs.iter().any(|r| !r.following.is_empty()))
+                            {
                                 machine::library(text);
                             }
                             (c.outer, 1, format!("Composed {pair}"))
                         }
                         spine::Reader::Initialized(m) => {
                             machine::library(text);
+                            let rel = if matches!(&c.first, spine::Producer::Writer(_)) {
+                                builder::library(text);
+                                format!("ProcessWrites artifactBytes LinkedMap{n}_{f}.Prior.entry LinkedMap{n}_{f}.Prior.names LinkedMap{n}_{f}.entry")
+                            } else {
+                                format!("ProcessAfter {pair}")
+                            };
                             (
                                 m.worker,
-                                1 + m.initial.len(),
-                                format!("ProcessAfter {pair} {}", machine::words(m)),
+                                1 + m.initial.len() + m.forwarded,
+                                format!("{rel} {}", machine::words(m)),
                             )
                         }
                     }
@@ -312,12 +362,26 @@ pub(in super::super::super) fn emit(
                     "{REQUIRES}, first result remains live and immutable as the second input"
                 ));
                 binding["observation"] = json!("composed-recursive-image");
+                if forwarded > 0 {
+                    binding["forwarded_words"] = json!(forwarded);
+                }
                 binding["structural_worker"] = json!(worker);
                 if let spine::Reader::Initialized(m) = &c.second {
                     binding["structural_adapter"] = json!(c.outer);
                     binding["initial_words"] = json!(m.initial);
                 }
                 binding["prior"] = json!({"structural_worker":c.inner,"symbol":program.functions[c.inner].name,"copier":self::copier(program,c.middle)});
+                if matches!(&c.first, spine::Producer::Forwarded(_)) {
+                    binding["prior"]["forwarded_words"] = json!(forwarded);
+                }
+                if let spine::Producer::Writer(w) = &c.first {
+                    binding["prior"]["helpers"] = json!(w.helpers.iter().map(|h|json!({"index":h.function,"symbol":program.functions[h.function].name})).collect::<Vec<_>>());
+                }
+            }
+            if let ProofPlan::Accumulating(a) = &plan {
+                binding["observation"] = json!("accumulating-recursive-image");
+                binding["forwarded_words"] = json!(forwarded);
+                binding["query"] = json!({"index":a.query,"symbol":program.functions[a.query].name,"argument":a.key,"theorem":format!("{label}_query")});
             }
             if let ProofPlan::Initialized(m) = &plan {
                 binding["observation"] = json!("initialized-recursive-image");
@@ -327,6 +391,17 @@ pub(in super::super::super) fn emit(
                     binding["forwarded_words"] = json!(forwarded);
                 }
             }
+            let control = match &plan {
+                ProofPlan::Initialized(m) => m.control,
+                ProofPlan::Composed(c) => match &c.second {
+                    spine::Reader::Initialized(m) => m.control,
+                    _ => forwarded,
+                },
+                _ => forwarded,
+            };
+            if control != forwarded {
+                binding["initial_offset"] = json!(control);
+            }
             // Carry the already proved unsigned sequence bound onto
             // the very same returned image. No byte-store claim follows.
             let mut limit = String::new();
@@ -334,7 +409,7 @@ pub(in super::super::super) fn emit(
             if let Some(c) = proof
                 .capacity
                 .as_ref()
-                .filter(|c| (1..=forwarded).contains(&c.budget))
+                .filter(|c| (1 + usize::from(state.is_some())..=arguments).contains(&c.budget))
             {
                 let capacity = c.theorem(n);
                 let suffix = ".2".repeat(proof.entries.len());
@@ -352,10 +427,15 @@ pub(in super::super::super) fn emit(
             let (start, subject) = if let ProofPlan::Composed(c) = &plan {
                 let before = format!("{label}_prior");
                 writeln!(text, "namespace Prior").unwrap();
+                let prior_words = if matches!(&c.first, spine::Producer::Forwarded(_)) {
+                    forwarded
+                } else {
+                    0
+                };
                 images(text, program, k, c.middle, false);
                 writeln!(
                     text,
-                    "def entry : HaleWasm.Heap.Spine.Entry := ⟨{},{},{},{},0⟩",
+                    "def entry : HaleWasm.Heap.Spine.Entry := ⟨{},{},{},{},{prior_words}⟩",
                     lean_list(program.functions[c.inner].name.as_bytes()),
                     lean_list(self::copier(program, c.middle).as_bytes()),
                     layout(program, k),
@@ -363,7 +443,15 @@ pub(in super::super::super) fn emit(
                 )
                 .unwrap();
                 copy(&before, text, program, c.middle);
-                self::worker(&before, text, program, k, c.inner, &c.first);
+                match &c.first {
+                    spine::Producer::Forwarded(g) => {
+                        machine::forwarded(&before, &before, text, program, k, g, None)
+                    }
+                    spine::Producer::Map(rs) => {
+                        self::worker(&before, text, program, k, c.inner, rs)
+                    }
+                    spine::Producer::Writer(w) => builder::emit(&before, text, program, k, c, w),
+                }
                 writeln!(text, "end Prior").unwrap();
                 (c.middle, "Prior.")
             } else {
@@ -372,7 +460,7 @@ pub(in super::super::super) fn emit(
             images(text, program, start, j, !subject.is_empty());
             writeln!(
                 text,
-                "def {evidence} : HaleWasm.Heap.Spine.Entry := ⟨{},{},{},{},{forwarded}⟩\ndef entry := {evidence}",
+                "def {evidence} : HaleWasm.Heap.Spine.Entry := ⟨{},{},{},{},{control}⟩\ndef entry := {evidence}",
                 lean_list(name.as_bytes()),
                 lean_list(copier.as_bytes()),
                 layout(program, start),
@@ -381,10 +469,25 @@ pub(in super::super::super) fn emit(
             .unwrap();
             copy(&label, text, program, j);
             match &plan {
+                ProofPlan::Accumulating(a) => accumulator::emit(&label, text, program, k, *i, a),
                 ProofPlan::Direct(rows) => self::worker(&label, text, program, k, *i, rows),
                 ProofPlan::Composed(c) => {
                     let after = format!("{label}_last");
                     match &c.second {
+                        spine::Reader::Guarded(g) => {
+                            machine::forwarded(
+                                &after,
+                                &label,
+                                text,
+                                program,
+                                start,
+                                g,
+                                Some((c.inner, k)),
+                            );
+                            writeln!(text,"theorem _root_.{label}_map (x : D{k}){bind} :
+    ProcessBoth artifactBytes Prior.entry entry {} (Prior.Input.image x) (Output.image (f{i} x{args})) :=
+  ⟨_, {label}_prior_map x{args}, {after}_map x{args}⟩",lean_list(&params)).unwrap();
+                        }
                         spine::Reader::Map(rows) => {
                             self::worker_map(&after, &label, text, program, start, c.outer, rows);
                             writeln!(
@@ -398,11 +501,16 @@ pub(in super::super::super) fn emit(
                         }
                         spine::Reader::Initialized(m) => {
                             machine::worker(&after, &label, text, program, start, c.outer, m);
+                            let rel = if matches!(&c.first, spine::Producer::Writer(_)) {
+                                "ProcessWrites artifactBytes Prior.entry Prior.names entry"
+                            } else {
+                                "ProcessAfter artifactBytes Prior.entry entry"
+                            };
                             writeln!(
                                 text,
-                                "theorem _root_.{label}_map (x : D{k}) :
-    ProcessAfter artifactBytes Prior.entry entry {} (Prior.Input.image x) (Output.image (f{i} x)) :=
-  ⟨_, {label}_prior_map x, {after}_map (f{} x)⟩",
+                                "theorem _root_.{label}_map (x : D{k}){bind} :
+    {rel} {} (Prior.Input.image x) (Output.image (f{i} x{args})) :=
+  ⟨_, {label}_prior_map x, {after}_map (f{} x){args}⟩",
                                 machine::words(m),
                                 c.inner
                             )
@@ -414,12 +522,17 @@ pub(in super::super::super) fn emit(
                     machine::worker(&label, &label, text, program, k, *i, m)
                 }
             }
+            let held = if state.is_some() {
+                format!(" ({ns}.State.image x1) {}", lean_list(&params[1..]))
+            } else {
+                String::new()
+            };
             writeln!(
                 text,
                 "end {ns}
 open HaleIR.Equations{n} {ns} in
 theorem {root} (x : D{k}){bind} :
-    HaleWasm.Heap.Spine.{relation} ({ns}.{subject}Input.image x) ({ns}.Output.image (f{reference} x{args})){limit} := by
+    HaleWasm.Heap.Spine.{relation} ({ns}.{subject}Input.image x){held} ({ns}.Output.image (f{reference} x{args})){limit} := by
 {establish}  have same : f{i} x{args} = f{reference} x{args} := c_{n}.2.2{member}.1 {input} trivial
   rw [← same]
   exact {label}_map x{args}"

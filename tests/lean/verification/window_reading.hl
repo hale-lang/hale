@@ -1,0 +1,52 @@
+// The reader is given a bounded copy of the samples. A valid position
+// in the copy reads the same twelve low bits as the original line.
+type Line { node: Link = Link::End; }
+type Link = enum { End, Sample(Int, Line) };
+fn item(x: Int, xs: Line) -> Line { return Line { node: Link::Sample(x, xs) }; }
+fn front(xs: Line, room: Int) -> Line {
+    return match xs.node {
+        Link::End -> Line { node: Link::End },
+        Link::Sample(x, tail) -> if room == 0 {
+            Line { node: Link::End }
+        } else {
+            item(x, front(tail, room - 1))
+        },
+    };
+}
+fn reading(xs: Line, pos: Int) -> Int {
+    return match xs.node {
+        Link::End -> -1,
+        Link::Sample(x, rest) -> if pos == 1 { x & 4095 } else { reading(rest, pos - 1) },
+    };
+}
+fn scan(xs: Line, pos: Int, room: Int) -> Int {
+    return match xs.node {
+        Link::End -> -1,
+        Link::Sample(x, rest) -> if pos < 1 {
+                -1
+        } else {
+            if pos > room {
+                    -1
+            } else {
+                if pos == 1 { x & 4095 } else { scan(rest, pos - 1, room - 1) }
+            }
+        },
+    };
+}
+fn sample(xs: Line, pos: Int, room: Int) -> Int {
+    return scan(front(xs, room), pos, room);
+}
+fn expected(xs: Line, pos: Int, room: Int) -> Int {
+    return if pos < 1 { -1 } else { if pos > room { -1 } else { reading(xs, pos) } };
+}
+group readers = { sample };
+claims {
+    sampleValue: require refines(all readers, expected);
+}
+fn main() {
+    let xs = item(4098, item(8201, Line { node: Link::End }));
+    println(
+        sample(xs, 2, 2) + sample(xs, 1, 0) + sample(xs, 7, 9) + scan(xs, 37, 44)
+            + sample(xs, -2, 7),
+    );
+}

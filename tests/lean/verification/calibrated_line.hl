@@ -1,0 +1,52 @@
+// Discard the last reserved reading and apply the calibration once.
+// An increasing phase word may wrap before it reaches the stop mark.
+type Line { node: Link = Link::End; }
+type Link = enum { End, Sample(Int, Line) };
+
+fn item(x: Int, xs: Line) -> Line { return Line { node: Link::Sample(x, xs) }; }
+
+fn calibrate(xs: Line, phase: Int) -> Line {
+    return match xs.node {
+        Link::End -> Line { node: Link::End },
+        Link::Sample(x, tail) -> if phase == 15 {
+            Line { node: Link::End }
+        } else {
+            item(x + 7, calibrate(tail, phase + 1))
+        },
+    };
+}
+fn release(xs: Line, phase: Int) -> Line {
+    return match xs.node {
+        Link::End -> Line { node: Link::End },
+        Link::Sample(x, rest) -> if phase == 15 {
+            Line { node: Link::End }
+        } else {
+            if phase + 1 == 15 {
+                Line { node: Link::End }
+            } else {
+                item(x, release(rest, phase + 1))
+            }
+        },
+    };
+}
+fn readings(xs: Line, phase: Int) -> Line {
+    return release(calibrate(xs, phase), phase);
+}
+fn reference(xs: Line, phase: Int) -> Line {
+    return if phase == 15 { Line { node: Link::End } } else { calibrate(xs, phase + 1) };
+}
+group views = { readings };
+claims {
+    calibrated: require refines(all views, reference);
+}
+
+fn first(xs: Line) -> Int {
+    return match xs.node {
+        Link::End -> 0,
+        Link::Sample(x, rest) -> x,
+    };
+}
+fn main() {
+    let xs = item(10, item(20, Line { node: Link::End }));
+    println(first(readings(xs, 12)) + first(readings(xs, 14)) + first(readings(xs, 15)));
+}

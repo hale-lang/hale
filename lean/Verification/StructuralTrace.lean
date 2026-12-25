@@ -23,6 +23,7 @@ inductive Plan where
   | resume (args : List Term) (emit : Option (Nat × List (Option Term)))
   | expand (rows : List (Nat × List (Option Term)))
   | suffix (head tail : Row)
+  | srem (slot : Nat) (dividend : Term) (divisor : Nat) (next : Plan)
   | reject
   deriving Repr
 
@@ -33,10 +34,10 @@ def Plan.eval (xs : List W) : Plan → Option Row
     some ⟨tag,fs.map (Option.map (Term.eval 128 (fun _ => 8) (environment xs)))⟩
   | .fork c l r =>
     if c.holds 128 (fun _ => 8) (environment xs) then l.eval xs else r.eval xs
-  | .expand .. | .suffix .. | .resume .. | .reject => none
+  | .expand .. | .suffix .. | .resume .. | .srem .. | .reject => none
 
 private inductive Cell where
-  | arena | scratch | wrapper | payload | child | result | copied
+  | arena | scratch | wrapper | payload | child | result | copied | held
   | block (site bytes : Nat)
   | scalar (expr : Term)
 
@@ -44,11 +45,13 @@ private structure Frame where
   args : List Cell
   sites : List (Option Cell) := []
   writes : List ((Nat × Nat) × Cell) := []
-  live : Bool := false
-  caller : Bool := false
+  temporaries : Nat := 0
+  scopes : List (Nat × Bool) := []
   child : Bool := false
   arguments : List Term := []
   result : Option Plan := none
+
+private def Frame.live (s : Frame) : Bool := !s.scopes.isEmpty
 
 private def Frame.get (s : Frame) : Term → Option Cell
   | .arg j => s.args[j]?
@@ -103,7 +106,7 @@ private def put (s : Frame) (a : Term) (k : Nat) (v : Term) : Option Frame := do
     | 8 => (scalar s v).map Cell.scalar
     | _ => none
   match k,d,c with
-  | 4,_,.block .. | 4,0,.scalar (.lit _) | 4,_,.result | 8,_,.scalar _ => guard (d != 0 || k == 4)
+  | 4,_,.block .. | 4,0,.scalar (.lit _) | 4,_,.result | 4,_,.held | 8,_,.scalar _ => guard (d != 0 || k == 4)
   | _,_,_ => none
   return {s with writes := ((id,d),c) :: s.writes}
 
@@ -176,15 +179,20 @@ private structure Code where
   roles : List (Int × Trace.Role)
   output : Layout
 
+-- Both image-producing workers and scalar queries recurse on the
+-- actual child. Keep every word in the order supplied by the call.
+private def descend (s : Frame) (args : List Term) : Option (Option Cell × Frame) := do
+  let a::x::rest := args | none
+  let some .arena := s.get a | none
+  let some .child := s.get x | none
+  guard (!s.child && s.result.isNone && args.length == s.args.length)
+  return (some .result,{s with child := true, arguments := ← rest.mapM (scalar s)})
+
 private def call (c : Code) (s : Frame) (f : Int) (args : List Term) :
     Option (Option Cell × Frame) := do
   if f == c.self && !s.child && s.result.isNone then
     match c.copy,args with
-    | some _,a :: x :: rest =>
-      let some .arena := s.get a | none
-      let some .child := s.get x | none
-      guard (args.length == s.args.length)
-      return (some .result,{s with child := true, arguments := ← rest.mapM (scalar s)})
+    | some _,_ => return ← descend s args
     | none,[x,a] =>
       let some .arena := s.get a | none
       let some .child := s.get x | none
@@ -197,18 +205,28 @@ private def call (c : Code) (s : Frame) (f : Int) (args : List Term) :
       guard (0 < n && n < 2^32)
       return (some (.block s.sites.length n),s)
     | .create,[.arena] =>
-      guard (!s.live && !s.caller)
-      return (some .scratch,{s with live := true})
+      -- An inlined helper can create another scratch arena. The
+      -- parent is still the only allocation and copy destination.
+      return (some .scratch,{s with scopes := (s.sites.length,false) :: s.scopes})
     | .set,[.arena] =>
-      guard s.live
-      return (none,{s with caller := true})
+      let (j,false)::rest := s.scopes | none
+      return (none,{s with scopes := (j,true)::rest})
     | .release,[.scratch] =>
-      guard (s.live && s.caller)
-      return (none,{s with live := false})
+      let [.result j] := args | none
+      let (k,true)::rest := s.scopes | none
+      guard (j == k)
+      return (none,{s with scopes := rest})
     | _,_ => none
   let some copier := c.copy | none
   let [v,.arena] := vs | none
-  guard (f == copier && s.result.isNone)
+  guard (f == copier)
+  if s.result.isSome then
+    -- Only the previous copy can feed the next copy. Retire its
+    -- site so neither a later call nor the return can use it again.
+    -- Runs.repeat_copy justifies reusing the very same image.
+    let .copied := v | none
+    let [.result j,_] := args | none
+    return (some .copied,{s with sites := s.sites.set j none})
   if let .result := v then
     guard (s.child && !s.arguments.isEmpty && s.writes.isEmpty)
     return (some .copied,{s with result := some (.resume s.arguments none)})
@@ -240,10 +258,24 @@ private def follow (c : Code) (tag : Nat) (fields : List Bool) : Tree → Frame 
       | some (.done t xs) => .done t xs
       | _ => .reject
     | _,_,_ => .reject
+  | .step (.call (-129) [v,.lit k] []) rest,s =>
+    -- Trace reserves -0x81 for i64.rem_s. A Wasm function index is
+    -- unsigned. No division by zero or substitution of unsigned rem.
+    match scalar s v with
+    | some x =>
+      if c.copy.isSome && s.args.length > 2 && k > 0 && k < 2^64 then
+        -- The stage environment contains the input word followed by
+        -- all registers except the fixed control. Each instruction
+        -- extends it by one word, checked again by act.
+        let i := s.args.length - 2 + s.temporaries
+        .srem i x k (follow c tag fields rest {s with
+          temporaries := s.temporaries + 1, sites := s.sites ++ [some (.scalar (.arg i))]})
+      else .reject
+    | none => .reject
   | .step e rest,s =>
     match step c tag fields s e with
     | none => .reject
-    | some (a,u) => follow c tag fields rest {u with sites := s.sites ++ [a]}
+    | some (a,u) => follow c tag fields rest {u with sites := u.sites ++ [a]}
   | .branch b y n,s =>
     match test s b with
     | none => .reject
@@ -293,8 +325,22 @@ def readPlan (b : Bytes) (e : Entry) (mode : Mode) (tag : Nat) (extra : List Ter
   let t ← Trace.structuralBody b id [arena] create
   return follow ⟨id,copy,rt,e.output⟩ tag fields t {args}
 
+-- The kernel already checks the copier on every constructor. Keep
+-- exactly the plans forwarding the same tag and each field in place.
+private def slots (fs : List Bool) : List (Option Term) :=
+  fs.zipIdx.map fun (child,i) => if child then none else some (.arg i)
+
 def plan (b : Bytes) (e : Entry) (mode : Mode) (tag : Nat) : Plan :=
-  (readPlan b e mode tag).getD .reject
+  let p := (readPlan b e mode tag).getD .reject
+  match mode with
+  | .worker => p
+  | .copy =>
+    match e.output[tag]? with
+    | none => .reject
+    | some fs =>
+      match p with
+      | .done j ts => if j = tag ∧ ts = slots fs then .done j ts else .reject
+      | _ => .reject
 
 -- The fields in a frame use offsets 4+8*j in the pointed-to payload.
 -- The wrapper and reference slots are four bytes, the words eight.
@@ -346,6 +392,48 @@ inductive Runs (b : Bytes) (e : Entry) : Mode → Image → Image → Prop where
       Runs b e .copy (head.image (tail.image (.word 0))) v →
       Runs b e .worker (.node tag []) v
 
+private theorem copy_row {b : Bytes} {e : Entry} {r s : Row} (fit : Fits e .copy r)
+    (ok : (plan b e .copy r.tag).eval r.words = some s) : r = s := by
+  unfold Fits at fit
+  simp only [plan, fit] at ok
+  split at ok <;> try contradiction
+  split at ok <;> try contradiction
+  rename_i eq
+  rw [eq.1, eq.2] at ok
+  rw [← Option.some.inj ok]
+  obtain ⟨tag,fields⟩ := r
+  congr 1
+  apply List.ext_getElem
+  · simp [slots]
+  · intro i h k
+    simp only [slots, List.getElem_map, List.getElem_zipIdx, Nat.zero_add]
+    cases f : fields[i] <;>
+      simp [Term.eval, environment, Row.words, List.getElem?_eq_getElem h, f]
+
+theorem Runs.copy_eq {b : Bytes} {e : Entry} {x y : Image}
+    (run : Runs b e .copy x y) : x = y := by
+  generalize same : Mode.copy = m at run
+  induction run with
+  | leaf fit ok _ _ eq _ =>
+    cases same
+    rw [copy_row fit ok, eq rfl]
+  | next fit ok _ _ _ eq _ ih _ =>
+    cases same
+    rw [copy_row fit ok, ih rfl, eq rfl]
+  | expand | suffix => contradiction
+
+def Copies (b : Bytes) (e : Entry) : Nat → Image → Image → Prop
+  | 0,x,y => x = y
+  | n+1,x,y => ∃ z, Runs b e .copy x z ∧ Copies b e n z y
+
+theorem Runs.repeat_copy {b : Bytes} {e : Entry} {x y : Image}
+    (run : Runs b e .copy x y) (n : Nat) : Copies b e (n+1) x y := by
+  have eq := run.copy_eq
+  subst y
+  induction n with
+  | zero => exact ⟨x,run,rfl⟩
+  | succ n ih => exact ⟨x,run,ih⟩
+
 -- This relation concerns two linked entries invoked in sequence.
 -- It does not assert a call site, a fused entry or a particular caller.
 def Composed (b : Bytes) (first second : Entry) (x z : Image) : Prop :=
@@ -393,12 +481,12 @@ private theorem limited_eval {k : Nat} (x : W) (xs : List W) {t : Term} (h : lim
 def Plan.limitedTo (k : Nat) : Plan → Bool
   | .done _ fs => fs.all fun f => f.all (limited k)
   | .fork t y n => limited k t.a && limited k t.b && y.limitedTo k && n.limitedTo k
-  | .expand .. | .suffix .. | .resume .. | .reject => false
+  | .expand .. | .suffix .. | .resume .. | .srem .. | .reject => false
 
 private theorem factor {k : Nat} (x : W) (xs : List W) {p : Plan} (h : p.limitedTo k) :
     p.eval (x::xs) = p.eval [x &&& BitVec.ofNat 64 k] := by
   induction p with
-  | reject | expand | suffix | resume => contradiction
+  | reject | expand | suffix | resume | srem => contradiction
   | fork t y n ih jh =>
     simp only [Plan.limitedTo,Bool.and_eq_true] at h
     simp only [Plan.eval,Test.holds,limited_eval x xs h.1.1.1,limited_eval x xs h.1.1.2,ih h.1.2,jh h.2]
