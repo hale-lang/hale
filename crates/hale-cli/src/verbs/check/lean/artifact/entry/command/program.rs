@@ -265,7 +265,11 @@ fn tables(
 }
 
 /// The same data as Lean literals: address, size and bytes.
-pub(in super::super) fn constants(file: &object::File<'_>, w: &Window<'_>, arm: bool) -> Result<String, String> {
+pub(in super::super) fn constants(
+    file: &object::File<'_>,
+    w: &Window<'_>,
+    arm: bool,
+) -> Result<String, String> {
     let rows = tables(file, w, arm)?
         .iter()
         .map(|(a, d)| format!("({a},{},{})", d.len(), number(d)))
@@ -361,10 +365,10 @@ fn relation(text: &mut String, source: &Source<'_>, ns: &str, linked: &BTreeMap<
         text,
         "/-- The call was this one: it went to the function's linked address
     with the call's arguments, except for `omitted` words that are the
-    same in every source call (`passed`). The answer is the check that it
-    returned the call's value. -/
+    same in every source call (`passed`). The answer has the words the
+    function may read and the check that it returned the call's value. -/
 def answers (t : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) (omitted : Nat) :
-    (Σ A : Type, Request A) → Option Returns"
+    (Σ A : Type, Request A) → List (List (Option Nat) × Returns)"
     )
     .unwrap();
     let holds = |s: &Sort, heap: &str, value: &str, place: &str| match s {
@@ -374,12 +378,7 @@ def answers (t : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) (omitted
     for i in order {
         let f = &program.functions[*i];
         let Some(address) = linked.get(i) else {
-            writeln!(
-                text,
-                "  | ⟨_,.r{i}{}⟩ => none",
-                " _".repeat(f.inputs.len())
-            )
-            .unwrap();
+            writeln!(text, "  | ⟨_,.r{i}{}⟩ => []", " _".repeat(f.inputs.len())).unwrap();
             continue;
         };
         let xs = (0..f.inputs.len())
@@ -402,10 +401,9 @@ def answers (t : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) (omitted
         writeln!(
             text,
             "  | ⟨_,.r{i}{xs}⟩ => match t == {address} with
-    | true => match passed omitted [{checks}] args.tail with
-      | true => some fun v next => {}
-      | false => none
-    | false => none",
+    | true => (passed omitted [{checks}] args.tail).map fun words =>
+      (args.take 1 ++ words,fun v next => {})
+    | false => []",
             holds(&f.result, "next", &format!("(f{i}{xs})"), "v")
         )
         .unwrap();
@@ -414,20 +412,19 @@ def answers (t : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) (omitted
         .iter()
         .map(|(i, address)| {
             let f = &program.functions[*i];
-            format!("({address},{},{})", f.inputs.len(), words(f).count())
+            format!("({address},{})", words(f).count())
         })
         .collect::<Vec<_>>()
         .join(",");
     writeln!(
         text,
         "/-- A call of a source function is one the source command makes. The
-    table has each linked address with the number of its arguments and
-    how many of them are words. -/
+    table has each linked address with the number of its arguments that
+    are words. -/
 def fromSource (t : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) :
     List (List (Option Nat) × Returns) :=
-  match ([{table}] : List (Nat × Nat × Nat)).lookup t with
-  | some (arity,words) =>
-    ways (fun omitted => commandCalls.filterMap (answers t args h omitted)) args arity (words+1) 0
+  match ([{table}] : List (Nat × Nat)).lookup t with
+  | some words => ways (fun omitted => commandCalls.flatMap (answers t args h omitted)) (words+1) 0
   | none => [(args,fun _ _ => true)]
 end {ns}"
     )

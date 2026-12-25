@@ -123,6 +123,13 @@ def scalar (im : Image) (s : CPU) (pc rex op : Nat) : Option CPU := do
     return ({s with pc := pc+n} : CPU).put (op-0xb8+8*(rex%2)) imm
   if op == 0xc6 then return ← storeImm im s pc rex 1
   if op == 0xc7 && !wide then return ← storeImm im s pc rex 4
+  if op == 0x84 then
+    -- TEST of a byte register with itself.
+    let a ← operand im s pc rex 0
+    guard (a.direct && a.reg == a.rm && a.rm != 4 && (rex != 0 || a.rm < 4))
+    let x ← s.get a.rm <|> s.low.lookup a.rm
+    guard (x < queue)
+    return {s with pc := a.next, order := some (compare (signed (x%256) 8) 0), equalityOnly := false}
   let bytes := if op == 0x83 then 1 else if op == 0x81 || op == 0xc7 then 4 else 0
   let a ← operand im s pc rex bytes
   let next := a.next+bytes
@@ -257,12 +264,13 @@ def step (im : Image) (s : CPU) (first : Nat) : Option CPU := do
       let v ← s.store im sp a.rm 16 0
       return {v with pc := a.next}
     if ext ≥ 0x90 && ext ≤ 0x9f then
-      -- SETcc of the low byte of a known word.
+      -- SETcc of the low byte. A runtime address keeps no known word.
       let a ← operand im s (p+1) rex 0
       guard (a.direct && a.rm != 4 && (rex != 0 || a.rm < 4))
-      let x ← s.get a.rm
-      guard (x < queue)
       let bit := if ← cond s (ext%16) then 1 else 0
+      let x := (s.get a.rm).getD queue
+      if x ≥ queue then
+        return {s with pc := a.next, regs := s.regs.filter (·.1 != a.rm), low := (a.rm,bit) :: s.low}
       return ({s with pc := a.next} : CPU).put a.rm (x - x%256 + bit)
     if rex == 0 && (ext == 0x28 || ext == 0x10) then
       -- MOVAPS and MOVUPS of two known words into XMM0.

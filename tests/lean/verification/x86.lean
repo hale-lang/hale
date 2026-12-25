@@ -45,6 +45,25 @@ example : replayAcross 0x200c448b48fffffff0c1c7481024448948 17 = some 5 := by de
 -- stored to. mov rcx,-16; mov rax,[rsp+rcx*8]
 example : replayAcross 0xcc048b48fffffff0c1c748 11 = none := by decide +kernel
 
+-- SETcc on a register that holds a runtime address leaves a register
+-- with a known low byte and no known word. A call keeps the byte only in
+-- a register it preserves, and a new word replaces it.
+private def replayByte (bytes n : Nat) (o : Ordering) : Option (Option Ordering × Option Nat) := do
+  let im : Image := ⟨0,n,bytes,[(0x100,.quiet)],[],[],[],[],0,0,[]⟩
+  let s ← stepsTo im 4 { pc := 0, regs := [(0,handle 0),(3,handle 0),(4,stack-32)], order := some o }
+  return (s.order,s.get 3)
+
+-- sete bl; call; test bl,bl
+example : [Ordering.eq,.gt].map (replayByte 0xdb84000000f8e8c3940f 10) =
+    [some (some .gt,none),some (some .eq,none)] := by decide +kernel
+-- sete al; call; test al,al
+example : replayByte 0xc084000000f8e8c0940f 10 .eq = none := by decide +kernel
+-- sete bl; xor ebx,ebx; test bl,bl
+example : replayByte 0xdb84db31c3940f 7 .eq = some (some .eq,some 0) := by decide +kernel
+-- test bl,bl of an address, and test bh,bh after sete bl.
+example : replayByte 0xdb84 2 .eq = none := by decide +kernel
+example : replayByte 0xff84c3940f 5 .eq = none := by decide +kernel
+
 -- Initial-exec TLS. Only the two relocated words are readable. A GOT
 -- address is relative to the end of the instruction, not its start.
 private def replayTLS (bytes n reg : Nat) : Option Nat := do

@@ -7032,12 +7032,12 @@ model leaves the command out.
   calls occur in the same order or number, since the optimizer may
   inline or merge them. When every source call of a function passes
   the same word in one place, the optimizer may build that word into
-  the function. A linked call may then leave it out. The other
-  arguments must match in order, and the result must be the source
-  function's at that word. The function is then run without the words
-  that matched no argument, so one that still reads such a word is
-  refused. When a linked call can stand for several source calls, one
-  that leaves out fewer words is preferred.
+  the function. A linked call may then leave it out, or keep an old word
+  in its place. The other arguments must match in order, and the result
+  must be the source function's at that word. The function is then run
+  without the words that matched no argument, so one that still reads
+  such a word is refused. A linked call that can stand for several
+  source calls is accepted if it is one of them under these rules.
 * `reference_outcome` names the source theorem for the claim's
   reference. `command_reference` equates the printed word with it, and
   `command_prints` states `HaleIR.PrintsWord` for the reference word.
@@ -8608,9 +8608,9 @@ reason: the method keeps its model evidence, the linked check says
 nothing of it, and nothing is refused on its account. Read today: a
 method with no rejection whose reply is nothing or one integer, on a
 receiver whose signed fields are its own words, and a caller the model
-composes a step for over such a method, and on macOS ARM64 a method
-that can fail and replies nothing or one integer. Open: a method that
-can fail on Linux x86-64, a method of its own that replies a record, a
+composes a step for over such a method, and a method that can fail and
+replies nothing or one integer. Open: a method of its own that replies
+a record, a
 record inside a request record, a child of a child, and a seam the
 compiler folded into its caller, which has no body of its own to
 read. A method that can fail has no `repeats_N` yet.
@@ -8661,9 +8661,32 @@ constructors without a payload included, so a method that fails with
 such a type is open on every target. The source's declaration decides
 this, not the linked file. `Clear` is what the caller owes for the slots: each shares
 no byte with a state word, with one of the receiver's pointers, with a
-given word or with another slot. Read on macOS ARM64. On Linux x86-64
-the flag comes back in a byte register, which that reader does not
-follow yet, so such a method is open there.
+given word or with another slot.
+
+On macOS ARM64 the flag is the word the method returns. On Linux
+x86-64 it comes back in a byte register: the method puts a literal or
+a `SETcc` in the low byte of a register whose other bytes are what the
+caller or an argument left there, and moves that register's low half
+to EAX. Its caller reads the byte. Such a method is read by
+`followSysVBytes`, which reads `SETcc` on a register that holds another
+word than zero as that word with its low byte replaced, and it is held
+to the low byte of what it returns: `handles_N` is `Sends` of
+`hread_N.low8`, the tree of the linked method with every returned word
+cut to its low byte.
+
+```lean
+theorem Tree.low8_run (sp : Nat) (e : Env) :
+    ∀ (t : Tree) (site : Nat) (w : Nat → Nat), t.low8.run sp e site w = t.run sp e site w
+theorem Tree.low8_value (sp : Nat) (e : Env) :
+    ∀ (t : Tree) (site : Nat) (w : Nat → Nat),
+      t.low8.value sp e site w = (t.value sp e site w).map (· &&& 255)
+```
+
+The cut tree makes the events of the linked method and returns the low
+byte of what it returns. So on x86-64 `G` is a statement about that
+byte, and nothing is said of the rest of the word. The readers follow
+`MOV` of a literal to a byte register and to a doubleword in memory
+for this.
 
 A method in a read shape whose instructions the readers do not follow,
 or whose linked body does not agree with its step, refuses the

@@ -260,20 +260,21 @@ example : sysWord [0x53,0x48,0xf7,0xe0,0x48,0x89,0xd3,0x53,0xeb,0x0b,0xb8,1,0,0,
 private def four : List (Bool × (Option Nat → Bool)) :=
   [(false,(· == some 9)),(true,(· == some 2)),(true,(· == some 5)),(false,(· == some 7))]
 
-example : (List.range 4).map (passed · four [some 9,some 7,some 1]) = [false,false,true,false] := by
-  decide +kernel
-example : passed 2 four [some 7,some 9] = false ∧ passed 0 four [some 9,some 2,some 5,some 7] = true := by
-  decide +kernel
-example : passed 0 [(true,(· == some 2)),(false,(· == some 7))] [none,some 7] = true := by decide +kernel
-example : first 2 [some 9,some 7,some 1] = [some 9,some 7,none] := by decide +kernel
+example : (List.range 4).map (passed · four [some 9,some 7,some 1]) =
+    [[],[],[[some 9,some 7,none]],[]] := by decide +kernel
+example : passed 2 four [some 7,some 9] = [] ∧
+    passed 0 four [some 9,some 2,some 5,some 7] = [[some 9,some 2,some 5,some 7]] := by decide +kernel
+-- The register of a word that is built in may be unset or hold an old word.
+example : [none,some 3].map (fun w => passed 0 [(true,(· == some 2)),(false,(· == some 7))] [w,some 7]) =
+    [[[none,some 7]],[[none,some 7]]] := by decide +kernel
 -- Every source call passes 4 and returns 4. A function with the 4 built
 -- in may be called with 5 left in its register. A function that reads the
 -- register may not, even if it returns 4: lea rax,[rsi-1]; ret.
 private def fixedWord (code : List Nat) (rsi : Nat) : Option Nat := do
-  let asks := fun args omitted => if passed omitted [(true,(· == some 4))] args then
-    [fun v _ => v == some 4] else []
+  let asks := fun args omitted => (passed omitted [(true,(· == some 4))] args.tail).map fun words =>
+    (args.take 1 ++ words,fun v _ => v == some 4)
   let p : Program := ⟨[7,6],[(0,readSys [] ⟨0,code.length,packed 8 code,[]⟩)],[],
-    fun _ args _ => ways (asks args.tail) args 1 2 0⟩
+    fun _ args _ => ways (asks args) 2 0⟩
   (← p.enter 0 [some 0,some rsi] {}).1
 
 example : fixedWord [0xb8,4,0,0,0,0xc3] 5 = some 4 := by decide +kernel
@@ -284,11 +285,11 @@ example : fixedWord [0x48,0x89,0xf0,0xc3] 4 = some 4 := by decide +kernel
 -- comes first in the list. A function with the 4 built in,
 -- lea rax,[rsi+4]; ret, may be called with 4 and an old 7 beside it.
 private def twoCalls (calls : List (Nat × Nat)) (code : List Nat) (rsi rdx : Nat) : Option Nat := do
-  let asks := fun args omitted => calls.filterMap fun (a,b) =>
-    if passed omitted [(true,(· == some a)),(false,(· == some b))] args then
-      some fun v _ => v == some (a+b) else none
+  let asks := fun args omitted => calls.flatMap fun (a,b) =>
+    (passed omitted [(true,(· == some a)),(false,(· == some b))] args.tail).map fun words =>
+      (args.take 1 ++ words,fun v _ => v == some (a+b))
   let p : Program := ⟨[7,6,2],[(0,readSys [] ⟨0,code.length,packed 8 code,[]⟩)],[],
-    fun _ args _ => ways (asks args.tail) args 2 3 0⟩
+    fun _ args _ => ways (asks args) 3 0⟩
   (← p.enter 0 [some 0,some rsi,some rdx] {}).1
 
 private def bothOrders := [[(4,4),(4,7)],[(4,7),(4,4)]]
@@ -299,6 +300,52 @@ example : bothOrders.map (twoCalls · [0x48,0x8d,0x46,4,0xc3] 4 7) = [some 8,som
 -- lea rax,[rsi+rdx-3]; ret returns 8 too, and it reads the old 7.
 example : bothOrders.map (twoCalls · [0x48,0x8d,0x44,0x16,0xfd,0xc3] 4 7) = [none,none] := by
   decide +kernel
+-- f(a,b) = g(b,a,b) and g(x,c,y) = x+c+y, called as f(4,4) and f(4,7).
+-- The linked f takes b alone: mov rcx,rsi; push rax; call g; pop rcx; ret.
+-- The linked g has the 4 built in: lea rax,[rsi+rcx+4]; ret. An old 7 in
+-- RDX reaches both. It makes the first call look like f(4,7), and it is
+-- not a word that g may read: lea rax,[rcx+rdx+1]; ret gives 12 as well.
+private def nested (calls : List (Nat × Nat)) (g : List Nat) (b : Nat) : Option Nat := do
+  let f := [0x48,0x89,0xf1,0x50,0xe8,0xf7,0,0,0,0x59,0xc3]
+  let read := fun (words : List (Option Nat)) (r : Nat) =>
+    (some 0 :: words,(fun v _ => v == some r : Returns))
+  let asks := fun t args omitted => calls.flatMap fun (a,b) =>
+    if t == 0 then
+      (passed omitted [(true,(· == some a)),(false,(· == some b))] args).map (read · (2*b+a))
+    else (passed omitted [(false,(· == some b)),(true,(· == some a)),(false,(· == some b))] args).map
+      (read · (2*b+a))
+  let p : Program := ⟨[7,6,2,1],[(0,readSys [256] ⟨0,f.length,packed 8 f,[]⟩),
+      (256,readSys [0] ⟨256,g.length,packed 8 g,[]⟩)],[],
+    fun t args _ => ways (asks t args.tail) 3 0⟩
+  (← p.enter 0 [some 0,some b,some 7,none] {}).1
+
+example : bothOrders.map (nested · [0x48,0x8d,0x44,0x0e,4,0xc3] 4) = [some 12,some 12] := by
+  decide +kernel
+example : bothOrders.map (nested · [0x48,0x8d,0x44,0x0e,4,0xc3] 7) = [some 18,some 18] := by
+  decide +kernel
+example : bothOrders.map (nested · [0x48,0x8d,0x44,0x11,1,0xc3] 4) = [none,none] := by
+  decide +kernel
+-- Neither way has all the words of the other, and only the second one
+-- computes: f(9,4,7) as [9,old 7,7], or as [9,7] with an old 7 behind it.
+-- lea rax,[rsi+rdx]; ret and lea rax,[rsi+rcx]; ret are both that call.
+private def eitherPlace (code : List Nat) : Option Nat := do
+  let asks := fun args omitted =>
+    (passed omitted [(false,(· == some 9)),(true,(· == some 4)),(false,(· == some 7))] args).map
+      fun words => (some 0 :: words,fun v _ => v == some 16)
+  let p : Program := ⟨[7,6,2,1],[(0,readSys [] ⟨0,code.length,packed 8 code,[]⟩)],[],
+    fun _ args _ => ways (asks args.tail) 4 0⟩
+  (← p.enter 0 [some 0,some 9,some 7,some 7] {}).1
+example : [[0x48,0x8d,0x04,0x16,0xc3],[0x48,0x8d,0x04,0x0e,0xc3]].map eitherPlace =
+    [some 16,some 16] := by decide +kernel
+-- lea rax,[rdx+rcx+2]; ret needs the words of both.
+example : eitherPlace [0x48,0x8d,0x44,0x0a,2,0xc3] = none := by decide +kernel
+
+-- mov rcx,rax; movzx eax,ch; ret reads the second byte. With REX the
+-- same number is BPL: mov rbp,rax; movzx eax,bpl.
+example : sysWord [0x48,0x89,0xc1,0x0f,0xb6,0xc5,0xc3] 0xabcd12 = some 0xcd := by decide +kernel
+example : sysWord [0x55,0x48,0x89,0xc5,0x40,0x0f,0xb6,0xc5,0x5d,0xc3] 0xabcd12 = some 0x12 := by
+  decide +kernel
+
 -- push r12; mov r12d,8; mov ecx,1; push 7; push 3; shlx rax,[rsp+r12],rcx;
 -- add rsp,16; pop r12; ret. The index is part of the address, and this
 -- form is not read. Without the index it shifts the 3.

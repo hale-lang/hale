@@ -95,32 +95,27 @@ fn a_method_with_a_model_step_is_held_to_it_on_its_linked_body() {
     }
     // `remove` can fail and replies nothing. It returns whether it
     // failed and writes the error's number, four bytes, through the
-    // pointer after its argument. On ARM64 it is held to the model's
-    // guarded step. On x86-64 the flag comes back in a byte register,
-    // which that reader does not follow yet, so it is open there.
+    // pointer after its argument, and it is held to the model's
+    // guarded step. On ARM64 the flag is the word it returns. On
+    // x86-64 the flag is in a byte register and the rest of the word
+    // is what that register held, so the method is held to the low
+    // byte of what it returns. The slot arrives in X2, and in RDX,
+    // which is register 2 as well.
     let remove = row("Store::remove");
-    if arm {
-        assert_eq!(remove["status"], "linked", "{remove}");
-        assert_eq!(remove["fails"], true, "{remove}");
-        let e = entry("Store::remove");
-        assert_eq!(e["slots"], serde_json::json!([[2, 4]]), "{e}");
-        assert_eq!(e["errors"], serde_json::json!([["Fault::Missing", 0]]), "{e}");
-    } else {
-        assert_eq!(remove["status"], "open", "{remove}");
-        assert!(remove["reason"].as_str().unwrap().contains("can fail"), "{remove}");
-    }
+    assert_eq!(remove["status"], "linked", "{remove}");
+    assert_eq!(remove["fails"], true, "{remove}");
+    let e = entry("Store::remove");
+    assert_eq!(e["slots"], serde_json::json!([[2, 4]]), "{e}");
+    assert_eq!(e["errors"], serde_json::json!([["Fault::Missing", 0]]), "{e}");
     // `lower` can fail and replies a word, so it has two slots: the
-    // reply's, eight bytes, then the error's.
+    // reply's, eight bytes, then the error's, in X3 or in RCX, which
+    // is register 1.
     let lower = row("Store::lower");
-    if arm {
-        assert_eq!(lower["status"], "linked", "{lower}");
-        let e = entry("Store::lower");
-        assert_eq!(e["slots"], serde_json::json!([[2, 8], [3, 4]]), "{e}");
-        assert_eq!(e["errors"], serde_json::json!([["Fault::Taken", 1]]), "{e}");
-    } else {
-        assert_eq!(lower["status"], "open", "{lower}");
-        assert!(lower["reason"].as_str().unwrap().contains("can fail"), "{lower}");
-    }
+    assert_eq!(lower["status"], "linked", "{lower}");
+    let e = entry("Store::lower");
+    let error_slot = if arm { 3 } else { 1 };
+    assert_eq!(e["slots"], serde_json::json!([[2, 8], [error_slot, 4]]), "{e}");
+    assert_eq!(e["errors"], serde_json::json!([["Fault::Taken", 1]]), "{e}");
     // `get` asserts no `@idempotent`, so the model gives it no step.
     assert!(rows.iter().all(|r| r["method"] != "Store::get"), "{a}");
     assert_eq!(rows.len(), 9, "{a}");
@@ -128,9 +123,16 @@ fn a_method_with_a_model_step_is_held_to_it_on_its_linked_body() {
     assert_eq!(artifact.matches("    HaleTrace.Answers .eight ").count(), 5);
     assert_eq!(artifact.matches("HaleTrace.Reply.ofOption (method_").count(), 3);
     assert_eq!(artifact.matches("    HaleTrace.Repeats .eight ").count(), 5);
+    assert_eq!(artifact.matches("    HaleTrace.Sends .eight ").count(), 2);
+    // On x86-64 each of the two is read with the byte forms and held
+    // to the low byte of what it returns.
     assert_eq!(
-        artifact.matches("    HaleTrace.Sends .eight ").count(),
-        if arm { 2 } else { 0 }
+        artifact.matches(" := HaleTrace.followSysVBytes ").count(),
+        if arm { 0 } else { 2 }
+    );
+    assert_eq!(
+        artifact.matches(": HaleTrace.Tree := hread_").count(),
+        if arm { 0 } else { 2 }
     );
     // What the analysis reads and refuses, on trees built by hand.
     check_examples(&dir, "method-steps");
@@ -176,22 +178,28 @@ fn a_method_with_a_model_step_is_held_to_it_on_its_linked_body() {
         assert_ne!(code, 0, "{name}: {out} {err}");
         assert!(format!("{out}{err}").contains("Artifact.lean"), "{out} {err}");
     }
-    // A third, where `remove` is linked: it is made to return 0 where
-    // it fails.
-    if arm {
+    // A third: `remove` is made to return 0 where it fails. On x86-64
+    // that is the byte it puts in the flag's register.
+    {
         let e = entry("Store::remove");
         let at = e["offset"].as_u64().unwrap() as usize;
         let window = e["window"].as_u64().unwrap() as usize;
         let mut bytes = original.clone();
         let code = &mut bytes[at..at + window];
-        // mov w_, #1
-        let edited = (0..window / 4).find_map(|i| {
-            let word = u32::from_le_bytes(code[4 * i..4 * i + 4].try_into().unwrap());
-            (word & 0xffff_ffe0 == 0x5280_0020).then(|| {
-                let other = (word & 0x1f) | 0x5280_0000;
-                code[4 * i..4 * i + 4].copy_from_slice(&other.to_le_bytes());
+        let edited = if arm {
+            // mov w_, #1
+            (0..window / 4).find_map(|i| {
+                let word = u32::from_le_bytes(code[4 * i..4 * i + 4].try_into().unwrap());
+                (word & 0xffff_ffe0 == 0x5280_0020).then(|| {
+                    let other = (word & 0x1f) | 0x5280_0000;
+                    code[4 * i..4 * i + 4].copy_from_slice(&other.to_le_bytes());
+                })
             })
-        });
+        } else {
+            // mov bpl, 1
+            (0..window - 3)
+                .find_map(|i| (code[i..i + 3] == [0x40, 0xb5, 0x01]).then(|| code[i + 2] = 0))
+        };
         assert!(edited.is_some(), "no failure flag in `remove`: {e}");
         fs::write(&path, &bytes).unwrap();
         let (code, out, err) = check();
@@ -272,13 +280,13 @@ fn a_handler_over_a_repository_is_held_to_its_composed_step() {
         }
     }
     // The two methods that reply a record stay with the model, and
-    // `remove`, which can fail, is linked where its flag is followed.
+    // `remove`, which can fail, is linked.
     for name in ["Register::create", "Register::put"] {
         let r = rows.iter().find(|r| r["method"] == name).unwrap();
         assert_eq!(r["status"], "open", "{r}");
     }
     let remove = rows.iter().find(|r| r["method"] == "Register::remove").unwrap();
-    assert_eq!(remove["status"], if arm { "linked" } else { "open" }, "{remove}");
+    assert_eq!(remove["status"], "linked", "{remove}");
     let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
     assert_eq!(artifact.matches("    HaleTrace.Answers .eight ").count(), 3);
     assert_eq!(artifact.matches("    HaleTrace.Repeats .eight ").count(), 3);
@@ -502,8 +510,8 @@ fn a_file_that_is_no_artifact_is_refused_and_open_methods_alone_write_no_proof()
     let source = fs::read_to_string(dir.join("main.hl")).unwrap();
     let plain = "@effects(is: { mutates(Reading) }) @idempotent";
     assert_eq!(source.matches(plain).count(), 6);
-    // `remove` can fail and replies nothing, which is read on ARM64, so
-    // it gives up its step as well. `create` and `put` reply a record.
+    // `remove` can fail and replies nothing, which is read, so it
+    // gives up its step as well. `create` and `put` reply a record.
     let removes = "@effects(is: { deletes(Reading) }) @idempotent";
     assert_eq!(source.matches(removes).count(), 1);
     let open = source
@@ -1145,8 +1153,7 @@ fn a_method_claims_name_directly_is_held_to_its_step() {
 /// holds the stored number to that place. With the declaration
 /// reordered in the source and the artifact as it was built before,
 /// the model still names the same rejections and proves what it
-/// proved, and the artifact is refused. On x86-64 a method that can
-/// fail is open, so nothing reads the number there.
+/// proved, and the artifact is refused.
 #[cfg(any(
     all(target_os = "linux", target_arch = "x86_64"),
     all(target_os = "macos", target_arch = "aarch64")
@@ -1156,7 +1163,6 @@ fn an_error_number_is_held_to_its_place_in_the_declaration() {
     if lake().is_none() {
         return;
     }
-    let arm = cfg!(target_arch = "aarch64");
     let (dir, source) = program("tests/lean/verification/store.hl", "error-numbers", &[]);
     let (code, out, err) = check_linked(&dir);
     assert_eq!(code, 0, "{out} {err}");
@@ -1200,12 +1206,8 @@ fn an_error_number_is_held_to_its_place_in_the_declaration() {
     assert_eq!(rows(&model), before);
     // The artifact still stores 0 for `Missing`, which is now second.
     let (code, out, err) = check_linked(&dir);
-    if arm {
-        assert_ne!(code, 0, "{out} {err}");
-        assert!(format!("{out}{err}").contains("Artifact.lean"), "{out} {err}");
-    } else {
-        assert_eq!(code, 0, "{out} {err}");
-    }
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(format!("{out}{err}").contains("Artifact.lean"), "{out} {err}");
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1227,7 +1229,6 @@ fn an_error_type_with_a_payload_variant_leaves_its_methods_open() {
     if lake().is_none() {
         return;
     }
-    let arm = cfg!(target_arch = "aarch64");
     let declared = "type Fault = enum { @not_found Missing, @conflict Taken };";
     let open = |dir: &Path| {
         let (code, out, err) = check_linked(dir);
@@ -1243,11 +1244,7 @@ fn an_error_type_with_a_payload_variant_leaves_its_methods_open() {
                 .clone();
             assert_eq!(r["status"], "open", "{r}");
             let reason = r["reason"].as_str().unwrap();
-            if arm {
-                assert!(reason.contains("handed over as an object"), "{r}");
-            } else {
-                assert!(reason.contains("can fail"), "{r}");
-            }
+            assert!(reason.contains("handed over as an object"), "{r}");
             // No entry is read for it, so no number and no slot is
             // claimed of the linked file.
             assert!(
@@ -1279,17 +1276,15 @@ fn an_error_type_with_a_payload_variant_leaves_its_methods_open() {
     let (dir, source) = program("tests/lean/verification/store.hl", "error-appended", &[]);
     let (code, out, err) = check_linked(&dir);
     assert_eq!(code, 0, "{out} {err}");
-    if arm {
-        let a = manifest(&dir)["artifact"].clone();
-        assert!(
-            a["methods"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|r| r["method"] == "Store::remove" && r["status"] == "linked"),
-            "{a}"
-        );
-    }
+    let a = manifest(&dir)["artifact"].clone();
+    assert!(
+        a["methods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["method"] == "Store::remove" && r["status"] == "linked"),
+        "{a}"
+    );
     assert!(source.contains(declared), "{source}");
     let appended = source.replace(
         declared,
