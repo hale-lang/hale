@@ -10603,11 +10603,17 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     .iter()
                     .map(|t| t.name.name.clone())
                     .collect();
-                return Err(CodegenError::Unsupported(format!(
+                let err = CodegenError::Unsupported(format!(
                     "generic-type dependency cycle or unresolvable \
                      dep among synthesized monomorphs: {}",
                     names.join(", ")
-                )));
+                ));
+                // A deferred enum can fail alongside a synthesized type.
+                // Place the refusal at the first declaration with a source
+                // site, skipping builtins with no span.
+                return Err(next_pending.iter().fold(err, |e, t| {
+                    e.placed(t.name.span, stdlib_named(&t.name.name))
+                }));
             }
             pending = next_pending;
         }
