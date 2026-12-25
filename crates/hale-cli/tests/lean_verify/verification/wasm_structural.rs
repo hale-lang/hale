@@ -2,6 +2,9 @@
 //! whole printed word can be right even when a decoded input is wrong.
 use super::*;
 
+#[path = "wasm_structural/writers.rs"]
+mod writers;
+
 fn available() -> bool {
     // Match the compiler's lookup on distributions with only lld-18.
     lake().is_some()
@@ -2223,14 +2226,15 @@ fn wrong_state_update_fails_even_if_only_the_first_level_is_printed() {
     );
 }
 
+const WRITER_SUMS: [u8; 17] = [
+    0x42, 0xf1, 0xff, 3, 0x81, 0x22, 2, 0x20, 2, 0x20, 3, 0x7c, 0x42, 0xf1, 0xff, 3, 0x81,
+];
+
 // Check the writer separately from its composition with the reader.
 // A change invisible to the command can still alter the next registers.
 fn check_stored_writer(dir: &Path) {
     let path = dir.join("app.wasm");
     let original = fs::read(&path).unwrap();
-    let sums = [
-        0x42, 0xf1, 0xff, 3, 0x81, 0x22, 2, 0x20, 2, 0x20, 3, 0x7c, 0x42, 0xf1, 0xff, 3, 0x81,
-    ];
     let scan = [
         0x21, 5, 0x20, 0, 0x10, 0xa7, 0x80, 0x80, 0x80, 0, 0x20, 0, 0x20, 1, 0x42, 0, 0x42, 0,
         0x42, 0, 0x42, 1, 0x42, 0, 0x10,
@@ -2247,9 +2251,9 @@ fn check_stored_writer(dir: &Path) {
             10,
             0x51,
         ),
-        ("modulus", &sums, 1, 0xf0),
-        ("unsigned", &sums, 4, 0x82),
-        ("swap", &sums, 10, 2),
+        ("modulus", &WRITER_SUMS, 1, 0xf0),
+        ("unsigned", &WRITER_SUMS, 4, 0x82),
+        ("swap", &WRITER_SUMS, 10, 2),
         (
             "child",
             &[

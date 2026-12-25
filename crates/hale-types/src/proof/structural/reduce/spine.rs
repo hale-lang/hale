@@ -366,4 +366,4 @@ mod stream;
 pub use stream::{Stream, StreamArm};
 
 mod framed;
-pub use framed::{Frame, Framed, Terminal};
+pub use framed::{writer as framed_writer, Frame, Framed, Terminal};

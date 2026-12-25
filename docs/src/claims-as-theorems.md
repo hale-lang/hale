@@ -222,6 +222,8 @@ A worker can mix inlined updates and helper calls. For `unboundedReplay` in `rin
 
 In `stored.hl`, `roundtrip` and `delivered` use the retained `encode` entry. Look under `prior.frame` for `blocks`, the `trailer` helper and the initial words `[1, 0, 0]`. The `ProcessWrapped` proof passes the entire encoded result to the initialized reader. It assumes that the caller supplies that same live, immutable image to the second entry. For `detects`, the prefix is inside `corrupt`. A `Pipes` proof follows both calls, starting with `[1, 0, 1]` and ending with two copies of the decoded output. Both proofs keep the flag fixed only while the recursive calls preserve it. In `settled_journal.hl`, the same method checks the opening balance, entry count, fee and every receipt field. Swapping the closing balance and count can leave the printed total unchanged.
 
+To check the encoder independently, compare `encode` with a function that constructs the expected bytes without calling the encoder or its checksum helpers. The `stored_writer_matches_the_entire_independent_wire_image` test does this on the same module. Its `complete` claim covers the two header bytes, each one-byte block, the empty final block and all four checksum bytes. In `Proofs.lean`, `congrArg` restores the two header cells around an induction over the remaining output. In the manifest, look for `wrapped-recursive-image` and the worker and trailer under `frame`. This checks one specified encoding. Other valid block layouts can produce different bytes for the same input.
+
 ```sh
 # Check linked native and Wasm artifacts end to end
 src=tests/lean/verification/ordinary.hl

@@ -196,6 +196,7 @@ fn candidate(bytes: &[u8], name: &str) -> bool {
 enum ProofPlan {
     Direct(Vec<Row>),
     Composed(spine::Composition),
+    Wrapped(spine::Framed),
     Initialized(spine::Machine),
     Accumulating(spine::Accumulator),
 }
@@ -220,7 +221,7 @@ impl ProofPlan {
                 }
             }
             if let spine::Producer::Framed(w) = &c.first {
-                if !framed::retained(p, &c, w, bytes) {
+                if !framed::retained(p, c.inner, w, bytes) {
                     return None;
                 }
             }
@@ -236,9 +237,20 @@ impl ProofPlan {
                     .then_some(Self::Accumulating(a));
             }
         }
-        let m = spine::machine(p, i)?;
-        candidate(bytes, &p.functions[m.worker].name).then_some(Self::Initialized(m))
+        if let Some(m) = spine::machine(p, i) {
+            return candidate(bytes, &p.functions[m.worker].name).then_some(Self::Initialized(m));
+        }
+        let w = spine::framed_writer(p, i)?;
+        framed::retained(p, i, &w, bytes).then_some(Self::Wrapped(w))
     }
+}
+
+fn frame_binding(p: &Program, w: &spine::Framed) -> serde_json::Value {
+    json!({
+        "worker":w.worker, "symbol":p.functions[w.worker].name,
+        "terminal":w.terminal, "terminal_symbol":p.functions[w.terminal].name,
+        "initial_words":w.initial
+    })
 }
 
 fn copier(p: &Program, j: usize) -> String {
@@ -403,6 +415,16 @@ pub(in super::super::super) fn emit(
                         }
                     }
                 }
+                ProofPlan::Wrapped(_) => {
+                    machine::library(text);
+                    framed::library(text);
+                    let ns = format!("LinkedMap{n}_{f}");
+                    (
+                        *i,
+                        1,
+                        format!("Wraps artifactBytes {ns}.entry {ns}.terminal {ns}.wrapper"),
+                    )
+                }
                 ProofPlan::Initialized(m) => {
                     machine::library(text);
                     (
@@ -455,11 +477,7 @@ pub(in super::super::super) fn emit(
                 }
                 binding["prior"] = json!({"structural_worker":c.inner,"symbol":program.functions[c.inner].name,"copier":self::copier(program,c.middle)});
                 if let spine::Producer::Framed(w) = &c.first {
-                    binding["prior"]["frame"] = json!({
-                        "worker":w.worker, "symbol":program.functions[w.worker].name,
-                        "terminal":w.terminal, "terminal_symbol":program.functions[w.terminal].name,
-                        "initial_words":w.initial
-                    });
+                    binding["prior"]["frame"] = frame_binding(program, w);
                     if w.inline {
                         binding["prior"]["frame"]["reader_symbol"] = json!(reader_name);
                     }
@@ -475,6 +493,10 @@ pub(in super::super::super) fn emit(
                 binding["observation"] = json!("accumulating-recursive-image");
                 binding["forwarded_words"] = json!(forwarded);
                 binding["query"] = json!({"index":a.query,"symbol":program.functions[a.query].name,"argument":a.key,"theorem":format!("{label}_query")});
+            }
+            if let ProofPlan::Wrapped(w) = &plan {
+                binding["observation"] = json!("wrapped-recursive-image");
+                binding["frame"] = frame_binding(program, w);
             }
             if let ProofPlan::Initialized(m) = &plan {
                 binding["observation"] = json!("initialized-recursive-image");
@@ -544,7 +566,9 @@ pub(in super::super::super) fn emit(
                         self::worker(&before, text, program, k, c.inner, rs)
                     }
                     spine::Producer::Writer(w) => builder::emit(&before, text, program, k, c, w),
-                    spine::Producer::Framed(w) => framed::emit(&before, text, program, k, c, w),
+                    spine::Producer::Framed(w) => {
+                        framed::emit(&before, text, program, k, c.inner, w)
+                    }
                 }
                 writeln!(text, "end Prior").unwrap();
                 (c.middle, "Prior.")
@@ -552,9 +576,15 @@ pub(in super::super::super) fn emit(
                 (k, "")
             };
             images(text, program, start, j, !subject.is_empty());
+            // The public call is the wrapper. The entry in Wraps is
+            // the recursive worker, with its own register vector.
+            let (body, words) = match &plan {
+                ProofPlan::Wrapped(w) => (&program.functions[w.worker].name, w.initial.len()),
+                _ => (reader_name, control),
+            };
             let target_entry = format!(
-                "⟨{},{},{},{},{control}⟩",
-                lean_list(reader_name.as_bytes()),
+                "⟨{},{},{},{},{words}⟩",
+                lean_list(body.as_bytes()),
                 lean_list(copier.as_bytes()),
                 layout(program, start),
                 layout(program, j)
@@ -565,6 +595,7 @@ pub(in super::super::super) fn emit(
             match &plan {
                 ProofPlan::Accumulating(a) => accumulator::emit(&label, text, program, k, *i, a),
                 ProofPlan::Direct(rows) => self::worker(&label, text, program, k, *i, rows),
+                ProofPlan::Wrapped(w) => framed::emit(&label, text, program, k, *i, w),
                 ProofPlan::Composed(c) => {
                     let after = format!("{label}_last");
                     match &c.second {

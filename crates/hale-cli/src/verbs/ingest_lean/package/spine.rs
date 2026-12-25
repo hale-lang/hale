@@ -40,9 +40,12 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             .is_some_and(|d| d.type_uses.contains("HaleIR.ReturnsLike"));
         let scalar = row["observation"] == "recursive-scalar";
         let streaming = row["observation"] == "stateful-recursive-image";
+        let wrapped = row["observation"] == "wrapped-recursive-image";
         if !structural
             && !subset
             && !streaming
+            && !wrapped
+            && !uses.type_uses.contains("HaleWasm.Heap.Spine.Wraps")
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.Streams")
             && !scalar
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.ReadAfter")
@@ -110,6 +113,12 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         let shared = row["prior"].get("forwarded_words").is_some();
         let frame = row["prior"].get("frame");
         let inline = frame.is_some_and(|fr| fr.get("reader_symbol").is_some());
+        if wrapped != row.get("frame").is_some()
+            || (wrapped
+                && (row.get("structural_worker").is_some() || row.get("initial_words").is_some()))
+        {
+            return Err(format!("invalid wrapped writer for {root}"));
+        }
         if frame.is_some() && (!composed || writer || shared || adapter.is_none()) {
             return Err(format!("invalid framed composition for {root}"));
         }
@@ -340,7 +349,7 @@ example : ∀ h k, HaleWasm.Heap.Spine.Reads artifactBytes {ns}.entry {ns}.query
                 worker,
                 induction,
             )
-        } else if frame.is_some() {
+        } else if wrapped || frame.is_some() {
             framed::checks(&mut tests, ds, row, projected, &vars, control)?
         } else if composed {
             let prior = &row["prior"];
@@ -536,6 +545,8 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
             "HaleWasm.Heap.Spine.ProcessBoth"
         } else if inline {
             "HaleWasm.Heap.Spine.Pipes"
+        } else if wrapped {
+            "HaleWasm.Heap.Spine.Wraps"
         } else if frame.is_some() {
             "HaleWasm.Heap.Spine.ProcessWrapped"
         } else if writer {
@@ -621,7 +632,9 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
             input.clone()
         };
         let output = format!("{ns}.Output.image");
-        let entry_name = if inline {
+        let entry_name = if wrapped {
+            format!("{ns}.wrapper")
+        } else if inline {
             format!("{ns}.Prior.wrapper")
         } else {
             format!("{ns}.entry.name")

@@ -3363,6 +3363,17 @@ For counterexamples each input is constructed at its own declared type.
 Only evaluations of both original calls on the same closed tuple
 can refute the law.
 
+With `--lean-derive`, the two results can enclose the traversals
+in identical constructors. The compiler unfolds nonrecursive helpers
+and checks each family, tag and field count. Exactly one field may
+differ at each level. All sibling fields must agree by conversion.
+The compiler proves equality of the two calls in the differing field
+by induction and applies `congrArg` to rebuild the entire result.
+A parameter used only in an enclosing field stays arbitrary there.
+Every input to either inner call retains its type and its original
+position at specialization. Changing a tag, a sibling or a recursive
+argument requires a new proof of the full equality.
+
 In `tests/lean/verification/history.hl` a span requests one byte per
 step from a newest-first history. Each read requires a distance from
 1 through 32768 and an existing byte. The byte becomes the newest
@@ -7691,7 +7702,8 @@ stage signatures. A missing helper or an unverified operation supplies
 no universal binding. All intermediate images must stay live and
 immutable while used.
 
-A writer that carries words through recursion records a `prior.frame`.
+A writer that carries words through recursion records a `frame`
+on its own binding or a `prior.frame` when followed by a reader.
 It identifies the projected worker and terminal helper, their retained
 symbols and the complete vector of initial words. The worker consumes
 the immediate child and supplies its full successor vector. Each leaf
@@ -7703,7 +7715,16 @@ provides no theorem for arbitrary flags at a private entry.
 
 `Seeds` and `Folds` connect the emitted words, their order, the whole
 suffix and every intermediate and final copy to the decoded functions.
-`Wraps` checks a retained writer initializer. `ProcessWrapped` passes its
+`Wraps` checks a retained writer initializer. A
+`wrapped-recursive-image` binding compares the complete output of this
+entry to the projected reference for every finite input. Its public
+symbol has one input. The worker named inside `frame` also receives
+the recorded words. Ingestion requires the wrapper call, the worker's
+terminal call, the initial vector and the copy proof for the result.
+This binding observes the writer directly and supplies no decoder,
+caller or physical byte-buffer guarantee.
+
+`ProcessWrapped` passes its
 exact output to `Processes` for the reader. This composition assumes
 that the caller selects those entries and preserves the intermediate
 image. If the source constructs a prefix directly in the caller,

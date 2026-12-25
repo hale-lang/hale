@@ -602,6 +602,10 @@ fn collect_derivation_seeds(derivation: &Derivation, seeds: &mut BTreeSet<usize>
                 }
             }
         }
+        Derivation::Congruence { context, lemma, .. } => {
+            collect_value_fns(context, seeds);
+            collect_lemma_fns(lemma, seeds);
+        }
         Derivation::Split { lemma, .. } | Derivation::Direct(lemma) => {
             collect_lemma_fns(lemma, seeds);
         }
@@ -915,6 +919,16 @@ end {ns}"
                 let test = split_test(*slot, *value);
                 let args = induction(out, &i.to_string(), family, lemma, &test, defs, guards);
                 format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
+            }
+            Derivation::Congruence {
+                context,
+                hole,
+                lemma,
+            } => {
+                let args = prove(out, &i.to_string(), family, lemma);
+                let ty = sort(*hole);
+                let body = term(context);
+                format!("simpa only [{defs}{extra}] using congrArg (fun x{arity} : {ty} => {body}) (induction_{i} x0{args})")
             }
             Derivation::Direct(lemma) => {
                 let args = prove(out, &i.to_string(), family, lemma);

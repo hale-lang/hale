@@ -768,14 +768,112 @@ pub(super) fn discover_with_search(
     }
     let arity = ir.functions[target].inputs.len();
     let call = |f| Apply(f, (0..arity).map(Slot).collect());
-    match equation_with_search(ir, target, call(target), call(spec), dependencies, search) {
+    match equation_with_search(
+        ir,
+        &ir.functions[target].inputs,
+        call(target),
+        call(spec),
+        dependencies,
+        search,
+    ) {
         Ok(l) => Ok(Derivation::Direct(l)),
         Err(why) => chain::compose(ir, target, spec, dependencies)
             .map(|c| Derivation::Compose(Box::new(c)))
             .or_else(|| prefix::search(ir, target, spec).map(Derivation::Prefixes))
             .or_else(|| staged::discover(ir, target, spec).map(Derivation::Staged))
+            .or_else(|| {
+                search
+                    .then(|| under_constructors(ir, target, spec, dependencies))
+                    .flatten()
+            })
             .ok_or(why),
     }
+}
+
+// When identical constructors surround two traversals, an induction
+// on the whole expression does not match their recursive calls. Retain
+// the context and prove the sole differing field for all inputs. Every
+// other field must agree by conversion, including arbitrary parameters.
+fn under_constructors(
+    ir: &Program,
+    target: usize,
+    spec: usize,
+    dependencies: &[usize],
+) -> Option<Derivation> {
+    let arity = ir.functions[target].inputs.len();
+    let mut fuel = NORMALIZATION;
+    let mut side = |f| {
+        reduce_with(
+            Reduction::Conversion,
+            ir,
+            Apply(f, (0..arity).map(Slot).collect()),
+            None,
+            DEPTH,
+            &mut fuel,
+        )
+        .ok()
+    };
+    let mut context = side(target)?;
+    let reference = side(spec)?;
+    let mut left = &mut context;
+    let mut right = &reference;
+    let mut hole = None;
+    while matches!(left, Construct(..)) {
+        let (Construct(a, tag, xs), Construct(b, other, ys)) = (left, right) else {
+            return None;
+        };
+        if a != b || tag != other || xs.len() != ys.len() {
+            return None;
+        }
+        spend(&mut fuel, xs.len()).ok()?;
+        let mut different = xs.iter().zip(ys).enumerate().filter(|(_, (x, y))| x != y);
+        let (j, _) = different.next()?;
+        if different.next().is_some() {
+            return None;
+        }
+        hole = Some(ir.families[*a].variants[*tag].1[j]);
+        left = &mut xs[j];
+        right = &ys[j];
+    }
+    let hole = hole?;
+    let (Apply(f, _), Apply(g, _)) = (&*left, right) else {
+        return None;
+    };
+    if ir.functions[*f].result != hole || ir.functions[*g].result != hole {
+        return None;
+    }
+    let a = std::mem::replace(left, Slot(arity));
+    // An argument used only in a sibling field remains in the outer
+    // equality. A recursive call in the inner lemma cannot bind it.
+    // Keep the subject first and restore the original slots at the use.
+    let mut signature = Vec::new();
+    let mut external = Vec::new();
+    let mut local = (0..arity).map(Slot).collect::<Vec<_>>();
+    for (j, &ty) in ir.functions[target].inputs.iter().enumerate() {
+        if j == 0 || !transport::independent(&a, j) || !transport::independent(right, j) {
+            local[j] = Slot(signature.len());
+            signature.push(ty);
+            external.push(Slot(j));
+        }
+    }
+    let mut rename = |v| bind_with(Reduction::Conversion, v, &local, &mut fuel).ok();
+    let mut lemma = equation_with_search(
+        ir,
+        &signature,
+        rename(&a)?,
+        rename(right)?,
+        dependencies,
+        true,
+    )
+    .ok()?;
+    for (_, arg) in &mut lemma.params {
+        *arg = bind_with(Reduction::Conversion, arg, &external, &mut fuel).ok()?;
+    }
+    Some(Derivation::Congruence {
+        context,
+        hole,
+        lemma,
+    })
 }
 
 fn equation(
@@ -785,12 +883,19 @@ fn equation(
     reference: Value,
     dependencies: &[usize],
 ) -> Checked<Lemma> {
-    equation_with_search(ir, inputs, call, reference, dependencies, false)
+    equation_with_search(
+        ir,
+        &ir.functions[inputs].inputs,
+        call,
+        reference,
+        dependencies,
+        false,
+    )
 }
 
 fn equation_with_search(
     ir: &Program,
-    inputs: usize,
+    signature: &[Sort],
     call: Value,
     reference: Value,
     dependencies: &[usize],
@@ -799,7 +904,6 @@ fn equation_with_search(
     let mut fuel = NORMALIZATION;
     // Keep all user inputs arbitrary. Additional call arguments may
     // be generalized later but can never stand for a public input.
-    let signature = &ir.functions[inputs].inputs;
     let Some(Sort::Data(family)) = signature.first().copied() else {
         return Err("expected constructor input".into());
     };

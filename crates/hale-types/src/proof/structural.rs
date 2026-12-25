@@ -175,6 +175,13 @@ pub enum Derivation {
     Transport(Box<Transport>),
     Supply(Box<supply::Supply>),
     Direct(Lemma),
+    /// Equality of a single field proves equality of the enclosing
+    /// constructors. The slot after the public inputs denotes the field.
+    Congruence {
+        context: Value,
+        hole: Sort,
+        lemma: Lemma,
+    },
     /// A fresh, exhaustive split inside each constructor case. The
     /// induction hypothesis remains universal over the word parameter.
     Split { lemma: Lemma, slot: usize, value: i64 },
@@ -234,6 +241,7 @@ impl Derivation {
                 .map(|step| 1 + step.proof.extra_inductions())
                 .sum(),
             Self::Direct(_)
+            | Self::Congruence { .. }
             | Self::Guard(_)
             | Self::Modular(_)
             | Self::Prefixes(_)
@@ -252,7 +260,9 @@ impl Derivation {
             Self::FoldPrefixes { helper, cases, .. } => uses(helper) || prefixes(cases),
             Self::Prefixes(cs) => prefixes(cs),
             Self::Guard(g) => !g.offsets.is_empty(),
-            Self::Direct(l) | Self::Split { lemma: l, .. } => uses(l),
+            Self::Direct(l) | Self::Congruence { lemma: l, .. } | Self::Split { lemma: l, .. } => {
+                uses(l)
+            }
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
             Self::FoldSteps { steps, outer } => {
                 uses(outer) || steps.iter().any(|s| s.proof.uses_offsets())
@@ -276,9 +286,10 @@ impl Derivation {
             Self::FoldSteps { steps, outer } => {
                 uses(outer) || steps.iter().any(|s| s.proof.uses_bits())
             }
-            Self::Direct(l) | Self::Split { lemma: l, .. } | Self::Precompose { outer: l, .. } => {
-                uses(l)
-            }
+            Self::Direct(l)
+            | Self::Congruence { lemma: l, .. }
+            | Self::Split { lemma: l, .. }
+            | Self::Precompose { outer: l, .. } => uses(l),
             Self::Measure(m) => !m.laws.is_empty(),
             Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => {
                 steps.iter().any(|s| s.proof.uses_bits())
