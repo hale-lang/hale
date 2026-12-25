@@ -7476,6 +7476,24 @@ entries. No extra precondition reaches the caller. This rule gives no
 guarantee for the consumer on unreachable inputs or for a worker
 specialized to one caller's fixed register values.
 
+A Wasm32 `recursive-scalar` binding proves a scalar query on the live
+image returned by a retained producer. The projected application must
+be `q(f(x, w[i₁], …), w₁, …, wₙ)`. The nonempty `prior.arguments` list
+stores the producer's input positions in call order, numbering the
+constructor input 0 and the public words 1 through `forwarded_words`.
+The `copier` belongs to the producer. The query returns one word.
+
+`HaleWasm.Heap.Spine.ReadAfter` requires one common image for the
+producer's `Processes` proof and the query's `ReadsWords` proof.
+The query induction checks the tag, layout, signed comparisons and
+entire word vector against the decoded instructions. A recursive call
+must read the child and return its result unchanged. Ingestion checks
+the source composition on open variables, both signatures, the image,
+the copy and the resulting observation against every declared member.
+All words use the existing 64-bit semantics. The entry assumptions for
+live immutable values and successful allocation still apply. Selection
+and argument setup by a caller are separate obligations.
+
 A Wasm32 `initialized-recursive-image` binding uses the same frame
 interpretation and assumptions for a retained recursive worker. The
 source member must be a single application of the worker to the

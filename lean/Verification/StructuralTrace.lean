@@ -179,15 +179,20 @@ private structure Code where
   roles : List (Int × Trace.Role)
   output : Layout
 
+-- Both image-producing workers and scalar queries recurse on the
+-- actual child. Keep every word in the order supplied by the call.
+private def descend (s : Frame) (args : List Term) : Option (Option Cell × Frame) := do
+  let a::x::rest := args | none
+  let some .arena := s.get a | none
+  let some .child := s.get x | none
+  guard (!s.child && s.result.isNone && args.length == s.args.length)
+  return (some .result,{s with child := true, arguments := ← rest.mapM (scalar s)})
+
 private def call (c : Code) (s : Frame) (f : Int) (args : List Term) :
     Option (Option Cell × Frame) := do
   if f == c.self && !s.child && s.result.isNone then
     match c.copy,args with
-    | some _,a :: x :: rest =>
-      let some .arena := s.get a | none
-      let some .child := s.get x | none
-      guard (args.length == s.args.length)
-      return (some .result,{s with child := true, arguments := ← rest.mapM (scalar s)})
+    | some _,_ => return ← descend s args
     | none,[x,a] =>
       let some .arena := s.get a | none
       let some .child := s.get x | none
