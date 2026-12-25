@@ -33,6 +33,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             && row["observation"] != "recursive-image"
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.Composed")
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.ProcessAfter")
+            && !uses.type_uses.contains("HaleWasm.Heap.Spine.ProcessWrites")
             && row["observation"] != "composed-recursive-image"
         {
             continue;
@@ -66,7 +67,9 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         let initialized = row["observation"] == "initialized-recursive-image";
         let composed = row["observation"] == "composed-recursive-image";
         let adapter = row.get("structural_adapter");
-        if composed != row.get("prior").is_some()
+        let writer = row["prior"].get("helpers").is_some();
+        if (writer && adapter.is_none())
+            || composed != row.get("prior").is_some()
             || (adapter.is_some() && !composed)
             || (composed && adapter.is_some() != row.get("initial_words").is_some())
         {
@@ -81,12 +84,18 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             None => 0,
             Some(n) => n
                 .as_u64()
-                .filter(|n| initialized && (1..30).contains(n))
+                .filter(|n| (initialized || adapter.is_some()) && (1..30).contains(n))
                 .ok_or("invalid forwarded words")? as usize,
         };
         let vars = (1..=forwarded).map(|i| format!("x{i}")).collect::<Vec<_>>();
         let extra = vars.iter().map(|v| format!(" {v}")).collect::<String>();
         let law = if forwarded == 0 { "f" } else { "entry" };
+        if forwarded > 0 {
+            let tuple = vars.join(", ");
+            for index in [i, r] {
+                writeln!(tests,"example : ∀ x{extra}, {source}.entry{index} (x, {tuple}) = {source}.f{index} x{extra} := fun x{extra} => rfl").unwrap();
+            }
+        }
         let (arity, relation, expected, induction) = if initialized {
             let worker = row["structural_worker"]
                 .as_u64()
@@ -104,12 +113,6 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             .unwrap();
             let mut values = vars.clone();
             values.extend(literals);
-            if forwarded > 0 {
-                let tuple = vars.join(", ");
-                for index in [i, r] {
-                    writeln!(tests,"example : ∀ x{extra}, {source}.entry{index} (x, {tuple}) = {source}.f{index} x{extra} := fun x{extra} => rfl").unwrap();
-                }
-            }
             if forwarded > 0 || ds.contains_key("HaleWasm.Heap.Spine.Entry.forwarded") {
                 writeln!(tests, "example : {ns}.entry.forwarded = {forwarded} := rfl").unwrap();
             }
@@ -150,12 +153,63 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             let requires =
                 |root: &str, dep: &str| ds.get(root).is_some_and(|d| d.proof_uses.contains(dep));
             let pair = format!("artifactBytes {ns}.Prior.entry {ns}.entry");
+            let (producer, process) = if writer {
+                // Recover every helper from the projected source and the
+                // actual induction, including helpers used only transitively.
+                let helpers = rows(prior, "helpers")?;
+                let mut names = Vec::new();
+                let mut indices = std::collections::BTreeSet::new();
+                if helpers.is_empty() || helpers.len() > projected.len() {
+                    return Err(format!("invalid writer helpers for {root}"));
+                }
+                let mut parents = vec![format!("{prefix}_map")];
+                for (idx, h) in helpers.iter().enumerate().rev() {
+                    let target = h["index"].as_u64().ok_or("missing helper index")?;
+                    let name = h["symbol"]
+                        .as_str()
+                        .filter(|x| !x.is_empty())
+                        .ok_or("missing helper name")?;
+                    let build = format!("{ns}.Prior.build{idx}");
+                    if !indices.insert(target)
+                        || !projected
+                            .iter()
+                            .any(|x| x["index"] == target && x["name"] == name)
+                        || !parents.iter().any(|p| requires(p, &build))
+                        || !ds
+                            .get(&build)
+                            .is_some_and(|d| d.type_uses.contains("HaleWasm.Heap.Spine.BuildsWith"))
+                    {
+                        return Err(format!("invalid writer helper for {root}"));
+                    }
+                    writeln!(tests,"example : ∀ w x, {ns}.Prior.valid{idx} w = true → HaleWasm.Heap.Spine.BuildsWith artifactBytes {ns}.Prior.entry {ns}.Prior.names {idx} w ({ns}.Prior.Output.image x) ({ns}.Prior.Output.image ({source}.f{target} w x)) := @{build}").unwrap();
+                    names.push(lean_list(name.as_bytes()));
+                    parents.push(build);
+                }
+                names.reverse();
+                writeln!(
+                    tests,
+                    "example : {ns}.Prior.names = {} := rfl",
+                    lean_list(&names)
+                )
+                .unwrap();
+                (
+                    format!("Writes artifactBytes {ns}.Prior.entry {ns}.Prior.names"),
+                    format!(
+                        "ProcessWrites artifactBytes {ns}.Prior.entry {ns}.Prior.names {ns}.entry"
+                    ),
+                )
+            } else {
+                (
+                    format!("Runs artifactBytes {ns}.Prior.entry .worker"),
+                    format!("ProcessAfter {pair}"),
+                )
+            };
             let (outer, arity, relation, stage, induction) = if let Some(adapter) = adapter {
                 let j = adapter.as_u64().ok_or("invalid recursive adapter")?;
                 let args = rows(row, "initial_words")?;
                 let all = format!("c_{id}_f{f}_last_all");
                 if args.is_empty()
-                    || args.len() > 30
+                    || args.len() + forwarded > 30
                     || j == worker
                     || i == worker
                     || !projected.iter().any(|x| x["index"] == j)
@@ -167,15 +221,17 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
                 let ws = initial_words(args)?;
                 writeln!(
                     tests,
-                    "example : ∀ x, {source}.f{j} x = {source}.f{worker} x {} := fun x => rfl",
+                    "example : ∀ x{extra}, {source}.f{j} x{extra} = {source}.f{worker} x{extra} {} := fun x{extra} => rfl",
                     ws.join(" ")
                 )
                 .unwrap();
-                let words = lean_list(&ws);
+                let mut values = vars.clone();
+                values.extend(ws);
+                let words = lean_list(&values);
                 (
                     j,
-                    1 + args.len(),
-                    format!("ProcessAfter {pair} {words}"),
+                    1 + values.len(),
+                    format!("{process} {words}"),
                     format!("Processes artifactBytes {ns}.entry {words}"),
                     all,
                 )
@@ -209,12 +265,12 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 example : {ns}.Prior.entry.name = {} := rfl
 example : {ns}.Prior.entry.copier = {} := rfl
 example : {ns}.Prior.entry.forwarded = 0 := rfl
-example : {ns}.entry.forwarded = 0 := rfl
+example : {ns}.entry.forwarded = {forwarded} := rfl
 example : {ns}.Prior.Output.image = {ns}.Input.image := rfl
-example : ∀ x, {source}.f{i} x = {source}.f{outer} ({source}.f{inner} x) := fun x => rfl
+example : ∀ x{extra}, {source}.f{i} x{extra} = {source}.f{outer} ({source}.f{inner} x){extra} := fun x{extra} => rfl
 example : ∀ x, HaleWasm.Heap.Spine.Runs artifactBytes {ns}.Prior.entry .copy ({ns}.Prior.Output.image x) ({ns}.Prior.Output.image x) := @{prefix}_copy
-example : ∀ x, HaleWasm.Heap.Spine.Runs artifactBytes {ns}.Prior.entry .worker ({ns}.Prior.Input.image x) ({ns}.Prior.Output.image ({source}.f{inner} x)) := @{prefix}_map
-example : ∀ x, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image x) ({ns}.Output.image ({source}.f{outer} x)) := @{last}",lean_list(first.as_bytes()),lean_list(helper.as_bytes())).unwrap();
+example : ∀ x, HaleWasm.Heap.Spine.{producer} ({ns}.Prior.Input.image x) ({ns}.Prior.Output.image ({source}.f{inner} x)) := @{prefix}_map
+example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image x) ({ns}.Output.image ({source}.f{outer} x{extra})) := @{last}",lean_list(first.as_bytes()),lean_list(helper.as_bytes())).unwrap();
             (arity, relation, worker, induction)
         } else {
             if row["observation"] != "recursive-image"
@@ -230,7 +286,9 @@ example : ∀ x, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image x) ({ns}.Output.i
                 exec.clone(),
             )
         };
-        let linked_type = if adapter.is_some() {
+        let linked_type = if writer {
+            "HaleWasm.Heap.Spine.ProcessWrites"
+        } else if adapter.is_some() {
             "HaleWasm.Heap.Spine.ProcessAfter"
         } else if composed {
             "HaleWasm.Heap.Spine.Composed"

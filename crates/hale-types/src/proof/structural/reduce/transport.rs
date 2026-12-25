@@ -2,7 +2,7 @@
 //! expanding a shared term once for every occurrence in the output.
 use super::*;
 
-fn independent(v: &Value, slot: usize) -> bool {
+pub(super) fn independent(v: &Value, slot: usize) -> bool {
     let free = |x: &Value| independent(x, slot);
     match v {
         Slot(i) => *i != slot,

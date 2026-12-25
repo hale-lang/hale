@@ -432,10 +432,26 @@ fn literal_run_keeps_capacity_universal() {
     assert_eq!(code, 0, "{out} {err}");
     let m = manifest(&dir);
     let a = &m["artifact"];
-    assert_eq!(
-        a["coverage"]["model_only_ordinals"],
-        serde_json::json!([1, 2])
-    );
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    assert_eq!(a["coverage"]["whole_program"], false);
+    assert_eq!(a["bindings"].as_array().unwrap().len(), 3);
+    for (ordinal, worker, arity) in [(1, "read", 3), (2, "scan", 4)] {
+        let b = &a["bindings"][ordinal];
+        assert_eq!(b["ordinal"], ordinal);
+        assert_eq!(b["symbol"], worker);
+        assert_eq!(b["prior"]["symbol"], "encode");
+        let helpers = b["prior"]["helpers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["symbol"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(helpers, ["seven", "eight", "nine"]);
+        assert_eq!(b["initial_words"], serde_json::json!([0, 0]));
+        assert_eq!(a["entries"][ordinal]["arity"], arity);
+    }
+    assert_eq!(a["bindings"][2]["forwarded_words"], 1);
+    assert_eq!(a["bindings"][2]["capacity"], "c_2_capacity");
     let b = &a["bindings"][0];
     assert_eq!(b["ordinal"], 0);
     assert_eq!(b["symbol"], "scan");
@@ -452,6 +468,75 @@ fn literal_run_keeps_capacity_universal() {
         &altered,
         "another_bound",
         Some("recursive image evidence"),
+    );
+    let mut missing = m.clone();
+    missing["artifact"]["bindings"][1]["prior"]["helpers"]
+        .as_array_mut()
+        .unwrap()
+        .remove(1);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &missing,
+        "dropped_helper",
+        Some("recursive image evidence"),
+    );
+
+    let mut wrong = m.clone();
+    wrong["artifact"]["bindings"][2]["prior"]["helpers"][0]["symbol"] = serde_json::json!("eight");
+    audit_results(
+        &dir,
+        "app.wasm",
+        &wrong,
+        "wrong_helper",
+        Some("invalid writer helper"),
+    );
+}
+
+#[test]
+fn literal_run_checks_the_specialized_helper_bit() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("literal_run.hl", "wasm-specialized-literals");
+    build(&dir);
+    // The ninth bit is constant only on this helper's call domain.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x42, 1, 0x37, 0, 4, 0x20, 2, 0x41, 1], 1, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("linked writer"),
+        "{out} {err}"
+    );
+}
+
+#[test]
+fn linked_ramp_checks_the_peak_even_when_the_count_is_unchanged() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("faders.hl", "wasm-peak-sampling");
+    build(&dir);
+    execute(&dir, 2, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let b = &m["artifact"]["bindings"][0];
+    assert_eq!(b["prior"]["symbol"], "animate");
+    assert_eq!(b["prior"]["helpers"][0]["symbol"], "ramp");
+    assert_eq!(b["symbol"], "sample");
+    audit_results(&dir, "app.wasm", &m, "checked", None);
+
+    // Change the last tick of every ramp without changing its length.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x20, 1, 0x42, 4, 0x7c, 0x37, 0, 4], 3, 5);
+    execute(&dir, 2, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("linked writer"),
+        "{out} {err}"
     );
 }
 
