@@ -2509,6 +2509,111 @@ execution remain open. For substitution, give the trace theorem's
 The result preserves accepted tapes and every outcome for the same
 driver and initial state, including error states.
 
+**The linked sampled command.** With `--lean-artifact`, a package whose
+`output.source` is checked can carry `command_rendered` as well. The
+manifest records it in `artifact.command` with the observation
+`ordered_sampled_lines`, the sampling theorem it belongs to and the
+bound member. The theorem is about the linked `main` as the target's
+reader reads it: it writes the sweep's header lines, then one line for
+each cell, in order, and ends with exit code zero. The number on a
+cell's line is a sum with one summand for each draw, and each summand
+equals the source's contribution at that cell for every answer below
+the bound. The summands may be added in another order than the source
+adds them. Together with `c_N_sampling_i_command` and the trace
+theorem, the lines of the linked command on a valid tape are the
+sweep's.
+
+On `wasm32` the reader is `HaleWasm.Raster.readCommand` over the
+module's bytes. On Linux x86-64 and macOS ARM64 it is
+`HaleRaster.Native.read`, which reads `main` in three ways:
+
+- The start of the runtime, the header lines and the teardown run on
+  numbers, with the steps of the native command reader. A header text
+  and the print format are compared with the image's read-only bytes.
+- A cell is read once, from its first instruction, with the registers
+  as inputs. A call of the draw routine with the sweep's bound as its
+  argument is a new input. A branch on a draw is followed on both
+  sides to where they meet. The call that prints the line ends the
+  cell, and the word it prints has to split into one summand for each
+  draw. Any other call, load or store in a cell is refused.
+- The code between cells is read once, as the tests it makes on the
+  registers and what it leaves in them, and is evaluated on the
+  registers' numbers after each cell. It has to arrive at the cell's
+  first instruction once for each cell of the sweep, and then leave
+  for the teardown.
+
+A register that holds an address of the image at the first cell is
+read as that address, and is checked to hold it at every cell. The
+row's `draw` and `cell` are the address of the draw routine and the
+offset in `main` of a cell's first instruction. The reader is given
+them and holds the code to them, so a wrong value is a refused
+reading and not a different theorem. `hale ingest-lean` rebuilds the
+reader's application from the row and checks that `command_rendered`
+is about it.
+
+The row's `requires` lists what the reading is conditional on. For a
+native target: the symbol names and the runtime contracts are
+faithful, `main` is entered once on a valid stack with the registers
+a call preserves, the draws succeed with answers below the bound, and
+`puts` and the signed decimal `printf` write their line and nothing
+else. The runtime is quiescent: the words the image lists as guards,
+the draining flag among them, read zero, so no loop leaves early.
+`open` names what no theorem here covers: the generator's
+distribution, the host's implementation of the output calls, and the
+runtime routines themselves.
+
+The native reader follows scalar integer instructions. A cell that
+uses floating-point arithmetic or a vector register, or that hands
+work to another thread, is not read. A command that is not read is
+left out of `artifact.command`, and `coverage.open_command` gives the
+reason. The standalone members keep their own refinements over every
+word input, which the command theorem does not replace.
+
+**The numerical contract of a cell.** Where a package's visibility
+theorem is checked, a native package also carries `HaleRaster.Numeric`:
+what a cell that shades in floating point is held to. No reader
+supplies it from linked code yet, and `command_rendered` still refuses
+floating-point instructions. The contract is stated so that the
+readers of each target, and a composition of cells, have one statement
+to meet.
+
+- A `Num` is a number as the code computes it: its operations in their
+  order, on constants and on signed words converted. Its machine value
+  is each operation's exact result rounded to the nearest binary64
+  value, a tie to the even neighbour (`HaleRound.rnd`). A rounded value
+  is within one part in 2^53 of the exact one (`rnd_close`).
+- A `Shade` is what one draw contributes: guards in order, each a
+  comparison of two numbers with the number chosen where it hits, and
+  the number chosen where none does. At a cell's registers and one
+  value of the draw it gives the `Visibility.Reading` a numerical
+  implementation owes: for each guard the score, which is the right
+  number less the left as the machine has them, and for each
+  alternative its value.
+- `errorsB` decides `Visibility.Errors` by evaluation at every cell and
+  every value of the draw: each score is exact or off by less than the
+  gap it stands for, so each comparison comes out as in the exact
+  scene, and the chosen value is within `η` of the scene's result.
+  `errors_checked` is its soundness.
+
+`Errors` is the premise of the source side's `accurate` and `image`,
+which bound the image's error at `δ + η`. The contract covers `η`.
+For `δ`, the rounding model bounds a sum whose additions are each
+rounded: the machine's sum of `n` numbers of size at most `B` is
+within `HaleRound.drift B n` of the exact sum (`total_close`), a
+number the kernel computes. Scaling by an exact factor adds a part in
+2^53 of the product (`mul_close`), and dropping the fraction moves a
+number by less than one (`toInt_close`). Together: the whole number a
+cell prints from the machine values of its draws is within
+`HaleRound.slack B g n` of their exact sum scaled by `g`
+(`printed_close`). That is a statement about the machine values. How
+far each of those is from the exact scene is what `Errors` bounds.
+
+The rounding is a model over the rationals. It leaves out a result
+that overflows, a result below the normal range, a NaN and the sign of
+a zero, and it takes the processor's default floating-point
+environment for granted. A proof that uses it has to keep its values
+in the normal range, or zero.
+
 For repeated invocations, `c_N_sampling_i_frames` checks the signed
 lines of each frame in the ordered trace. The host state carries across
 frame boundaries. A failed request ends the sequence and retains the

@@ -1,0 +1,57 @@
+/- The native rendering reader on Linux x86-64: the steps of the x86-64
+   command reader on numbers, the x86-64 trace reader in a cell, and
+   the calling convention between them. A print call takes its word in
+   RSI, with AL zero. -/
+namespace HaleRaster
+namespace Native
+
+/-- Forms a cell uses that the shared x86-64 reader does not follow.
+    They are tried where it refuses, and only in this reading. -/
+def sysMore (im : Image) (pc : Nat) (s : State) : Option HaleTrace.Next := do
+  let op ← im.fetch (im.start + pc) 1
+  if op == 0xa8 then
+    -- TEST AL,imm8: the flags of the low byte's bits under the literal
+    -- against zero.
+    let imm ← im.fetch (im.start + pc + 1) 1
+    return .go (pc+2) {s with flags := some ⟨1, .band (s.get 0) (.lit imm), .lit 0, .eq⟩}
+  none
+
+def sys (tls : List (Nat × Nat)) : Target where
+  arch im :=
+    { registers := 16
+      keep := HaleTrace.preserved
+      step := fun pc s =>
+        (stepAt im 15 (fun base code => HaleTrace.step base [] [] code) pc s).orElse
+          fun _ => sysMore im pc s
+      call := fun pc =>
+        if im.fetch (im.start + pc) 1 == some 0xe8 then
+          (im.fetch (im.start + pc + 1) 4).map fun d =>
+            (((im.start + pc + 5 : Nat) : Int) + HaleTrace.signed d 32, pc + 5)
+        else none
+      first := 7
+      printed := fun s => some (s.get 6)
+      ready := fun s => fold (s.get 0) == .lit 0 }
+  initial im :=
+    { pc := im.start
+      tlsOffsets := tls
+      world := {memory := [⟨HaleCommand.stack - 8, 8, some (HaleCommand.saved 16)⟩]}
+      regs := (4, HaleCommand.stack - 8) ::
+        HaleCommand.Sys.preserved.map fun r => (r, HaleCommand.saved r) }
+  stack := 4
+  keep := 4 :: HaleCommand.Sys.preserved
+  call im s :=
+    if im.fetch s.pc 1 == some 0xe8 then
+      (im.fetch (s.pc + 1) 4).map fun d =>
+        (HaleCommand.offset (s.pc + 5) (HaleCommand.signed d 32), 5)
+    else none
+  returns im s := im.fetch s.pc 1 == some 0xc3
+  step im s := (im.fetch s.pc 1).bind (HaleCommand.Sys.step im s)
+  finish im s := HaleCommand.Sys.run im 4096 s
+  first := 7
+  word _ s := do
+    let al ← s.get 0
+    guard (al < HaleCommand.queue && al % 256 == 0)
+    s.get 6
+
+end Native
+end HaleRaster

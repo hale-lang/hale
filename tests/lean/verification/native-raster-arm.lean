@@ -1,0 +1,79 @@
+import Artifact
+
+open HaleRaster.Native
+set_option maxRecDepth 8192
+
+/-! The native rendering reader's own steps, on ARM64 code written by
+hand. -/
+
+private def word (w : Nat) : List Nat :=
+  [w % 256, (w >>> 8) % 256, (w >>> 16) % 256, (w >>> 24) % 256]
+
+/-- An image that is nothing but the code of a `main`. -/
+private def image (code : List Nat) : HaleCommand.Image :=
+  { start := 4096, size := code.length, code := code.foldr (fun b n => b + 256 * n) 0,
+    services := [], guards := [], globals := [], formats := [], headers := [],
+    waitSlot := 0, domainSlot := 0, layout := [] }
+
+/-! A cell that stores a word at the stack pointer and then four bytes
+at the same place has written eight bytes there. The frame at the end
+has only the narrower slot, and what the cell is taken to have written
+is the highest end of any slot on the way: after the cell the machine
+knows nothing of those eight bytes, the upper four included. -/
+
+-- MOVN X8,#0; STR X8,[SP]; STR W8,[SP]; BL
+private def narrowed : List Nat :=
+  word 0x92800008 ++ word 0xf90003e8 ++ word 0xb90003e8 ++ word 0x94000000
+
+example :
+    ((reach (arm.arch (image narrowed)) [] none 16 0
+        (tidy (arm.arch (image narrowed)) {sp := depth}) 0).map
+      fun (p, s, top) => (p, extent s, top)) = some (12, 4, 8) := by
+  decide +kernel
+
+/-! The code between cells follows no instruction that writes the stack:
+the reading ends in front of it, for the runner on numbers to take. -/
+
+-- ADD X9,X9,#1; STR X9,[SP]; BL
+private def counted : List Nat :=
+  word 0x91000529 ++ word 0xf90003e9 ++ word 0x94000000
+
+example :
+    ((ways (arm.arch (image counted)) [] 64 (tidy (arm.arch (image counted)) {sp := depth}) 16 0
+        (tidy (arm.arch (image counted)) {sp := depth})).map
+      fun | .stop p regs => (p, regs.map (·.1)) | .test _ _ _ => (0, [])) = some (4, [9]) := by
+  decide +kernel
+
+/-! Evaluating a shift of a literal: the low 64 bits are shifted. -/
+
+example : fold (.shr (.lit (2^64 + 8)) 1) = .lit 4 := by decide +kernel
+example : fold (.shl (.lit (2^63 + 1)) 1) = .lit 2 := by decide +kernel
+
+/-! A call of a listed address is no event of a cell: after it the
+registers a call may change are unknown and the ones it keeps are as
+they were. Without the list the call is refused. The call that ends
+the cell is the one the caller names. -/
+
+-- BL to 4096+0x100; BL to 4096+4+0x200
+private def passing : List Nat := word 0x94000040 ++ word 0x94000080
+
+example :
+    ((body (arm.arch (image passing)) (image passing) 0 4 0 [] 0 [4352] (· == 4612) []).map
+      fun (p, s, _) => (p, s.get 19, s.get 0)) = some (4, .arg 19, .fresh 64) := by
+  decide +kernel
+
+example :
+    (body (arm.arch (image passing)) (image passing) 0 4 0 [] 0 [] (· == 4612) []).isNone = true := by
+  decide +kernel
+
+/-! A slot the frame holds when the cell is entered is an input of the
+cell under the number given with it, and counts as part of the stack the
+cell has a slot in. -/
+
+-- LDR X9,[SP,#8]; BL to 4096+4+0x200
+private def loaded : List Nat := word 0xf94007e9 ++ word 0x94000080
+
+example :
+    ((body (arm.arch (image loaded)) (image loaded) 0 4 0 [] 0 [] (· == 4612) [(8, 8, 3000)]).map
+      fun (p, s, top) => (p, s.get 9, top)) = some (4, .arg 3000, 16) := by
+  decide +kernel
