@@ -4045,7 +4045,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
             pr.push_str(include_str!("../../../../../lean/Verification/Interval.lean"));
         }
         if has_bits {
-            pr.push_str(include_str!("../../../../../lean/Verification/Bits.lean"));
+            pr.push_str(BIT_ROUTES);
         }
         pr.push('\n');
     } else if method_programs || signed_wasm {
@@ -4248,7 +4248,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     if let Some(path) = opts.artifact {
         let (mut module, artifact) =
             artifact::emit(snap, path, model, &replay_checks, &table, &p, &theorems, &model_of, &stable, &lifecycle, &states, &sampled)?;
-        for part in replay::buffer::TRACE {
+        for part in replay::buffer::TRACE.into_iter().chain([BIT_ROUTES]) {
             if files["Proofs.lean"].contains(part) {
                 module = module.replace(part, "");
             }
@@ -4339,6 +4339,8 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         derivation,
     })
 }
+
+const BIT_ROUTES: &str = include_str!("../../../../../lean/Verification/Bits.lean");
 
 /// The top-level modules an emission writes or not by its options (F.69,
 /// LN5: the derivation's), the only files a re-emission may remove.

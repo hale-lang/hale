@@ -13,6 +13,8 @@ use hale_types::proof::structural::spine::{self, Row};
 
 const TRACE: &str =
     include_str!("../../../../../../../../../../lean/Verification/StructuralTrace.lean");
+const FIELDS: &str =
+    include_str!("../../../../../../../../../../lean/Verification/StructuralFields.lean");
 const REQUIRES: &str = "validated Wasm32 module, faithful private symbols, live parent arena, well-formed immutable constructor input, sufficient stack and memory, successful fresh aligned disjoint allocations and noninterfering arena operations";
 
 fn layout(p: &Program, family: usize) -> String {
@@ -78,6 +80,23 @@ fn inputs(tag: usize, fs: &[Sort]) -> (String, String, bool) {
     (args, row(tag, &fields), child)
 }
 
+fn libraries(text: &mut String, rows: &[Row]) {
+    if rows.iter().any(|r| r.routed.is_some()) {
+        machine::library(text);
+        if !text.contains(WORD_BITS) {
+            // The source equality may need no bit reasoning. As with
+            // trace definitions, emission drops an already imported copy.
+            text.push_str(crate::verbs::check::lean::BIT_ROUTES);
+            text.push_str(WORD_BITS);
+        }
+        if !text.contains(FIELDS) {
+            text.push_str(FIELDS);
+        }
+    } else if rows.iter().any(|r| !r.following.is_empty()) {
+        machine::library(text);
+    }
+}
+
 fn worker(label: &str, out: &mut String, p: &Program, k: usize, i: usize, rows: &[Row]) {
     worker_map(label, label, out, p, k, i, rows);
 }
@@ -91,7 +110,10 @@ fn worker_map(
     i: usize,
     rows: &[Row],
 ) {
-    if rows.iter().any(|r| !r.following.is_empty()) {
+    if rows
+        .iter()
+        .any(|r| !r.following.is_empty() || r.routed.is_some())
+    {
         writeln!(out, "set_option cbv.maxSteps 1000000").unwrap();
     }
     writeln!(out,"theorem _root_.{label}_map (x : D{k}) : Runs artifactBytes entry .worker (Input.image x) (Output.image (f{i} x)) := by\n  induction x with").unwrap();
@@ -124,7 +146,18 @@ fn worker_map(
         }
         writeln!(out,"    refine .{} (r := {input}) (s := {result}) rfl ?_ rfl rfl{} (by intro h; cases h) (fun _ => {copier}_copy (f{i} (.c{tag}{vars})))",
             if recursive {"next"} else {"leaf"},if recursive {" ih"} else {""}).unwrap();
-        if let Some((mask, projected)) = &r.window {
+        if let Some(fields) = &r.routed {
+            let exprs = fields
+                .iter()
+                .map(|f| match f {
+                    Some(t) => format!("some {}", replay::refinement::word(t)),
+                    None => "none".into(),
+                })
+                .collect::<Vec<_>>();
+            writeln!(out, "    refine HaleWasm.Heap.Spine.Fields.checked {} {} {} ({input} : Row).words (plan artifactBytes entry .worker {tag}) ?_
+    conv => lhs; arg 4; checkedPlan
+    decide +kernel", fs.len(), r.tag, lean_list(&exprs)).unwrap();
+        } else if let Some((mask, projected)) = &r.window {
             writeln!(out,"    exact checked (p := plan artifactBytes entry .worker {tag}) {mask}\n      (fun x1 => {}) (by decide +kernel) (by decide +kernel) x1 {}",
                 row(r.tag,projected),if recursive {"[0]"} else {"[]"}).unwrap();
         } else {
@@ -317,9 +350,7 @@ pub(in super::super::super) fn emit(
                     (*i,arguments+1,format!("Accumulates artifactBytes LinkedMap{n}_{f}.entry LinkedMap{n}_{f}.query"))
                 }
                 ProofPlan::Direct(rows) => {
-                    if rows.iter().any(|r| !r.following.is_empty()) {
-                        machine::library(text);
-                    }
+                    libraries(text, rows);
                     (
                         *i,
                         1,
@@ -327,6 +358,9 @@ pub(in super::super::super) fn emit(
                     )
                 }
                 ProofPlan::Composed(c) => {
+                    if let spine::Producer::Map(first) = &c.first {
+                        libraries(text, first);
+                    }
                     let pair = format!(
                         "artifactBytes LinkedMap{n}_{f}.Prior.entry LinkedMap{n}_{f}.entry"
                     );
@@ -340,11 +374,7 @@ pub(in super::super::super) fn emit(
                             )
                         }
                         spine::Reader::Map(rows) => {
-                            if rows.iter().any(|r| !r.following.is_empty())
-                                || matches!(&c.first,spine::Producer::Map(rs) if rs.iter().any(|r| !r.following.is_empty()))
-                            {
-                                machine::library(text);
-                            }
+                            libraries(text, rows);
                             (c.outer, 1, format!("Composed {pair}"))
                         }
                         spine::Reader::Initialized(m) => {

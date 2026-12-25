@@ -7297,7 +7297,7 @@ the observation is the complete returned image.
   on the input child. A worker must pass its entire constructed value
   to the resolved copier and return that result.
 * The source equations provide one arm per constructor. In the
-  supported recursive step a word is followed by an optional child.
+  table case a word is followed by an optional child.
   A finite word table is applicable only after proving that all
   linked branches and stored words use the same masked field. The
   proof checks all values through the mask, up to 1,024 entries.
@@ -7317,6 +7317,32 @@ the observation is the complete returned image.
   imported inductive types using arbitrary field variables. An
   evidence label binds each entry, its assumptions and the binding row.
   An absent member prevents group credit.
+
+A straight-line map with several input or output words can instead
+use bit comparison. The source projection reduces pure helpers by
+definitional conversion and preserves every slot index, including
+the position of the child. It admits constants, input words, bitwise
+Boolean operations and fixed shifts below 64. Each source field has
+a limit of 256 expression nodes after conversion. The existing
+normalization budget also applies.
+
+The kernel checks the linked plan for each constructor against the
+exact tag and ordered list of field expressions and child positions.
+It translates the actual loads and word operations to typed circuits.
+A product by a power of two becomes a shift. A product by one plus a
+power of two can duplicate a field only when the checked mask fits
+strictly below that power. The proof then establishes disjointness
+before using bitwise OR. `HaleIR.Bits.alike_sound` compares all 64 bits
+of each word for every assignment of the input bits they use. Its
+limit of twelve input occurrences per pair of wires still applies.
+Unsupported plans, overlapping copies or a failed comparison cannot
+supply this evidence.
+
+The ordinary recursive image and composition rules still require
+the complete output, recursive result and copy. The same check covers
+readers on arbitrary inputs, including malformed values that no
+conforming producer would emit. The theorem does not establish byte
+alignment of an external input stream or the memory and stack premises.
 
 A constructor map can also write a final record and a closed child
 when the input constructor has no fields. The frame checks all four

@@ -950,6 +950,78 @@ fn main() {{
 }
 
 #[test]
+fn routed_fields_keep_full_words_and_ignored_channels() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("sensor_channels.hl", "wasm-sensor-channels");
+    build(&dir);
+    execute(&dir, 2, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    let [row] = a["bindings"].as_array().unwrap().as_slice() else {
+        panic!("expected one binding: {a}");
+    };
+    assert_eq!(row["observation"], "recursive-image");
+    assert_eq!(row["symbol"], "collect");
+    audit_results(&dir, "app.wasm", &m, "channels", None);
+
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    // The observer only counts records. Replace XOR by OR in the
+    // second field, then separately delete a bit of the first field.
+    mutate_word(&dir, &bytes, &[0x85, 0x37, 0, 0], 0, 0x84);
+    execute(&dir, 2, 0);
+    rejects(&dir);
+    mutate_word(&dir, &bytes, &[0x42, 0xff, 1, 0x83, 0x84, 0x37], 1, 0xfe);
+    execute(&dir, 2, 0);
+    rejects(&dir);
+}
+
+#[test]
+fn aligned_header_checks_include_arbitrary_malformed_pairs() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("split_headers.hl", "wasm-split-headers");
+    build(&dir);
+    check_export(&dir, "0\n");
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    let [bad, length, accepted] = a["bindings"].as_array().unwrap().as_slice() else {
+        panic!("expected three bindings: {a}");
+    };
+    assert_eq!(bad["observation"], "recursive-image");
+    assert_eq!(bad["symbol"], "mismatches");
+    assert_eq!(length["symbol"], "extract");
+    assert_eq!(accepted["symbol"], "mismatches");
+    for row in [length, accepted] {
+        assert_eq!(row["observation"], "composed-recursive-image");
+        assert_eq!(row["prior"]["symbol"], "encode");
+    }
+    audit_results(&dir, "app.wasm", &m, "headers", None);
+
+    // XOR and OR agree on every complementary pair, and even on the
+    // malformed example in main. Two high bytes with a shared set bit
+    // distinguish them, so the arbitrary reader proof must fail.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(
+        &dir,
+        &bytes,
+        &[0x85, 0x42, 8, 0x86, 0x42, 0x80, 0xfe, 3],
+        0,
+        0x84,
+    );
+    check_export(&dir, "0\n");
+    rejects(&dir);
+}
+
+#[test]
 fn recursive_map_requires_every_field_even_when_main_only_counts() {
     if !available() {
         return;

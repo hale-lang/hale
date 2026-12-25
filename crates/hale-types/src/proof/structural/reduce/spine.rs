@@ -1,6 +1,6 @@
 //! A local observation of one row in an inductive map. Keep calls on
-//! children separate from the words. Each projected word must depend
-//! only on the same small input window, including its branch tests.
+//! children separate from the words. Branch tables need one common
+//! masked input. Straight-line fields may use several payload words.
 use super::*;
 
 pub struct Row {
@@ -12,6 +12,8 @@ pub struct Row {
     pub fields: Vec<Option<Value>>,
     /// Input slot one in the projected fields denotes the masked word.
     pub window: Option<(i64, Vec<Option<Value>>)>,
+    /// Typed output expressions indexed by the original payload slots.
+    pub routed: Option<Vec<Option<Term>>>,
 }
 
 fn abstract_word(value: &mut Value, mask: &Value) -> Option<()> {
@@ -93,6 +95,35 @@ fn straight(x: &Value, input: usize) -> bool {
     }
 }
 
+// Keep the slot indices used by Row.words, including the position of
+// a recursive link. A pointer cannot supply a scalar expression.
+fn routes(
+    p: &Program,
+    slots: &[Sort],
+    fields: &[Option<Value>],
+    fuel: &mut usize,
+) -> Option<Vec<Option<Term>>> {
+    let mut names: Vec<_> = slots
+        .iter()
+        .enumerate()
+        .map(|(i, s)| if *s == Sort::Word { i + 1 } else { usize::MAX })
+        .collect();
+    let mut result = Vec::new();
+    for field in fields {
+        let Some(v) = field else {
+            result.push(None);
+            continue;
+        };
+        let v = reduce_with(Reduction::Conversion, p, v.clone(), None, DEPTH, fuel).ok()?;
+        let t = word(&v, &mut names)?;
+        if names.len() != slots.len() || t.nodes() > 256 || !crate::proof::bits::supported(&t) {
+            return None;
+        }
+        result.push(Some(t));
+    }
+    Some(result)
+}
+
 /// Infer a complete table, never a selected path from a closed command.
 /// The linked interpreter still has to verify every load and field, the
 /// actual window and both the recursive call and the copy.
@@ -142,6 +173,7 @@ pub fn rows(program: &Program, member: usize) -> Option<Vec<Row>> {
                 return None;
             }
         }
+        let mut routed = None;
         let window = if !more.is_empty() {
             if !matches!(slots.as_slice(), [Sort::Word, Sort::Data(_)])
                 || !fields
@@ -156,21 +188,31 @@ pub fn rows(program: &Program, member: usize) -> Option<Vec<Row>> {
         } else if slots.is_empty() {
             None
         } else {
-            if !matches!(slots.as_slice(), [Sort::Word] | [Sort::Word, Sort::Data(_)]) {
-                return None;
+            let window = (|| {
+                if !matches!(slots.as_slice(), [Sort::Word] | [Sort::Word, Sort::Data(_)]) {
+                    return None;
+                }
+                let mask = masked::windows(arm, &Lit(0), &mut fuel)?
+                    .into_iter()
+                    .next()?;
+                let Binary(_, a, b) = &mask else { return None };
+                let (Slot(1), Lit(bits)) = (&**a, &**b) else {
+                    return None;
+                };
+                let mut projected = fields.clone();
+                for value in projected.iter_mut().flatten() {
+                    abstract_word(value, &mask)?;
+                }
+                Some((*bits, projected))
+            })();
+            if window.is_none() {
+                let inputs = slots.iter().filter(|s| **s == Sort::Word).count();
+                if inputs < 2 && fields.iter().flatten().count() < 2 {
+                    return None;
+                }
+                routed = Some(routes(program, slots, &fields, &mut fuel)?);
             }
-            let mask = masked::windows(arm, &Lit(0), &mut fuel)?
-                .into_iter()
-                .next()?;
-            let Binary(_, a, b) = &mask else { return None };
-            let (Slot(1), Lit(bits)) = (&**a, &**b) else {
-                return None;
-            };
-            let mut projected = fields.clone();
-            for value in projected.iter_mut().flatten() {
-                abstract_word(value, &mask)?;
-            }
-            Some((*bits, projected))
+            window
         };
         rows.push(Row {
             tag: *tag,
@@ -178,6 +220,7 @@ pub fn rows(program: &Program, member: usize) -> Option<Vec<Row>> {
             suffix,
             fields,
             window,
+            routed,
         });
     }
     (rows.len() == arms.len()).then_some(rows)

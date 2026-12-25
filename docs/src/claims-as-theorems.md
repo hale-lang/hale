@@ -1594,6 +1594,27 @@ cannot supply a missing path.
 The score classification and award passes in
 `tests/lean/verification/ranked_scores.hl` use the same reasoning.
 
+In `tests/lean/verification/split_headers.hl`, the input is a sequence
+of low and high words. The encoder takes the bottom byte of each and
+writes the two length bytes and their complements. The `recovered`
+and `consistent` claims check length recovery and a zero error mask
+after encoding.
+
+The separate `malformed` claim checks the reader on **every** sequence
+of four aligned fields. The error mask marks each bit where LEN and
+NLEN agree. For example, the high bytes 0 and 254 agree in their low
+bit, so the error mask includes 256. A reader using OR in place of XOR
+can pass both round trips and that example. The arbitrary-input check
+also considers overlapping set bits and rejects the change.
+
+Look for one `recursive-image` and two `composed-recursive-image`
+bindings. The compiler checks the bit operations on every stored word
+and follows the recursive link and the copy. The same proof checks a
+full-width change mask and duplicated byte in `sensor_channels.hl`,
+even though its command only prints a record count. These entry proofs
+share the layout and allocation assumptions above. They start with
+aligned fields and leave raw bitstream parsing separate.
+
 `tests/lean/verification/signed_samples.hl` uses the same induction and
 finite field comparison for biased sensor readings. The sign test runs
 on the recovered signed value. The proof checks the complete stream,
