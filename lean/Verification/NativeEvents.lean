@@ -2184,8 +2184,9 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
         return .go (pc+4) ((s.put rd a).put rt2 b)
       return ← s.fetch2 (.frame o) (fun s a b => (s.put rd a).put rt2 b) (pc+4)
     let entryArg (r : Nat) : Term :=
-      let depth := s.callStack.length
-      if depth == 0 then .arg r else .arg (10000 + (depth - 1) * 64 + r)
+      match s.callStack with
+      | [] => .arg r
+      | cf :: _ => .arg (cf.tag + r)
     if rd != 31 && rt2 != 31 && rd != rt2 &&
         (30 :: preserved).contains rd && (30 :: preserved).contains rt2 &&
         s.get rd == entryArg rd && s.get rt2 == entryArg rt2 then

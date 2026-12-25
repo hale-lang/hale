@@ -211,6 +211,22 @@ example :
        0x48, 0x83, 0xc4, 0x18]
       0 0 = none := by decide +kernel
 
+-- 3) ARM64 helper using `sub sp, sp, #32` + signed-offset `stp` + post-indexed `ldp`
+--    places its callee-save pairs in `s.saved` under `cf.tag`, restores them via
+--    post-indexed `ldp x19, x20, [sp], #32`, and refuses an overlapping frame store
+--    (`str x1, [sp]`) onto `s.saved`.
+example :
+    [armExt []
+      [(0x2000, armWords [0xd10083ff, 0xa9017bfd, 0xa90053f3, 0xaa0103e0,
+                          0xa9417bfd, 0xa8c253f3, 0xd65f03c0])]
+      [0xa9bf7bfd, 0x940003ff, 0xa8c17bfd]
+      77 0,
+     armExt []
+      [(0x2000, armWords [0xd10083ff, 0xa9017bfd, 0xa90053f3, 0xf90003e1,
+                          0xaa0103e0, 0xa9417bfd, 0xa8c253f3, 0xd65f03c0])]
+      [0xa9bf7bfd, 0x940003ff, 0xa8c17bfd]
+      77 0] = [some 77, none] := by decide +kernel
+
 -- Write-confinement check (`storesOnly`): accepts stores to `outPort = 1`
 -- and rejects a tree that writes back to input port `0` even when restoring
 -- the loaded value.
