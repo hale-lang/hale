@@ -211,8 +211,20 @@ def plus (bits : Nat) (a b : Sym) : Sym :=
   | .lit n, b => b.offset (HaleTrace.signed n bits)
   | a, b => .add a b
 
+/-- Whether an address the code forms is one the machine has: a 32-bit
+    word adds and subtracts modulo 2^32, and the reading keeps an address
+    as a base and a distance. An address of the image stays below 2^32,
+    and a distance from a block or the frame below 2^24, so no sum wraps
+    in a memory of at most 2^31 bytes. -/
+def bounded (t : Sym) : Bool :=
+  match fold t with
+  | .image x => 0 ≤ x && x < 2^32
+  | .frame o => -(2^24) < o && o < 2^24
+  | .plus _ d => -(2^24) < d && d < 2^24
+  | _ => true
+
 /-- A binary operation. An address is only added to, or has a literal
-    taken from it. -/
+    taken from it, and stays one the machine has. -/
 def binary (op : Nat) (a b : Sym) : Option Sym :=
   let bases := based a || based b
   let order := fun rel x y => if bases then none else some (bit rel x y)
@@ -220,9 +232,11 @@ def binary (op : Nat) (a b : Sym) : Option Sym :=
   match op with
   | 0x6a => if based a && based b then none else
       let t := plus 32 a b
-      some (if bases then t else short t)
+      if bases then (if bounded t then some t else none) else some (short t)
   | 0x6b => match based a, based b, b with
-    | true, _, .lit n => some (a.offset (-(HaleTrace.signed n 32)))
+    | true, _, .lit n =>
+      let t := a.offset (-(HaleTrace.signed n 32))
+      if bounded t then some t else none
     | false, false, _ => some (short (.sub a b))
     | _, _, _ => none
   | 0x7c => if bases then none else some (plus 64 a b)
@@ -578,7 +592,8 @@ def launched (c : Code) (b : Bytes) (t : Starts) (runs : List (Int × List Int))
       | some (.fork test yes no s') => (known test).bind fun r => go (if r then yes else no) s' l
       | _ => none
 
-/-- Whether a function calls one of some others from a position on. -/
+/-- Whether a function calls one of some others from a position on, or
+    calls through the table, which may be to any of them. -/
 def later (b : Bytes) (fs : List Int) : Nat → Nat → Bool
   | 0, _ => true
   | fuel+1, p =>
@@ -586,20 +601,30 @@ def later (b : Bytes) (fs : List Int) : Nat → Nat → Bool
     match past b (byte b p) (p+1) with
     | none => true
     | some q =>
+      byte b p == 0x11 ||
       byte b p == 0x10 && (read b (p+1)).any (fun r => fs.contains (r.1 : Int)) ||
         later b fs fuel q
 
 /-- The workers in the order `main` starts them, each to its end before
-    the next, with the words of its locus. Nothing after that starts one,
-    or registers a handler. -/
+    the next, with the words of its locus, up to its first drain. That
+    code is no loop's, so it runs once, and the code of `main` after it
+    makes no call of a worker's `run`, of the registration, or through
+    the table. -/
 def started (b : Bytes) (runs : List (String × List Int)) : Option Launch := do
   let t ← Starts.of b
+  -- The shadow stack starts at `global 0`'s value, at or above the end of
+  -- the module's static data and within a memory of at most 2^31 bytes.
+  -- That it does not grow down into the data is a premise of the row.
+  let top ← baseGlobal b 0
+  let size ← memorySize b
+  guard (size ≤ 2^31 && (← staticLimit b) ≤ top && top ≤ size)
   -- What runs before `main` stores nothing over the data either.
   let (boot,_) ← forwarded (← openModule b)
   guard (boot.writes.all fun w => t.data.all fun (a,size,_) => w.hi ≤ a || a+size ≤ w.lo)
   let c ← command b
   let runs ← runs.mapM fun (n,zero) => (named b n).map fun f => ((f : Int),zero)
   let (l,stop) ← launched c b t runs 65536 0 {} {}
+  guard !(c.jumps.any fun j => j.2 ≤ j.1 && j.2 ≤ stop && stop < j.1)
   guard !(later c.bytes (t.register :: runs.map (·.1)) 65536 stop)
   return {l with runs := l.runs.reverse}
 

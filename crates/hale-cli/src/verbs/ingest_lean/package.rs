@@ -1479,6 +1479,20 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
                 )
             }),
         }
+    } else if summary["target"]
+        .as_str()
+        .is_some_and(|t| t.starts_with("wasm32"))
+    {
+        // A Wasm32 crew's reader inputs come from its row alone, and its
+        // module is in the package: they are held to the row without the
+        // file.
+        sampling::native_input(&manifest, &[])?.map(|check| {
+            (
+                "CrewInput.lean",
+                check,
+                "could not match the Wasm crew's definitions to its row",
+            )
+        })
     } else {
         None
     };

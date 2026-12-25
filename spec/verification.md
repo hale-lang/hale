@@ -2438,17 +2438,27 @@ module by the kernel. `crewMain` is what `main` does up to the first time
 it drains the bus, and these are read from its code, not assumed:
 
 * It starts exactly the source's workers, once each and in order, with the
-  words it stored in their loci. No later code of `main` starts one.
+  words it stored in their loci. That code is in no loop, so it runs
+  once, and the code of `main` after it calls no worker's `run` directly
+  and nothing through the table. What `main` does after its first drain
+  is open all the same.
 * It registers one handler, which is this one, under the number the
-  workers send to, and no later code of `main` registers another.
+  workers send to, and the code of `main` after it calls the registration
+  no more.
 * The collector's cells and its counter are zero when the first worker
   starts, and `main` writes nothing to the collector after that. It
   stores nothing over the module's data.
+* Every address it forms is one the machine has: a 32-bit sum wraps, so
+  an address of the image stays below 2^32 and a distance from a block or
+  the frame below 2^24, in a memory of at most 2^31 bytes. The shadow
+  stack starts at `global 0`'s initial value, at or above the end of the
+  static data and within the memory.
 
 `requires` names what is left: that there is one thread, in no
-cooperative pool, that the arena gives a block to one owner, the send
-service, the handler taking one message at a time, and the services
-leaving these words alone. The rest of `main` after it first drains the
+cooperative pool, that the arena gives a block to one owner, that the
+shadow stack stays above the static data, the send service, the handler
+taking one message at a time, and the services leaving these words
+alone. The rest of `main` after it first drains the
 bus and the delivery of every message are in `open`.
 
 For each coordinate, a fixed population consists of the integers from
