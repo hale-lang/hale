@@ -1,0 +1,48 @@
+// Each setting produces a five-tick ramp. Sample at the end of each
+// ramp, including the last ramp back to idle. The console counts samples.
+type Fader { node: Setting = Setting::Off; }
+type Setting = enum { Off, Level(Int, Fader) };
+type Light { node: Tick = Tick::End; }
+type Tick = enum { End, On(Int, Light) };
+
+fn light(x: Int, xs: Light) -> Light { return Light { node: Tick::On(x, xs) }; }
+fn ramp(x: Int, xs: Light) -> Light {
+    return light(x, light(x + 1, light(x + 2, light(x + 3, light(x + 4, xs)))));
+}
+fn animate(xs: Fader) -> Light {
+    return match xs.node {
+        Setting::Off -> ramp(0, Light { node: Tick::End }),
+        Setting::Level(x, rest) -> ramp(x & 15, animate(rest)),
+    };
+}
+fn sample(xs: Light, phase: Int) -> Light {
+    return match xs.node {
+        Tick::End -> Light { node: Tick::End },
+        Tick::On(x, rest) -> if phase == 4 {
+            Light { node: Tick::On(x, sample(rest, 0)) }
+        } else { sample(rest, phase + 1) },
+    };
+}
+fn peaks(xs: Light) -> Light { return sample(xs, 0); }
+fn display(xs: Fader) -> Light { return peaks(animate(xs)); }
+fn expected(xs: Fader) -> Light {
+    return match xs.node {
+        Setting::Off -> Light { node: Tick::On(4, Light { node: Tick::End }) },
+        Setting::Level(x, rest) -> Light { node: Tick::On((x & 15) + 4, expected(rest)) },
+    };
+}
+group displays = { display };
+claims {
+    peaks_match: require refines(all displays, expected);
+}
+
+fn count(xs: Light) -> Int {
+    return match xs.node {
+        Tick::End -> 0,
+        Tick::On(x, rest) -> 1 + count(rest),
+    };
+}
+fn main() {
+    let xs = Fader { node: Setting::Level(-1, Fader { node: Setting::Off }) };
+    println(count(display(xs)));
+}

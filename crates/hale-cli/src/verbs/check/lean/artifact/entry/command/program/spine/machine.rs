@@ -26,7 +26,7 @@ pub(super) fn words(m: &Machine) -> String {
     lean_list(&v)
 }
 
-fn action(step: &Step) -> String {
+pub(super) fn action(step: &Step) -> String {
     match step {
         Step::Test(op, [a, b], y, n) => format!(
             "(if {} then {} else {})",
@@ -45,48 +45,32 @@ fn action(step: &Step) -> String {
             let r = output.as_ref().map_or("none".into(), |(tag, fs)| {
                 format!("(some {})", row(*tag, fs))
             });
-            format!(
-                "some (.resume {} {r})",
-                lean_list(&args.iter().map(term).collect::<Vec<_>>())
-            )
+            let words = if let [Value::Construct(_, tag, items), rest @ ..] = args.as_slice() {
+                // The frame checks the link to the old accumulator.
+                // Retain the new tag and value alongside the registers.
+                let mut words = vec![format!("({tag}#64)"), term(&items[0])];
+                words.extend(rest.iter().map(term));
+                words
+            } else {
+                args.iter().map(term).collect()
+            };
+            format!("some (.resume {} {r})", lean_list(&words))
         }
         _ => unreachable!("a transition either returns an output or recurs"),
     }
 }
 
-// For register moves and literals the expected event plan follows
-// directly from the source. Compare the entire plan in the kernel.
-fn moves(step: &Step, word: usize, control: usize) -> Option<String> {
-    let value = |v: &Value| match v {
-        Value::Slot(i) if *i == word => Some(".arg 0".to_owned()),
-        Value::Slot(i) if (1..word).contains(i) && *i != control => {
-            Some(format!(".arg {}", i - usize::from(*i > control)))
-        }
-        Value::Lit(n) => Some(format!(".lit {}", *n as u64)),
-        _ => None,
-    };
+// Even a literal control successor can be computed as a closed
+// expression in the module. Compare its value after reading the plan.
+// Arguments that are just register moves remain arbitrary.
+fn moves(step: &Step) -> bool {
     let Step::Return { call, output } = step else {
-        return None;
+        return false;
     };
-    let mut result = None;
-    if let Some((tag, fs)) = output {
-        let fields = fs
-            .iter()
-            .map(|x| match x {
-                None => Some("none".into()),
-                Some(v) => Some(format!("some ({})", value(v)?)),
-            })
-            .collect::<Option<Vec<_>>>()?;
-        result = Some((*tag, lean_list(&fields)));
-    }
-    if let Some(args) = call {
-        let regs = args.iter().map(value).collect::<Option<Vec<_>>>()?;
-        let emit = result.map_or("none".into(), |(j, fs)| format!("(some ({j},{fs}))"));
-        Some(format!(".resume {} {emit}", lean_list(&regs)))
-    } else {
-        let (j, fs) = result?;
-        Some(format!(".done {j} {fs}"))
-    }
+    call.iter()
+        .flatten()
+        .chain(output.iter().flat_map(|(_, fs)| fs.iter().flatten()))
+        .all(|v| matches!(v, Value::Slot(_) | Value::Lit(_)))
 }
 
 fn arithmetic(m: &Machine) -> String {
@@ -95,6 +79,9 @@ fn arithmetic(m: &Machine) -> String {
         .iter()
         .map(|i| format!(", f{i}"))
         .collect::<String>();
+    if m.shifts.is_empty() && m.inserts.is_empty() {
+        rules.push_str(", BitVec.shiftLeft_eq_mul_twoPow");
+    }
     for &(mask, n) in &m.shifts {
         let power = 1u64 << n;
         let hi = mask << n;
@@ -142,12 +129,8 @@ fn transition(out: &mut String, m: &Machine, tag: usize, has_word: bool, state: 
         action(step)
     )
     .unwrap();
-    if let Some(plan) = moves(step, word, m.forwarded + 1) {
-        writeln!(
-            out,
-            "  have h : {stage} = {plan} := by decide +kernel\n  rw [h]\n  rfl"
-        )
-        .unwrap();
+    if moves(step) {
+        writeln!(out, "  conv => lhs; arg 2; checkedPlan\n  rfl").unwrap();
     } else {
         // Expose the closed plan before reducing under free variables.
         // The word rewrites are derived from the source, including masks
