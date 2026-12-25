@@ -164,7 +164,11 @@ fn linked_crew(artifact: &Value, row: &Value, dump: &Dump) -> Result<(), String>
             .filter(|d| {
                 d.module == "Artifact"
                     && d.body_present == Some(true)
-                    && if theorem { d.theorem() } else { d.kind == "def" }
+                    && if theorem {
+                        d.theorem()
+                    } else {
+                        d.kind == "def"
+                    }
             })
             .ok_or_else(|| format!("missing linked crew declaration `{name}`"))
     };
@@ -187,7 +191,12 @@ fn linked_crew(artifact: &Value, row: &Value, dump: &Dump) -> Result<(), String>
         &["HaleRaster.Crew.certified", "crew_collector", entry],
     ) && holds(
         &collector.type_uses,
-        &["HaleRaster.Crew.Handled.matches", "crewCollector", sweep, entry],
+        &[
+            "HaleRaster.Crew.Handled.matches",
+            "crewCollector",
+            sweep,
+            entry,
+        ],
     ) && holds(
         &find("crewCollector", false)?.proof_uses,
         if wasm {
