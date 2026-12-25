@@ -141,7 +141,7 @@ fn field_image(family: usize, i: usize, field: &Sort) -> String {
     }
 }
 
-fn family_image(text: &mut String, program: &Program, family: usize) {
+pub(super) fn family_image(text: &mut String, program: &Program, family: usize) {
     writeln!(
         text,
         "\nopen HaleWasm.Heap\ndef image : D{family} → Heap.Image"
@@ -282,6 +282,27 @@ pub(super) fn script(p: &Proof<'_>) -> Option<Script> {
     Some(Script { assertions, last })
 }
 
+pub(super) fn libraries(text: &mut String, command: bool) -> String {
+    session::events(text);
+    let trace = include_str!("../../../../../../../../../../lean/Verification/WasmTrace.lean");
+    if !text.contains(trace) {
+        text.push_str(trace);
+    }
+    let names = wasm_heap(text);
+    for lib in [
+        include_str!("../../../../../../../../../../lean/Verification/WasmProgram.lean"),
+        PRINT,
+        if command { CALLS } else { "" },
+        include_str!("../../../../../../../../../../lean/Verification/WasmLedger.lean"),
+        include_str!("../../../../../../../../../../lean/Verification/WasmImage.lean"),
+    ] {
+        if !text.contains(lib) {
+            text.push_str(lib);
+        }
+    }
+    names
+}
+
 pub(super) fn emit(
     source: &Source<'_>,
     main: usize,
@@ -300,23 +321,7 @@ pub(super) fn emit(
         .as_ref()
         .ok_or("missing Wasm command")?
         .order;
-    session::events(text);
-    let trace = include_str!("../../../../../../../../../../lean/Verification/WasmTrace.lean");
-    if !text.contains(trace) {
-        text.push_str(trace);
-    }
-    let names = wasm_heap(text);
-    for lib in [
-        include_str!("../../../../../../../../../../lean/Verification/WasmProgram.lean"),
-        PRINT,
-        CALLS,
-        include_str!("../../../../../../../../../../lean/Verification/WasmLedger.lean"),
-        include_str!("../../../../../../../../../../lean/Verification/WasmImage.lean"),
-    ] {
-        if !text.contains(lib) {
-            text.push_str(lib);
-        }
-    }
+    let names = libraries(text, true);
     text.push_str(calls);
     let Some(Script { assertions, last }) = script(p) else {
         if let Some((word, 0)) = outcome.filter(|_| returned::supports(p)) {

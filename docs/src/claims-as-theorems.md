@@ -1499,6 +1499,18 @@ claim passes every finite literal sequence through the encoder and both
 readers, including the end marker. Establishing alignment from a raw
 bitstream is a separate step.
 
+With a linked Wasm32 module that retains `optimized` and its copy
+helper, `all_prefixes` also has an entry proof. It reads the linked
+loads, decisions and writes, checks all 512 cases for the low nine
+bits of an arbitrary word and composes them by induction over the whole
+stream. The proof includes the copier and both fields of every token.
+It assumes a valid input layout, faithful symbols, enough stack and
+memory and successful disjoint arena operations. The `recursive-image`
+binding in `MANIFEST.json` identifies this proof. A command that prints
+only the sum of widths can have its own proof even if the reader was
+inlined. That command alone leaves the universal claim open at the
+linked level.
+
 `tests/lean/verification/signed_samples.hl` uses the same induction and
 finite field comparison for biased sensor readings. The sign test runs
 on the recovered signed value. The proof checks the complete stream,

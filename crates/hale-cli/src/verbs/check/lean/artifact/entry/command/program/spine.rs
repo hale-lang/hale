@@ -143,7 +143,7 @@ pub(in super::super::super) fn emit(
         };
         for (position, ((id, i, _), rows)) in proof.entries.iter().zip(plans).enumerate() {
             if !text.contains(TRACE) {
-                wasm::libraries(text);
+                wasm::libraries(text, false);
                 text.push_str(TRACE);
             }
             let f = id.index();

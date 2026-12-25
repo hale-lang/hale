@@ -7144,10 +7144,48 @@ conditions apply, including faithful retained names. The importer
 checks the command record, the source call list, the inspector and
 the print transfer against the imported declarations.
 
-This is a theorem about the one command in `main`. The universal claim
-quantifies over every input, and no linked proof of that is made here.
-Its ordinal stays in `coverage.model_only_ordinals`, and
-`linked_claims` does not count it.
+The command theorem covers only the one command in `main`. An ordinal
+stays in `coverage.model_only_ordinals` unless a separate binding proves
+the universal claim for every member.
+
+For Wasm32 a `recursive-image` binding proves a finite constructor map
+for arbitrary input. `StructuralTrace.lean` reads the named worker and
+copy helper from `artifactBytes`, checks both complete signatures and
+uses the same `Trace.structuralBody` trees as the command reader.
+`HaleWasm.Heap.Spine.Runs` is the interpretation at the level of
+separate constructor frames. The entry takes a live parent arena and
+the input wrapper. The copy takes the wrapper first. In either case
+the observation is the complete returned image.
+
+* The input is an immutable, well-formed image. The frame interpreter
+  distinguishes its wrapper, payload, child and words. It checks the
+  widths and displacements of loads, including zero-extended byte reads.
+  A pointer cannot supply a scalar term or branch test.
+* Allocation sites name fresh blocks in the parent. Writes must stay
+  within the requested sizes and fill distinct, correctly sized slots
+  of a wrapper and a tagged payload. The output layout determines the
+  active fields. A child result must come from the same routine called
+  on the input child. A worker must pass its entire constructed value
+  to the resolved copier and return that result.
+* The source equations provide one arm per constructor. In the
+  supported recursive step a word is followed by an optional child.
+  A finite word table is applicable only after proving that all
+  linked branches and stored words use the same masked field. The
+  proof checks all values through the mask, up to 1,024 entries.
+  The copier has its own induction over unrestricted field values.
+  The input induction composes these steps and the source refinement
+  transfers the result to the declared reference. No depth bound on
+  the input comes from the command decoder.
+* The proof assumes a validated module, faithful retained names,
+  successful noninterfering arena operations, sufficient stack and
+  memory, and disjoint fresh aligned allocations fitting Wasm32.
+  This is a conditional entry theorem in the frame interpretation.
+  Concrete allocation success, an equivalence with the concrete heap
+  interpreter and reachability from an exported command remain separate.
+* Ingestion checks the imported group, member and reference identities,
+  the three theorem types and their source and copy dependencies. An
+  evidence label binds each entry, its assumptions and the binding row.
+  An absent member prevents group credit.
 
 When other evidence binds and the command cannot be followed,
 `coverage.open_command` gives the reason. When the command is the only

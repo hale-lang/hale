@@ -529,8 +529,10 @@ fn main() {{
 "
         );
         fs::write(&path, &src).unwrap();
-        returned_command(&dir, 24, 1, &[0, 1]);
         if reader == "fast" {
+            // The optimized member and its copy survive with the full
+            // signature. Neither round-trip wrapper has a linked entry.
+            observed_command(&dir, 24, 1, &[1], &[0]);
             // A word load has the same result type and immediate format
             // as i64.load8_u. Its high bytes change the encoded symbols.
             let path = dir.join("app.wasm");
@@ -545,9 +547,85 @@ fn main() {{
             fs::write(path, module).unwrap();
             execute(&dir, 16, 0);
             rejects_returned(&dir);
+        } else {
+            returned_command(&dir, 24, 1, &[0, 1]);
         }
     }
 }
+
+#[test]
+fn recursive_map_requires_every_field_even_when_main_only_counts() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("score_adjustment.hl", "wasm-map");
+    build(&dir);
+    execute(&dir, 2, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    assert_eq!(a["bindings"][0]["observation"], "recursive-image");
+    assert_eq!(a["bindings"][0]["symbol"], "adjust");
+    assert!(a.get("command").is_none());
+    audit_results(&dir, "app.wasm", &m, "accepted", None);
+
+    for (dest, path, bad) in [
+        (
+            "wrong_reference",
+            "/artifact/bindings/0/structural_reference",
+            serde_json::json!(99),
+        ),
+        (
+            "wrong_symbol",
+            "/artifact/bindings/0/copier",
+            serde_json::json!("adjust"),
+        ),
+        (
+            "wrong_premise",
+            "/artifact/entries/0/requires",
+            serde_json::json!("none"),
+        ),
+        (
+            "wrong_role",
+            "/artifact/bindings/0/theorem",
+            a["entries"][0]["refinement"].clone(),
+        ),
+    ] {
+        let mut altered = m.clone();
+        *altered.pointer_mut(path).unwrap() = bad;
+        audit_results(
+            &dir,
+            "app.wasm",
+            &altered,
+            dest,
+            Some("recursive image evidence"),
+        );
+    }
+
+    // Neither a wrong adjustment nor a damaged copy changes the count.
+    // In the copy turn the full-width load back into a low-byte read.
+    let path = dir.join("app.wasm");
+    let original = fs::read(&path).unwrap();
+    for (pattern, offset, replacement) in [
+        (&[0x42, 7, 0x7c, 0x37, 0, 4][..], 1, 8),
+        (&[0x29, 0, 4][..], 0, 0x31),
+    ] {
+        let mut changed = original.clone();
+        let matches = changed
+            .windows(pattern.len())
+            .enumerate()
+            .filter_map(|(i, bytes)| (bytes == pattern).then_some(i))
+            .collect::<Vec<_>>();
+        assert_eq!(matches.len(), 1);
+        changed[matches[0] + offset] = replacement;
+        fs::write(&path, changed).unwrap();
+        execute(&dir, 2, 0);
+        rejects(&dir);
+    }
+}
+
 fn window_modules(tag: &str) -> PathBuf {
     let dir = scratch(tag);
     let modules = dir.join("deflate");
