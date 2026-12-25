@@ -53,11 +53,14 @@ private theorem truncate_meets {A : HaleTrace.W → Prop} {limit : Nat}
         rw [fits_low fits small a sp w e _ h.1 (by omega)]
         exact ⟨h.1,ih _ _ _ _ h.2⟩
 
+/-- The executable tree contains the actual Wasm32 effective addresses. -/
+def Trace.ArrayEntry.machine (code : Trace.ArrayEntry) := truncate code.tree
+
 def ArrayCarries {s : Shape} (r : Routine s) (regs : List Nat) (code : Trace.ArrayEntry) : Prop :=
   ∀ (e : Env) (v : View) (m : HaleTrace.Arrays.Heap), Placed regs v e.reg →
     (∀ a, Declared s.widths v a → a.toNat < code.bytes) →
     ∃ y after, r.run (view v) (codec v) m = some (y, after) ∧
-      (truncate code.tree).Meets (Declared s.widths v) code.quiet 128
+      code.machine.Meets (Declared s.widths v) code.quiet 128
         (fun x last => x = y ∧ Agree (Declared s.widths v) last after) e 0 (fun _ => 8) m
 
 theorem array_carries {s : Shape} {r : Routine s} {regs : List Nat} {code : Trace.ArrayEntry}
