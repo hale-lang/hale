@@ -1,5 +1,6 @@
 //! Bind a whole group of recursive constructor maps. Neither a call from
 //! main nor a closed source request is required or used as a premise.
+mod machine;
 use super::*;
 use hale_model::proof::structural::{Program, Value};
 use hale_types::proof::structural::spine::{self, Row};
@@ -96,6 +97,23 @@ fn candidate(bytes: &[u8], name: &str) -> bool {
     !name.is_empty() && bytes.windows(name.len()).any(|b| b == name.as_bytes())
 }
 
+enum ProofPlan {
+    Direct(Vec<Row>),
+    Initialized(spine::Machine),
+}
+
+impl ProofPlan {
+    fn discover(p: &Program, i: usize, bytes: &[u8]) -> Option<Self> {
+        if candidate(bytes, &p.functions[i].name) {
+            if let Some(rows) = spine::rows(p, i) {
+                return Some(Self::Direct(rows));
+            }
+        }
+        let m = spine::machine(p, i)?;
+        candidate(bytes, &p.functions[m.worker].name).then_some(Self::Initialized(m))
+    }
+}
+
 pub(in super::super::super) fn emit(
     checks: &hale_types::proof::Evaluation<'_, '_>,
     table: &ClaimIrTable,
@@ -133,28 +151,48 @@ pub(in super::super::super) fn emit(
         let Some(plans) = proof
             .entries
             .iter()
-            .map(|(_, i, _)| {
-                candidate(bytes, &program.functions[*i].name).then_some(())?;
-                spine::rows(program, *i)
-            })
+            .map(|(_, i, _)| ProofPlan::discover(program, *i, bytes))
             .collect::<Option<Vec<_>>>()
         else {
             continue;
         };
-        for (position, ((id, i, _), rows)) in proof.entries.iter().zip(plans).enumerate() {
+        for (position, ((id, i, _), plan)) in proof.entries.iter().zip(plans).enumerate() {
             if !text.contains(TRACE) {
                 wasm::libraries(text, false);
                 text.push_str(TRACE);
             }
             let f = id.index();
-            let name = &program.functions[*i].name;
+            let (worker, arity, relation) = match &plan {
+                ProofPlan::Direct(_) => (
+                    *i,
+                    1,
+                    format!("Runs artifactBytes LinkedMap{n}_{f}.entry .worker"),
+                ),
+                ProofPlan::Initialized(m) => {
+                    machine::library(text);
+                    (
+                        m.worker,
+                        1 + m.initial.len(),
+                        format!(
+                            "Processes artifactBytes LinkedMap{n}_{f}.entry {}",
+                            machine::words(&m.initial)
+                        ),
+                    )
+                }
+            };
+            let name = &program.functions[worker].name;
             let ns = format!("LinkedMap{n}_{f}");
             let label = format!("c_{n}_f{f}");
             let root = format!("{label}_bytes");
-            let entry = json!({"function":f,"symbol":name,"abi":"hale-arena","arity":1,"evidence":"instruction-semantics",
+            let entry = json!({"function":f,"symbol":name,"abi":"hale-arena","arity":arity,"evidence":"instruction-semantics",
                 "requires":REQUIRES,"invocation":format!("{label}_map"),"refinement":format!("{label}_copy")});
-            let binding = json!({"ordinal":n,"function":f,"symbol":name,"theorem":root,"observation":"recursive-image",
+            let mut binding = json!({"ordinal":n,"function":f,"symbol":name,"theorem":root,"observation":"recursive-image",
                 "structural_member":i,"structural_reference":reference,"copier":copier});
+            if let ProofPlan::Initialized(m) = &plan {
+                binding["observation"] = json!("initialized-recursive-image");
+                binding["structural_worker"] = json!(worker);
+                binding["initial_words"] = json!(m.initial);
+            }
             let evidence = crate::verbs::lean_evidence::label("spine", &json!([binding, entry]));
             let member = ".2".repeat(position);
             writeln!(
@@ -177,14 +215,21 @@ pub(in super::super::super) fn emit(
             )
             .unwrap();
             copy(&label, text, program, j);
-            worker(&label, text, program, k, *i, &rows);
-            writeln!(text,"end {ns}
+            match &plan {
+                ProofPlan::Direct(rows) => self::worker(&label, text, program, k, *i, rows),
+                ProofPlan::Initialized(m) => machine::worker(&label, text, program, k, *i, m),
+            }
+            writeln!(
+                text,
+                "end {ns}
 open HaleIR.Equations{n} {ns} in
 theorem {root} (x : D{k}) :
-    HaleWasm.Heap.Spine.Runs artifactBytes {ns}.entry .worker ({ns}.Input.image x) ({ns}.Output.image (f{reference} x)) := by
+    HaleWasm.Heap.Spine.{relation} ({ns}.Input.image x) ({ns}.Output.image (f{reference} x)) := by
   have same : f{i} x = f{reference} x := c_{n}.2.2{member}.1 x trivial
   rw [← same]
-  exact {label}_map x").unwrap();
+  exact {label}_map x"
+            )
+            .unwrap();
             entries.push(entry);
             bindings.push(binding);
         }

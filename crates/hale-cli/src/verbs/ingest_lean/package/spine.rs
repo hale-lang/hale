@@ -18,6 +18,8 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             .is_some_and(|d| d.type_uses.contains("HaleIR.ReturnsLike"));
         if !structural
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.Runs")
+            && !uses.type_uses.contains("HaleWasm.Heap.Spine.Processes")
+            && row["observation"] != "initialized-recursive-image"
             && row["observation"] != "recursive-image"
         {
             continue;
@@ -48,8 +50,73 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             .filter(|e| e["invocation"] == exec);
         let entry = es.next().ok_or("missing recursive invocation")?;
         let evidence = label("spine", &serde_json::json!([row, entry]));
+        let initialized = row["observation"] == "initialized-recursive-image";
+        let (arity, relation, expected, induction) = if initialized {
+            let worker = row["structural_worker"]
+                .as_u64()
+                .ok_or("missing recursive worker")?;
+            let args = rows(row, "initial_words")?;
+            if !(1..=30).contains(&args.len()) || worker == i {
+                return Err(format!("invalid initializer for {root}"));
+            }
+            let values = args
+                .iter()
+                .map(|x| {
+                    x.as_i64()
+                        .map(|v| format!("({}#64)", v as u64))
+                        .ok_or("invalid initial word")
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            writeln!(
+                tests,
+                "example : ∀ x, {source}.f{i} x = {source}.f{worker} x {} := fun _ => rfl",
+                values.join(" ")
+            )
+            .unwrap();
+            let induction = format!("c_{id}_f{f}_all");
+            if !ds
+                .get(&exec)
+                .is_some_and(|d| d.proof_uses.contains(&induction))
+                || !ds
+                    .get(&format!("{source}.f{i}"))
+                    .is_some_and(|d| d.proof_uses.contains(&format!("{source}.f{worker}")))
+            {
+                return Err(format!("missing worker dependency for {root}"));
+            }
+            (
+                values.len() + 1,
+                format!("Processes artifactBytes {ns}.entry {}", lean_list(&values)),
+                worker,
+                induction,
+            )
+        } else {
+            if row["observation"] != "recursive-image"
+                || row.get("structural_worker").is_some()
+                || row.get("initial_words").is_some()
+            {
+                return Err(format!("invalid recursive observation for {root}"));
+            }
+            (
+                1,
+                format!("Runs artifactBytes {ns}.entry .worker"),
+                i,
+                exec.clone(),
+            )
+        };
+        let linked_type = if initialized {
+            "HaleWasm.Heap.Spine.Processes"
+        } else {
+            "HaleWasm.Heap.Spine.Runs"
+        };
+        let projection = rows(m, "structural_projections")?
+            .iter()
+            .find(|p| p["ordinal"] == id)
+            .ok_or("missing recursive projection")?;
         if !structural
-            || row["observation"] != "recursive-image"
+            || !rows(projection, "functions")?
+                .iter()
+                .any(|x| x["index"] == expected && x["name"] == symbol)
+            || entry["arity"] != arity
             || !a["target"]
                 .as_str()
                 .is_some_and(|s| s.starts_with("wasm32"))
@@ -60,11 +127,13 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             || root != format!("c_{id}_f{f}_bytes")
             || !uses.proof_uses.contains(&claim)
             || !uses.proof_uses.contains(&exec)
-            || !uses.type_uses.contains("HaleWasm.Heap.Spine.Runs")
+            || !uses.type_uses.contains(linked_type)
             || !ds
                 .get(&format!("{ns}.entry"))
                 .is_some_and(|d| d.proof_uses.contains(&format!("{ns}.{evidence}")))
-            || !ds.get(&exec).is_some_and(|d| d.proof_uses.contains(&copy))
+            || !ds
+                .get(&induction)
+                .is_some_and(|d| d.proof_uses.contains(&copy))
         {
             return Err(format!("recursive image evidence mismatch for {root}"));
         }
@@ -81,8 +150,8 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
 example : {ns}.entry.name = {} := rfl
 example : {ns}.entry.copier = {} := rfl
 example : ∀ x, {run} .copy ({output} x) ({output} x) := @{copy}
-example : ∀ x, {run} .worker ({input} x) ({output} ({source}.f{i} x)) := @{exec}
-example : ∀ x, {run} .worker ({input} x) ({output} ({source}.f{r} x)) := @{root}",
+example : ∀ x, HaleWasm.Heap.Spine.{relation} ({input} x) ({output} ({source}.f{i} x)) := @{exec}
+example : ∀ x, HaleWasm.Heap.Spine.{relation} ({input} x) ({output} ({source}.f{r} x)) := @{root}",
             lean_list(symbol.as_bytes()),
             lean_list(copier.as_bytes())
         )

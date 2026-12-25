@@ -408,6 +408,66 @@ fn observed_command(dir: &Path, answer: i64, ordinal: u32, laws: &[usize], bindi
     }
 }
 
+fn mutate_word(dir: &Path, bytes: &[u8], pattern: &[u8], offset: usize, value: u8) {
+    let mut positions = bytes
+        .windows(pattern.len())
+        .enumerate()
+        .filter(|(_, b)| *b == pattern);
+    let (at, _) = positions.next().expect("expected instruction sequence");
+    assert!(positions.next().is_none());
+    let mut updated = bytes.to_vec();
+    updated[at + offset] = value;
+    fs::write(dir.join("app.wasm"), updated).unwrap();
+}
+
+#[test]
+fn initialized_reader_checks_control_and_carried_values() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("roster.hl", "wasm-roster");
+    observed_command(&dir, 1, 0, &[], &[0]);
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    let b = &a["bindings"][0];
+    assert_eq!(b["observation"], "initialized-recursive-image");
+    assert_eq!(b["symbol"], "assemble");
+    assert_eq!(b["initial_words"], serde_json::json!([4, 0]));
+    assert_eq!(a["entries"][0]["arity"], 3);
+
+    let mut wrong = m.clone();
+    wrong["artifact"]["bindings"][0]["initial_words"][0] = serde_json::json!(8);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &wrong,
+        "wrong_init",
+        Some("recursive image evidence"),
+    );
+
+    let mut wrong = m.clone();
+    wrong["artifact"]["bindings"][0]["structural_worker"] = b["structural_reference"].clone();
+    audit_results(
+        &dir,
+        "app.wasm",
+        &wrong,
+        "wrong_worker",
+        Some("missing worker dependency"),
+    );
+
+    // Counting teams cannot detect a corrupted leader or a different
+    // control word that happens to take the same branch on this input.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    for (pattern, offset, new) in [
+        (&[0x29, 0, 4, 0x10][..], 0, 0x31),
+        (&[0x42, 12, 0x20, 3, 0x10][..], 1, 13),
+    ] {
+        mutate_word(&dir, &bytes, pattern, offset, new);
+        execute(&dir, 1, 0);
+        rejects(&dir);
+    }
+}
+
 #[test]
 fn wasm_follows_both_stored_length_readers_and_a_discarded_word() {
     if !available() {
@@ -429,8 +489,20 @@ fn main() {{
 "
         );
         fs::write(&path, &src).unwrap();
-        returned_command(&dir, 12817, 1, &[0, 1]);
-        if reader == "fast" {
+        if reader == "direct" {
+            returned_command(&dir, 12817, 1, &[0, 1]);
+        } else {
+            observed_command(&dir, 12817, 1, &[1], &[0]);
+            let m = manifest(&dir);
+            let b = &m["artifact"]["bindings"][0];
+            assert_eq!(b["symbol"], "packed");
+            assert_eq!(b["initial_words"], serde_json::json!([0, 0, 0, 0]));
+            // This valid command never takes the corrupt branch. Change
+            // only the worker's corrupt result to the truncated tag.
+            let bytes = fs::read(dir.join("app.wasm")).unwrap();
+            mutate_word(&dir, &bytes, &[0x41, 3, 0x36, 2, 0, 0x0c], 1, 2);
+            execute(&dir, 12817, 0);
+            rejects(&dir);
             // Only the second word changes. The command prints the first.
             fs::write(&path, src.replace("More(65535, end)", "More(65534, end)")).unwrap();
             let (code, out, err) = run(
@@ -481,7 +553,7 @@ fn main() {{
             ),
         )
         .unwrap();
-        returned_command(&dir, answer, 0, &[0, 1]);
+        observed_command(&dir, answer, 0, &[1], &[0]);
     }
 }
 

@@ -7187,6 +7187,31 @@ the observation is the complete returned image.
   evidence label binds each entry, its assumptions and the binding row.
   An absent member prevents group credit.
 
+A Wasm32 `initialized-recursive-image` binding uses the same frame
+interpretation and assumptions for a retained recursive worker. The
+unary source member must be a single application of the worker to the
+unchanged input and literal initial words. The binding records the
+member, the worker's index in the projected equations, the worker's
+actual linked symbol and the initial words in order. Entry arity
+counts the input and all those words. The membership identity still
+belongs to the source member. An inlined wrapper has no linked symbol
+here. This proves the worker at that initialization, leaving the
+caller's setup and any exported invocation to their own proofs.
+
+`StructuralState.lean` gives the relation `HaleWasm.Heap.Spine.Processes`.
+The first word selects a control state. Discovery follows literal
+successors to a fixed point within the structural case budget. Each
+reachable state gets an induction hypothesis for every value of the
+remaining registers. For every input constructor the proof checks the
+actual linked next arguments, branch decisions, completed output
+fields and copy. A step may stop, pass through the child's result or
+add a constructor to it. Both recursive steps require a call on the
+input tail. No branch may omit a register update or silently use the
+value observed in a closed command. Ingestion checks the initializer
+against the imported source definition and checks that the induction
+depends on the copy proof. Composed wrappers, missing worker arguments
+and control graphs outside the budget remain outside this rule.
+
 When other evidence binds and the command cannot be followed,
 `coverage.open_command` gives the reason. When the command is the only
 possible evidence, that reason is an error. `ingest-lean --package`

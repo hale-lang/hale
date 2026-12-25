@@ -1800,6 +1800,18 @@ checks that each reader recovers the original low 16 bits from every
 encoded sequence. These checks cover the length fields alone. They
 leave block framing, payload processing and buffer capacity open.
 
+In a Wasm32 build retaining `packed` and the output copier, the linked
+proof of `same_errors` starts at `packed(xs, 0, 0, 0, 0)`. This is the
+entire definition of `compact`. The manifest gives the worker's symbol
+and those four words under `initialized-recursive-image`. The proof
+covers every finite input, including arbitrary high bits, incomplete
+fields and a corrupt complement after any valid prefix. It uses the
+same layout, allocation and resource assumptions as the fixed-prefix
+reader. It does not prove that a caller supplied the initial state,
+or that the encoder and both round-trip paths are linked. In
+`tests/lean/verification/roster.hl` the same rule starts at a different
+state and carries the first member of each team.
+
 The change counter in `tests/lean/verification/samples.hl`
 uses the same reasoning with a previous value and a running count.
 
