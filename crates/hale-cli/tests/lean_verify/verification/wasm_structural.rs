@@ -1387,6 +1387,26 @@ fn check_scalar_query(pkg: &Path) {
         3,
         4,
     );
+    fs::rename(&path, dir.join("child.wasm")).unwrap();
+
+    // Use the compiler's own import identity for the private checksum
+    // helper. Its three i64 words have no constructor field before them.
+    let Ok((_, _, _, renames, _, _, _)) = hale_frontend::frontend::collect_checkable(
+        &dir.join("main.hl"),
+        &hale_frontend::source::Disk,
+    ) else {
+        panic!("the sliding window must load");
+    };
+    let (_, symbol) = renames
+        .into_iter()
+        .find(|(path, _)| path.join("::") == "wire::bStep")
+        .expect("imported checksum helper");
+    let operations = [
+        0x20, 3, 0x42, 0xff, 1, 0x83, 0x20, 2, 0x7c, 0x42, 0xf1, 0xff, 3, 0x81, 0x20, 1, 0x7c,
+        0x42, 0xf1, 0xff, 3, 0x81,
+    ];
+    // Unsigned rem in the inner call. Keep the outer signed operation.
+    mutate_word(&dir, &bytes, &operations, 13, 0x82);
     fs::write(dir.join("window.wasm"), bytes).unwrap();
     fs::write(
         dir.join("ReadScalar.lean"),
@@ -1401,8 +1421,18 @@ def expect (label : String) (ok : Bool) : IO Unit := do
   unless ok do throw (IO.userError label)
 
 def main (args : List String) : IO Unit := do
-  let [original, changed, badChild] := args | throw (IO.userError "expected three modules")
+  let [original, changed, badChild, unsignedRem, helper] := args
+    | throw (IO.userError "expected four modules and a helper name")
   let b ← readBytes original
+  let sym := helper.toList.map Char.toNat
+  let some step := readWords b sym 3 | throw (IO.userError "missing checksum step")
+  expect "helper arity" (readWords b sym 2).isNone
+  expect "signed remainders" (act [-65525, -65528, 261] step == some (.stop ⟨0, [some (-6)]⟩))
+  expect "ordered words" (act [-4, 65522, 257] step == some (.stop ⟨0, [some (-2)]⟩))
+  expect "swapped words" (act [65522, -4, 257] step == some (.stop ⟨0, [some 65519]⟩))
+  let some bad := readWords (← readBytes unsignedRem) sym 3
+    | throw (IO.userError "missing mutated helper")
+  expect "unsigned rem" (act [-65525, -65528, 261] bad).isNone
   let name := "windowLoad".toList.map Char.toNat
   let layout := [[], [false, true]]
   let some p := readScalar b name layout 2 1 | throw (IO.userError "missing scalar body")
@@ -1427,7 +1457,9 @@ def main (args : List String) : IO Unit := do
         .arg(dir.join("ReadScalar.lean"))
         .arg(dir.join("window.wasm"))
         .arg(dir.join("changed.wasm"))
+        .arg(dir.join("child.wasm"))
         .arg(path)
+        .arg(symbol)
         .output()
         .unwrap();
     assert!(
