@@ -1536,18 +1536,20 @@ theorem {label}_bytes : noHost linked_{f} ∧
     );
     wasm_keyed::emit(&keyed, &mut text, &mut entries, &mut bindings);
     let buffers = buffer::emit(&arrays, model, target, &bytes, &mut text)?;
-    if recursive {
+    let word_helpers = if recursive {
         command::program::spine::emit(
             checks, table, theorems, &bytes, &mut text, &mut entries, &mut bindings,
-        );
-    }
+        )
+    } else {
+        Vec::new()
+    };
     // Methods that are all open leave nothing to check on the linked
     // file. With no bound claim either, there is no artifact proof to
     // write, as when the program has no such method at all.
     let unbound =
         entries.is_empty() && bindings.is_empty() && sessions.is_empty() && strings.is_empty();
     let followed = buffers.iter().any(|b| b["status"] == "linked");
-    if unbound && program.is_none() && !followed {
+    if unbound && program.is_none() && !followed && word_helpers.is_empty() {
         if let Some(row) = buffers.first() {
             return Err(format!(
                 "`{}` has no linked proof: {}",
@@ -1609,7 +1611,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
                     text = proof;
                     Some(info)
                 }
-                Err(reason) if unbound && !followed => {
+                Err(reason) if unbound && !followed && word_helpers.is_empty() => {
                     return Err(format!("the linked command has no proof: {reason}"))
                 }
                 Err(reason) => {
@@ -1645,9 +1647,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
         }
         (command, _) => command,
     };
-    let profile = if unbound && command.is_none() {
+    let profile = if unbound && command.is_none() && word_helpers.is_empty() {
         "hale-buffer-v1"
-    } else if unbound {
+    } else if unbound && command.is_some() {
         "hale-command-v1"
     } else if !strings.is_empty() {
         if only_text {
@@ -1686,6 +1688,11 @@ theorem {label}_bytes : noHost linked_{f} ∧
         coverage["open_command"] = json!(reason);
     }
     let mut meta = json!({"profile":profile,"target":target.triple,"size":bytes.len(),"sha256":digest,"entries":entries,"bindings":bindings,"coverage":coverage});
+    // A structural helper may also be a separately claimed public
+    // entry. It does not select any caller or add a claim binding.
+    if !word_helpers.is_empty() {
+        meta["word_helpers"] = json!(word_helpers);
+    }
     if let Some(info) = command {
         meta["command"] = info;
     }

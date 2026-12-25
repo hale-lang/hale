@@ -154,3 +154,50 @@ pub fn state_guard(p: &Program, member: usize) -> Option<StateGuard> {
         updates: calls.updates,
     })
 }
+
+// Word-only helpers reached from the worker. Keep the original argument
+// order and every signed remainder. Substitution is left to Lean.
+impl StateGuard {
+    pub fn word_helpers(&self, p: &Program) -> Vec<(usize, Vec<usize>)> {
+        use crate::proof::structural::callees;
+        let mut direct = BTreeSet::new();
+        let Ok(Equations::Cases(cases)) = &p.functions[self.worker].equations else {
+            return Vec::new();
+        };
+        for case in cases {
+            callees(case, &mut direct);
+        }
+        direct
+            .into_iter()
+            .filter_map(|i| {
+                let mut order = Vec::new();
+                crate::proof::structural::visit(p, i, &mut order, &mut BTreeSet::new()).ok()?;
+                for &j in &order {
+                    let f = &p.functions[j];
+                    let Ok(Equations::Return(body)) = &f.equations else {
+                        return None;
+                    };
+                    if f.result != Sort::Word
+                        || f.inputs.iter().any(|s| *s != Sort::Word)
+                        || !straight_word(body)
+                    {
+                        return None;
+                    }
+                }
+                Some((i, order))
+            })
+            .collect()
+    }
+}
+
+fn straight_word(v: &Value) -> bool {
+    match v {
+        Lit(_) | Slot(_) => true,
+        Apply(_, args) => args.iter().all(straight_word),
+        Binary(Op::Rem, x, k) => matches!(**k, Lit(n) if n > 0) && straight_word(x),
+        Binary(Op::Add | Op::BitAnd | Op::Mul | Op::Sub, x, y) => {
+            straight_word(x) && straight_word(y)
+        }
+        _ => false,
+    }
+}

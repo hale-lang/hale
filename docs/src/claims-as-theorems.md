@@ -1611,6 +1611,14 @@ bits of a reading and the −1 result for an invalid position. It assumes
 the copy stays live and immutable until the query finishes. The two
 entry proofs leave the caller's choice of entries open.
 
+A decoder can also call a helper that takes only words. For instance,
+`bStep(b, a, x)` computes one checksum word using two signed remainders.
+If that helper survives in the Wasm module with its full argument list,
+look in `artifact.word_helpers` for its `word_execution` theorem. The
+result is checked for arbitrary words, including negative values. This
+proof leaves open whether the linked decoder calls that helper with
+the right arguments. Check `bindings` for the decoder's own proof.
+
 The fixed-code literal reader in `tests/lean/verification/literal_run.hl`
 starts at the first code of a block and takes one bit from each input
 cell. It handles adjacent 8- and 9-bit literals without byte alignment.

@@ -1408,6 +1408,30 @@ fn check_scalar_query(pkg: &Path) {
     // Unsigned rem in the inner call. Keep the outer signed operation.
     mutate_word(&dir, &bytes, &operations, 13, 0x82);
     fs::write(dir.join("window.wasm"), bytes).unwrap();
+    // Projection proposes the three arbitrary words of the real helper
+    // but the outer worker has no execution proof yet.
+    let (code, out, err) = run(
+        &[
+            "verify", "main.hl", "--lean-derive", "--target", "wasm32",
+            "--lean-artifact", "window.wasm", "--lean", "pkg",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    let helper = a["word_helpers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["ordinal"] == 14 && h["symbol"] == symbol)
+        .unwrap();
+    assert_eq!(helper["arity"], 3);
+    assert!(a["coverage"]["model_only_ordinals"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!(14)));
+
     fs::write(
         dir.join("ReadScalar.lean"),
         r#"import Main
@@ -1786,6 +1810,76 @@ fn scalar_query_checks_the_producers_argument_and_each_recurring_word() {
     assert_ne!(code, 0, "{out} {err}");
     assert!(
         format!("{out}{err}").contains("could not verify the linked query"),
+        "{out} {err}"
+    );
+}
+
+#[test]
+fn word_helper_preserves_its_own_claim_and_leaves_the_caller_open() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("paused_journal.hl", "wasm-journal-helper");
+    // A second ordinary claim retains this calibration entry. Its two
+    // words are independent of the record path the command exercises.
+    let file = dir.join("main.hl");
+    let src = fs::read_to_string(&file)
+        .unwrap()
+        .replace("fn record(", "fn measure(value: Int, mode: Int) -> Int { return value * 3 + mode; }\nfn record(")
+        .replace("record(mode, x, old)", "record(mode, measure(x, mode), old)")
+        .replace("Line::Note(x + 1, old)", "Line::Note((x * 3 + mode) + 1, old)")
+        .replace("claims { readings:", "group meters = { measure };\nclaims { calibration: require ensures(all meters, result == mode + value * 3); readings:");
+    fs::write(file, src).unwrap();
+    build(&dir);
+    execute(&dir, 40, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["word_helpers"].as_array().unwrap().len(), 1);
+    let helper = &a["word_helpers"][0];
+    assert_eq!(helper["symbol"], "measure");
+    assert_eq!(helper["arity"], 2);
+    assert_eq!(helper["ordinal"], 1);
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([1]));
+    assert_eq!(a["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(a["bindings"].as_array().unwrap().len(), 1);
+    assert_eq!(a["bindings"][0]["ordinal"], 0);
+    audit_results(&dir, "app.wasm", &m, "checked", None);
+    for (field, bad) in [
+        ("arity", serde_json::json!(1)),
+        ("symbol", serde_json::json!("record")),
+        ("structural_worker", helper["structural_member"].clone()),
+    ] {
+        let mut wrong = m.clone();
+        wrong["artifact"]["word_helpers"][0][field] = bad;
+        audit_results(
+            &dir,
+            "app.wasm",
+            &wrong,
+            field,
+            Some("structural word helper mismatch"),
+        );
+    }
+    let mut promoted = m.clone();
+    promoted["artifact"]["bindings"][0]["theorem"] = helper["word_execution"].clone();
+    audit_results(&dir, "app.wasm", &promoted, "promoted", Some("word helper"));
+
+    // Only the separate private entry changes. The inlined recorder
+    // still prints 40, but the retained entry can no longer replay.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(
+        &dir,
+        &bytes,
+        &[0x20, 1, 0x42, 3, 0x7e, 0x20, 2, 0x7c, 0x0b],
+        6,
+        1,
+    );
+    execute(&dir, 40, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("Artifact.lean"),
         "{out} {err}"
     );
 }

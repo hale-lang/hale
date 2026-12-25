@@ -661,6 +661,13 @@ fn inventory_with_origins<'a>(
                 }
             }
         }
+        if a.get("word_helpers").is_some() {
+            for helper in rows(a, "word_helpers")? {
+                if !roots.insert(origins.read(helper, "word_execution")?) {
+                    return Err("duplicate structural word helper".into());
+                }
+            }
+        }
         for entry in rows(a, "entries")? {
             tally(&mut evidence, entry);
             if entry["abi"] == "hale-receiver" {

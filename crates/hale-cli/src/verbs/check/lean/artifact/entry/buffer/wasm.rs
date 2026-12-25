@@ -11,6 +11,8 @@ fn part<'a>(b: &mut Bytes<'a>) -> Option<Bytes<'a>> {
 
 #[derive(Default)]
 struct Bodies<'a> {
+    types: Option<Bytes<'a>>,
+    functions: Option<Bytes<'a>>,
     names: BTreeMap<u64, &'a [u8]>,
     code: BTreeMap<u64, Bytes<'a>>,
 }
@@ -38,6 +40,8 @@ impl<'a> Bodies<'a> {
                         }
                     }
                 }
+                1 => out.types = Some(section),
+                3 => out.functions = Some(section),
                 2 => {
                     imported = section.read_uleb128().ok()?;
                     for _ in 0..imported {
@@ -125,6 +129,44 @@ fn operands(body: &mut Bytes<'_>, op: u8) -> Option<()> {
         _ => return None,
     }
     Some(())
+}
+
+// Omit an inlined, specialized or exported wrapper whose physical
+// inputs cannot be the requested arena and words. As for the array
+// filter, only the checked reader can establish an execution.
+pub(in super::super) fn word_signature(bytes: &[u8], symbol: &str, arity: usize) -> Option<bool> {
+    let bodies = Bodies::read(bytes)?;
+    let mut names = bodies.names.iter().filter(|(_, name)| **name == symbol.as_bytes());
+    let (&index, _) = names.next()?;
+    if names.next().is_some() {
+        return None;
+    }
+    let offset = index.checked_sub(*bodies.code.keys().next()?)?;
+    let mut functions = bodies.functions?;
+    if offset >= functions.read_uleb128().ok()? {
+        return None;
+    }
+    for _ in 0..offset {
+        functions.read_uleb128().ok()?;
+    }
+    let signature = functions.read_uleb128().ok()?;
+    let mut types = bodies.types?;
+    if signature >= types.read_uleb128().ok()? {
+        return None;
+    }
+    for i in 0..=signature {
+        if *types.read::<u8>().ok()? != 0x60 {
+            return None;
+        }
+        // Hale emits scalar Wasm value types, each a single byte.
+        let params = part(&mut types)?.0;
+        let results = part(&mut types)?.0;
+        if i == signature {
+            return Some(matches!(params, [0x7f, words @ ..] if words.len() == arity && words.iter().all(|b| *b == 0x7e))
+                && results == [0x7e]);
+        }
+    }
+    None
 }
 
 // A private name can survive specialization even when all recursive

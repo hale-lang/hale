@@ -63,7 +63,7 @@ fn query(out: &mut String, p: &Program, a: &Lookup, label: &str) {
             machine::action(step)
         )
         .unwrap();
-        accumulator::simplify(out, &a.helpers, &a.masks);
+        accumulator::simplify(out, &a.helpers, &a.masks, false);
         writeln!(
             cases,
             "  | c{tag}{bind} =>

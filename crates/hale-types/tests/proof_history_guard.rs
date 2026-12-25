@@ -28,6 +28,16 @@ fn carried_state_checks_the_member_and_every_recursive_update() {
         .clone();
     let member = p.symbols["checkedWindowed"];
     let guard = state_guard(&p, member).unwrap();
+    let helpers = guard.word_helpers(&p);
+    let [a, b] = ["aStep", "bStep"].map(|name| {
+        p.symbols
+            .iter()
+            .find(|(s, _)| s.ends_with(name))
+            .map(|(_, i)| *i)
+            .unwrap()
+    });
+    assert!(helpers.contains(&(b, vec![a, b])));
+    assert!(helpers.contains(&(a, vec![a])));
     assert_eq!(guard.worker, p.symbols["streamCheckedWindow"]);
     assert_eq!((guard.state, guard.control, guard.stop), (2, 3, 0));
     assert_eq!(

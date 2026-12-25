@@ -7384,6 +7384,32 @@ All words use the existing 64-bit semantics. The entry assumptions for
 live immutable values and successful allocation still apply. Selection
 and argument setup by a caller are separate obligations.
 
+A structural worker with a proved call invariant can have a retained
+word helper even when its whole frame cannot yet be read. The optional
+`artifact.word_helpers` array inventories these proofs separately.
+`ordinal`, `structural_member`, `structural_worker` and `structural_helper`
+identify a projection and a direct helper call in its worker. `arity`
+counts only the ordered word parameters, excluding the arena. The
+supported source expressions use word arguments, literals, addition,
+subtraction, multiplication, bitwise AND, signed remainder by a positive
+literal and calls to helpers in this fragment.
+
+The `word_execution` root checks both directions of the correspondence
+between a result of the source `Runs` judgment and the scalar result
+of `act` on `readWords` for the same arguments. The reader resolves
+the actual symbol and signature. A remainder appends one temporary
+after the initial arguments or earlier temporaries. Each instruction
+therefore reads exactly the operand positions that its own plan uses.
+Ingestion checks the source projection, direct call evidence, symbol,
+signature, metadata and full result proposition in the owning package.
+
+The guarantee assumes a validated module with faithful private names,
+a live arena, sufficient resources and successful noninterfering scratch
+operations. No source call site is credited by this inventory. A claim
+about the worker still needs independent evidence of its linked calls,
+arguments, state changes and result. A separate claim on the helper
+itself keeps its own entry and binding.
+
 A Wasm32 `initialized-recursive-image` binding uses the same frame
 interpretation and assumptions for a retained recursive worker. The
 source member must be a single application of the worker to the
