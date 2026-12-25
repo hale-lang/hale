@@ -38,6 +38,23 @@ fn carried_state_checks_the_member_and_every_recursive_update() {
     });
     assert!(helpers.contains(&(b, vec![a, b])));
     assert!(helpers.contains(&(a, vec![a])));
+    let stream = guard.stream(&p, member, b).unwrap();
+    assert_eq!(stream.initial, [1, 0]);
+    assert_eq!(stream.query.query, p.symbols["windowLoad"]);
+    assert_eq!(stream.arms[7].query, None);
+    assert_eq!(
+        stream.arms[8].query,
+        Some(vec![Value::Slot(7), Value::Slot(3)])
+    );
+    let read = Value::Apply(
+        stream.query.query,
+        vec![Value::Slot(2), Value::Slot(7), Value::Slot(3)],
+    );
+    assert_eq!(
+        stream.arms[8].helper,
+        Some(vec![Value::Slot(6), Value::Slot(5), read.clone()])
+    );
+    assert_eq!(stream.arms[8].update, Some(vec![read, Value::Slot(3)]));
     assert_eq!(guard.worker, p.symbols["streamCheckedWindow"]);
     assert_eq!((guard.state, guard.control, guard.stop), (2, 3, 0));
     assert_eq!(
@@ -68,6 +85,26 @@ fn carried_state_checks_the_member_and_every_recursive_update() {
     p.functions[update].equations = saved;
 
     let original = p.functions[guard.worker].equations.clone();
+    let Ok(Equations::Cases(rows)) = &mut p.functions[guard.worker].equations else {
+        panic!()
+    };
+    // Change only the distance used by the sentinel check. Reads of
+    // the emitted value and the next state must agree on every slot.
+    let Value::Branch(_, _, _, distance) = &mut rows[8] else {
+        panic!()
+    };
+    let Value::Branch(_, _, check, _) = distance.as_mut() else {
+        panic!()
+    };
+    let Value::Branch(_, operands, _, _) = check.as_mut() else {
+        panic!()
+    };
+    let Value::Apply(_, args) = &mut operands[0] else {
+        panic!()
+    };
+    args[1] = Value::Slot(1);
+    assert!(guard.stream(&p, member, b).is_none());
+    p.functions[guard.worker].equations = original.clone();
     let Ok(Equations::Cases(rows)) = &mut p.functions[guard.worker].equations else {
         panic!()
     };

@@ -184,7 +184,7 @@ pub fn rows(program: &Program, member: usize) -> Option<Vec<Row>> {
 }
 
 mod accumulator;
-pub use accumulator::{accumulator, lookup, Accumulator, Lookup};
+pub use accumulator::{accumulator, lookup, Accumulator, Lookup, Scalar};
 mod builder;
 pub use builder::{Choice, Helper, Piece, Writer};
 mod machine;
@@ -289,3 +289,6 @@ pub fn composition(
 
 mod history;
 pub use history::{state_guard, Prepend, StateGuard};
+
+mod stream;
+pub use stream::{Stream, StreamArm};

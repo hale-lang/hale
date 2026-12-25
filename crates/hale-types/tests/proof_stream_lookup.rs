@@ -34,10 +34,10 @@ fn scalar_lookup_keeps_both_updates_and_projects_the_inner_argument() {
     let q = lookup(&p, p.symbols["sample"]).unwrap();
     assert_eq!(q.slots, [2]);
     assert_eq!(q.producer.machine.worker, p.symbols["front"]);
-    assert_eq!(q.query, p.symbols["scan"]);
+    assert_eq!(q.read.query, p.symbols["scan"]);
     let dec = |i| Value::Binary(Op::Sub, Value::Slot(i).into(), Value::Lit(1).into());
-    assert_eq!(next(&q.reads[1]), &[dec(1), dec(2)]);
-    assert!(q.masks.contains(&4095));
+    assert_eq!(next(&q.read.reads[1]), &[dec(1), dec(2)]);
+    assert!(q.read.masks.contains(&4095));
 
     let p = project(&SOURCE.replace("front(xs, room), pos", "front(xs, pos), pos"));
     assert_eq!(lookup(&p, p.symbols["sample"]).unwrap().slots, [1]);
