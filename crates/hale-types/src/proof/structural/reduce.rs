@@ -6,6 +6,7 @@ use Value::*;
 mod balance;
 mod guarded;
 mod masked;
+pub mod spine;
 mod offset;
 mod pack;
 mod split;
