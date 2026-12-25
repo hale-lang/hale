@@ -1,1 +1,2 @@
+@deterministic @no_syscall
 fn translate(x: Int) -> Int { return x + 3; }

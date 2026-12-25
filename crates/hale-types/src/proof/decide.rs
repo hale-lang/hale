@@ -509,21 +509,14 @@ fn simple(
 
 fn split(t: &Term) -> Option<Goal> {
     match t {
-        Term::If(p, x, y) => {
-            // A comparison and its result can read different words
-            // selected by the same earlier decision. Split that test
-            // first so that the premise and value use the same path.
+        Term::If(p, ..) => {
+            // A comparison can test a word selected by a previous
+            // decision, including a callee returning a flag. Split the
+            // dependency first so the premise and every use of the
+            // selected word follow the same path.
             if let Goal::Compare(_, a, b) = p.as_ref() {
                 for t in [a, b] {
-                    let Term::If(test, ..) = t else { continue };
-                    if [x.as_ref(), y.as_ref()]
-                        .iter()
-                        .any(|arm| matches!(arm, Term::If(other, ..) if other == test))
-                    {
-                        // The shared test can itself read an earlier
-                        // selection. Resolve that dependency first, or
-                        // a later split rewrites the operands but leaves
-                        // the original test in the assumptions.
+                    if matches!(t, Term::If(..)) {
                         return split(t);
                     }
                 }

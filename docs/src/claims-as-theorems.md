@@ -1047,6 +1047,14 @@ The typed call rows retain the selected declarations. Replacing
 `east::adjust` with `south::adjust` refutes `separated` at zero
 while preserving `retained`.
 
+An imported integer helper can carry checked effect restrictions such
+as `@deterministic @no_syscall`. Its body still determines the result.
+For example, if a helper returns a status code and a caller tests that
+code to select a reading, Hale follows the decision inside the helper
+when proving a bound on the reading. The effect checks run separately.
+An unsupported operation in either branch still blocks that projection,
+even when the caller passes a constant flag.
+
 An expression-level comparison can survive a gap in execution coverage.
 Look for both projections and the specific execution comparison before
 using it as a result guarantee for the two routines. Calls to the same
