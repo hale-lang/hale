@@ -1559,3 +1559,49 @@ fn signed_cycle_offsets_must_survive_a_change_of_control_state() {
         "{out} {err}"
     );
 }
+
+#[test]
+fn the_second_pass_only_requires_inputs_reachable_from_the_first() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("calibrated_line.hl", "wasm-calibrated-line");
+    build(&dir);
+    execute(&dir, 17, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    assert_eq!(a["coverage"]["whole_program"], false);
+    let b = &a["bindings"][0];
+    assert_eq!(b["observation"], "composed-recursive-image");
+    assert_eq!(b["symbol"], "release");
+    assert_eq!(b["prior"]["symbol"], "calibrate");
+    assert_eq!(b["forwarded_words"], 1);
+    assert_eq!(b["prior"]["forwarded_words"], 1);
+    audit_results(&dir, "app.wasm", &m, "checked", None);
+
+    // A first call with a different argument vector cannot discharge
+    // a precondition on the actual input to the second worker.
+    let mut moved = m;
+    moved["artifact"]["bindings"][0]["prior"]["forwarded_words"] = serde_json::json!(2);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &moved,
+        "changed",
+        Some("invalid shared registers"),
+    );
+
+    // Advance the first worker by two. The printed head is unchanged.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x42, 1, 0x7c, 0x10], 1, 2);
+    execute(&dir, 17, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("could not verify the linked transition"),
+        "{out} {err}"
+    );
+}
