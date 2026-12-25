@@ -11,17 +11,19 @@ const STATE: &str =
 
 pub(super) fn library(text: &mut String) {
     if !text.contains(STATE) {
+        text.insert_str(0, "import Lean\n");
         text.push_str(STATE);
     }
 }
 
-pub(super) fn words(args: &[i64]) -> String {
-    lean_list(
-        &args
-            .iter()
-            .map(|v| term(&Value::Lit(*v)))
-            .collect::<Vec<_>>(),
-    )
+pub(super) fn params(count: usize) -> Vec<String> {
+    (1..=count).map(|i| format!("x{i}")).collect()
+}
+
+pub(super) fn words(m: &Machine) -> String {
+    let mut v = params(m.forwarded);
+    v.extend(m.initial.iter().map(|x| term(&Value::Lit(*x))));
+    lean_list(&v)
 }
 
 fn action(step: &Step) -> String {
@@ -54,10 +56,12 @@ fn action(step: &Step) -> String {
 
 // For register moves and literals the expected event plan follows
 // directly from the source. Compare the entire plan in the kernel.
-fn moves(step: &Step, word: usize) -> Option<String> {
+fn moves(step: &Step, word: usize, control: usize) -> Option<String> {
     let value = |v: &Value| match v {
         Value::Slot(i) if *i == word => Some(".arg 0".to_owned()),
-        Value::Slot(i) if (2..word).contains(i) => Some(format!(".arg {}", i - 1)),
+        Value::Slot(i) if (1..word).contains(i) && *i != control => {
+            Some(format!(".arg {}", i - usize::from(*i > control)))
+        }
         Value::Lit(n) => Some(format!(".lit {}", *n as u64)),
         _ => None,
     };
@@ -100,13 +104,24 @@ fn arithmetic(m: &Machine) -> String {
         )
         .unwrap();
     }
+    for &(mask, n) in &m.inserts {
+        let power = 1u64 << n;
+        write!(
+            rules,
+            ", joinLow _ _ ({power}#64) ({mask}#64) {n} (by decide) (by decide)"
+        )
+        .unwrap();
+    }
     rules
 }
 
 fn transition(out: &mut String, m: &Machine, tag: usize, has_word: bool, state: u64, step: &Step) {
-    let word = m.initial.len() + 1;
+    let word = m.initial.len() + m.forwarded + 1;
     let last = if has_word { word } else { word - 1 };
-    let mut vars = (2..=last).map(|i| format!("x{i}")).collect::<Vec<_>>();
+    let mut vars = (1..=last)
+        .filter(|i| *i != m.forwarded + 1)
+        .map(|i| format!("x{i}"))
+        .collect::<Vec<_>>();
     let bind = if vars.is_empty() {
         String::new()
     } else {
@@ -127,7 +142,7 @@ fn transition(out: &mut String, m: &Machine, tag: usize, has_word: bool, state: 
         action(step)
     )
     .unwrap();
-    if let Some(plan) = moves(step, word) {
+    if let Some(plan) = moves(step, word, m.forwarded + 1) {
         writeln!(
             out,
             "  have h : {stage} = {plan} := by decide +kernel\n  rw [h]\n  rfl"
@@ -137,22 +152,28 @@ fn transition(out: &mut String, m: &Machine, tag: usize, has_word: bool, state: 
         // Expose the closed plan before reducing under free variables.
         // The word rewrites are derived from the source, including masks
         // reassociated across a shift by instruction selection.
-        writeln!(out,"  conv => lhs; arg 2; cbv
-  simp (config := {{decide := true}}) only [act, Plan.eval, HaleTrace.Test.holds, HaleTrace.Rel.test,
+        writeln!(out,"  conv => lhs; arg 2; checkedPlan
+  simp (config := {{decide := true, ground := true}}) only [act, Plan.eval, HaleTrace.Test.holds, HaleTrace.Rel.test,
     HaleTrace.Term.eval, environment, HaleTrace.mask, ite_true, List.getElem?_cons_zero,
     List.getElem?_cons_succ, Option.getD_some, BitVec.and_allOnes, beq_iff_eq,
     List.map_cons, List.map_nil, Option.map_some, Option.map_none,
-    moveXor, BitVec.or_comm{}] <;> rfl",arithmetic(m)).unwrap();
+    moveXor, BitVec.or_comm, BitVec.add_comm, BitVec.sub_eq_add_neg, BitVec.slt_iff_toInt_lt, bias{}]
+  all_goals
+    try simp only [show ∀ a : BitVec 64, a &&& (18446744073709551615#64) = a from fun _ => BitVec.and_allOnes, BitVec.toInt_eq_toNat_cond]
+    repeat' first | (with_reducible rfl) | contradiction | (exfalso; omega) | split
+  all_goals fail \"could not verify the linked transition and its output fields\"",arithmetic(m)).unwrap();
     }
 }
 
 fn hypothesis(m: &Machine, call: &[Value]) -> String {
-    let Value::Lit(state) = call[0] else {
+    let Value::Lit(state) = call[m.forwarded] else {
         unreachable!("checked control word")
     };
     let pos = m.phases.iter().position(|(s, _)| *s == state).unwrap();
-    let args = call[1..]
+    let args = call
         .iter()
+        .enumerate()
+        .filter_map(|(i, v)| (i != m.forwarded).then_some(v))
         .map(|x| format!(" {}", term(x)))
         .collect::<String>();
     let rest = ".2".repeat(pos);
@@ -184,7 +205,7 @@ impl Case<'_> {
                 let mut recur = String::new();
                 let mut ih = String::new();
                 if let Some(args) = call {
-                    let x = m.initial.len() + 2;
+                    let x = m.initial.len() + m.forwarded + 2;
                     let args_tail = args
                         .iter()
                         .map(|a| format!(" {}", term(a)))
@@ -223,9 +244,12 @@ pub(super) fn worker(label: &str, out: &mut String, p: &Program, k: usize, i: us
         unreachable!("checked output")
     };
     let variants = &p.families[k].variants;
-    let word = m.initial.len() + 1;
+    let word = m.initial.len() + m.forwarded + 1;
     let tail = word + 1;
-    let register = (2..word).map(|i| format!("x{i}")).collect::<Vec<_>>();
+    let register = (1..word)
+        .filter(|i| *i != m.forwarded + 1)
+        .map(|i| format!("x{i}"))
+        .collect::<Vec<_>>();
     let vars = register.join(" ");
     let args = register.iter().map(|r| format!(" {r}")).collect::<String>();
     let mut invariant = Vec::new();
@@ -239,9 +263,14 @@ pub(super) fn worker(label: &str, out: &mut String, p: &Program, k: usize, i: us
         for (tag, step) in steps.iter().enumerate() {
             transition(out, m, tag, !variants[tag].1.is_empty(), phase, step);
         }
-        let mut values = vec![format!("({phase}#64)")];
-        values.extend(register.iter().cloned());
-        invariant.push(format!("Processes artifactBytes entry {} (Input.image x) (Output.image (f{} x ({phase}#64){args}))",lean_list(&values),m.worker));
+        let mut values = register.clone();
+        values.insert(m.forwarded, format!("({phase}#64)"));
+        invariant.push(format!(
+            "Processes artifactBytes entry {} (Input.image x) (Output.image (f{} x {}))",
+            lean_list(&values),
+            m.worker,
+            values.join(" ")
+        ));
     }
     let quant = if vars.is_empty() {
         String::new()
@@ -300,12 +329,21 @@ pub(super) fn worker(label: &str, out: &mut String, p: &Program, k: usize, i: us
             case.emit(out, &steps[tag], "      ");
         }
     }
-    let initial = words(&m.initial);
+    let initial = words(m);
+    let params = params(m.forwarded)
+        .iter()
+        .map(|v| format!(" {v}"))
+        .collect::<String>();
+    let bind = if params.is_empty() {
+        String::new()
+    } else {
+        format!(" ({params} : BitVec 64)")
+    };
     let rest = m.initial[1..]
         .iter()
         .map(|k| format!(" {}", term(&Value::Lit(*k))))
         .collect::<String>();
     let first = if m.phases.len() > 1 { ".1" } else { "" };
-    writeln!(out,"theorem _root_.{label}_map (x : D{k}) : Processes artifactBytes entry {initial} (Input.image x) (Output.image (f{i} x)) :=
-  ({label}_all x{rest}){first}").unwrap();
+    writeln!(out,"theorem _root_.{label}_map (x : D{k}){bind} : Processes artifactBytes entry {initial} (Input.image x) (Output.image (f{i} x{params})) :=
+  ({label}_all x{params}{rest}){first}").unwrap();
 }

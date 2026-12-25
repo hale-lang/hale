@@ -5,7 +5,8 @@ open HaleWord (W)
 -- Specialize only a known control word. Every remaining register and
 -- input word is arbitrary, including all words carried to the next call.
 def stage (b : Bytes) (e : Entry) (tag : Nat) (phase : W) (arity : Nat) : Plan :=
-  let args := .lit phase.toNat :: (List.range arity).map fun j => Term.arg (j+1)
+  let regs := (List.range arity).map fun j => Term.arg (j+1)
+  let args := regs.take e.forwarded ++ [.lit phase.toNat] ++ regs.drop e.forwarded
   (readPlan b e .worker tag args).getD .reject
 
 inductive Action where
@@ -21,10 +22,11 @@ def act (xs : List W) : Plan → Option Action
     some (.resume (args.map eval) (emit.map fun (j,fs) => ⟨j,fs.map (Option.map eval)⟩))
   | p => (p.eval xs).map Action.stop
 
--- The phase is the leading word argument. Variable zero is the
+-- The phase follows any forwarded words. Variable zero is the
 -- constructor's first word (zero when absent), followed by registers.
 def advance (b : Bytes) (e : Entry) (r : Row) (args : List W) : Option Action := do
-  let phase :: regs := args | none
+  let phase ← args[e.forwarded]?
+  let regs := args.take e.forwarded ++ args.drop (e.forwarded+1)
   guard (r.fields.isEmpty || (r.fields.length ≤ 2 && r.fields.head?.join.isSome &&
     (r.fields.length == 1 || r.fields[1]? == some none)))
   act ((r.words.headD 0)::regs) (stage b e r.tag phase regs.length)
@@ -55,5 +57,50 @@ theorem shiftMask (power high low : W) (n : Nat)
 theorem moveXor (x y k : W) : ((x ^^^ k) ^^^ y) = 0#64 ↔ y ^^^ x = k := by
   rw [BitVec.xor_eq_zero_iff, ← BitVec.xor_left_inj x (y := k), BitVec.xor_assoc, BitVec.xor_self]
   simp [BitVec.xor_comm,eq_comm]
+
+-- A signed comparison of a word with the top bit flipped is an
+-- unsigned comparison in a shifted interval.
+theorem bias (x : W) :
+    (x ^^^ 9223372036854775808#64).toInt = (x.toNat : Int) - 9223372036854775808 := by
+  have low : (x ^^^ 9223372036854775808#64).toNat % 2^63 = x.toNat % 2^63 := by
+    rw [BitVec.toNat_xor,Nat.xor_mod_two_pow,show (9223372036854775808#64).toNat % 2^63 = 0 from rfl,Nat.xor_zero]
+  have high : (x ^^^ 9223372036854775808#64).msb = !x.msb := by
+    rw [BitVec.msb_xor,show (9223372036854775808#64).msb = true from rfl]
+    cases x.msb <;> rfl
+  simp only [BitVec.msb_eq_decide] at high
+  have h := x.isLt
+  have g := (x ^^^ 9223372036854775808#64).isLt
+  rw [BitVec.toInt_eq_toNat_cond]
+  by_cases sign : 2^63 ≤ x.toNat
+  · rw [show decide (2^(64-1) ≤ x.toNat) = true from decide_eq_true sign, Bool.not_true] at high
+    have h' := of_decide_eq_false high
+    split <;> omega
+  · rw [show decide (2^(64-1) ≤ x.toNat) = false from decide_eq_false sign, Bool.not_false] at high
+    have h' := of_decide_eq_true high
+    split <;> omega
+
+theorem joinLow (x y : W) (power low : W) (n : Nat)
+    (hp : power = BitVec.twoPow 64 n) (hl : low.toNat < 2^n) :
+    (x &&& low) ^^^ (y <<< n) = (x &&& low) ||| (y * power) := by
+  rw [hp, ← BitVec.shiftLeft_eq_mul_twoPow]
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  by_cases h : n ≤ i
+  · have no : low.getLsbD i = false := Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le hl (Nat.pow_le_pow_right (by decide) h))
+    simp [no]
+  · simp [BitVec.getLsbD_shiftLeft,Nat.lt_of_not_ge h]
+
+
+-- Use reduction only to propose a closed plan. Recheck its equality
+-- with the decoded body by kernel decision, keeping the intermediate
+-- reduction proof out of the independently replayed dependency graph.
+open Lean Meta Elab Tactic Conv in
+scoped elab "checkedPlan" : conv => withMainContext do
+  let lhs ← getLhs
+  let .step rhs _ _ _ ← Lean.Meta.Tactic.Cbv.cbvEntry lhs | return
+  let goal ← mkEq lhs rhs
+  let proof ← mkDecideProof goal
+  let name ← withOptions (Elab.async.set · false) <| mkAuxLemma [] goal proof
+  updateLhs rhs (mkConst name)
 
 end HaleWasm.Heap.Spine

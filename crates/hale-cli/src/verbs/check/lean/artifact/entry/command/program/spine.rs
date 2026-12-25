@@ -162,6 +162,19 @@ pub(in super::super::super) fn emit(
                 text.push_str(TRACE);
             }
             let f = id.index();
+            let forwarded = program.functions[*i].inputs.len() - 1;
+            let params = machine::params(forwarded);
+            let args = params.iter().map(|v| format!(" {v}")).collect::<String>();
+            let bind = if args.is_empty() {
+                String::new()
+            } else {
+                format!(" ({args} : BitVec 64)")
+            };
+            let input = if args.is_empty() {
+                "x".into()
+            } else {
+                format!("(x, {})", params.join(", "))
+            };
             let (worker, arity, relation) = match &plan {
                 ProofPlan::Direct(_) => (
                     *i,
@@ -172,10 +185,10 @@ pub(in super::super::super) fn emit(
                     machine::library(text);
                     (
                         m.worker,
-                        1 + m.initial.len(),
+                        1 + m.initial.len() + m.forwarded,
                         format!(
                             "Processes artifactBytes LinkedMap{n}_{f}.entry {}",
-                            machine::words(&m.initial)
+                            machine::words(m)
                         ),
                     )
                 }
@@ -192,6 +205,24 @@ pub(in super::super::super) fn emit(
                 binding["observation"] = json!("initialized-recursive-image");
                 binding["structural_worker"] = json!(worker);
                 binding["initial_words"] = json!(m.initial);
+                if forwarded > 0 {
+                    binding["forwarded_words"] = json!(forwarded);
+                }
+            }
+            // Carry the already proved unsigned sequence bound onto
+            // the very same returned image. No byte-store claim follows.
+            let mut limit = String::new();
+            let mut establish = String::new();
+            if let Some(c) = proof
+                .capacity
+                .as_ref()
+                .filter(|c| (1..=forwarded).contains(&c.budget))
+            {
+                let capacity = c.theorem(n);
+                let suffix = ".2".repeat(proof.entries.len());
+                binding["capacity"] = json!(capacity);
+                limit = format!(" ∧\n    span (f{reference} x{args}) ≤ x{}.toNat", c.budget);
+                establish = format!("  refine ⟨?_, {capacity}{suffix} x{args}⟩\n");
             }
             let evidence = crate::verbs::lean_evidence::label("spine", &json!([binding, entry]));
             let member = ".2".repeat(position);
@@ -207,7 +238,7 @@ pub(in super::super::super) fn emit(
             }
             writeln!(
                 text,
-                "def {evidence} : HaleWasm.Heap.Spine.Entry := ⟨{},{},{},{}⟩\ndef entry := {evidence}",
+                "def {evidence} : HaleWasm.Heap.Spine.Entry := ⟨{},{},{},{},{forwarded}⟩\ndef entry := {evidence}",
                 lean_list(name.as_bytes()),
                 lean_list(copier.as_bytes()),
                 layout(program, k),
@@ -223,11 +254,11 @@ pub(in super::super::super) fn emit(
                 text,
                 "end {ns}
 open HaleIR.Equations{n} {ns} in
-theorem {root} (x : D{k}) :
-    HaleWasm.Heap.Spine.{relation} ({ns}.Input.image x) ({ns}.Output.image (f{reference} x)) := by
-  have same : f{i} x = f{reference} x := c_{n}.2.2{member}.1 x trivial
+theorem {root} (x : D{k}){bind} :
+    HaleWasm.Heap.Spine.{relation} ({ns}.Input.image x) ({ns}.Output.image (f{reference} x{args})){limit} := by
+{establish}  have same : f{i} x{args} = f{reference} x{args} := c_{n}.2.2{member}.1 {input} trivial
   rw [← same]
-  exact {label}_map x"
+  exact {label}_map x{args}"
             )
             .unwrap();
             entries.push(entry);

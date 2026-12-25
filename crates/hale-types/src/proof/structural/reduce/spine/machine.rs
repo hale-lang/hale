@@ -1,10 +1,14 @@
 //! Derive a finite control graph from an ordinary tail call and exhaustive
-//! constructor equations. Only the first word (the control state) is
+//! constructor equations. Only the first fixed argument is
 //! specialized. The remaining registers are quantified anew at every step.
 use super::*;
 
 pub struct Machine {
     pub worker: usize,
+    /// Leading word arguments supplied by the caller, unchanged.
+    pub forwarded: usize,
+    /// Disjoint bit insertions discovered in word helpers.
+    pub inserts: BTreeSet<(u64, u32)>,
     pub initial: Vec<i64>,
     pub phases: Vec<(i64, Vec<Step>)>,
     pub helpers: BTreeSet<usize>,
@@ -37,6 +41,16 @@ impl Machine {
                 if let (Op::Shl, Binary(Op::BitAnd, _, mask), Lit(n)) = (op, &**a, &**b) {
                     if let Some(k) = literal(mask) {
                         self.shifts.insert((k as u64, (*n as u32) % 64));
+                    }
+                }
+                if *op == Op::BitXor {
+                    for (l, r) in [(&**a, &**b), (&**b, &**a)] {
+                        if let (Binary(Op::BitAnd, _, mask), Binary(Op::Shl, _, width)) = (l, r) {
+                            let (k, n) = (literal(mask)? as u64, literal(width)? as u32);
+                            if n < 64 && k < (1u64 << n) {
+                                self.inserts.insert((k, n));
+                            }
+                        }
                     }
                 }
                 self.word(p, a, fuel)?;
@@ -99,22 +113,30 @@ impl Machine {
         };
         let call = if let Some(t) = recur {
             let Apply(i, xs) = t else { return None };
-            let [Slot(child), Lit(next), rest @ ..] = xs.as_slice() else {
+            let [Slot(child), rest @ ..] = xs.as_slice() else {
                 return None;
             };
             if *i != self.worker || *child != tail? {
                 return None;
             }
-            if !pending.contains(next) {
+            let next = match rest.get(self.forwarded)? {
+                Lit(x) => *x,
+                Binary(Op::Add, a, b) => literal(a)?.wrapping_add(literal(b)?),
+                Binary(Op::Sub, a, b) => literal(a)?.wrapping_sub(literal(b)?),
+                _ => return None,
+            };
+            if !pending.contains(&next) {
                 if pending.len() >= CONTEXT {
                     return None;
                 }
-                pending.push(*next);
+                pending.push(next);
             }
             for x in rest {
                 self.word(p, x, fuel)?;
             }
-            Some(xs[1..].to_vec())
+            let mut args = rest.to_vec();
+            args[self.forwarded] = Lit(next);
+            Some(args)
         } else {
             None
         };
@@ -122,19 +144,24 @@ impl Machine {
     }
 }
 
-/// A unary member must definitionally be the retained worker applied
+/// The member must definitionally be the retained worker applied
 /// to precisely this input and these initial words. A composed call,
 /// eliminated parameter or unrelated helper cannot stand in for it.
 pub fn machine(p: &Program, member: usize) -> Option<Machine> {
     let f = &p.functions[member];
-    let ([Sort::Data(k)], Sort::Data(j), Ok(Equations::Return(Apply(i, xs)))) =
+    let ([Sort::Data(k), words @ ..], Sort::Data(j), Ok(Equations::Return(Apply(i, xs)))) =
         (f.inputs.as_slice(), f.result, &f.equations)
     else {
         return None;
     };
-    let [Slot(0), init @ ..] = xs.as_slice() else {
+    let forwarded = words.len();
+    let init = xs.get(f.inputs.len()..)?;
+    if init.is_empty()
+        || words.iter().any(|w| *w != Sort::Word)
+        || (0..f.inputs.len()).any(|i| xs[i] != Slot(i))
+    {
         return None;
-    };
+    }
     let worker = &p.functions[*i];
     let Ok(Equations::Cases(arms)) = &worker.equations else {
         return None;
@@ -143,7 +170,7 @@ pub fn machine(p: &Program, member: usize) -> Option<Machine> {
     if !linear(p, j)
         || !linear(p, *k)
         || arms.len() != family.variants.len()
-        || !(1..=30).contains(&init.len())
+        || xs.len() > 31
         || worker.inputs.len() != xs.len()
         || worker.inputs[0] != Sort::Data(*k)
         || worker.inputs[1..].iter().any(|s| *s != Sort::Word)
@@ -155,6 +182,8 @@ pub fn machine(p: &Program, member: usize) -> Option<Machine> {
     let mut pending = vec![initial[0]];
     let mut m = Machine {
         worker: *i,
+        forwarded,
+        inserts: BTreeSet::new(),
         initial,
         phases: vec![],
         helpers: BTreeSet::new(),
@@ -163,7 +192,7 @@ pub fn machine(p: &Program, member: usize) -> Option<Machine> {
     let mut fuel = NORMALIZATION;
     let mut slots = (0..xs.len() + 2).map(Slot).collect::<Vec<_>>();
     while let Some(&phase) = pending.get(m.phases.len()) {
-        slots[1] = Lit(phase);
+        slots[1 + forwarded] = Lit(phase);
         let mut steps = vec![];
         for ((_, fields), arm) in family.variants.iter().zip(arms) {
             let tail = match fields.as_slice() {

@@ -217,6 +217,7 @@ structure Entry where
   copier : List Nat
   input : Layout
   output : Layout
+  forwarded : Nat
 
 inductive Mode where
   | worker | copy

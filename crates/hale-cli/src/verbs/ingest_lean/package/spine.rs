@@ -51,15 +51,25 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         let entry = es.next().ok_or("missing recursive invocation")?;
         let evidence = label("spine", &serde_json::json!([row, entry]));
         let initialized = row["observation"] == "initialized-recursive-image";
+        let forwarded = match row.get("forwarded_words") {
+            None => 0,
+            Some(n) => n
+                .as_u64()
+                .filter(|n| initialized && (1..30).contains(n))
+                .ok_or("invalid forwarded words")? as usize,
+        };
+        let vars = (1..=forwarded).map(|i| format!("x{i}")).collect::<Vec<_>>();
+        let extra = vars.iter().map(|v| format!(" {v}")).collect::<String>();
+        let law = if forwarded == 0 { "f" } else { "entry" };
         let (arity, relation, expected, induction) = if initialized {
             let worker = row["structural_worker"]
                 .as_u64()
                 .ok_or("missing recursive worker")?;
             let args = rows(row, "initial_words")?;
-            if !(1..=30).contains(&args.len()) || worker == i {
+            if args.is_empty() || args.len() + forwarded > 30 || worker == i {
                 return Err(format!("invalid initializer for {root}"));
             }
-            let values = args
+            let literals = args
                 .iter()
                 .map(|x| {
                     x.as_i64()
@@ -69,10 +79,21 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
                 .collect::<Result<Vec<_>, _>>()?;
             writeln!(
                 tests,
-                "example : ∀ x, {source}.f{i} x = {source}.f{worker} x {} := fun _ => rfl",
-                values.join(" ")
+                "example : ∀ x{extra}, {source}.f{i} x{extra} = {source}.f{worker} x{extra} {} := fun x{extra} => rfl",
+                literals.join(" ")
             )
             .unwrap();
+            let mut values = vars.clone();
+            values.extend(literals);
+            if forwarded > 0 {
+                let tuple = vars.join(", ");
+                for index in [i, r] {
+                    writeln!(tests,"example : ∀ x{extra}, {source}.entry{index} (x, {tuple}) = {source}.f{index} x{extra} := fun x{extra} => rfl").unwrap();
+                }
+            }
+            if forwarded > 0 || ds.contains_key("HaleWasm.Heap.Spine.Entry.forwarded") {
+                writeln!(tests, "example : {ns}.entry.forwarded = {forwarded} := rfl").unwrap();
+            }
             let induction = format!("c_{id}_f{f}_all");
             if !ds
                 .get(&exec)
@@ -137,9 +158,38 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         {
             return Err(format!("recursive image evidence mismatch for {root}"));
         }
-        let (reference, members) = groups.entry(id).or_insert_with(|| (r, BTreeMap::new()));
-        if *reference != r || members.insert(f, i).is_some() {
+        let (reference, width, members) = groups
+            .entry(id)
+            .or_insert_with(|| (r, forwarded, BTreeMap::new()));
+        if *reference != r
+            || *width != forwarded
+            || members.insert(f, format!("{law}{i}")).is_some()
+        {
             return Err(format!("inconsistent recursive group for {claim}"));
+        }
+        let mut limit = String::new();
+        let bound = m["sequence_bounds"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|b| b["ordinal"] == id);
+        if let Some(b) = bound.filter(|_| forwarded > 0) {
+            let slot = b["argument"]
+                .as_u64()
+                .filter(|n| (1..=forwarded as u64).contains(n))
+                .ok_or("invalid recursive capacity argument")?;
+            let name = theorem(b, "theorem")?;
+            if row["capacity"] != name
+                || name != format!("c_{id}_capacity")
+                || b["interpretation"] != "unsigned"
+                || b["unit"] != "nonterminal_constructor"
+                || !uses.proof_uses.contains(name)
+            {
+                return Err(format!("missing recursive capacity for {root}"));
+            }
+            limit = format!(" ∧ {source}.span ({source}.f{r} x{extra}) ≤ x{slot}.toNat");
+        } else if row.get("capacity").is_some() {
+            return Err(format!("unexpected recursive capacity for {root}"));
         }
         let input = format!("{ns}.Input.image");
         let output = format!("{ns}.Output.image");
@@ -153,8 +203,8 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 example : {ns}.entry.name = {} := rfl
 example : {ns}.entry.copier = {} := rfl
 example : ∀ x, {run} .copy ({output} x) ({output} x) := @{copy}
-example : ∀ x, HaleWasm.Heap.Spine.{relation} ({input} x) ({output} ({source}.f{i} x)) := @{exec}
-example : ∀ x, HaleWasm.Heap.Spine.{relation} ({input} x) ({output} ({source}.f{r} x)) := @{root}",
+example : ∀ x{extra}, HaleWasm.Heap.Spine.{relation} ({input} x) ({output} ({source}.f{i} x{extra})) := @{exec}
+example : ∀ x{extra}, HaleWasm.Heap.Spine.{relation} ({input} x) ({output} ({source}.f{r} x{extra})){limit} := @{root}",
             lean_list(symbol.as_bytes()),
             lean_list(copier.as_bytes())
         )
@@ -164,15 +214,16 @@ example : ∀ x, HaleWasm.Heap.Spine.{relation} ({input} x) ({output} ({source}.
         return Ok(String::new());
     }
     let mut out = include_str!("../../../../../../lean/Verification/CheckMap.lean").to_owned();
-    for (id, (reference, members)) in groups {
+    for (id, (reference, width, members)) in groups {
+        let law = if width == 0 { "f" } else { "entry" };
         let pairs = members
             .iter()
-            .map(|(f, i)| format!("({f}, `HaleIR.Equations{id}.f{i})"))
+            .map(|(f, i)| format!("({f}, `HaleIR.Equations{id}.{i})"))
             .collect::<Vec<_>>();
         writeln!(
             out,
             "run_cmd Lean.Elab.Command.liftTermElabM do
-  checkMap `c_{id} `HaleIR.Equations{id}.f{reference} {}",
+  checkMap `c_{id} `HaleIR.Equations{id}.{law}{reference} {}",
             lean_list(&pairs)
         )
         .unwrap();
