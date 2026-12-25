@@ -249,42 +249,90 @@ private def fixed : Term → Bool
   | .shl a _ | .shr a _ => fixed a
   | _ => false
 
-private def follow (c : Code) (tag : Nat) (fields : List Bool) : Tree → Frame → Plan
+private inductive InputFrame where
+  | node (tag : Nat) (fields : List Bool)
+  | words
+
+private def InputFrame.isWords : InputFrame → Bool
+  | .words => true
+  | _ => false
+
+-- A word helper has no pointer inputs, memory effects or recursive
+-- calls. Inlining can create a child of the current scratch arena.
+-- The child inherits the caller setting and must close first.
+private def InputFrame.step (input : InputFrame) (c : Code) (s : Frame) (e : Event) :
+    Option (Option Cell × Frame) := do
+  if let .node tag fs := input then return ← Spine.step c tag fs s e
+  let .call f args [] := e | none
+  match ← c.roles.lookup f, args with
+  | .alloc, _ => none
+  | .create, [.result j] =>
+    let (k,true)::_ := s.scopes | none
+    guard (j == k)
+    return (some .scratch,{s with scopes := (s.sites.length,true) :: s.scopes})
+  | _, _ => call c s f args
+
+private def follow (c : Code) (input : InputFrame) : Tree → Frame → Plan
   | .ret v,s =>
-    if s.live then .reject else
-    match c.copy,s.get v,s.result with
-    | some _,some .copied,some result => result
-    | none,some a,none => match finish c.output s a with
-      | some (.done t xs) => .done t xs
-      | _ => .reject
-    | _,_,_ => .reject
+    if s.live then .reject
+    else if input.isWords then
+      match scalar s v with
+      | some w => .done 0 [some w]
+      | none => .reject
+    else
+      match c.copy,s.get v,s.result with
+      | some _,some .copied,some result => result
+      | none,some a,none => match finish c.output s a with
+        | some (.done t xs) => .done t xs
+        | _ => .reject
+      | _,_,_ => .reject
   | .step (.call (-129) [v,.lit k] []) rest,s =>
     -- Trace reserves -0x81 for i64.rem_s. A Wasm function index is
     -- unsigned. No division by zero or substitution of unsigned rem.
     match scalar s v with
     | some x =>
-      if c.copy.isSome && s.args.length > 2 && k > 0 && k < 2^64 then
-        -- The stage environment contains the input word followed by
-        -- all registers except the fixed control. Each instruction
-        -- extends it by one word, checked again by act.
-        let i := s.args.length - 2 + s.temporaries
-        .srem i x k (follow c tag fields rest {s with
+      if k > 0 && k < 2^64 && (input.isWords || (c.copy.isSome && s.args.length > 2)) then
+        -- A helper has only an arena before its words. A staged
+        -- worker drops the fixed control and keeps the input word.
+        -- Each temporary extends the environment checked by act.
+        let i := s.args.length - (if input.isWords then 1 else 2) + s.temporaries
+        .srem i x k (follow c input rest {s with
           temporaries := s.temporaries + 1, sites := s.sites ++ [some (.scalar (.arg i))]})
       else .reject
     | none => .reject
   | .step e rest,s =>
-    match step c tag fields s e with
+    match input.step c s e with
     | none => .reject
-    | some (a,u) => follow c tag fields rest {u with sites := u.sites ++ [a]}
+    | some (a,u) => follow c input rest {u with sites := u.sites ++ [a]}
   | .branch b y n,s =>
     match test s b with
     | none => .reject
     | some t =>
       if fixed t.a && fixed t.b then
         if t.holds 128 (fun _ => 8) (environment [])
-        then follow c tag fields y s else follow c tag fields n s
-      else .fork t (follow c tag fields y s) (follow c tag fields n s)
+        then follow c input y s else follow c input n s
+      else .fork t (follow c input y s) (follow c input n s)
   | _,_ => .reject
+
+private def readFrame (b : Bytes) (c : Code) (arena : Nat) (input : InputFrame)
+    (args : List Cell) : Option Plan := do
+  let create := c.roles.findSome? fun (i,r) => match r with
+    | .create => some i.toNat
+    | _ => none
+  let t ← Trace.structuralBody b c.self [arena] create
+  return follow c input t {args}
+
+-- Resolve an arena-taking scalar helper. The caller supplies its i64
+-- arguments in order, with no constructor field at position zero.
+def readWords (b : Bytes) (name : List Nat) (arity : Nat) : Option Plan := do
+  guard (arity ≤ 31)
+  let m ← openModule b
+  let f ← privateIndex b name
+  let rt ← Trace.roles b
+  guard (rt.lookup (f : Int)).isNone
+  let _ ← entryBody m f ([96,1+arity,127] ++ List.replicate arity 126 ++ [1,126])
+  let args := Cell.arena :: (List.range arity).map fun j => .scalar (.arg j)
+  readFrame b ⟨f,none,rt,[]⟩ 0 .words args
 
 end HaleWasm.Heap.Spine
 
@@ -314,16 +362,12 @@ def readPlan (b : Bytes) (e : Entry) (mode : Mode) (tag : Nat) (extra : List Ter
   let _ ← entryBody m g [96,2,127,127,1,127]
   let rt ← Trace.roles b
   guard (f != g && (rt.lookup (f : Int)).isNone && (rt.lookup (g : Int)).isNone)
-  let create := rt.findSome? fun (i,r) => match r with
-    | .create => some i.toNat
-    | _ => none
   let (id,arena,layout,copy,args) := match mode with
     | .worker => (f,0,e.input,some g,[Cell.arena,.wrapper] ++ extra.map Cell.scalar)
     | .copy => (g,1,e.output,none,[Cell.wrapper,.arena])
   let fields ← layout[tag]?
   guard (fields.count true ≤ 1)
-  let t ← Trace.structuralBody b id [arena] create
-  return follow ⟨id,copy,rt,e.output⟩ tag fields t {args}
+  readFrame b ⟨id,copy,rt,e.output⟩ arena (.node tag fields) args
 
 -- The kernel already checks the copier on every constructor. Keep
 -- exactly the plans forwarding the same tag and each field in place.
