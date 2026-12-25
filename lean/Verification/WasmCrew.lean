@@ -605,6 +605,16 @@ def later (b : Bytes) (fs : List Int) : Nat → Nat → Bool
       byte b p == 0x10 && (read b (p+1)).any (fun r => fs.contains (r.1 : Int)) ||
         later b fs fuel q
 
+/-- The initial value of `global 0`, the shadow stack's pointer: a
+    mutable 32-bit word that starts at a literal. -/
+def stackTop (b : Bytes) : Option Nat := do
+  let g ← findSection b 6 8 64
+  let (_,p0) ← read b g.lo
+  let p1 ← expect b p0 [127,1,65]
+  let (top,p2) ← nonnegative b p1
+  guard (byte b p2 == 11)
+  return top
+
 /-- The workers in the order `main` starts them, each to its end before
     the next, with the words of its locus, up to its first drain. That
     code is no loop's, so it runs once, and the code of `main` after it
@@ -615,7 +625,7 @@ def started (b : Bytes) (runs : List (String × List Int)) : Option Launch := do
   -- The shadow stack starts at `global 0`'s value, at or above the end of
   -- the module's static data and within a memory of at most 2^31 bytes.
   -- That it does not grow down into the data is a premise of the row.
-  let top ← baseGlobal b 0
+  let top ← stackTop b
   let size ← memorySize b
   guard (size ≤ 2^31 && (← staticLimit b) ≤ top && top ≤ size)
   -- What runs before `main` stores nothing over the data either.
