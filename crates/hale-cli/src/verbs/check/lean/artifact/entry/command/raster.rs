@@ -9,6 +9,13 @@ use super::*;
 use crate::verbs::lean_evidence::sampling::RenderInputs;
 
 const RASTER: &str = include_str!("../../../../../../../../../lean/Verification/Raster.lean");
+// The numerical contract of a cell and the rounding it is stated with.
+// No reader discharges it yet: a package carries the definitions and
+// the decided check, for the examples and for the readers to come.
+const ROUNDING: &str =
+    include_str!("../../../../../../../../../lean/Verification/Rounding.lean");
+const NUMERIC: &str =
+    include_str!("../../../../../../../../../lean/Verification/RasterNumeric.lean");
 const READER: &str =
     include_str!("../../../../../../../../../lean/Verification/NativeRaster.lean");
 const ARM: &str =
@@ -190,6 +197,15 @@ pub(in crate::verbs::check::lean::artifact::entry) fn emit(
     for lib in [SCRATCH, RASTER, READER, if arm { ARM } else { SYS }] {
         if !text.contains(lib) {
             text.push_str(lib);
+        }
+    }
+    // The numerical contract is stated against the exact scene, which a
+    // package has where its visibility theorem is checked.
+    if out["visibility"]["status"] == "checked" {
+        for lib in [ROUNDING, NUMERIC] {
+            if !text.contains(lib) {
+                text.push_str(lib);
+            }
         }
     }
     let RenderInputs {
