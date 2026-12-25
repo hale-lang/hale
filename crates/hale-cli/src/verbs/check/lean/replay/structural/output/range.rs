@@ -30,7 +30,7 @@ fn helper(i: usize, args: &[Value], hypothesis: Option<usize>, premise: Option<S
     s
 }
 
-fn bound(rule: &Bound, v: &Value) -> String {
+pub(super) fn bound(rule: &Bound, v: &Value) -> String {
     match rule {
         Bound::Head => "(headExact hx)".into(),
         Bound::Literal => "(by decide +kernel)".into(),

@@ -58,3 +58,34 @@ private def checkOutput (kind root ref source view : Name) (budget : Nat)
       mkAppM kind #[mkConst source, mkAppN (mkConst req) xs, mkConst view,
         mkAppN (mkConst ref) xs, size]
     return req
+
+-- Check the size interpretation on open constructor fields. This also
+-- keeps a discarded payload or an altered recursive count from changing
+-- the meaning of a byte or capacity certificate.
+private def checkWriterSpan (span : Name) (words : Option Name) : MetaM Unit := do
+  let some family := (← getConstInfo span).type.bindingDomain!.constName?
+    | throwError "expected a sequence for {span}"
+  let info ← getConstInfoInduct family
+  let env ← getEnv
+  let word := mkApp (mkConst ``BitVec) (toExpr (64 : Nat))
+  for ctor in info.ctors do
+    forallTelescope (← getConstInfo ctor).type fun xs _ => do
+      let value := mkAppN (mkConst ctor) xs
+      let check (f : Name) (expected : Expr) := do
+        let actual := mkApp (mkConst f) value
+        unless Kernel.isDefEqGuarded env {} (← mkLambdaFVars xs actual)
+            (← mkLambdaFVars xs expected) do
+          throwError "incorrect sequence observation {f} for {ctor}"
+      let children ← xs.filterM fun x => do return (← inferType x).isConstOf family
+      match children.toList with
+      | [] =>
+        check span (toExpr (0 : Nat))
+        if let some read := words then check read (← mkListLit word [])
+      | [tail] =>
+        unless xs.size == 2 && xs[1]! == tail &&
+            Kernel.isDefEqGuarded env {} (← inferType xs[0]!) word do
+          throwError "unexpected recursive payload of {ctor}"
+        check span (mkApp (mkConst ``Nat.succ) (mkApp (mkConst span) tail))
+        if let some read := words then
+          check read (← mkAppM ``List.cons #[xs[0]!, mkApp (mkConst read) tail])
+      | _ => throwError "unexpected recursive fields of {ctor}"

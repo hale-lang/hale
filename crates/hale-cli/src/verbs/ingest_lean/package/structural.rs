@@ -43,7 +43,7 @@ pub(super) fn artifact_root<'a>(row: &'a Value, key: &str) -> Result<&'a str, St
             "partial group proof {name} cannot certify another role"
         ));
     }
-    if role.starts_with("capacity") {
+    if role == "size" || role.starts_with("capacity") {
         return Err(format!("model proof {name} is not an artifact binding"));
     }
     if matches!(role, "" | "projection" | "command" | "outcome") || print {

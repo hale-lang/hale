@@ -353,6 +353,13 @@ fn inventory_with_origins<'a>(
             {
                 return Err(format!("invalid structural projection for claim {id}"));
             }
+            if let Some(w) = row.get("writer_size") {
+                let root = byte_output::writer(w, id)?;
+                if !indices.contains(&root.member) || !indices.contains(&root.reference)
+                    || !roots.insert(root.theorem) {
+                    return Err(format!("invalid writer size for claim {id}"));
+                }
+            }
             if row.get("command").is_some() {
                 let command = theorem(row, "command")?;
                 if command != format!("c_{id}_command") || !roots.insert(command) {

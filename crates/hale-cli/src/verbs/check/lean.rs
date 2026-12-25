@@ -3411,6 +3411,15 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                             if !rounds.is_empty() {
                                 projection["closure"] = serde_json::json!(rounds);
                             }
+                            if let Some(w) = &p.expansion {
+                                projection["writer_size"] = serde_json::json!({
+                                    "theorem": format!("c_{}_size", row.ordinal),
+                                    "member": w.member, "reference": p.spec.1,
+                                    "unit": "nonterminal_constructor", "scope": "model",
+                                    "overhead": w.overhead(), "per_element": w.stride,
+                                    "byte_fit": w.bytes
+                                });
+                            }
                             projections.push(projection);
                             if let Some(bound) = &p.capacity {
                                 let parent = bound.theorem(row.ordinal);
@@ -4072,7 +4081,8 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     pr.push_str(&buffer_definitions);
     // Artifact imports Proofs. A caller buffer and a linked heap
     // must refer to the same byte span and replacement operation.
-    if (!sequence_bounds.is_empty() || opts.artifact.is_some()) && !replay::buffer::uses_memory(model) {
+    let writer_size = projections.iter().any(|p| p.get("writer_size").is_some());
+    if (writer_size || !sequence_bounds.is_empty() || opts.artifact.is_some()) && !replay::buffer::uses_memory(model) {
         pr.push_str(include_str!("../../../../../lean/Verification/Spans.lean"));
     }
     if !structural_definitions.is_empty() {

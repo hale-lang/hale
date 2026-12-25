@@ -43,6 +43,9 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         let streaming = row["observation"] == "stateful-recursive-image";
         let wrapped = row["observation"] == "wrapped-recursive-image";
         let initialized = row["observation"] == "initialized-recursive-image";
+        if row.get("writer_size").is_some() && (subset || !wrapped) {
+            return Err(format!("unexpected writer size for {root}"));
+        }
         if row.get("reader_comparison").is_some() && (subset || !initialized) {
             return Err(format!("unexpected reader comparison for {root}"));
         }
@@ -628,6 +631,17 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
             limit = format!(" ∧ {source}.span ({source}.f{r} x{extra}) ≤ x{slot}.toNat");
         } else if row.get("capacity").is_some() {
             return Err(format!("unexpected recursive capacity for {root}"));
+        }
+        if row.get("writer_size").is_some() {
+            let w = super::byte_output::writer(&projection["writer_size"], id)?;
+            if w.member != i
+                || w.reference != r
+                || row["writer_size"] != w.theorem
+                || !uses.proof_uses.contains(w.theorem)
+            {
+                return Err(format!("writer size mismatch for {root}"));
+            }
+            limit = format!(" ∧ {}", w.result(&source));
         }
         if let Some(peer) = row.get("reader_comparison") {
             if forwarded != 1 || limit.is_empty() {

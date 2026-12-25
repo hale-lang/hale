@@ -7748,6 +7748,31 @@ terminal call, the initial vector and the copy proof for the result.
 This binding observes the writer directly and supplies no decoder,
 caller or physical byte-buffer guarantee.
 
+An opt-in `writer_size` on the structural projection gives a
+natural-number equality for the entire result. If all recursive arms
+emit the same number of cells and all leaves have the same span, the
+size is `inputSpan * per_element + overhead`. Each input step consumes
+the immediate child. The overhead includes the initial prefix, terminal
+helper and any additional leaf cells. Deep copies contribute no new
+logical elements. A nonuniform traversal retains its original refinement
+without this equality.
+
+The compiler checks the equation by induction on the projected function
+and transfers it to the reference through the proved member equality.
+The model's byte adapter applies at this exact size. With `byte_fit`
+true the proof supplies `Ready`, including the range of every word. With
+`byte_fit` false it supplies only `Provides`, which requires byte fit
+before publishing. The destination still has to satisfy `Fits`.
+The count never wraps at a word or address boundary.
+
+A retained direct writer can carry the same size theorem as an
+additional conjunct of its existing binding. Ingestion checks the
+constructor equations for both spans and the output words, the selected
+member and reference, the coefficients and the precise adapter contract.
+The model theorem alone gives no target credit. The number of emitted
+cells does not bound the cost of intermediate copies or certify stores
+into caller memory.
+
 `ProcessWrapped` passes its
 exact output to `Processes` for the reader. This composition assumes
 that the caller selects those entries and preserves the intermediate

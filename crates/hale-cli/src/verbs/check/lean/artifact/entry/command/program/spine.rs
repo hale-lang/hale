@@ -533,6 +533,16 @@ pub(in super::super::super) fn emit(
                 limit = format!(" ∧\n    span (f{reference} x{args}) ≤ x{}.toNat", c.budget);
                 establish = format!("  refine ⟨?_, {capacity}{suffix} x{args}⟩\n");
             }
+            if let Some(w) = proof.expansion.as_ref().filter(|w| {
+                w.member == *i && unbound.is_empty() && matches!(plan, ProofPlan::Wrapped(_))
+            }) {
+                let root = format!("c_{n}_size");
+                let contract = if w.bytes { "Ready" } else { "Provides" };
+                let size = format!("inputSpan x * {} + {}", w.stride, w.overhead());
+                binding["writer_size"] = json!(root);
+                limit = format!(" ∧\n    span (f{reference} x) = {size} ∧\n    HaleIR.Structural.Output.{contract} source (.r{i} x) stream (f{reference} x) ({size})");
+                establish = format!("  refine ⟨?_, {root} x⟩\n");
+            }
             let comparison = match (&plan, &proof.observed_reader) {
                 (ProofPlan::Initialized(m), Some(r)) if unbound.is_empty() => {
                     comparison::bind(&mut binding, &label, program, m, r, bytes)

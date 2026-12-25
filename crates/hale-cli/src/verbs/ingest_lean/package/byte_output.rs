@@ -22,6 +22,47 @@ pub(super) fn validate<'a>(row: &'a Value, capacity: &str, id: u64) -> Result<&'
     theorem(row, "theorem")
 }
 
+pub(super) struct Writer<'a> {
+    pub theorem: &'a str,
+    pub member: u64,
+    pub reference: u64,
+    stride: u64,
+    overhead: u64,
+    bytes: bool,
+}
+
+pub(super) fn writer(row: &Value, id: u64) -> Result<Writer<'_>, String> {
+    let term = theorem(row, "theorem")?;
+    let number = |key: &str| {
+        row[key]
+            .as_u64()
+            .ok_or_else(|| format!("invalid writer {key}"))
+    };
+    if term != format!("c_{id}_size")
+        || row["unit"] != "nonterminal_constructor"
+        || row["scope"] != "model"
+    {
+        return Err(format!("invalid writer size for claim {id}"));
+    }
+    Ok(Writer {
+        theorem: term,
+        member: number("member")?,
+        reference: number("reference")?,
+        stride: number("per_element")?,
+        overhead: number("overhead")?,
+        bytes: row["byte_fit"].as_bool().ok_or("missing writer byte fit")?,
+    })
+}
+
+impl Writer<'_> {
+    pub(super) fn result(&self, ns: &str) -> String {
+        let size = format!("{ns}.inputSpan x * {} + {}", self.stride, self.overhead);
+        let output = format!("({ns}.f{} x)", self.reference);
+        let contract = if self.bytes { "Ready" } else { "Provides" };
+        format!("{ns}.span {output} = {size} ∧ HaleIR.Structural.Output.{contract} {ns}.source (.r{} x) {ns}.stream {output} ({size})",self.member)
+    }
+}
+
 const ADAPTER: &str = "HaleIR.Structural.Output.provides";
 
 fn slot(adapter: &Decl, name: &str) -> Result<usize, String> {
@@ -54,6 +95,43 @@ pub(super) fn dependencies(
             .filter(|d| d.theorem() && d.module == "Proofs" && d.body_present == Some(true))
             .ok_or_else(|| format!("missing byte output dependency {name}"))
     };
+    for projection in m["structural_projections"].as_array().into_iter().flatten() {
+        let Some(row) = projection.get("writer_size") else {
+            continue;
+        };
+        let id = ordinal(projection)?;
+        let w = writer(row, id)?;
+        let ns = format!("HaleIR.Equations{id}");
+        let size = get(w.theorem)?;
+        let claim = get(&format!("c_{id}"))?;
+        let member = w.member;
+        let runs = format!("{ns}.run_{member}");
+        let returns = format!("{ns}.returns_{member}");
+        if !claim.proof_uses.contains(&returns)
+            || !size.proof_uses.contains(&returns)
+            || !size.proof_uses.contains(&runs)
+            || !size.proof_uses.contains(&format!("{ns}.emittedSpan"))
+            || !size.proof_uses.contains(ADAPTER)
+            || indices(size.type_uses.iter(), &format!("{ns}.Request.r"))
+                != BTreeSet::from([member])
+            || indices(size.type_uses.iter(), &format!("{ns}.f")) != BTreeSet::from([w.reference])
+        {
+            return Err(format!("writer size dependency mismatch for claim {id}"));
+        }
+        writeln!(
+            checks,
+            "
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkWriterSpan `{ns}.inputSpan none
+  checkWriterSpan `{ns}.span (some `{ns}.words)
+example : {ns}.stream.span = {ns}.span := rfl
+example : {ns}.stream.words = {ns}.words := rfl
+example : ∀ x, {} := @{}",
+            w.result(&ns),
+            w.theorem
+        )
+        .unwrap();
+    }
     for bound in m["sequence_bounds"].as_array().into_iter().flatten() {
         let id = ordinal(bound)?;
         let parent = theorem(bound, "theorem")?;

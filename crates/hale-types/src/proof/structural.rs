@@ -1,6 +1,8 @@
 //! Discovery of structural refinement lemmas for ordinary recursive data.
 mod observation;
 pub mod range;
+mod expansion;
+pub use expansion::{Expansion, Segment};
 pub use observation::Observation;
 mod project;
 pub(super) use project::project;
@@ -432,6 +434,8 @@ pub struct Proof<'a> {
     pub state_guards: Vec<(usize, spine::StateGuard)>,
     /// The full reader under the declared capacity observation, if any.
     pub observed_reader: Option<spine::ObservedReader>,
+    /// An exact size for a writer without an explicit room argument.
+    pub expansion: Option<Expansion>,
 }
 
 /// A position in the result type contributing one element to its
@@ -469,19 +473,21 @@ impl Capacity {
     /// A second recursive constructor would lose its tag. Extra fields
     /// would disappear on readback. Keep those families length-only.
     pub fn byte_output(&self, ir: &Program) -> Option<ByteOutput> {
-        let mut cells = self
-            .tails
-            .iter()
+        Self::cell(ir, self.result, &self.tails)
+    }
+
+    fn cell(ir: &Program, result: usize, tails: &[Option<usize>]) -> Option<ByteOutput> {
+        let mut cells = tails.iter()
             .enumerate()
             .filter_map(|(i, t)| t.map(|j| (i, j)));
         let (tag, tail) = cells.next()?;
-        if cells.next().is_some() || self.tails.len() < 2 {
+        if cells.next().is_some() || tails.len() < 2 {
             return None;
         }
-        let fields = &ir.families.get(self.result)?.variants.get(tag)?.1;
+        let fields = &ir.families.get(result)?.variants.get(tag)?.1;
         match (tail, fields.as_slice()) {
             (0, [Sort::Data(t), Sort::Word]) | (1, [Sort::Word, Sort::Data(t)])
-                if *t == self.result =>
+                if *t == result =>
             {
                 Some(ByteOutput { tag, tail })
             }
@@ -552,6 +558,20 @@ impl Capacity {
         let Equations::Cases(rows) = g.equations.as_ref().ok()? else {
             return None;
         };
+        let tails = Self::tails(ir, result)?;
+        let c = Self {
+            subject,
+            limiter,
+            budget,
+            input,
+            result,
+            tails,
+            constructors: BTreeSet::new(),
+        };
+        c.check_rows(ir, rows, with_state, &Value::Slot(1))
+    }
+
+    fn tails(ir: &Program, result: usize) -> Option<Vec<Option<usize>>> {
         let mut tails = Vec::new();
         for (_, fields) in &ir.families[result].variants {
             let mut more = fields
@@ -564,16 +584,7 @@ impl Capacity {
                 return None;
             }
         }
-        let c = Self {
-            subject,
-            limiter,
-            budget,
-            input,
-            result,
-            tails,
-            constructors: BTreeSet::new(),
-        };
-        c.check_rows(ir, rows, with_state, &Value::Slot(1))
+        Some(tails)
     }
 
     // Share the exact same constructor and budget checks for the
@@ -868,6 +879,7 @@ pub(super) fn try_refinement<'a>(
         bytes: None,
         state_guards: vec![],
         observed_reader: None,
+        expansion: None,
     };
     Some((|| {
         use Refusal::{Invalid, Missing};
@@ -928,6 +940,9 @@ pub(super) fn try_refinement<'a>(
             }
             proof.bytes = range::discover(&proof);
             proof.observed_reader = spine::observed_reader(&proof);
+            if decl.inputs.len() == 1 {
+                proof.expansion = proof.entries.iter().find_map(|&(_, i, _)| Expansion::discover(ir, i));
+            }
             for &(_, member, _) in &proof.entries {
                 if let Some(guard) = spine::state_guard(ir, member) {
                     proof.state_guards.push((member, guard));

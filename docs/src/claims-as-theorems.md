@@ -226,6 +226,8 @@ For `bounded` in `stored.hl`, the reference reads the whole input and applies `l
 
 To check the encoder independently, compare `encode` with a function that constructs the expected bytes without calling the encoder or its checksum helpers. The `stored_writer_matches_the_entire_independent_wire_image` test does this on the same module. Its `complete` claim covers the two header bytes, each one-byte block, the empty final block and all four checksum bytes. In `Proofs.lean`, `congrArg` restores the two header cells around an induction over the remaining output. In the manifest, look for `wrapped-recursive-image` and the worker and trailer under `frame`. This checks one specified encoding. Other valid block layouts can produce different bytes for the same input.
 
+For this encoding, `writer_size` gives the exact room needed for the result. Count six bytes per input cell, two bytes for the header, five for the final block and four for the checksum. Look for `c_0_size` in `Proofs.lean`. It proves the formula for every finite input and proves that each word fits one byte. The journal archive uses one cell per entry plus seven cells. Its unrestricted balances can exceed 255, so its byte adapter requires a separate range check. Both adapters require a destination that fits in the address space.
+
 ```sh
 # Check linked native and Wasm artifacts end to end
 src=tests/lean/verification/ordinary.hl

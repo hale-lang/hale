@@ -111,6 +111,16 @@ fn exclusion(guards: &[Option<Guard<'_>>], v: &Value, k: i64) -> Option<Exclusio
     })
 }
 
+pub(super) fn simple(v: &Value) -> Option<Bound> {
+    use Value::*;
+    match v {
+        Lit(0..=255) => Some(Bound::Literal),
+        Binary(Op::BitAnd, _, b) if matches!(**b, Lit(0..=255)) => Some(Bound::MaskRight),
+        Binary(Op::BitAnd, a, _) if matches!(**a, Lit(0..=255)) => Some(Bound::MaskLeft),
+        _ => None,
+    }
+}
+
 fn primitive(
     v: &Value,
     proved: &Proved,
@@ -119,9 +129,6 @@ fn primitive(
 ) -> Option<Bound> {
     use Value::*;
     match v {
-        Lit(0..=255) => Some(Bound::Literal),
-        Binary(Op::BitAnd, _, b) if matches!(**b, Lit(0..=255)) => Some(Bound::MaskRight),
-        Binary(Op::BitAnd, a, _) if matches!(**a, Lit(0..=255)) => Some(Bound::MaskLeft),
         Apply(i, _) => {
             let Domain::Word { exception } = proved.get(i)?.0.domain else {
                 return None;
@@ -133,7 +140,7 @@ fn primitive(
             dependencies.insert(*i);
             Some(Bound::Helper(guard))
         }
-        _ => None,
+        _ => simple(v),
     }
 }
 
