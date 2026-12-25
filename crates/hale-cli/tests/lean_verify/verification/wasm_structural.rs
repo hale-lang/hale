@@ -1342,6 +1342,102 @@ fn composed_roster_checks_even_the_unobserved_team_member() {
     );
 }
 
+// Exercise the scalar reader directly, independently of which laws
+// the emitter can compose. Reuse the checked history package's reader
+// on a second, unmodified program with two recursive registers.
+fn check_scalar_query(pkg: &Path) {
+    let dir = window_modules("wasm-scalar-query");
+    fs::copy(
+        repo().join("tests/lean/verification/sliding_window.hl"),
+        dir.join("main.hl"),
+    )
+    .unwrap();
+    let (code, out, err) = run(
+        &[
+            "build",
+            "--lean-derive",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "-o",
+            "app.wasm",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let path = dir.join("app.wasm");
+    let bytes = fs::read(&path).unwrap();
+    // Change only the source of the second recursive argument, so it
+    // passes the decremented distance in both word positions.
+    mutate_word(
+        &dir,
+        &bytes,
+        &[0x20, 2, 0x42, 0x7f, 0x7c, 0x20, 3, 0x42, 0x7f, 0x7c, 0x10],
+        6,
+        2,
+    );
+    fs::rename(&path, dir.join("changed.wasm")).unwrap();
+    // Redirect the child pointer load to the scalar field.
+    mutate_word(
+        &dir,
+        &bytes,
+        &[
+            0x20, 5, 0x41, 12, 0x6a, 0x28, 0, 0, 0x20, 2, 0x42, 0x7f, 0x7c,
+        ],
+        3,
+        4,
+    );
+    fs::write(dir.join("window.wasm"), bytes).unwrap();
+    fs::write(
+        dir.join("ReadScalar.lean"),
+        r#"import Main
+open HaleWasm.Heap.Spine
+
+def readBytes (file : String) : IO HaleWasm.Bytes := do
+  let b ← IO.FS.readBinFile file
+  return ⟨b.size, b.data.foldr (fun x n => n * 256 + x.toNat) 1⟩
+
+def expect (label : String) (ok : Bool) : IO Unit := do
+  unless ok do throw (IO.userError label)
+
+def main (args : List String) : IO Unit := do
+  let [original, changed, badChild] := args | throw (IO.userError "expected three modules")
+  let b ← readBytes original
+  let name := "windowLoad".toList.map Char.toNat
+  let layout := [[], [false, true]]
+  let some p := readScalar b name layout 2 1 | throw (IO.userError "missing scalar body")
+  let some q := readScalar (← readBytes changed) name layout 2 1
+    | throw (IO.userError "missing mutated body")
+  let some r := readScalar (← readBytes badChild) name layout 2 1
+    | throw (IO.userError "missing redirected load")
+  expect "child load" (act [300, 3, 8] r).isNone
+  expect "arity" (readScalar b name layout 1 1).isNone
+  expect "layout" (readScalar b name [[], [false, false]] 2 1).isNone
+  expect "unsigned byte" (act [300, 1, 2] p == some (.stop ⟨0, [some 44]⟩))
+  expect "signed distance" (act [300, -1, 2] p == some (.stop ⟨0, [some 256]⟩))
+  expect "signed remaining" (act [300, 1, -2] p == some (.stop ⟨0, [some 256]⟩))
+  expect "recursive arguments" (act [300, 3, 8] p == some (.resume [2, 7] none))
+  expect "mutated arguments" (act [300, 3, 8] q == some (.resume [2, 2] none))
+"#,
+    )
+    .unwrap();
+    let result = std::process::Command::new(lake().unwrap())
+        .current_dir(pkg)
+        .args(["env", "lean", "--run"])
+        .arg(dir.join("ReadScalar.lean"))
+        .arg(dir.join("window.wasm"))
+        .arg(dir.join("changed.wasm"))
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
 #[test]
 fn overlapping_copies_preserve_the_previous_history_and_capacity() {
     if !available() {
@@ -1361,6 +1457,7 @@ fn overlapping_copies_preserve_the_previous_history_and_capacity() {
     assert_eq!(b["observation"], "accumulating-recursive-image");
     assert_eq!(b["symbol"], "copy");
     assert_eq!(b["query"]["symbol"], "at");
+    check_scalar_query(&dir.join("pkg"));
     assert_eq!(b["query"]["argument"], 3);
     assert_eq!(b["forwarded_words"], 2);
     assert_eq!(b["capacity"], "c_0_capacity_arg2");
