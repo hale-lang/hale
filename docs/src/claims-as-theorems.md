@@ -1526,6 +1526,17 @@ every tape, including malformed input. The separate capacity root counts
 bytes. This reader returns the first length symbol to the caller. It
 does not consume the extra length bits or a distance.
 
+On Wasm32, a retained `scan` worker with the full signature and its
+copier can carry `bounded` to the linked module. The proof starts at
+`scan(xs, n, 0, 0)` for any tape and any 64-bit capacity. It follows
+the partial code through all nine states and checks the complete result
+and its length against `n` interpreted as unsigned. For instance, a
+reserved code encountered with no room still returns the reserved-code
+status. The capacity check applies when emitting a literal. The
+constructor-frame assumptions above apply. The separate round-trip
+claims still need the encoder. The same pass checks paired counters
+and flag words in `tests/lean/verification/bounded_samples.hl`.
+
 The second claim starts with arbitrary octets, writes their 8- or
 9-bit codes and a seven-bit end marker, and reads the resulting tape
 back. The proof recovers every low byte in order, including the suffix

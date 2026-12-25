@@ -1,0 +1,57 @@
+// Keep a bounded number of samples. Each sample pairs a counter with
+// the low three bits of its following flag word. A lone counter is an
+// incomplete sample even when there is no space for another report.
+type Queue { node: Reading = Reading::End; }
+type Reading = enum { End, Item(Int, Queue) };
+type Reports { node: Report = Report::Done; }
+type Report = enum { Done, Partial, Full, Sample(Int, Reports) };
+
+fn sample(counter: Int, flags: Int) -> Int { return (flags & 7) ^ (counter << 3); }
+
+fn collect(xs: Queue, free: Int, part: Int, counter: Int) -> Reports {
+    return match xs.node {
+        Reading::End -> if part == 0 {
+            Reports { node: Report::Done }
+        } else { Reports { node: Report::Partial } },
+        Reading::Item(x, rest) -> if part == 0 {
+            collect(rest, free, 1, x)
+        } else {
+            if free == 0 { Reports { node: Report::Full } } else {
+                Reports { node: Report::Sample(sample(counter, x), collect(rest, free - 1, 0, 0)) }
+            }
+        },
+    };
+}
+fn observe(xs: Queue, free: Int, part: Int, counter: Int) -> Reports {
+    return match xs.node {
+        Reading::End -> if part != 0 {
+            Reports { node: Report::Partial }
+        } else { Reports { node: Report::Done } },
+        Reading::Item(x, rest) -> if part != 0 {
+            if free != 0 {
+                Reports { node: Report::Sample((counter << 3) | (x & 7), observe(rest, free - 1, 0, 0)) }
+            } else { Reports { node: Report::Full } }
+        } else { observe(rest, free, 1, x) },
+    };
+}
+
+fn samples(xs: Queue, free: Int) -> Reports { return collect(xs, free, 0, 0); }
+fn expected(xs: Queue, free: Int) -> Reports { return observe(xs, free, 0, 0); }
+group collectors = { samples };
+claims {
+    bounded: require refines(all collectors, expected);
+}
+
+fn first(xs: Reports) -> Int {
+    return match xs.node {
+        Report::Done -> -1,
+        Report::Partial -> -2,
+        Report::Full -> -3,
+        Report::Sample(x, rest) -> x,
+    };
+}
+fn main() {
+    let tail = Queue { node: Reading::Item(11, Queue { node: Reading::End }) };
+    let queue = Queue { node: Reading::Item(9, tail) };
+    println(first(samples(queue, 3)));
+}

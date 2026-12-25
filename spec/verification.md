@@ -7191,18 +7191,23 @@ the observation is the complete returned image.
 
 A Wasm32 `initialized-recursive-image` binding uses the same frame
 interpretation and assumptions for a retained recursive worker. The
-unary source member must be a single application of the worker to the
-unchanged input and literal initial words. The binding records the
+source member must be a single application of the worker to the
+unchanged input, zero or more word parameters passed through in order,
+and literal initial words. The binding records the
 member, the worker's index in the projected equations, the worker's
-actual linked symbol and the initial words in order. Entry arity
+actual linked symbol and the initial words in order. When present,
+`forwarded_words` counts the universally quantified words before
+those constants. Ingestion checks the tuple entry against the original
+function on arbitrary arguments, including the forwarding order. Entry arity
 counts the input and all those words. The membership identity still
 belongs to the source member. An inlined wrapper has no linked symbol
 here. This proves the worker at that initialization, leaving the
 caller's setup and any exported invocation to their own proofs.
 
 `StructuralState.lean` gives the relation `HaleWasm.Heap.Spine.Processes`.
-The first word selects a control state. Discovery follows literal
-successors to a fixed point within the structural case budget. Each
+The first initialized word selects a control state. Discovery follows
+constant successors, including wrapping increments and decrements, to
+a fixed point within the structural case budget. Each
 reachable state gets an induction hypothesis for every value of the
 remaining registers. For every input constructor the proof checks the
 actual linked next arguments, branch decisions, completed output
@@ -7213,6 +7218,20 @@ value observed in a closed command. Ingestion checks the initializer
 against the imported source definition and checks that the induction
 depends on the copy proof. Composed wrappers, missing worker arguments
 and control graphs outside the budget remain outside this rule.
+
+The emitter uses reduction to propose a closed transition plan and
+the kernel decides its equality with the result of reading the linked
+body. Only the resulting equality is needed to evaluate the plan under
+arbitrary register values. Word rewrites include disjoint insertion
+by mask and shift, and the effect of flipping the sign bit on signed
+comparisons. No sample of accumulator values defines the domain.
+
+If the original law has a sequence bound on a forwarded word, the
+binding's `capacity` names that theorem. The linked conclusion includes
+the same output's nonterminal count bounded by that argument interpreted
+as an unsigned word. A terminal result itself consumes no slot. The
+separate model adapter's byte-range and buffer premises remain in
+force. There is no credit for writes into caller-owned storage here.
 
 When other evidence binds and the command cannot be followed,
 `coverage.open_command` gives the reason. When the command is the only

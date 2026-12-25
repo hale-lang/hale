@@ -421,6 +421,84 @@ fn mutate_word(dir: &Path, bytes: &[u8], pattern: &[u8], offset: usize, value: u
 }
 
 #[test]
+fn literal_run_keeps_capacity_universal() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("literal_run.hl", "wasm-bounded-literals");
+    build(&dir);
+    check_export(&dir, "0\n");
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(
+        a["coverage"]["model_only_ordinals"],
+        serde_json::json!([1, 2])
+    );
+    let b = &a["bindings"][0];
+    assert_eq!(b["ordinal"], 0);
+    assert_eq!(b["symbol"], "scan");
+    assert_eq!(b["forwarded_words"], 1);
+    assert_eq!(b["initial_words"], serde_json::json!([0, 0]));
+    assert_eq!(a["entries"][0]["arity"], 4);
+    assert_eq!(b["capacity"], "c_0_capacity");
+    audit_results(&dir, "app.wasm", &m, "checked", None);
+    let mut altered = m.clone();
+    altered["artifact"]["bindings"][0]["capacity"] = serde_json::json!("c_2_capacity");
+    audit_results(
+        &dir,
+        "app.wasm",
+        &altered,
+        "another_bound",
+        Some("recursive image evidence"),
+    );
+}
+
+#[test]
+fn carried_capacity_is_not_a_closed_constant() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("bounded_samples.hl", "wasm-bounded-reports");
+    build(&dir);
+    execute(&dir, 75, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    assert_eq!(a["bindings"][0]["symbol"], "collect");
+    audit_results(&dir, "app.wasm", &m, "checked", None);
+
+    // Keep arity but turn a forwarded parameter into a fixed initializer.
+    let mut altered = m.clone();
+    let binding = &mut altered["artifact"]["bindings"][0];
+    binding.as_object_mut().unwrap().remove("forwarded_words");
+    binding["initial_words"] = serde_json::json!([3, 0, 0]);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &altered,
+        "fixed",
+        Some("recursive image evidence"),
+    );
+
+    // A caller observing one complete sample won't see a missing decrement.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x42, 0x7f, 0x7c, 0x42, 0, 0x42, 0], 1, 0);
+    execute(&dir, 75, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0);
+    let log = format!("{out}{err}");
+    assert!(
+        log.contains("could not verify the linked transition"),
+        "{log}"
+    );
+    assert!(!log.contains("recursion depth"), "{log}");
+}
+
+#[test]
 fn initialized_reader_checks_control_and_carried_values() {
     if !available() {
         return;
