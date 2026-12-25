@@ -59,10 +59,11 @@
 # Part IV: Verification & Architecture Laws
 
 - [Overview](./parts/what-must-hold.md)
+- [Verification Guide](./verification.md)
 - [The Application Model](./the-model.md)
 - [Effect Contracts & Resource Budgets](./effects.md)
-- [Architectural Claims & Topology Proofs](./claims.md)
-- [Claims as Theorems — the Generated Lean Package](./claims-as-theorems.md)
+- [Claims & Compiler-Generated Proofs](./claims.md)
+- [Linked Preservation & Lean Replay](./claims-as-theorems.md)
 - [Constitutions & Multi-Environment Laws](./constitutions.md)
 
 # Part V: Systems & Runtime Internals
@@ -109,5 +110,4 @@
 - [Language & CLI Reference](./reference.md)
 - [Stability & Compatibility](./stability.md)
 - [Package Management & `pond` Catalog](./libraries.md)
-- [Verification & Model-Checking Reference](./verification.md)
 - [Formal Design Model (`%DESIGN v1`)](./the-design.md)
