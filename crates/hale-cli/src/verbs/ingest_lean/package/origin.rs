@@ -18,6 +18,7 @@ impl<'a> Roots<'a> {
         &mut self,
         row: &'a Value,
         conditional: bool,
+        roots: &mut BTreeSet<&'a str>,
     ) -> Result<&'a str, String> {
         let id = super::ordinal(row)?;
         let f = row["function"]
@@ -29,13 +30,37 @@ impl<'a> Roots<'a> {
         } else {
             serde_json::json!(["address_and_room_fit"])
         };
-        if row
-            != &serde_json::json!({
-                "ordinal":id,"function":f,"theorem":format!("c_{id}_f{f}_publish"),
-                "binding":format!("c_{id}_f{f}_bytes"),"scope":"caller","bits":32,
-                "requires":requires
-            })
-        {
+        let mut expected = serde_json::json!({
+            "ordinal":id,"function":f,"theorem":format!("c_{id}_f{f}_publish"),
+            "binding":format!("c_{id}_f{f}_bytes"),"scope":"caller","bits":32,
+            "requires":requires
+        });
+        if let Some(calls) = row.get("source_calls") {
+            let sites = super::rows(row, "source_calls")?;
+            if sites.is_empty() {
+                return Err("empty reader use list".into());
+            }
+            for site in sites {
+                let path = super::rows(site, "path")?;
+                let caller = path
+                    .first()
+                    .and_then(Value::as_u64)
+                    .ok_or("missing reader caller")?;
+                let root = super::theorem(site, "theorem")?;
+                if path.len() > 16
+                    || path.iter().any(|i| !i.is_u64())
+                    || site
+                        != &serde_json::json!({"theorem":format!("c_{id}_f{f}_via_{caller}"),
+                        "scope":"source", "path":path})
+                    || !roots.insert(root)
+                {
+                    return Err(format!("invalid source reader use for {name}"));
+                }
+                self.0.insert(root);
+            }
+            expected["source_calls"] = calls.clone();
+        }
+        if row != &expected {
             return Err(format!("invalid publication contract for {name}"));
         }
         self.0.insert(name);

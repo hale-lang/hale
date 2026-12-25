@@ -12,7 +12,7 @@ use std::{
 };
 
 mod execution;
-pub(in crate::verbs::check::lean) use execution::calls;
+pub(in crate::verbs::check::lean) use execution::{calls, reaches};
 mod guarded;
 mod modular;
 mod measure;

@@ -88,8 +88,13 @@ theorem {root}{bind} :
   exact ⟨after, wrote, valid⟩"
     )
     .unwrap();
-    transfers.push(json!({
+    let mut row = json!({
         "ordinal": n, "function": f, "theorem":root, "binding":binding["theorem"],
         "scope":"caller", "bits":32, "requires":requires
-    }));
+    });
+    let sites = caller::emit(out, proof, n, *i, &label);
+    if !sites.is_empty() {
+        row["source_calls"] = sites.into();
+    }
+    transfers.push(row);
 }

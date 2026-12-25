@@ -282,3 +282,84 @@ fn masked_measurements_discharge_the_byte_premise_for_all_readings() {
         .remove("byte_transfers");
     audit_results(&dir, "app.wasm", &missing, "bounded", None);
 }
+
+#[test]
+fn the_reader_runs_on_the_sources_actual_arguments() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("paired_readings.hl", "wasm-source-observation");
+    let path = dir.join("main.hl");
+    let src = fs::read_to_string(&path).unwrap();
+    let (prefix, _) = src.split_once("fn main()").unwrap();
+    let caller = r#"fn prepare(xs: Samples) -> Samples { return put(5, put(300, xs)); }
+fn label(log: Log) -> Log { return Log { row: Row::Reading(9, log) }; }
+fn observe(xs: Samples, n: Int) -> Log {
+    return label(recording(prepare(xs), n));
+}
+fn forward(xs: Samples, n: Int) -> Log { return observe(put(3, put(12, xs)), n); }
+fn optional(xs: Samples, n: Int) -> Log {
+    return if n == 0 { Log { row: Row::Done } } else { recording(prepare(xs), n) };
+}
+fn main() {
+    let end = Samples { item: Item::End };
+    let readings = put(7, put(50, put(9, put(100, end))));
+    println(total(forward(readings, 4)) + total(optional(readings, 0)));
+}
+"#;
+    fs::write(&path, format!("{}{caller}", prefix.replace("4095", "255"))).unwrap();
+    build_derived(&dir);
+    execute(&dir, 215, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    let table = m["structural_projections"][0]["functions"]
+        .as_array()
+        .unwrap();
+    let index = |name: &str| table.iter().find(|f| f["name"] == name).unwrap()["index"].clone();
+    let sites = a["byte_transfers"][0]["source_calls"].as_array().unwrap();
+    let find = |name: &str| sites.iter().position(|s| s["path"][0] == index(name));
+    assert_eq!(sites.len(), 2);
+    let outer = find("forward").unwrap();
+    let inner = find("observe").unwrap();
+    assert_eq!(
+        sites[outer]["path"],
+        json!([index("forward"), index("observe")])
+    );
+    assert_eq!(sites[inner]["path"], json!([index("observe")]));
+    assert_eq!(find("optional"), None);
+    assert_eq!(a["bindings"].as_array().unwrap().len(), 1);
+    audit_results(&dir, "app.wasm", &m, "actual", None);
+
+    // The callee and returned word of the closed command are identical.
+    // Omitting an intermediate frame still loses the source use.
+    let mut shortcut = m.clone();
+    shortcut["artifact"]["byte_transfers"][0]["source_calls"][outer]["path"] =
+        json!([index("forward")]);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &shortcut,
+        "shortcut",
+        Some("structural observations against the imported package"),
+    );
+    let mut promoted = m.clone();
+    promoted["artifact"]["bindings"][0]["theorem"] = sites[inner]["theorem"].clone();
+    audit_results(
+        &dir,
+        "app.wasm",
+        &promoted,
+        "promoted",
+        Some("cannot certify another role"),
+    );
+    let mut target = m.clone();
+    target["artifact"]["byte_transfers"][0]["source_calls"][inner]["scope"] = json!("target");
+    audit_results(
+        &dir,
+        "app.wasm",
+        &target,
+        "scope",
+        Some("invalid source reader use"),
+    );
+}

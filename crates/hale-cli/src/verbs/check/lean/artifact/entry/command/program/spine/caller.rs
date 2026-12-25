@@ -1,0 +1,50 @@
+//! Substitute a retained execution at a strict call in the projected
+//! source. No claim about the surrounding machine code follows.
+use super::*;
+use crate::verbs::check::lean::structural_functions;
+
+pub(super) fn emit(
+    out: &mut String,
+    p: &Proof<'_>,
+    n: u32,
+    member: usize,
+    label: &str,
+) -> Vec<serde_json::Value> {
+    let mut uses = vec![];
+    let reference = p.spec.1;
+    for site in spine::reader_uses(p, member, &structural_functions(p)) {
+        let caller = site.path[0];
+        let function = &p.program.functions[caller];
+        let root = format!("{label}_via_{caller}");
+        let mut bind = String::new();
+        let mut inputs = String::new();
+        for (j, ty) in function.inputs.iter().enumerate() {
+            let ty = match ty {
+                Sort::Word => "BitVec 64".to_owned(),
+                Sort::Data(k) => format!("D{k}"),
+            };
+            write!(bind, " (x{j} : {ty})").unwrap();
+            write!(inputs, " x{j}").unwrap();
+        }
+        let args: Vec<_> = site.arguments.iter().map(replay::structural_term).collect();
+        let tuple = args.join(", ");
+        let values = args.join(" ");
+        let context = replay::structural_term(&site.context);
+        let hole = function.inputs.len();
+        let reaches = replay::reaches(&site.steps);
+        let Sort::Data(k) = function.result else {
+            continue;
+        };
+        writeln!(out,"
+open HaleIR.Structural HaleIR.Equations{n} in
+theorem {root}{bind} :
+    Makes source (.call (.r{caller}{inputs})) ⟨_, Request.r{member} {values}⟩ ∧
+    (type_of% ({label}_publish {values})) ∧
+    Runs source (.call (.r{caller}{inputs})) ((fun x{hole} : D{k} => {context}) (f{reference} {values})) := by
+  refine ⟨{reaches}, {label}_publish {values}, ?_⟩
+  have same : f{member} {values} = f{reference} {values} := returns_{member} ({tuple}) trivial
+  exact (congrArg (fun y => Runs source (.call (.r{caller}{inputs})) ((fun x{hole} : D{k} => {context}) y)) same).mp (run_{caller}{inputs})").unwrap();
+        uses.push(json!({"theorem":root,"scope":"source","path":site.path}));
+    }
+    uses
+}

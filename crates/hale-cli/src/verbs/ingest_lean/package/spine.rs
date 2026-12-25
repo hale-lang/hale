@@ -669,7 +669,7 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
                 return Err(format!("unexpected publication for {root}"));
             }
             publication::check(
-                &mut tests, ds, bound.ok_or("missing publication bound")?, transfer,
+                &mut tests, ds, projected, bound.ok_or("missing publication bound")?, transfer,
                 row, &extra, &format!("HaleWasm.Heap.Spine.{relation} ({subject} x){state} ({output} ({source}.f{r} x{extra}))")
             )?;
         }

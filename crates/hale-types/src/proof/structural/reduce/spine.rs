@@ -406,5 +406,7 @@ pub use history::{state_guard, Prepend, StateGuard};
 mod stream;
 pub use stream::{Stream, StreamArm};
 
+mod caller;
+pub use caller::{reader_uses, Reach, ReaderUse};
 mod framed;
 pub use framed::{writer as framed_writer, Frame, Framed, Terminal};

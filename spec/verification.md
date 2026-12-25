@@ -3133,13 +3133,31 @@ that member. Ingestion checks the member execution and the publication
 against the same reference call. Publication requires `Fits 32` for
 the caller's span, offset and unsigned budget. With `word_fit`, the
 compiler discharges the byte requirement on every input. Otherwise
-the caller must also prove all `conditional_word_fit` predicates. Under those premises `Written` recovers the result
+the caller must also prove all `conditional_word_fit` predicates.
+Under those premises `Written` recovers the result
 from the emitted bytes and the full terminal, including a failure after
 a valid prefix. It preserves every address outside the written prefix.
 This contract applies to the caller's memory adapter. The backend still
 owes input mapping, writable ownership, disjointness from live inputs
 and agreement of actual stores, count and terminal. Supplemental roots
 do not contribute another linked claim.
+
+A transfer can include `source_calls` for enclosing projected routines.
+Each path lists function indices from the outermost routine to the
+direct caller. A `c_N_fF_via_C` root quantifies over all inputs of C.
+`Makes` proves that evaluating C reaches F with the indicated values.
+The publication theorem applies to those values, retaining its original
+premises. `Runs` supplies C's result with the reader's reference result
+substituted at that occurrence. Ingestion reconstructs the arguments
+and the surrounding expression from the imported definitions.
+
+Discovery follows straight-line applications with one direct reader
+use, a computed first argument and a forwarded room argument. An outer
+wrapper must call the next routine in tail position. The search considers
+up to 16 levels and 16 uses per binding. Branch-dependent calls receive
+no such unconditional assertion. These observations have `scope: source`.
+The outer routine, its input producer and postprocessing still require
+their own target proofs.
 
 In `plan_ranges.hl`, `expand` requires byte-valued `Literal` fields and
 passes unrestricted `Copy` distances to the window and lookup checks.

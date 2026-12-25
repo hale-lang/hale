@@ -6,6 +6,7 @@ use crate::verbs::ingest_lean::package::byte_output;
 pub(super) fn check(
     tests: &mut String,
     ds: &BTreeMap<String, Decl>,
+    projected: &[Value],
     bound: &Value,
     transfer: &Value,
     row: &Value,
@@ -45,6 +46,39 @@ pub(super) fn check(
         .all(|s| decl.proof_uses.contains(*s))
     {
         return Err(format!("missing publication dependency for {root}"));
+    }
+    for site in transfer["source_calls"].as_array().into_iter().flatten() {
+        let term = theorem(site, "theorem")?;
+        let path = rows(site, "path")?
+            .iter()
+            .map(|j| j.as_u64().ok_or("invalid source reader path"))
+            .collect::<Result<Vec<_>, _>>()?;
+        let caller = path.first().ok_or("empty source reader path")?;
+        if path.iter().any(|j| !projected.iter().any(|f| f["index"] == *j)) {
+            return Err(format!("unprojected reader caller for {term}"));
+        }
+        let uses = &ds
+            .get(term)
+            .ok_or("missing source reader theorem")?
+            .proof_uses;
+        let run_name = format!("{ns}.run_{caller}");
+        if !uses.contains(&run_name)
+            || !uses.contains(root)
+            || !uses.contains(&format!("{ns}.returns_{i}"))
+        {
+            return Err(format!("missing reader dependencies for {term}"));
+        }
+        let names = path
+            .iter()
+            .map(|j| format!("`{ns}.f{j}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(
+            tests,
+            "\nrun_cmd Lean.Elab.Command.liftTermElabM do
+  checkReaderUse `{term} `{root} `{run_name} `{ns}.source `{ns}.Request.r{caller} `{ns}.Request.r{i} `{ns}.f{i} `{ns}.f{r} [{names}]"
+        )
+        .unwrap();
     }
     // conditions has checked the canonical slot and family numbers.
     let mut assumptions = String::new();

@@ -41,3 +41,50 @@ private def checkWasmInspector (actual expected : Name) : MetaM Unit := do
   let .defnInfo e ← getConstInfo expected | throwError "expected a definition for {expected}"
   unless a.value == e.value do
     throwError "Wasm returned-value inspection mismatch for {actual}"
+
+/- Recover a strict source call from the original definitions. The
+   surrounding functions belong to the model. Only the nested reader has
+   an artifact binding. Check exact operand order before any unfolding of
+   the operands themselves. -/
+private def readerBody (f : Name) (args : Array Expr) : MetaM Expr := do
+  let .defnInfo d ← getConstInfo f | throwError "not a reader caller: {f}"
+  return (d.value.beta args).consumeMData
+
+private def checkReaderUse (proof publication run source outer request member reference : Name)
+    (path : List Name) : MetaM Unit := do
+  let caller :: rest := path | throwError "empty reader path"
+  let types := (← getConstInfo caller).type
+  let statement := (← getConstInfo proof).type
+  forallTelescope types fun xs _ => do
+    let mut body ← readerBody caller xs
+    for next in rest do
+      unless body.isAppOf next do throwError "wrong intermediate call in {proof}"
+      body ← readerBody next body.getAppArgs
+    let some call := body.find? (·.isAppOf member) | throwError "missing reader in {proof}"
+    let args := call.getAppArgs
+    let expected := body.replace fun e =>
+      if e == call then some (mkAppN (mkConst reference) args) else none
+    let original ← inferType (mkAppN (mkConst run) xs)
+    let published ← inferType (mkAppN (mkConst publication) args)
+    let actual ← instantiateForall statement xs
+    unless Kernel.isDefEqGuarded (← getEnv) {} statement (← mkForallFVars xs actual) do
+      throwError "reader input type mismatch for {proof}"
+    unless actual.isAppOfArity ``And 2 && actual.appArg!.isAppOfArity ``And 2 do
+      throwError "invalid reader use {proof}"
+    let reached := actual.appFn!.appArg!
+    let applied := actual.appArg!.appFn!.appArg!
+    let observed := actual.appArg!.appArg!
+    let env ← getEnv
+    let eq := Kernel.isDefEqGuarded env (← getLCtx)
+    unless original.isAppOfArity ``Runs 5 && reached.isAppOfArity ``Makes 5 &&
+        original.getAppArgs[1]!.isConstOf source &&
+        original.getAppArgs[3]!.isAppOfArity ``Code.call 3 &&
+        original.getAppArgs[3]!.appArg! == mkAppN (mkConst outer) xs &&
+        original.appArg! == mkAppN (mkConst caller) xs &&
+        reached.appArg!.isAppOfArity ``Sigma.mk 4 &&
+        reached.getAppArgs[1]! == original.getAppArgs[1]! &&
+        reached.getAppArgs[3]! == original.getAppArgs[3]! &&
+        reached.appArg!.appArg! == mkAppN (mkConst request) args &&
+        eq applied published &&
+        eq observed (mkApp original.appFn! expected) do
+      throwError "source reader observation mismatch for {proof}"

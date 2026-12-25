@@ -2,6 +2,7 @@
 //! main nor a closed source request is required or used as a premise.
 mod accumulator;
 mod builder;
+mod caller;
 mod comparison;
 mod component;
 mod framed;

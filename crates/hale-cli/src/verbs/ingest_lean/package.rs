@@ -694,7 +694,7 @@ fn inventory_with_origins<'a>(
                 if !conditional && bound.get("word_fit").is_none() {
                     return Err(format!("invalid publication evidence for claim {id}: missing byte guarantee"));
                 }
-                let name = origins.publication(transfer, conditional)?;
+                let name = origins.publication(transfer, conditional, &mut roots)?;
                 if !roots.insert(name)
                     || !rows(row, "bindings")?
                         .iter()

@@ -1265,6 +1265,14 @@ fn main() {{
     assert_eq!(stream["forwarded_words"], 2);
     assert_eq!(stream["state"]["arity"], 1);
     assert!(stream["state"].get("word").is_none());
+    // The linked reader sees the parser output, even for inputs where
+    // the outer delivery function selects a header error instead.
+    let transfer = &m["artifact"]["byte_transfers"][0];
+    assert_eq!(transfer["binding"], stream["theorem"]);
+    let uses = transfer["source_calls"].as_array().unwrap();
+    assert_eq!(uses.len(), 2);
+    assert!(uses.iter().all(|s| s["scope"] == "source"));
+    assert!(uses.iter().any(|s| s["path"].as_array().unwrap().len() == 2));
 
     // An empty-name custom section leaves execution unchanged. Count
     // all of its bytes, even though the proof never reads its payload.
