@@ -2614,6 +2614,51 @@ left out of `artifact.command`, and `coverage.open_command` gives the
 reason. The standalone members keep their own refinements over every
 word input, which the command theorem does not replace.
 
+**The numerical contract of a cell.** Where a package's visibility
+theorem is checked, a native package also carries `HaleRaster.Numeric`:
+what a cell that shades in floating point is held to. No reader
+supplies it from linked code yet, and `command_rendered` still refuses
+floating-point instructions. The contract is stated so that the
+readers of each target, and a composition of cells, have one statement
+to meet.
+
+- A `Num` is a number as the code computes it: its operations in their
+  order, on constants and on signed words converted. Its machine value
+  is each operation's exact result rounded to the nearest binary64
+  value, a tie to the even neighbour (`HaleRound.rnd`). A rounded value
+  is within one part in 2^53 of the exact one (`rnd_close`).
+- A `Shade` is what one draw contributes: guards in order, each a
+  comparison of two numbers with the number chosen where it hits, and
+  the number chosen where none does. At a cell's registers and one
+  value of the draw it gives the `Visibility.Reading` a numerical
+  implementation owes: for each guard the score, which is the right
+  number less the left as the machine has them, and for each
+  alternative its value.
+- `errorsB` decides `Visibility.Errors` by evaluation at every cell and
+  every value of the draw: each score is exact or off by less than the
+  gap it stands for, so each comparison comes out as in the exact
+  scene, and the chosen value is within `η` of the scene's result.
+  `errors_checked` is its soundness.
+
+`Errors` is the premise of the source side's `accurate` and `image`,
+which bound the image's error at `δ + η`. The contract covers `η`.
+For `δ`, the rounding model bounds a sum whose additions are each
+rounded: the machine's sum of `n` numbers of size at most `B` is
+within `HaleRound.drift B n` of the exact sum (`total_close`), a
+number the kernel computes. Scaling by an exact factor adds a part in
+2^53 of the product (`mul_close`), and dropping the fraction moves a
+number by less than one (`toInt_close`). Together: the whole number a
+cell prints from the machine values of its draws is within
+`HaleRound.slack B g n` of their exact sum scaled by `g`
+(`printed_close`). That is a statement about the machine values. How
+far each of those is from the exact scene is what `Errors` bounds.
+
+The rounding is a model over the rationals. It leaves out a result
+that overflows, a result below the normal range, a NaN and the sign of
+a zero, and it takes the processor's default floating-point
+environment for granted. A proof that uses it has to keep its values
+in the normal range, or zero.
+
 For repeated invocations, `c_N_sampling_i_frames` checks the signed
 lines of each frame in the ordered trace. The host state carries across
 frame boundaries. A failed request ends the sequence and retains the
@@ -7360,13 +7405,37 @@ and control graphs outside the budget remain outside this rule.
 
 A `composed-recursive-image` binding with `structural_adapter` uses
 this initialization rule at the second stage. The adapter must call the
-worker on the unchanged intermediate value and the exact
-`initial_words`. `HaleWasm.Heap.Spine.ProcessAfter` connects the first
+worker on the unchanged intermediate value, any forwarded words
+in their original order and the exact `initial_words`. `HaleWasm.Heap.Spine.ProcessAfter` connects the first
 map to that worker. The importer also checks the intermediate image,
 the literal arguments, the adapter's position and the induction for
 the worker. For disjoint low and high fields the comparison proof can
 move a low mask across an equality by complementing only the low field.
 It must prove that the mask is smaller than the high field's place value.
+
+For a writer with retained prefix helpers, `prior.helpers` lists the
+projected function indices and private symbols in dependency order.
+`StructuralBuilder.lean` defines `HaleWasm.Heap.Spine.ProcessWrites`.
+The intermediate image produced by `Writes` is exactly the input to
+`Processes`. At a terminal input the helper receives a checked nullary
+constructor. At a recursive input it receives the result of the writer
+on the immediate child. The linked dispatch must select the specified
+helper and word, then copy that helper's result. The argument and
+branch tests may factor through a checked finite word mask. The
+induction still quantifies over every word and arbitrary finite tails.
+
+Each retained helper must resolve to a distinct entry with an arena,
+a word and a suffix pointer. Its checked operations prepend a constructor,
+copy the current suffix or call another checked helper with that suffix.
+Every written record must satisfy the constructor layout and every copy
+requires a proof over the full intermediate image. A specialized helper
+needs correspondence only at its actual arguments. The caller proves
+the check there, including nested invocations. The importer checks each
+helper theorem against its source function and linked index, its use in
+the writer or another reachable helper, the ordered symbol list and both
+stage signatures. A missing helper or an unverified operation supplies
+no universal binding. All intermediate images must stay live and
+immutable while used.
 
 The emitter uses reduction to propose a closed transition plan and
 the kernel decides its equality with the result of reading the linked
@@ -7381,6 +7450,36 @@ the same output's nonterminal count bounded by that argument interpreted
 as an unsigned word. A terminal result itself consumes no slot. The
 separate model adapter's byte-range and buffer premises remain in
 force. There is no credit for writes into caller-owned storage here.
+
+An `accumulating-recursive-image` binding describes a worker with two
+constructor arguments followed by `forwarded_words` scalar words. The
+first argument drives the recursion. The second holds an immutable
+list. Both initial images are arbitrary and every referenced suffix
+must remain live. The binding's `query` names the projected function,
+linked symbol, theorem and zero-based index of the scalar key in
+the original argument list. A capacity position uses the same numbering.
+
+`StructuralAccumulator.lean` defines two relations. `Reads` checks
+the query on arbitrary states and keys by descent through the list.
+Its result may replace the value of an actual call only at the
+current state and the same key. `Accumulates` checks the worker by
+induction on its primary input, generalizing over all states and
+registers. A step may return a terminal record or emit a record and
+recur on the immediate child. The recursive call must use a fresh
+checked state record with the old list as its tail. Its tag, value
+and remaining arguments come from the linked instructions. The
+output and the new state need not use the same word. The proof
+checks the copier on the entire result. The word rules include
+the equivalence of retaining all bits under a low mask and an
+unsigned upper bound for that mask.
+
+Ingestion reconstructs all three images and their layouts and checks
+the original tuple entry, the query theorem and dependency, the
+argument positions and any bound on the returned sequence. Erased
+arguments, mutations of existing history cells, alternative links,
+multiple independent query keys and unverified lookup bodies are
+outside this rule. The constructor-frame assumptions continue to
+apply. No placement in a physical sliding window follows.
 
 When other evidence binds and the command cannot be followed,
 `coverage.open_command` gives the reason. When the command is the only

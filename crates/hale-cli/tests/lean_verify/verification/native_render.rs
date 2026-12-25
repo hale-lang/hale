@@ -298,6 +298,9 @@ fn read_and_audited() {
             "native-raster-sys"
         },
     );
+    // The numerical contract of a cell, on shades written by hand,
+    // against the exact scene of this package's own sweep.
+    check_examples(&dir, "raster-numeric");
     foreign_cell(&dir);
     foreign_data(&dir);
 }
