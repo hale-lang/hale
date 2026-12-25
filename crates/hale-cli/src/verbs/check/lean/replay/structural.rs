@@ -17,6 +17,7 @@ mod guarded;
 mod modular;
 mod measure;
 mod output;
+pub(in crate::verbs::check::lean) use output::prefix_lemma;
 mod staged;
 mod transport;
 mod supply;
@@ -140,11 +141,32 @@ fn capacity(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
         inferred.push_str(" _");
     }
     let unfold = limiting_definitions(c);
-    let transfer = if subject == reference {
+    let mut transfer = if subject == reference {
         String::new()
     } else {
         format!("  rw [← returns_{subject} ({tuple}) trivial]\n")
     };
+    writeln!(transfer, "  unfold entry{subject}").unwrap();
+    // The consumer may change the terminal or discard a suffix. Reuse
+    // the payload relation without asserting equality of the two results.
+    if !p.delivery.is_empty() {
+        writeln!(out, "end {ns}").unwrap();
+        let cell = c.byte_output(p.program).expect("prefix proof requires a stream");
+        output::view(out, ns, c.result, &cell);
+        writeln!(out, "namespace {ns}").unwrap();
+        for (j, step) in p.delivery.iter().enumerate() {
+            let name = format!("kept{j}");
+            prefix_lemma(out, p, step, ordinal, &name);
+            let (vars, args) = measure::binders(&p.program.functions[step.function].inputs);
+            let i = step.function;
+            let a = step.input;
+            writeln!(out, "private theorem shorter{j}{vars} : span (f{i}{args}) ≤ span x{a} := by
+  change stream.span (f{i}{args}) ≤ stream.span x{a}
+  rw [← stream.length, ← stream.length]
+  exact ({name}{args}).length_le").unwrap();
+            writeln!(transfer, "  refine Nat.le_trans (shorter{j}{}) ?_", " _".repeat(step.args.len())).unwrap();
+        }
+    }
     writeln!(
         out,
         "theorem consumes (xs : D{t}) (n : BitVec 64){state} :
@@ -155,8 +177,7 @@ fn capacity(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
   all_goals solve_by_elim [HaleIR.boundStep, Nat.zero_le, Ne.symm]
 theorem referenceBound {binders} :
     span (entry{reference} ({tuple})) ≤ x{n}.toNat := by
-{transfer}  unfold entry{subject}
-  exact consumes _ x{n}{inferred}
+{transfer}  exact consumes _ x{n}{inferred}
 end {ns}"
     )
     .unwrap();

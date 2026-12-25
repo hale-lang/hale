@@ -407,6 +407,7 @@ mod stream;
 pub use stream::{Stream, StreamArm};
 
 mod delivery;
+pub(crate) use delivery::delivered;
 pub use delivery::{payload_prefix, PrefixArm, PrefixStep};
 mod caller;
 pub use caller::{reader_uses, Reach, ReaderUse};

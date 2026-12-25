@@ -429,6 +429,8 @@ pub struct Proof<'a> {
     pub entries: Vec<(FunctionId, usize, Derivation)>,
     pub order: Vec<usize>,
     pub capacity: Option<Capacity>,
+    /// Outer to inner, each operation keeps a prefix of its selected input.
+    pub delivery: Vec<spine::PrefixStep<'a>>,
     pub bytes: Option<range::Plan>,
     /// Additional execution invariants discovered only by opted-in search.
     pub state_guards: Vec<(usize, spine::StateGuard)>,
@@ -876,6 +878,7 @@ pub(super) fn try_refinement<'a>(
         entries: vec![],
         order: vec![],
         capacity: None,
+        delivery: vec![],
         bytes: None,
         state_guards: vec![],
         observed_reader: None,
@@ -937,6 +940,14 @@ pub(super) fn try_refinement<'a>(
                     .entries
                     .iter()
                     .find_map(|&(_, member, _)| Capacity::discover(ir, member, true));
+            }
+            if proof.capacity.is_none() {
+                let mut subjects = std::iter::once(spec)
+                    .chain(proof.entries.iter().map(|&(_, member, _)| member));
+                if let Some((bound, steps)) = subjects.find_map(|i| spine::delivered(ir, i)) {
+                    proof.capacity = Some(bound);
+                    proof.delivery = steps;
+                }
             }
             proof.bytes = range::discover(&proof);
             proof.observed_reader = spine::observed_reader(&proof);

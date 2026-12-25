@@ -7,7 +7,7 @@ mod countdown;
 use hale_model::proof::structural::Program;
 use hale_types::proof::structural::Measure;
 
-fn binders(inputs: &[Sort]) -> (String, String) {
+pub(super) fn binders(inputs: &[Sort]) -> (String, String) {
     let mut vars = String::new();
     let mut args = String::new();
     for (j, ty) in inputs.iter().enumerate() {

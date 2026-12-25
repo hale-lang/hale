@@ -3,6 +3,7 @@
 use super::*;
 
 /// One universal relation, quantified over all auxiliary arguments.
+#[derive(Debug)]
 pub struct PrefixStep<'a> {
     pub function: usize,
     pub input: usize,
@@ -10,6 +11,7 @@ pub struct PrefixStep<'a> {
     pub arms: Vec<PrefixArm<'a>>,
 }
 
+#[derive(Debug)]
 pub enum PrefixArm<'a> {
     Empty,
     Identity,
@@ -59,6 +61,94 @@ impl Frame<'_> {
     }
 }
 
+fn step<'a>(
+    ir: &'a Program,
+    result: usize,
+    cell: &ByteOutput,
+    i: usize,
+    args: &'a [Value],
+) -> Option<PrefixStep<'a>> {
+    let f = &ir.functions[i];
+    let Equations::Cases(rows) = f.equations.as_ref().ok()? else {
+        return None;
+    };
+    if f.result != Sort::Data(result) {
+        return None;
+    }
+    // A forwarding arm selects the relevant parameter. A step
+    // emitting a cell must descend on the matched input itself.
+    f.inputs.iter().enumerate().find_map(|(input, ty)| {
+        if ty != &f.result {
+            return None;
+        }
+        let arms = rows
+            .iter()
+            .enumerate()
+            .map(|(tag, row)| {
+                Frame {
+                    family: result,
+                    cell,
+                    input,
+                    function: i,
+                    first_field: f.inputs.len(),
+                    tag,
+                }
+                .arm(row)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(PrefixStep {
+            function: i,
+            input,
+            args,
+            arms,
+        })
+    })
+}
+
+/// Follow only the result path, not an arbitrary call in the body.
+/// Slots map back to the original public inputs. Computing on a word
+/// breaks this mapping, even when both implementations do it identically.
+pub(crate) fn delivered(ir: &Program, subject: usize) -> Option<(Capacity, Vec<PrefixStep<'_>>)> {
+    let f = &ir.functions[subject];
+    let Sort::Data(result) = f.result else {
+        return None;
+    };
+    let Equations::Return(body) = f.equations.as_ref().ok()? else {
+        return None;
+    };
+    let cell = Capacity::cell(ir, result, &Capacity::tails(ir, result)?)?;
+    let mut value = body;
+    let mut steps = Vec::new();
+    let mut slots = (0..f.inputs.len()).map(Some).collect::<Vec<_>>();
+    for _ in 0..CONTEXT {
+        let Apply(i, args) = value else { return None };
+        let original = |v: &Value| match v {
+            Slot(k) => slots.get(*k).copied().flatten(),
+            _ => None,
+        };
+        if let Equations::Return(body) = ir.functions[*i].equations.as_ref().ok()? {
+            slots = args.iter().map(original).collect();
+            value = body;
+            continue;
+        }
+        if !steps.is_empty() {
+            if let Some(mut bound) = Capacity::discover(ir, *i, true) {
+                let n = original(args.get(bound.budget)?)?;
+                if !(1..MAX_INPUTS).contains(&n) || f.inputs.get(n) != Some(&Sort::Word) {
+                    return None;
+                }
+                bound.subject = subject;
+                bound.budget = n;
+                return Some((bound, steps));
+            }
+        }
+        let frame = step(ir, result, &cell, *i, args)?;
+        value = args.get(frame.input)?;
+        steps.push(frame);
+    }
+    None
+}
+
 /// Return the outside-in chain ending at the unique result hole. The
 /// previously checked reader path contains only strict applications.
 pub fn payload_prefix<'a>(p: &'a Proof<'_>, site: &'a ReaderUse) -> Option<Vec<PrefixStep<'a>>> {
@@ -72,41 +162,7 @@ pub fn payload_prefix<'a>(p: &'a Proof<'_>, site: &'a ReaderUse) -> Option<Vec<P
         if path.len() == CONTEXT {
             return None;
         }
-        let f = &functions[*i];
-        let Equations::Cases(rows) = f.equations.as_ref().ok()? else {
-            return None;
-        };
-        if f.result != Sort::Data(capacity.result) {
-            return None;
-        }
-        // A forwarding arm selects the relevant parameter. A step
-        // emitting a cell must descend on the matched input itself.
-        let step = f.inputs.iter().enumerate().find_map(|(input, ty)| {
-            if ty != &f.result {
-                return None;
-            }
-            let arms = rows
-                .iter()
-                .enumerate()
-                .map(|(tag, row)| {
-                    Frame {
-                        family: capacity.result,
-                        cell: &cell,
-                        input,
-                        function: *i,
-                        first_field: f.inputs.len(),
-                        tag,
-                    }
-                    .arm(row)
-                })
-                .collect::<Option<Vec<_>>>()?;
-            Some(PrefixStep {
-                function: *i,
-                input,
-                args,
-                arms,
-            })
-        })?;
+        let step = step(p.program, capacity.result, &cell, *i, args)?;
         value = &args[step.input];
         path.push(step);
     }

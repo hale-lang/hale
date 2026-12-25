@@ -676,13 +676,21 @@ fn main() {{
     assert!(direct.contains(&format!(
         "Runs source (.call (.r{left} x0 x1)) value ↔ Runs source (.call (.r{right} x0 x1)) value"
     )));
-    let bound = manifest["sequence_bounds"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["ordinal"] == 21)
-        .unwrap();
-    assert_eq!(bound["word_fit"]["theorem"], "c_21_capacity_bytes");
+    // The direct comparison has no outer limiter. Its capacity follows
+    // through delivery and checksum inspection to the inner stream.
+    for ordinal in [21, 22] {
+        let bound = manifest["sequence_bounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["ordinal"] == ordinal)
+            .unwrap();
+        assert_eq!(bound["argument"], 1);
+        assert_eq!(
+            bound["word_fit"]["theorem"],
+            format!("c_{ordinal}_capacity_bytes")
+        );
+    }
     // The closed command exercises an invalid header. Its status is
     // insensitive to room. A shifted capacity still loses all four
     // dependent open-input refinements and preserves the scalar result.
@@ -694,4 +702,74 @@ fn main() {{
     let mismatch = project(&dir, &changed, true, 23, &(0..19).collect::<Vec<_>>());
     assert_eq!(mismatch["theorems"][18]["name"], "boundedFrame");
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn prefix_transfer_follows_the_actual_quota_and_preserves_independent_agreement() {
+    let dir = scratch("m3-prefix-quota");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/ring_telemetry.hl")).unwrap();
+    let (base, _) = src.split_once("fn dropOldest(").unwrap();
+    let src = base.to_owned()
+        + r#"
+fn until(log: Readings, stop: Int) -> Readings {
+    return match log.node {
+        SampleCell::Empty -> Readings { node: SampleCell::Empty },
+        SampleCell::Push(x, rest) -> if x == stop {
+            Readings { node: SampleCell::Empty }
+        } else {
+            Readings { node: SampleCell::Push(x, until(rest, stop)) }
+        },
+    };
+}
+fn sendRecent(log: Readings, quota: Int, stop: Int) -> Readings {
+    return until(ringBytes(log, quota), stop);
+}
+fn flushed(log: Readings, stop: Int, n: Int) -> Readings {
+    return sendRecent(log, n, stop);
+}
+fn expected(log: Readings, stop: Int, n: Int) -> Readings {
+    return until(ringBytesSpec(log, n), stop);
+}
+group ringSlices = { ringBytes };
+group readings = { flushed };
+claims {
+    ringBound: require refines(all ringSlices, ringBytesSpec);
+    sameReadings: require refines(all readings, expected);
+}
+fn main() {}
+"#;
+    let rows = |s: &str, derive| {
+        let m = project(&dir, s, derive, 2, &[0, 1]);
+        let bounds = m["sequence_bounds"].as_array().unwrap();
+        assert_eq!(bounds[0]["ordinal"], 0);
+        bounds.iter().find(|b| b["ordinal"] == 1).cloned()
+    };
+    assert!(rows(&src, false).is_none());
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem c_1_capacity_arg2_bytes :"));
+    assert_eq!(rows(&src, true).unwrap()["argument"], 2);
+
+    // The public slot changes when both readers receive the other word.
+    let moved = src
+        .replace("log, n, stop", "log, stop, stop")
+        .replace("Spec(log, n)", "Spec(log, stop)");
+    let bound = rows(&moved, true).unwrap();
+    assert_eq!(bound["argument"], 1);
+    assert_eq!(bound["word_fit"]["theorem"], "c_1_capacity_bytes");
+
+    // Both pairs of implementations still agree, but neither of these
+    // contexts bounds the result by the public quota.
+    let shifted = src
+        .replace("log, n, stop", "log, n + 1, stop")
+        .replace("Spec(log, n)", "Spec(log, n + 1)");
+    let doubled = src.replace(
+        "SampleCell::Push(x, until(rest, stop))",
+        "SampleCell::Push(x, pushReading(x, until(rest, stop)))",
+    );
+    for bad in [shifted, doubled] {
+        assert!(rows(&bad, true).is_none());
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        assert!(!proof.contains("theorem c_1_capacity"));
+    }
+    fs::remove_dir_all(dir).unwrap();
 }
