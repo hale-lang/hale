@@ -113,18 +113,32 @@ fn capacity(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
     let tuple = vars.join(", ");
     let args = vars.join(" ");
     let n = c.budget;
+    let subject = c.subject;
+    let mut state = String::new();
+    let mut registers = String::new();
+    let mut inferred = String::new();
+    for (i, &s) in p.program.functions[f].inputs.iter().enumerate().skip(2) {
+        write!(state, " (s{i} : {})", sort(s)).unwrap();
+        write!(registers, " s{i}").unwrap();
+        inferred.push_str(" _");
+    }
+    let transfer = if subject == reference {
+        String::new()
+    } else {
+        format!("  rw [← returns_{subject} ({tuple}) trivial]\n")
+    };
     writeln!(
         out,
-        "theorem consumes (xs : D{t}) (n : BitVec 64) :
-    span (f{f} xs n) ≤ n.toNat := by
-  induction xs generalizing n <;> simp only [f{f}]
+        "theorem consumes (xs : D{t}) (n : BitVec 64){state} :
+    span (f{f} xs n{registers}) ≤ n.toNat := by
+  induction xs generalizing n{registers} <;> simp only [f{f}]
   all_goals repeat' split
   all_goals try simp only [span]
   all_goals solve_by_elim [HaleIR.boundStep, Nat.zero_le, Ne.symm]
 theorem referenceBound {binders} :
     span (entry{reference} ({tuple})) ≤ x{n}.toNat := by
-  unfold entry{reference}
-  exact consumes _ x{n}
+{transfer}  unfold entry{subject}
+  exact consumes _ x{n}{inferred}
 end {ns}"
     )
     .unwrap();

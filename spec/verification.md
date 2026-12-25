@@ -2951,11 +2951,16 @@ element. Each terminal constructor contributes zero. Families with
 multiple recursive fields are outside this observation.
 
 The bound may come from the reference or its final traversal.
+With `--lean-derive`, discovery also considers traversals carrying
+additional arguments, including histories and word registers. It may
+use a member's traversal when the reference has no direct bound.
 Discovery follows every branch. Emitting one element requires a
 nonzero count and a recursive call on a child with the count decreased
 by one. A traversal without emission may pass the same count. Lean
-proves the bound on the reference by induction and transfers it to
-each implementation using the proven equality of their results.
+generalizes all carried arguments in the induction. When a member
+supplies the bound, replay first rewrites the reference to that
+member using the checked result equality on the entire input tuple.
+The reference bound transfers to every member by the same rule.
 The bound quantifies over all finite inputs and interprets the selected
 word as an unsigned number of slots. Its entry in `sequence_bounds`
 identifies the zero-based argument, unit and interpretation. The root

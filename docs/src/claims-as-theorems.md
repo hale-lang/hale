@@ -1638,6 +1638,16 @@ the byte added to the next history, the checksum arguments and the
 byte placed before the recursive result. It also checks the terminal
 statuses for unavailable history, a full output and a bad checksum.
 
+With `--lean-derive`, the same result has a size bound. The two-pass
+reference computes a checksum over another traversal. The compiler
+instead finds the room check in the one-pass worker and proves that
+every emitted cell consumes one available slot, for any history and
+checksum registers. It then uses the proved equality of the two
+results. Look for `c_14_capacity` and the `capacity` field on the
+linked binding. Room counts cells as an unsigned 64-bit quantity.
+An arbitrary plan can contain a literal greater than 255, so writing
+the returned words into a byte buffer still needs a range check.
+
 In `tests/lean/verification/replay_journal.hl`, the same proof path
 handles a recorder that resets at phase 17 and starts with scores 6
 and 5. One command prints just the newest samples. The theorem also

@@ -131,6 +131,7 @@ impl Contracts {
             return None;
         };
         let c = Capacity {
+            subject: i,
             limiter: i,
             budget: 1,
             input,

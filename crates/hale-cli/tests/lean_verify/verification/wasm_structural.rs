@@ -1655,6 +1655,7 @@ fn retained_stream_binds_the_exact_query_update_and_word_helper() {
         .unwrap();
     assert_eq!(stream["observation"], "stateful-recursive-image");
     assert_eq!(stream["symbol"], "streamCheckedWindow");
+    assert_eq!(stream["capacity"], "c_14_capacity");
     assert_eq!(stream["initial_words"], serde_json::json!([1, 0]));
     assert_eq!(stream["forwarded_words"], 3);
     assert_eq!(stream["state"]["word"], helper["word_execution"]);
@@ -1700,6 +1701,7 @@ fn a_replayed_sample_must_use_the_same_history_in_every_read() {
     let stream = &a["bindings"][position];
     assert_eq!(stream["observation"], "stateful-recursive-image");
     assert_eq!(stream["symbol"], "process");
+    assert_eq!(stream["capacity"], "c_1_capacity");
     assert_eq!(stream["initial_words"], serde_json::json!([6, 5]));
     assert_eq!(stream["state"]["symbol"], "recall");
     assert_eq!(stream["state"]["nested"], serde_json::json!([]));

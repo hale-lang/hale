@@ -426,6 +426,9 @@ pub struct Proof<'a> {
 /// result families have this sequence interpretation.
 #[derive(Debug)]
 pub struct Capacity {
+    /// A public function whose own traversal establishes the bound.
+    /// It can be a member when the reference computes the result in passes.
+    pub subject: usize,
     pub limiter: usize,
     /// The public word passed through to the limiting traversal.
     pub budget: usize,
@@ -488,19 +491,22 @@ impl Capacity {
             .expect("a discovered capacity has a projected word slot")
     }
 
-    pub(super) fn discover(ir: &Program, reference: usize) -> Option<Self> {
-        let f = &ir.functions[reference];
+    fn discover(ir: &Program, subject: usize, with_state: bool) -> Option<Self> {
+        let f = &ir.functions[subject];
         let Sort::Data(result) = f.result else {
             return None;
         };
         // A specification may bound the output of another traversal.
         // The traversal itself need not have any size invariant.
         let (limiter, budget) = match f.equations.as_ref().ok()? {
-            Equations::Cases(_) => (reference, 1),
+            Equations::Cases(_) => (subject, 1),
             Equations::Return(Value::Apply(g, args)) => {
-                let [_, Value::Slot(slot)] = args.as_slice() else {
+                let [_, Value::Slot(slot), ..] = args.as_slice() else {
                     return None;
                 };
+                if !with_state && args.len() != 2 {
+                    return None;
+                }
                 (*g, *slot)
             }
             _ => return None,
@@ -514,15 +520,20 @@ impl Capacity {
         let mut limiter = limiter;
         while let Ok(Equations::Return(Value::Apply(next, args))) = &ir.functions[limiter].equations
         {
-            if !matches!(args.as_slice(), [_, Value::Slot(1)]) {
+            if (!with_state && args.len() != 2)
+                || !matches!(args.as_slice(), [_, Value::Slot(1), ..])
+            {
                 return None;
             }
             limiter = *next;
         }
         let g = &ir.functions[limiter];
-        let [Sort::Data(input), Sort::Word] = g.inputs[..] else {
+        let [Sort::Data(input), Sort::Word, ..] = g.inputs[..] else {
             return None;
         };
+        if !with_state && g.inputs.len() != 2 {
+            return None;
+        }
         let Equations::Cases(rows) = g.equations.as_ref().ok()? else {
             return None;
         };
@@ -539,6 +550,7 @@ impl Capacity {
             }
         }
         let c = Self {
+            subject,
             limiter,
             budget,
             input,
@@ -564,7 +576,9 @@ impl Capacity {
                     *op == Compare::Eq && matches!(**test, [Slot(1), Lit(0)] | [Lit(0), Slot(1)]);
                 self.bound(yes, positive, spends) && self.bound(no, positive || check, spends)
             }
-            Apply(i, args) => *i == self.limiter && matches!(args.as_slice(), [Slot(_), Slot(1)]),
+            Apply(i, args) => {
+                *i == self.limiter && matches!(args.as_slice(), [Slot(_), Slot(1), ..])
+            }
             Construct(t, k, fields) if *t == self.result => {
                 let Some(index) = self.tails[*k] else {
                     return true;
@@ -576,7 +590,7 @@ impl Capacity {
                     return false;
                 }
                 *spends = true;
-                matches!(args.as_slice(), [Slot(_), Binary(Op::Sub, x, y)]
+                matches!(args.as_slice(), [Slot(_), Binary(Op::Sub, x, y), ..]
                     if **x == Slot(1) && **y == Lit(1))
             }
             _ => false,
@@ -822,8 +836,16 @@ pub(super) fn try_refinement<'a>(
                 })?;
             proof.entries.push((id, f, lemma));
         }
-        proof.capacity = Capacity::discover(ir, spec);
+        proof.capacity = Capacity::discover(ir, spec, batch.search);
         if batch.search {
+            // Every member equality is already established on the complete
+            // input tuple. A bound on one side transfers through that equation.
+            if proof.capacity.is_none() {
+                proof.capacity = proof
+                    .entries
+                    .iter()
+                    .find_map(|&(_, member, _)| Capacity::discover(ir, member, true));
+            }
             proof.bytes = range::discover(&proof);
             for &(_, member, _) in &proof.entries {
                 if let Some(guard) = spine::state_guard(ir, member) {
