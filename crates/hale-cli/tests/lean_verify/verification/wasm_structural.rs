@@ -1902,7 +1902,7 @@ fn retained_stream_binds_the_exact_query_update_and_word_helper() {
 }
 
 #[test]
-fn partially_inlined_updates_keep_the_independent_command() {
+fn partially_inlined_updates_keep_the_copy_and_named_call_separate() {
     if !available() {
         return;
     }
@@ -1920,7 +1920,48 @@ fn partially_inlined_updates_keep_the_independent_command() {
     .unwrap();
     // Echo retains the update call, but Record copies a newly
     // constructed row inline. A named helper proof cannot cover both.
-    observed_command(&dir, 752, 4, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], &[]);
+    observed_command(&dir, 752, 4, &[0, 1, 2, 3, 6, 7, 8, 9, 10], &[4, 5]);
+    let m = manifest(&dir);
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("graph/coverage.json")).unwrap()).unwrap();
+    for b in m["artifact"]["bindings"].as_array().unwrap() {
+        let update = b["state"]["update"].as_str().unwrap();
+        let uses = |tag| {
+            let arm = format!("LinkedMap{}_{}.branch{tag}", b["ordinal"], b["function"]);
+            report["declarations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|d| d["name"] == arm)
+                .unwrap()["proof_uses"]
+                .as_array()
+                .unwrap()
+        };
+        let inline = uses(2);
+        let named = uses(3);
+        assert!(inline
+            .iter()
+            .any(|n| n == "HaleWasm.Heap.Spine.Calls.prepend"));
+        assert!(inline.iter().any(|n| n == &format!("{update}_copy")));
+        assert!(!inline.iter().any(|n| n == update));
+        assert!(named
+            .iter()
+            .any(|n| n == "HaleWasm.Heap.Spine.Calls.update"));
+        assert!(named.iter().any(|n| n == update));
+    }
+
+    // The two recorded samples have bit six clear. Dropping that bit
+    // still prints the same digest, but changes the stored and emitted
+    // word for other tapes.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x42, 0xff, 1, 0x83, 0x22], 1, 0xbf);
+    execute(&dir, 752, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("Artifact.lean"),
+        "{out} {err}"
+    );
 }
 
 #[test]

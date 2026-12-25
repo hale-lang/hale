@@ -115,12 +115,7 @@ pub(super) fn direct(
     let i = flow.update;
     let symbol = &p.functions[i].name;
     let copier = copier(p, flow.state);
-    let worker = &p.functions[flow.worker];
-    if !candidate(bytes, &copier)
-        || buffer::update_signature(bytes, symbol, 0) != Some(true)
-        || (worker.result != Sort::Data(flow.state)
-            && buffer::calls_copier(bytes, &worker.name, &copier) == Some(true))
-    {
+    if !candidate(bytes, &copier) || buffer::update_signature(bytes, symbol, 0) != Some(true) {
         return None;
     }
     Some(json!({"profile":"structural-update","symbol":symbol,

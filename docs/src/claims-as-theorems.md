@@ -1715,9 +1715,17 @@ bit of each of 16 channels and can replay an earlier sample. The first
 sample prints correctly even if the stored flags are wrong. The proof
 also checks the packed word, the entire copied archive and each echo.
 Both direct updates take two arguments. Neither has a trim pass or a
-checksum helper. If the compiler inlines the update on one path,
-a proof of the named helper on another path cannot establish both.
-The command and source theorems remain independently checkable.
+checksum helper.
+
+A worker can use both forms of the same update. For example, when
+`unboundedReplay` in `tests/lean/verification/ring_telemetry.hl` is
+compiled with the update inlined for `Record`, the proof checks the
+stored byte, its link to the old history and the copy passed to the
+next step. For an `Echo` that calls the update after a lookup, the
+proof instead uses the execution theorem for that call. Changing the
+byte mask can leave the sample digest unchanged while breaking the
+universal proof. The command and source theorems remain independently
+checkable.
 
 The fixed-code literal reader in `tests/lean/verification/literal_run.hl`
 starts at the first code of a block and takes one bit from each input
