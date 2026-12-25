@@ -23,6 +23,7 @@ mod methods;
 mod native_window;
 mod origin;
 mod structural;
+mod spine;
 mod wasm;
 mod wasm_receiver;
 
