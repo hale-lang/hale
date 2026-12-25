@@ -8,6 +8,7 @@ pub(super) use project::project;
 mod failure;
 mod reduce;
 pub use reduce::supply;
+pub use reduce::spine;
 pub use reduce::modular::{Modular, ModularCase};
 mod closure;
 use super::{Evidence, Refusal};

@@ -36,7 +36,7 @@ fn literal(x: i64) -> String {
     format!("({}#64)", x as u64)
 }
 
-fn comparison(op: hale_model::proof::Compare, a: &str, b: &str) -> String {
+pub(in crate::verbs::check::lean) fn comparison(op: hale_model::proof::Compare, a: &str, b: &str) -> String {
     use hale_model::proof::Compare;
     match op {
         Compare::Eq => format!("({a} = {b})"),
@@ -45,7 +45,7 @@ fn comparison(op: hale_model::proof::Compare, a: &str, b: &str) -> String {
     }
 }
 
-fn term(v: &Value) -> String {
+pub(in crate::verbs::check::lean) fn term(v: &Value) -> String {
     let args = |xs: &[Value]| {
         xs.iter()
             .map(|x| format!(" {}", term(x)))

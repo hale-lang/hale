@@ -1,0 +1,60 @@
+// Keep the leader of each complete three-person team and distinguish
+// an incomplete roster. Only the number of teams is printed.
+type People { node: Person = Person::End; }
+type Person = enum { End, Add(Int, People) };
+type Teams { node: Team = Team::End; }
+type Team = enum { End, Leader(Int, Teams), Incomplete };
+
+fn assemble(xs: People, seat: Int, leader: Int) -> Teams {
+    return match xs.node {
+        Person::End -> if seat == 4 {
+            Teams { node: Team::End }
+        } else {
+            Teams { node: Team::Incomplete }
+        },
+        Person::Add(id, tail) ->
+            if seat == 4 { assemble(tail, 8, id) } else {
+                if seat == 8 { assemble(tail, 12, leader) } else {
+                    Teams { node: Team::Leader(leader, assemble(tail, 4, 0)) }
+                }
+            },
+    };
+}
+
+fn select(xs: People, seat: Int, first: Int) -> Teams {
+    return match xs.node {
+        Person::End -> if seat != 4 {
+            Teams { node: Team::Incomplete }
+        } else {
+            Teams { node: Team::End }
+        },
+        Person::Add(id, tail) ->
+            if seat != 4 {
+                if seat != 8 {
+                    Teams { node: Team::Leader(first, select(tail, 4, 0)) }
+                } else { select(tail, 12, first) }
+            } else { select(tail, 8, id) },
+    };
+}
+
+fn roster(xs: People) -> Teams { return assemble(xs, 4, 0); }
+fn expected(xs: People) -> Teams { return select(xs, 4, 0); }
+
+group rosters = { roster };
+claims {
+    leaders: require refines(all rosters, expected);
+}
+
+fn count(xs: Teams) -> Int {
+    return match xs.node {
+        Team::End -> 0,
+        Team::Incomplete -> 0,
+        Team::Leader(id, rest) -> 1 + count(rest),
+    };
+}
+fn main() {
+    let tail = People { node: Person::Add(23, People { node: Person::End }) };
+    let pair = People { node: Person::Add(30, tail) };
+    let team = People { node: Person::Add(-76, pair) };
+    println(count(roster(team)));
+}
