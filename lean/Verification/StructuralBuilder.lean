@@ -272,8 +272,8 @@ private def writerWalk (g : Group) (endId : Nat) (mode : WriterFrame) (slots : N
     | none => .reject
   | _,_ => .reject
 
-private def writerBody (b : Bytes) (e : Entry) (terminal : List Nat) (mode : WriterFrame) :
-    Option WriterPlan := do
+private def writerGroup (b : Bytes) (e : Entry) (terminal : List Nat) (mode : WriterFrame) :
+    Option (Group × Nat × List Cell × Nat) := do
   let n := e.forwarded
   guard (n ≤ 30)
   let m ← openModule b
@@ -300,7 +300,12 @@ private def writerBody (b : Bytes) (e : Entry) (terminal : List Nat) (mode : Wri
     | _ => none
   let tree ← Trace.structuralBody b f [0] create
   let g : Group := ⟨⟨worker,some copier,roles,e.output⟩,[],tree⟩
-  return writerWalk g last mode slots tree {frame := {args,child := true}}
+  return (g,last,args,slots)
+
+private def writerBody (b : Bytes) (e : Entry) (terminal : List Nat) (mode : WriterFrame) :
+    Option WriterPlan := do
+  let (g,last,args,slots) ← writerGroup b e terminal mode
+  return writerWalk g last mode slots g.tree {frame := {args,child := true}}
 
 def readSeed (b : Bytes) (e : Entry) (terminal : List Nat) : WriterPlan :=
   (writerBody b e terminal .seed).getD .reject
@@ -337,6 +342,65 @@ inductive Wraps (b : Bytes) (e : Entry) (terminal name : List Nat) (input : Imag
       (readWrapped b e terminal name).eval [] = some (.recur args ops) →
       Folds b e terminal args input x → Builds b e [] ops x y →
       Wraps b e terminal name input y
+
+-- A caller may inline the prefix between the writer and the reader.
+-- Follow the exact site through both calls. The reader receives the
+-- newest copied prefix, and its result has a different copier.
+abbrev PipeAction := List W × List (Piece W) × List W × List (Piece W)
+
+private def pipeWalk (g sink : Group) :
+    Tree → Prefix → Option (List W) → Option PipeAction
+  | .step ev rest,s,initial => do
+    if let .call i args [] := ev then
+      if i == g.code.self || i == sink.code.self then
+        let a::x::ws := args | none
+        let some .arena := s.frame.get a | none
+        guard s.frame.writes.isEmpty
+        let ev := Term.eval 128 (fun _ => 8) (environment [])
+        let vals := (← ws.mapM (scalar s.frame)).map ev
+        let u := s.produced []
+        if i == g.code.self then
+          guard initial.isNone
+          let some .wrapper := s.frame.get x | none
+          pipeWalk g sink rest u (some vals)
+        else
+          let some seeds := initial | none
+          guard (x == s.tail)
+          let out ← pieces sink rest {u with rev := []}
+          return (seeds,s.rev.reverse.map (Piece.mapWords ev),vals,out.map (Piece.mapWords ev))
+      else
+        if initial.isNone then guard (g.code.roles.lookup i).isSome
+        pipeWalk g sink rest (← part g s ev) initial
+    else
+      guard initial.isSome
+      pipeWalk g sink rest (← part g s ev) initial
+  | _,_,_ => none
+
+def readPiped (b : Bytes) (e : Entry) (terminal : List Nat) (reader : Entry)
+    (arity : Nat) (name : List Nat) : Option PipeAction := do
+  guard (e.output == reader.input && arity ≤ 30)
+  let (g,last,args,_) ← writerGroup b e terminal (.wrap name)
+  let m ← openModule b
+  let scan ← privateIndex b reader.name
+  let copy ← privateIndex b reader.copier
+  let wrap ← privateIndex b name
+  let some prior := g.code.copy | none
+  let ids := [wrap,g.code.self,last,prior,scan,copy]
+  guard (ids.eraseDups.length == ids.length)
+  guard ([scan,copy].all fun i => (g.code.roles.lookup (i : Int)).isNone)
+  let _ ← entryBody m scan ([96,2+arity,127,127] ++ List.replicate arity 126 ++ [1,127])
+  let _ ← entryBody m copy [96,2,127,127,1,127]
+  -- The empty layout permits copies but no additional constructor.
+  let sink := {g with code := ⟨scan,some copy,g.code.roles,[]⟩}
+  pipeWalk g sink g.tree {frame := {args,child := true}} none
+
+inductive Pipes (b : Bytes) (e : Entry) (terminal : List Nat) (reader : Entry)
+    (arity : Nat) (name : List Nat) (x : Image) : Image → Prop where
+  | fold {seeds ops args copies u v w y} :
+      readPiped b e terminal reader arity name = some (seeds,ops,args,copies) →
+      Folds b e terminal seeds x u → Builds b e [] ops u v →
+      Processes b reader args v w → Builds b reader [] copies w y →
+      Pipes b e terminal reader arity name x y
 
 -- A dispatch row is the exact helper index, its word and its suffix
 -- (none for the recursive result, some tag for a nullary constructor).

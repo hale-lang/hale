@@ -2004,6 +2004,13 @@ fn check_stored_writer(dir: &Path) {
     let sums = [
         0x42, 0xf1, 0xff, 3, 0x81, 0x22, 2, 0x20, 2, 0x20, 3, 0x7c, 0x42, 0xf1, 0xff, 3, 0x81,
     ];
+    let scan = [
+        0x21, 5, 0x20, 0, 0x10, 0xa7, 0x80, 0x80, 0x80, 0, 0x20, 0, 0x20, 1, 0x42, 0, 0x42, 0,
+        0x42, 0, 0x42, 1, 0x42, 0, 0x10,
+    ];
+    let out = [
+        0x21, 1, 0x20, 5, 0x10, 0x9d, 0x80, 0x80, 0x80, 0, 0x20, 1, 0x20, 0, 0x10, 0x88,
+    ];
     let controls: &[(&str, &[u8], usize, u8)] = &[
         (
             "flip",
@@ -2062,11 +2069,21 @@ fn check_stored_writer(dir: &Path) {
             30,
             8,
         ),
+        (
+            "changedFlip",
+            &[0x20, 0, 0x20, 1, 0x42, 1, 0x42, 0, 0x42, 1, 0x10],
+            9,
+            2,
+        ),
+        ("changedSum", &scan, 21, 0),
+        ("oldPrefix", &scan, 13, 3),
+        ("oldOutput", &out, 11, 3),
+        ("wrongCopier", &out, 15, 0x83),
     ];
     for &(label, pattern, offset, byte) in controls {
         mutate_word(dir, &original, pattern, offset, byte);
         // Keep malformed pointer and scope controls under the reader only.
-        if matches!(label, "modulus" | "unsigned") {
+        if matches!(label, "modulus" | "unsigned" | "changedFlip" | "changedSum") {
             check_export(dir, "0\n");
         }
         fs::rename(&path, dir.join(format!("{label}.wasm"))).unwrap();
@@ -2161,6 +2178,18 @@ def main (args : List String) : IO Unit := do
   expect "wrong link" (wrap (← load "link")).isNone
   expect "reader call is not an encoder result" ((readWrapped b e t (sym "corrupt")).eval []).isNone
   expect "arity" ((readFold b {e with forwarded := 2} t 1).eval [1,2,3]).isNone
+  let scanner : HaleWasm.Heap.Spine.Entry :=
+    ⟨sym "scan",sym "__hale_deep_copy.Output.shared",shape,[[],[false,true]] ++ List.replicate 9 [],0⟩
+  let pipe := fun a => readPiped a e t scanner 5 (sym "corrupt")
+  let sent := fun f a => some ([1,0,f],[Piece.push 1 [some 1,none],.copy,.push 1 [some 120,none],.copy],
+    [0,0,0,a,0],[Piece.copy,Piece.copy])
+  expect "inline prefix and two output copies" (pipe b == sent 1 1)
+  expect "caller changes the flag" (pipe (← load "changedFlip") == sent 2 1)
+  expect "reader arguments" (pipe (← load "changedSum") == sent 1 0)
+  for file in ["oldPrefix","oldOutput","wrongCopier"] do
+    expect file (pipe (← load file)).isNone
+  expect "missing reader register" (readPiped b e t scanner 4 (sym "corrupt")).isNone
+  expect "different input layout" (readPiped b e t {scanner with input := [[]]} 5 (sym "corrupt")).isNone
   let j ← readBytes ledger
   let z := sym "totals"
   let book := {e with name := sym "book", copier := sym "__hale_deep_copy.Ledger.shared", forwarded := 2}
