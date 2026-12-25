@@ -86,6 +86,7 @@ private def readSlot (tag : Nat) (fields : List Bool) (k : Nat) :
     if ← fields[j]? then
       guard (k == 4)
       return .child
+    if k == 1 then return .scalar (.band (.arg j) (.lit 255))
     guard (k == 8)
     return .scalar (.arg j)
   | _ => none
