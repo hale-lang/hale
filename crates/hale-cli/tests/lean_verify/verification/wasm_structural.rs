@@ -1342,16 +1342,7 @@ fn composed_roster_checks_even_the_unobserved_team_member() {
     );
 }
 
-// Exercise the scalar reader directly, independently of which laws
-// the emitter can compose. Reuse the checked history package's reader
-// on a second, unmodified program with two recursive registers.
-fn check_scalar_query(pkg: &Path) {
-    let dir = window_modules("wasm-scalar-query");
-    fs::copy(
-        repo().join("tests/lean/verification/sliding_window.hl"),
-        dir.join("main.hl"),
-    )
-    .unwrap();
+fn build_window(dir: &Path) -> String {
     let (code, out, err) = run(
         &[
             "build",
@@ -1362,9 +1353,35 @@ fn check_scalar_query(pkg: &Path) {
             "-o",
             "app.wasm",
         ],
-        &dir,
+        dir,
     );
     assert_eq!(code, 0, "{out} {err}");
+    // Use the compiler's own import identity for the private checksum
+    // helper. Its three i64 words have no constructor field before them.
+    let Ok((_, _, _, renames, _, _, _)) = hale_frontend::frontend::collect_checkable(
+        &dir.join("main.hl"),
+        &hale_frontend::source::Disk,
+    ) else {
+        panic!("the sliding window must load");
+    };
+    let (_, symbol) = renames
+        .into_iter()
+        .find(|(path, _)| path.join("::") == "wire::bStep")
+        .expect("imported checksum helper");
+    symbol
+}
+
+// Exercise the scalar reader directly, independently of which laws
+// the emitter can compose. Reuse the checked history package's reader
+// on a second, unmodified program with two recursive registers.
+fn check_scalar_query(pkg: &Path) {
+    let dir = window_modules("wasm-scalar-query");
+    fs::copy(
+        repo().join("tests/lean/verification/sliding_window.hl"),
+        dir.join("main.hl"),
+    )
+    .unwrap();
+    let symbol = build_window(&dir);
     let path = dir.join("app.wasm");
     let bytes = fs::read(&path).unwrap();
     // Change only the source of the second recursive argument, so it
@@ -1389,18 +1406,6 @@ fn check_scalar_query(pkg: &Path) {
     );
     fs::rename(&path, dir.join("child.wasm")).unwrap();
 
-    // Use the compiler's own import identity for the private checksum
-    // helper. Its three i64 words have no constructor field before them.
-    let Ok((_, _, _, renames, _, _, _)) = hale_frontend::frontend::collect_checkable(
-        &dir.join("main.hl"),
-        &hale_frontend::source::Disk,
-    ) else {
-        panic!("the sliding window must load");
-    };
-    let (_, symbol) = renames
-        .into_iter()
-        .find(|(path, _)| path.join("::") == "wire::bStep")
-        .expect("imported checksum helper");
     let operations = [
         0x20, 3, 0x42, 0xff, 1, 0x83, 0x20, 2, 0x7c, 0x42, 0xf1, 0xff, 3, 0x81, 0x20, 1, 0x7c,
         0x42, 0xf1, 0xff, 3, 0x81,
@@ -1408,30 +1413,6 @@ fn check_scalar_query(pkg: &Path) {
     // Unsigned rem in the inner call. Keep the outer signed operation.
     mutate_word(&dir, &bytes, &operations, 13, 0x82);
     fs::write(dir.join("window.wasm"), bytes).unwrap();
-    // Projection proposes the three arbitrary words of the real helper
-    // but the outer worker has no execution proof yet.
-    let (code, out, err) = run(
-        &[
-            "verify", "main.hl", "--lean-derive", "--target", "wasm32",
-            "--lean-artifact", "window.wasm", "--lean", "pkg",
-        ],
-        &dir,
-    );
-    assert_eq!(code, 0, "{out} {err}");
-    let m = manifest(&dir);
-    let a = &m["artifact"];
-    let helper = a["word_helpers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|h| h["ordinal"] == 14 && h["symbol"] == symbol)
-        .unwrap();
-    assert_eq!(helper["arity"], 3);
-    assert!(a["coverage"]["model_only_ordinals"]
-        .as_array()
-        .unwrap()
-        .contains(&serde_json::json!(14)));
-
     fs::write(
         dir.join("ReadScalar.lean"),
         r#"import Main
@@ -1492,6 +1473,61 @@ def main (args : List String) : IO Unit := do
         String::from_utf8_lossy(&result.stdout),
         String::from_utf8_lossy(&result.stderr)
     );
+}
+
+#[test]
+fn retained_words_do_not_promote_the_stream_caller() {
+    if !available() {
+        return;
+    }
+    // Exercise the constructor-returning command profile on the same
+    // decoder equations. The full assertion suite is a different command.
+    let dir = window_modules("wasm-retained-words");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/sliding_window.hl")).unwrap();
+    let (definitions, _) = src.split_once("fn main()").unwrap();
+    fs::write(
+        dir.join("main.hl"),
+        format!(
+            "{definitions}fn main() {{
+    let end = Octets {{ node: Item::End }};
+    println(status(inflateSinglePass(put(136, end), 2)));
+}}
+"
+        ),
+    )
+    .unwrap();
+    let symbol = build_window(&dir);
+    execute(&dir, 2, 0);
+    // Projection proposes the three arbitrary words of the real helper
+    // but the outer worker has no execution proof yet.
+    let (code, out, err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--lean-derive",
+            "--target",
+            "wasm32",
+            "--lean-artifact",
+            "app.wasm",
+            "--lean",
+            "pkg",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    let helper = a["word_helpers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["ordinal"] == 14 && h["symbol"] == symbol)
+        .unwrap();
+    assert_eq!(helper["arity"], 3);
+    assert!(a["coverage"]["model_only_ordinals"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!(14)));
 }
 
 #[test]
