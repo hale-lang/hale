@@ -47,3 +47,34 @@ example :
 
 example : fold (.shr (.lit (2^64 + 8)) 1) = .lit 4 := by decide +kernel
 example : fold (.shl (.lit (2^63 + 1)) 1) = .lit 2 := by decide +kernel
+
+/-! A call of a listed address is no event of a cell: after it the
+registers a call may change are unknown and the ones it keeps are as
+they were. Without the list the call is refused. The call that ends
+the cell is the one the caller names. -/
+
+-- CALL to 4096+5+0x100; CALL to 4096+10+0x200
+private def passing : List Nat := [0xe8, 0, 1, 0, 0, 0xe8, 0, 2, 0, 0]
+
+example :
+    ((body ((sys []).arch (image passing)) (image passing) 0 4 0 [] 0 [4357] (· == 4618) []).map
+      fun (p, s, _) => (p, s.get 3, s.get 0)) = some (5, .arg 3, .fresh 64) := by
+  decide +kernel
+
+example :
+    (body ((sys []).arch (image passing)) (image passing) 0 4 0 [] 0 [] (· == 4618) []).isNone
+      = true := by
+  decide +kernel
+
+/-! A slot the frame holds when the cell is entered is an input of the
+cell under the number given with it, and counts as part of the stack the
+cell has a slot in. -/
+
+-- MOV RCX,[RSP+8]; CALL to 4096+10+0x200
+private def loaded : List Nat := [0x48, 0x8b, 0x4c, 0x24, 0x08, 0xe8, 0, 2, 0, 0]
+
+example :
+    ((body ((sys []).arch (image loaded)) (image loaded) 0 4 0 [] 0 [] (· == 4618)
+        [(8, 8, 3000)]).map
+      fun (p, s, top) => (p, s.get 1, top)) = some (5, .arg 3000, 16) := by
+  decide +kernel

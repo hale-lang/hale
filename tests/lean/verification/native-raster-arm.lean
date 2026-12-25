@@ -48,3 +48,32 @@ example :
 
 example : fold (.shr (.lit (2^64 + 8)) 1) = .lit 4 := by decide +kernel
 example : fold (.shl (.lit (2^63 + 1)) 1) = .lit 2 := by decide +kernel
+
+/-! A call of a listed address is no event of a cell: after it the
+registers a call may change are unknown and the ones it keeps are as
+they were. Without the list the call is refused. The call that ends
+the cell is the one the caller names. -/
+
+-- BL to 4096+0x100; BL to 4096+4+0x200
+private def passing : List Nat := word 0x94000040 ++ word 0x94000080
+
+example :
+    ((body (arm.arch (image passing)) (image passing) 0 4 0 [] 0 [4352] (· == 4612) []).map
+      fun (p, s, _) => (p, s.get 19, s.get 0)) = some (4, .arg 19, .fresh 64) := by
+  decide +kernel
+
+example :
+    (body (arm.arch (image passing)) (image passing) 0 4 0 [] 0 [] (· == 4612) []).isNone = true := by
+  decide +kernel
+
+/-! A slot the frame holds when the cell is entered is an input of the
+cell under the number given with it, and counts as part of the stack the
+cell has a slot in. -/
+
+-- LDR X9,[SP,#8]; BL to 4096+4+0x200
+private def loaded : List Nat := word 0xf94007e9 ++ word 0x94000080
+
+example :
+    ((body (arm.arch (image loaded)) (image loaded) 0 4 0 [] 0 [] (· == 4612) [(8, 8, 3000)]).map
+      fun (p, s, top) => (p, s.get 9, top)) = some (4, .arg 3000, 16) := by
+  decide +kernel
