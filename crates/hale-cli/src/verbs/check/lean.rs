@@ -4168,6 +4168,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         pr.push_str(include_str!("../../../../../lean/Verification/Sampling.lean"));
         let mut capacity = false;
         let mut output = false;
+        let mut crew = false;
         let mut visibility = false;
         let mut scene = false;
         for mut law in sampling {
@@ -4181,6 +4182,11 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                 pr.push_str(include_str!("../../../../../lean/Verification/ObservedFrames.lean"));
                 pr.push_str(include_str!("../../../../../lean/Verification/SampledCommand.lean"));
                 output = true;
+            }
+            if !crew && law.row["output"]["crew"]["status"] == "checked" {
+                pr.push_str(include_str!("../../../../../lean/Verification/Fleet.lean"));
+                pr.push_str(include_str!("../../../../../lean/Verification/FleetCommand.lean"));
+                crew = true;
             }
             if !visibility && law.row["output"]["visibility"]["status"] == "checked" {
                 pr.push_str(include_str!("../../../../../lean/Verification/Visibility.lean"));

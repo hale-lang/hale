@@ -693,6 +693,18 @@ that commit atomically and a host that stops on the first error.
 A refusal can change host state. Partial byte writes and the concrete
 error behavior of the runtime require separate evidence.
 
+`tests/lean/verification/ray_crew.hl` draws the same image with two
+`pinned` workers. Each traces every other row and sends a cell's
+position and total to an `Image` locus, which prints after 64 messages.
+Its package has `c_0_sampling_0_crew` in place of the trace: in every
+order of draws, sends and deliveries, the program prints nothing or one
+image, and that image is the reference's for the answers the workers
+took. Start both workers with `first: 0`, or print after 63 messages,
+and the theorem is gone from the package. `claim_crew.hl` splits the
+draws of each cell between three workers instead. The proof is about the
+source. It assumes that a message arrives unchanged and at most once, and
+it doesn't show that every message arrives.
+
 To check the linked Wasm32 command as well, build the same source
 with the same target and supply the emitted module.
 
@@ -763,6 +775,19 @@ the runtime routines stay open. A cell that uses floating-point
 arithmetic, a vector register or another thread is not read: the
 command is then left open, with the reason in
 `coverage.open_command`.
+
+For a renderer that shades in floating point, the package states what
+such a cell will be held to, in `HaleRaster.Numeric`. A shade is the
+comparisons and values one draw's contribution is made of, as
+floating-point operations in the order the code performs them, each
+rounded to the nearest binary64 value. `errorsB` checks, at all 64
+positions and all four answers, that every comparison comes out as in
+the exact scene and that the chosen value is within a tolerance of the
+scene's. A shade that multiplies each value by the double nearest one
+tenth and then by ten is refused at tolerance zero and accepted at one
+part in 2^44: the two roundings are visible. No reader produces a
+shade from linked code yet, so this is a statement to meet and not yet
+a linked claim.
 
 The proof in `c_0_sampling_0_frames` reads the signed totals directly
 from the lines in the trace. Each new frame starts with the host state

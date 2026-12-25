@@ -1,6 +1,7 @@
 //! Bind a certified fold to its enclosing finite command. All geometry
 //! and call arguments are data. The Lean proof works for every sweep.
 mod command;
+mod crew;
 mod orthographic;
 mod variance;
 mod visibility;
@@ -54,21 +55,33 @@ def {command} : HaleIR.Sampling.Sweep {k} where
 theorem {name}_output : HaleIR.Sampling.Rendered {command} {reference} :=
   HaleIR.Sampling.Sweep.certified (d := {command}) {name} {name}_capacity
     (by decide +kernel) rfl (by decide +kernel)
-
+"
+    ));
+    // One loop makes the calls in the order of the rows. Workers do not,
+    // so a crew has a theorem of its own in place of these two.
+    let ordered = d.crew.is_none();
+    if ordered {
+        law.proof.push_str(&format!(
+            "
 theorem {name}_trace : HaleIR.Sampling.Host.Certified {command} {reference} :=
   HaleIR.Sampling.Host.certified {name}_output
 
 theorem {name}_frames : HaleIR.Sampling.Recording.Certified {command} :=
   HaleIR.Sampling.Recording.certified {name}_output {name}_trace
 "
-    ));
+        ));
+    }
     law.row["output"] = serde_json::json!({
         "theorem":format!("{name}_output"), "command":command,
         "member":member,"prefix_lines":d.prefix,"axes":d.axes,"draws":count,
-        "draws_from_zero_below":domain,
-        "trace":{"theorem":format!("{name}_trace"), "status":"conditional"},
-        "frames":{"theorem":format!("{name}_frames"), "status":"conditional"}
+        "draws_from_zero_below":domain
     });
+    if ordered {
+        for part in ["trace", "frames"] {
+            law.row["output"][part] =
+                serde_json::json!({"theorem":format!("{name}_{part}"), "status":"conditional"});
+        }
+    }
     law.row["output"]["source"] = match &d.source {
         Ok(source) => command::emit(
             &mut law.proof,
@@ -82,6 +95,10 @@ theorem {name}_frames : HaleIR.Sampling.Recording.Certified {command} :=
         ),
         Err(reason) => serde_json::json!({"status":"open","reason":reason}),
     };
+    if let Some(c) = &d.crew {
+        law.row["output"]["crew"] =
+            crew::emit(&mut law.proof, d, c, &command, &name, member, &update, reference);
+    }
     match variance::evaluate(d, law.spec) {
         Ok((num, den)) => {
             let certificate = format!("{name}_error");
@@ -145,14 +162,17 @@ theorem {name}_scene : HaleIR.Sampling.Visibility.Orthographic.Certified {id} {c
 
 theorem {name}_marginal : HaleIR.Sampling.Marginal.Transfer {id} {command} {reference} :=
   HaleIR.Sampling.Marginal.certified {name}_scene {name}_output
-
+"));
+                    let mut scene = camera.report(&name);
+                    if ordered {
+                        law.proof.push_str(&format!("
 theorem {name}_recorded : HaleIR.Sampling.Recording.Image {id} {command} {reference} :=
   HaleIR.Sampling.Recording.image {name}_frames {name}_scene {name}_marginal
 "));
-                    let mut scene = camera.report(&name);
-                    scene["recording"] = serde_json::json!({
-                        "theorem":format!("{name}_recorded"), "status":"conditional"
-                    });
+                        scene["recording"] = serde_json::json!({
+                            "theorem":format!("{name}_recorded"), "status":"conditional"
+                        });
+                    }
                     scene
                 }
                 Err(reason) => serde_json::json!({"status":"open","reason":reason}),

@@ -2333,6 +2333,51 @@ An unsupported substitution or a limit leaves just `output.source`
 open. Resolution of typed calls, extraction of pure word terms, matching
 the supported statement forms and serialization remain trusted.
 
+**Commands with several workers.** The projection also reads a `main`
+that only starts a main locus whose fields are one collector and any
+number of workers. A worker's `run` visits zero-based ranges, takes the
+draws of a cell in one loop, and sends one message with the cell's
+coordinates and the total of those draws. The collector's one handler
+adds the total to the cell its index expression names, counts the
+message, and prints the header and all cells in order at a literal
+count. Range ends and coordinates can use a worker's own `Int` fields,
+which the start sets to literals and nothing assigns. The topic is
+unkeyed and unbounded, and its payload has only `Int` fields. Workers
+may be `pinned` or left on the main thread. The collector may not be
+`pinned`. Anything else in these declarations leaves the command
+unprojected.
+
+The sweep of such a command is the one whose rows are the collector's
+cells in order. `output.source` is open with the reason
+`several_workers`, and there is no ordered trace or frame record,
+because the calls have no single order. `output.crew` names
+`c_N_sampling_i_crew`, of type `HaleIR.Sampling.Fleet.Renders`:
+
+* The kernel evaluates the partition. Every message goes to a row of the
+  sweep, the draws of the messages for a row add up to the sweep's, and
+  the collector prints at the number of messages there are. A cell can
+  belong to one worker, or several can each do a share of its draws.
+* A worker's step sees a cell only through the coordinates it sends, for
+  arbitrary loop indices, counter, draw and running total. So the
+  reduction at a cell does not depend on which worker does it.
+* `HaleIR.Sampling.Fleet.Step` lets any worker draw or send next, and any
+  message in flight be the next one the collector takes. In every state
+  reachable in any such order there is no image yet, or there is exactly
+  one. That image is the reference's output for a valid tape. The tape
+  gives each cell the answers its workers took for it, and every message
+  was used once.
+
+Which answer of the shared generator a cell gets depends on the order,
+so two runs may print different allowed images. The theorem fixes the
+image as a function of the answers. Its assumptions about the runtime
+are that each worker runs once, successful draws are below the bound, a
+message reaches the handler unchanged and at most once, and the handler
+takes one message at a time. That every message is delivered, and hence
+that an image is printed at all, is not claimed. Linked code of a command
+with workers is not read. A `wasm32` module has one thread and refuses
+`pinned`; the same workers without the placement have the same theorem.
+This projection stops at 4,096 messages and three coordinates.
+
 For each coordinate, a fixed population consists of the integers from
 zero up to the exclusive bound. The reference maps each integer and
 the coordinate to a contribution. Statistical guarantees assume
@@ -2478,7 +2523,7 @@ parameters or the reason reconstruction remained open. In particular
 a failed fit does not affect the ordered comparisons, the independently
 proved range or the statistical error law.
 
-For each projected sweep, `c_N_sampling_i_trace` gives a
+For each sweep projected from one loop, `c_N_sampling_i_trace` gives a
 `HaleIR.Sampling.Host.Certified` contract. It uses the same update and
 argument mapping as the image theorem. The required sequence is defined
 by the header, ordered coordinates, bound, tape and specified signal.
@@ -2568,6 +2613,51 @@ work to another thread, is not read. A command that is not read is
 left out of `artifact.command`, and `coverage.open_command` gives the
 reason. The standalone members keep their own refinements over every
 word input, which the command theorem does not replace.
+
+**The numerical contract of a cell.** Where a package's visibility
+theorem is checked, a native package also carries `HaleRaster.Numeric`:
+what a cell that shades in floating point is held to. No reader
+supplies it from linked code yet, and `command_rendered` still refuses
+floating-point instructions. The contract is stated so that the
+readers of each target, and a composition of cells, have one statement
+to meet.
+
+- A `Num` is a number as the code computes it: its operations in their
+  order, on constants and on signed words converted. Its machine value
+  is each operation's exact result rounded to the nearest binary64
+  value, a tie to the even neighbour (`HaleRound.rnd`). A rounded value
+  is within one part in 2^53 of the exact one (`rnd_close`).
+- A `Shade` is what one draw contributes: guards in order, each a
+  comparison of two numbers with the number chosen where it hits, and
+  the number chosen where none does. At a cell's registers and one
+  value of the draw it gives the `Visibility.Reading` a numerical
+  implementation owes: for each guard the score, which is the right
+  number less the left as the machine has them, and for each
+  alternative its value.
+- `errorsB` decides `Visibility.Errors` by evaluation at every cell and
+  every value of the draw: each score is exact or off by less than the
+  gap it stands for, so each comparison comes out as in the exact
+  scene, and the chosen value is within `η` of the scene's result.
+  `errors_checked` is its soundness.
+
+`Errors` is the premise of the source side's `accurate` and `image`,
+which bound the image's error at `δ + η`. The contract covers `η`.
+For `δ`, the rounding model bounds a sum whose additions are each
+rounded: the machine's sum of `n` numbers of size at most `B` is
+within `HaleRound.drift B n` of the exact sum (`total_close`), a
+number the kernel computes. Scaling by an exact factor adds a part in
+2^53 of the product (`mul_close`), and dropping the fraction moves a
+number by less than one (`toInt_close`). Together: the whole number a
+cell prints from the machine values of its draws is within
+`HaleRound.slack B g n` of their exact sum scaled by `g`
+(`printed_close`). That is a statement about the machine values. How
+far each of those is from the exact scene is what `Errors` bounds.
+
+The rounding is a model over the rationals. It leaves out a result
+that overflows, a result below the normal range, a NaN and the sign of
+a zero, and it takes the processor's default floating-point
+environment for granted. A proof that uses it has to keep its values
+in the normal range, or zero.
 
 For repeated invocations, `c_N_sampling_i_frames` checks the signed
 lines of each frame in the ordered trace. The host state carries across
