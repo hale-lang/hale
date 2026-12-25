@@ -871,6 +871,57 @@ fn recursive_map_requires_every_field_even_when_main_only_counts() {
     }
 }
 
+#[test]
+fn nested_scratch_requires_the_latest_copy_and_matching_release() {
+    if !available() {
+        return;
+    }
+    // Compare a direct constructor with the equivalent linked code
+    // from factoring it into a helper. The optimizer inlines the helper
+    // but retains both scratch scopes and both calls to the copier.
+    let dir = fixture("score_adjustment.hl", "wasm-nested-copy");
+    let path = dir.join("main.hl");
+    let direct = fs::read_to_string(&path).unwrap();
+    let factored = direct
+        .replace(
+            "fn adjust(",
+            "fn push(x: Int, t: Results) -> Results {
+    return Results { node: ResultRow::Rank(x, t) };
+}
+
+fn adjust(",
+        )
+        .replace(
+            "Results { node: ResultRow::Rank((x & 255) + 7, adjust(rest)) }",
+            "push((x & 255) + 7, adjust(rest))",
+        );
+    fs::write(&path, factored).unwrap();
+    build(&dir);
+    fs::write(path, direct).unwrap();
+    execute(&dir, 2, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["bindings"][0]["symbol"], "adjust");
+    assert_eq!(a["bindings"][0]["observation"], "recursive-image");
+    assert!(a.get("command").is_none());
+    audit_results(&dir, "app.wasm", &m, "nested", None);
+
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    // Both changes leave the printed count intact. Feed the original
+    // wrapper to the outer copy, then separately return the inner copy.
+    mutate_word(&dir, &bytes, &[0x0b, 0x20, 3, 0x20, 0, 0x10], 2, 1);
+    execute(&dir, 2, 0);
+    rejects(&dir);
+    mutate_word(&dir, &bytes, &[0x80, 0x80, 0x80, 0, 0x20, 0, 0x0b], 5, 3);
+    execute(&dir, 2, 0);
+    rejects(&dir);
+    // Destroy the outer handle at the inner release.
+    mutate_word(&dir, &bytes, &[0x21, 3, 0x20, 6, 0x10], 3, 2);
+    rejects(&dir);
+}
+
 fn window_modules(tag: &str) -> PathBuf {
     let dir = scratch(tag);
     let modules = dir.join("deflate");
