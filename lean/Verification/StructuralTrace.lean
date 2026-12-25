@@ -20,6 +20,7 @@ structure Row where
 inductive Plan where
   | done (tag : Nat) (fields : List (Option Term))
   | fork (test : Test) (yes no : Plan)
+  | resume (args : List Term) (emit : Option (Nat × List (Option Term)))
   | reject
   deriving Repr
 
@@ -30,7 +31,7 @@ def Plan.eval (xs : List W) : Plan → Option Row
     some ⟨tag,fs.map (Option.map (Term.eval 128 (fun _ => 8) (environment xs)))⟩
   | .fork c l r =>
     if c.holds 128 (fun _ => 8) (environment xs) then l.eval xs else r.eval xs
-  | .reject => none
+  | .resume .. | .reject => none
 
 private inductive Cell where
   | arena | scratch | wrapper | payload | child | result | copied
@@ -44,7 +45,8 @@ private structure Frame where
   live : Bool := false
   caller : Bool := false
   child : Bool := false
-  result : Option (Nat × List (Option Term)) := none
+  arguments : List Term := []
+  result : Option Plan := none
 
 private def Frame.get (s : Frame) : Term → Option Cell
   | .arg j => s.args[j]?
@@ -127,6 +129,18 @@ private structure Code where
 
 private def call (c : Code) (s : Frame) (f : Int) (args : List Term) :
     Option (Option Cell × Frame) := do
+  if f == c.self && !s.child && s.result.isNone then
+    match c.copy,args with
+    | some _,a :: x :: rest =>
+      let some .arena := s.get a | none
+      let some .child := s.get x | none
+      guard (args.length == s.args.length)
+      return (some .result,{s with child := true, arguments := ← rest.mapM (scalar s)})
+    | none,[x,a] =>
+      let some .arena := s.get a | none
+      let some .child := s.get x | none
+      return (some .result,{s with child := true})
+    | _,_ => none
   let vs ← args.mapM s.get
   if let some role := c.roles.lookup f then
     match role,vs with
@@ -143,15 +157,15 @@ private def call (c : Code) (s : Frame) (f : Int) (args : List Term) :
       guard (s.live && s.caller)
       return (none,{s with live := false})
     | _,_ => none
-  if f == c.self && !s.child && s.result.isNone then
-    match c.copy,vs with
-    | some _,[.arena,.child] | none,[.child,.arena] =>
-      return (some .result,{s with child := true})
-    | _,_ => none
   let some copier := c.copy | none
   let [v,.arena] := vs | none
   guard (f == copier && s.result.isNone)
-  return (some .copied,{s with result := some (← finish c.output s v)})
+  if let .result := v then
+    guard (s.child && !s.arguments.isEmpty && s.writes.isEmpty)
+    return (some .copied,{s with result := some (.resume s.arguments none)})
+  let (t,fs) ← finish c.output s v
+  let row := if s.arguments.isEmpty then Plan.done t fs else .resume s.arguments (some (t,fs))
+  return (some .copied,{s with result := some row})
 
 private def step (c : Code) (tag : Nat) (fields : List Bool) (s : Frame) :
     Event → Option (Option Cell × Frame)
@@ -163,11 +177,17 @@ private def step (c : Code) (tag : Nat) (fields : List Bool) (s : Frame) :
 private def test (s : Frame) (t : Test) : Option Test := do
   return {t with a := ← scalar s t.a, b := ← scalar s t.b}
 
+private def fixed : Term → Bool
+  | .lit _ => true
+  | .band a b | .bxor a b | .bor a b | .mul a b | .add a b | .sub a b => fixed a && fixed b
+  | .shl a _ | .shr a _ => fixed a
+  | _ => false
+
 private def follow (c : Code) (tag : Nat) (fields : List Bool) : Tree → Frame → Plan
   | .ret v,s =>
     if s.live then .reject else
     match c.copy,s.get v,s.result with
-    | some _,some .copied,some (t,xs) => .done t xs
+    | some _,some .copied,some result => result
     | none,some a,none => match finish c.output s a with
       | some (t,xs) => .done t xs
       | _ => .reject
@@ -180,11 +200,10 @@ private def follow (c : Code) (tag : Nat) (fields : List Bool) : Tree → Frame 
     match test s b with
     | none => .reject
     | some t =>
-      match t.a,t.b with
-      | .lit x,.lit z =>
-        if t.rel.test t.bytes (BitVec.ofNat 64 x) (BitVec.ofNat 64 z)
+      if fixed t.a && fixed t.b then
+        if t.holds 128 (fun _ => 8) (environment [])
         then follow c tag fields y s else follow c tag fields n s
-      | _,_ => .fork t (follow c tag fields y s) (follow c tag fields n s)
+      else .fork t (follow c tag fields y s) (follow c tag fields n s)
   | _,_ => .reject
 
 end HaleWasm.Heap.Spine
@@ -204,11 +223,13 @@ inductive Mode where
 
 -- Resolve both full pointer signatures, including the helper's reversed
 -- arena position. Never infer an erased argument from a closed call.
-def readPlan (b : Bytes) (e : Entry) (mode : Mode) (tag : Nat) : Option Plan := do
+def readPlan (b : Bytes) (e : Entry) (mode : Mode) (tag : Nat) (extra : List Term := []) : Option Plan := do
   let m ← openModule b
   let f ← privateIndex b e.name
   let g ← privateIndex b e.copier
-  let _ ← entryBody m f [96,2,127,127,1,127]
+  if let .worker := mode then
+    guard (extra.length ≤ 30)
+    let _ ← entryBody m f ([96,2+extra.length,127,127] ++ List.replicate extra.length 126 ++ [1,127])
   let _ ← entryBody m g [96,2,127,127,1,127]
   let rt ← Trace.roles b
   guard (f != g && (rt.lookup (f : Int)).isNone && (rt.lookup (g : Int)).isNone)
@@ -216,7 +237,7 @@ def readPlan (b : Bytes) (e : Entry) (mode : Mode) (tag : Nat) : Option Plan := 
     | .create => some i.toNat
     | _ => none
   let (id,arena,layout,copy,args) := match mode with
-    | .worker => (f,0,e.input,some g,[Cell.arena,.wrapper])
+    | .worker => (f,0,e.input,some g,[Cell.arena,.wrapper] ++ extra.map Cell.scalar)
     | .copy => (g,1,e.output,none,[Cell.wrapper,.arena])
   let fields ← layout[tag]?
   guard (fields.count true ≤ 1)
@@ -291,12 +312,12 @@ private theorem limited_eval {k : Nat} (x : W) (xs : List W) {t : Term} (h : lim
 def Plan.limitedTo (k : Nat) : Plan → Bool
   | .done _ fs => fs.all fun f => f.all (limited k)
   | .fork t y n => limited k t.a && limited k t.b && y.limitedTo k && n.limitedTo k
-  | .reject => false
+  | .resume .. | .reject => false
 
 private theorem factor {k : Nat} (x : W) (xs : List W) {p : Plan} (h : p.limitedTo k) :
     p.eval (x::xs) = p.eval [x &&& BitVec.ofNat 64 k] := by
   induction p with
-  | reject => contradiction
+  | reject | resume => contradiction
   | fork t y n ih jh =>
     simp only [Plan.limitedTo,Bool.and_eq_true] at h
     simp only [Plan.eval,Test.holds,limited_eval x xs h.1.1.1,limited_eval x xs h.1.1.2,ih h.1.2,jh h.2]

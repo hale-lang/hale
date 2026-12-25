@@ -108,3 +108,6 @@ pub fn rows(program: &Program, member: usize) -> Option<Vec<Row>> {
     }
     (rows.len() == arms.len()).then_some(rows)
 }
+
+mod machine;
+pub use machine::{machine, Machine, Step};
