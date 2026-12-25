@@ -2223,6 +2223,231 @@ fn wrong_state_update_fails_even_if_only_the_first_level_is_printed() {
     );
 }
 
+// Check the writer separately from its composition with the reader.
+// A change invisible to the command can still alter the next registers.
+fn check_stored_writer(dir: &Path) {
+    let path = dir.join("app.wasm");
+    let original = fs::read(&path).unwrap();
+    let sums = [
+        0x42, 0xf1, 0xff, 3, 0x81, 0x22, 2, 0x20, 2, 0x20, 3, 0x7c, 0x42, 0xf1, 0xff, 3, 0x81,
+    ];
+    let scan = [
+        0x21, 5, 0x20, 0, 0x10, 0xa7, 0x80, 0x80, 0x80, 0, 0x20, 0, 0x20, 1, 0x42, 0, 0x42, 0,
+        0x42, 0, 0x42, 1, 0x42, 0, 0x10,
+    ];
+    let out = [
+        0x21, 1, 0x20, 5, 0x10, 0x9d, 0x80, 0x80, 0x80, 0, 0x20, 1, 0x20, 0, 0x10, 0x88,
+    ];
+    let controls: &[(&str, &[u8], usize, u8)] = &[
+        (
+            "flip",
+            &[
+                0x20, 1, 0x42, 0xff, 1, 0x83, 0x20, 3, 0x42, 0, 0x52, 0xad, 0x85,
+            ],
+            10,
+            0x51,
+        ),
+        ("modulus", &sums, 1, 0xf0),
+        ("unsigned", &sums, 4, 0x82),
+        ("swap", &sums, 10, 2),
+        (
+            "child",
+            &[
+                0x20, 0, 0x20, 1, 0x41, 12, 0x6a, 0x28, 0, 0, 0x20, 1, 0x31, 0, 4, 0x22, 10,
+            ],
+            5,
+            4,
+        ),
+        (
+            "stale",
+            &[11, 0x20, 6, 0x20, 0, 16, 0x83, 0x80, 0x80, 0x80, 0, 0x21, 0],
+            2,
+            7,
+        ),
+        (
+            "seed",
+            &[0x20, 0, 0x20, 1, 0x42, 1, 0x42, 0, 0x42, 0, 16],
+            5,
+            0,
+        ),
+        (
+            "link",
+            &[
+                0x20, 3, 0x36, 0, 0, 0x20, 5, 0x20, 0, 16, 0x83, 0x80, 0x80, 0x80, 0, 0x21, 1,
+                0x20, 4, 16, 0x9d, 0x80, 0x80, 0x80, 0, 0x20, 1, 0x20,
+            ],
+            1,
+            1,
+        ),
+        (
+            "release",
+            &[
+                0x20, 6, 0x20, 0, 16, 0x83, 0x80, 0x80, 0x80, 0, 0x21, 0, 0x20, 4, 16,
+            ],
+            13,
+            7,
+        ),
+        (
+            "suffix",
+            &[
+                0x20, 3, 0x42, 0, 0x52, 0xad, 0x85, 0x37, 0, 4, 0x20, 6, 0x41, 1, 0x36, 2, 0, 0x20,
+                8, 0x20, 6, 0x36, 2, 0, 0x20, 6, 0x41, 12, 0x6a, 0x20, 5, 0x36,
+            ],
+            30,
+            8,
+        ),
+        (
+            "changedFlip",
+            &[0x20, 0, 0x20, 1, 0x42, 1, 0x42, 0, 0x42, 1, 0x10],
+            9,
+            2,
+        ),
+        ("changedSum", &scan, 21, 0),
+        ("oldPrefix", &scan, 13, 3),
+        ("oldOutput", &out, 11, 3),
+        ("wrongCopier", &out, 15, 0x83),
+    ];
+    for &(label, pattern, offset, byte) in controls {
+        mutate_word(dir, &original, pattern, offset, byte);
+        // Keep malformed pointer and scope controls under the reader only.
+        if matches!(label, "modulus" | "unsigned" | "changedFlip" | "changedSum") {
+            check_export(dir, "0\n");
+        }
+        fs::rename(&path, dir.join(format!("{label}.wasm"))).unwrap();
+    }
+    fs::write(&path, original).unwrap();
+
+    let ledger = scratch("wasm-writer-ledger");
+    fs::write(
+        ledger.join("main.hl"),
+        r#"type Items { node: Item = Item::End; }
+type Item = enum { End, Next(Int, Items) };
+type Ledger { node: Record = Record::Done; }
+type Record = enum { Done, Line(Int, Ledger) };
+fn line(n: Int, rest: Ledger) -> Ledger { return Ledger { node: Record::Line(n, rest) }; }
+fn totals(amount: Int, count: Int) -> Ledger {
+    return line(amount, line(count, line(amount - count, line(count + 7, Ledger { }))));
+}
+fn book(xs: Items, amount: Int, count: Int) -> Ledger {
+    return match xs.node {
+        Item::End -> line(99, totals(amount, count)),
+        Item::Next(n, rest) -> line(n + 2, line(count, book(rest, amount + n, count + 1))),
+    };
+}
+fn post(xs: Items) -> Ledger { return line(12, line(13, book(xs, 10, 7))); }
+fn tally(xs: Ledger) -> Int {
+    return match xs.node {
+        Record::Done -> 0,
+        Record::Line(x, rest) -> x + tally(rest),
+    };
+}
+fn main() {
+    let xs = Items { node: Item::Next(5, Items { }) };
+    println(tally(post(xs)));
+    println(tally(post(Items { })));
+    println(tally(book(xs, 11, 1)));
+    println(tally(totals(8, 9)));
+}
+"#,
+    )
+    .unwrap();
+    build(&ledger);
+    check_export(&ledger, "183\n158\n148\n32\n0\n");
+
+    let pkg = dir.join("pkg");
+    let library =
+        |file: &str| fs::read_to_string(repo().join("lean/Verification").join(file)).unwrap();
+    let artifact = fs::read_to_string(pkg.join("Artifact.lean")).unwrap();
+    let state = library("StructuralState.lean");
+    let (support, _) = artifact.split_once(&state).unwrap();
+    let builder = library("StructuralBuilder.lean");
+    let checks = r#"open HaleWasm.Heap.Spine
+abbrev Word := BitVec 64
+
+def readBytes (file : String) : IO HaleWasm.Bytes := do
+  let b ← IO.FS.readBinFile file
+  return ⟨b.size, b.data.foldr (fun x n => n * 256 + x.toNat) 1⟩
+
+def expect (label : String) (ok : Bool) : IO Unit := do
+  unless ok do throw (IO.userError label)
+
+def pushes (words : List Word) : List (Piece Word) :=
+  words.flatMap (fun w => [.push 1 [some w,none],.copy]) ++ [.copy]
+
+def main (args : List String) : IO Unit := do
+  let [dir,ledger] := args | throw (IO.userError "expected two modules")
+  let load := fun (s : String) => readBytes (dir ++ "/" ++ s ++ ".wasm")
+  let sym := fun (s : String) => s.toList.map Char.toNat
+  let shape : Layout := [[],[false,true]]
+  let e : HaleWasm.Heap.Spine.Entry :=
+    ⟨sym "blocks",sym "__hale_deep_copy.Octets.shared",shape,shape,3⟩
+  let t := sym "trailer"
+  let b ← load "app"
+  let seed := fun a f => (readSeed a e t).eval [517,258,f]
+  let ends := fun low => some (WriterAction.seed 0 (pushes [low,2,2,1]))
+  expect "byte order" (seed b 0 == ends 5 && seed b 1 == ends 4)
+  -- The unchecked source rewrite low(a) xor flip would give 7 here.
+  expect "actual nonzero test" (seed b 2 == ends 4 && seed (← load "flip") 1 == ends 5)
+  expect "terminal arguments" ((readFold b e t 0).eval [0,517,258,1] ==
+    some (.finish [517,258,1] (pushes [255,255,0,0,1])))
+  let step := fun a => (readFold a e t 1).eval [257,-65525,-65528,1]
+  let next := fun x y => some (WriterAction.recur [x,y,1] (pushes [1,255,254,0,1,0]))
+  expect "ordered signed remainders" (step b == next (-3) (-10))
+  expect "changed modulus" (step (← load "modulus") == next (-4) (-11))
+  expect "second sum uses first twice" (step (← load "swap") == next (-3) (-6))
+  let wrap := fun a => (readWrapped a e t (sym "encode")).eval []
+  expect "initial state" (wrap b == some (.recur [1,0,0] (pushes [1,120])))
+  expect "changed seed" (wrap (← load "seed") == some (.recur [0,0,0] (pushes [1,120])))
+  for file in ["unsigned","child","stale"] do
+    expect file (step (← load file)).isNone
+  for file in ["suffix","release"] do
+    expect file (seed (← load file) 0).isNone
+  expect "wrong link" (wrap (← load "link")).isNone
+  expect "reader call is not an encoder result" ((readWrapped b e t (sym "corrupt")).eval []).isNone
+  expect "arity" ((readFold b {e with forwarded := 2} t 1).eval [1,2,3]).isNone
+  let scanner : HaleWasm.Heap.Spine.Entry :=
+    ⟨sym "scan",sym "__hale_deep_copy.Output.shared",shape,[[],[false,true]] ++ List.replicate 9 [],0⟩
+  let pipe := fun a => readPiped a e t scanner 5 (sym "corrupt")
+  let sent := fun f a => some ([1,0,f],[Piece.push 1 [some 1,none],.copy,.push 1 [some 120,none],.copy],
+    [0,0,0,a,0],[Piece.copy,Piece.copy])
+  expect "inline prefix and two output copies" (pipe b == sent 1 1)
+  expect "caller changes the flag" (pipe (← load "changedFlip") == sent 2 1)
+  expect "reader arguments" (pipe (← load "changedSum") == sent 1 0)
+  for file in ["oldPrefix","oldOutput","wrongCopier"] do
+    expect file (pipe (← load file)).isNone
+  expect "missing reader register" (readPiped b e t scanner 4 (sym "corrupt")).isNone
+  expect "different input layout" (readPiped b e t {scanner with input := [[]]} 5 (sym "corrupt")).isNone
+  let j ← readBytes ledger
+  let z := sym "totals"
+  let book := {e with name := sym "book", copier := sym "__hale_deep_copy.Ledger.shared", forwarded := 2}
+  expect "independent seed" ((readSeed j book z).eval [15,8] == some (.seed 0 (pushes [15,7,8,15])))
+  expect "fee and amount" ((readFold j book z 1).eval [6,10,7] ==
+    some (.recur [16,8] (pushes [7,8])))
+  expect "closing amount" ((readFold j book z 0).eval [0,15,8] == some (.finish [15,8] (pushes [99])))
+  expect "opening balance" ((readWrapped j book z (sym "post")).eval [] ==
+    some (.recur [10,7] (pushes [13,12])))
+"#;
+    fs::write(
+        dir.join("ReadWriter.lean"),
+        format!("{support}{state}\n{builder}\n{checks}"),
+    )
+    .unwrap();
+    let result = std::process::Command::new(lake().unwrap())
+        .current_dir(pkg)
+        .args(["env", "lean", "--run"])
+        .arg(dir.join("ReadWriter.lean"))
+        .arg(dir)
+        .arg(ledger.join("app.wasm"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
 // Each test builds and checks its own module. Keep the successful
 // replay and the forged checksum independent of test order.
 fn build_stored_reader(tag: &str) -> PathBuf {
@@ -2268,6 +2493,7 @@ fn stored_reader_checks_checksum_and_trailing_capacity_for_arbitrary_streams() {
     assert_eq!(b["initial_words"], serde_json::json!([0, 0, 0, 1, 0]));
     assert_eq!(b["capacity"], "c_2_capacity");
     audit_results(&dir, "app.wasm", &m, "stored_checked", None);
+    check_stored_writer(&dir);
 
     let mut moved = m.clone();
     moved["artifact"]["bindings"][0]
