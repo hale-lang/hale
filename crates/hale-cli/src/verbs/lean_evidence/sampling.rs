@@ -203,6 +203,7 @@ pub(in crate::verbs) fn linked_crew(index: usize, row: &Value, code: &Value, was
             "requires":["faithful symbol names and runtime contracts",
                 "one thread, which runs in no cooperative pool",
                 "the arena gives each block to one owner, and memset and memcpy do what they are for",
+                "the shadow stack, from global 0's initial value down, stays above the module's static data",
                 "each message is delivered at most once, with the bytes that were sent, by the send service with the queue, serializer and flags it is given",
                 "the handler runs one message at a time, and nothing else writes the collector once a worker has started",
                 "no worker or collector is quarantined or draining",

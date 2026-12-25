@@ -12,20 +12,19 @@ structure Query where
 
 private structure Accumulator where
   code : Code
-  auxiliary : Nat
-  query : Query
-  reading : Bool
+  -- Only an updating worker can invoke a separate lookup.
+  lookup : Option (Nat × Query)
 
 -- A call that moves to the next input has to finish a fresh state
 -- record first. Remove its blocks from the caller's writable sites.
 -- An unused output allocation may have been hoisted above this call.
-private def advanceState (a : Accumulator) (s : Frame) (args : List Term) :
+private def advanceState (q : Query) (s : Frame) (args : List Term) :
     Option (Option Cell × Frame) := do
   guard (!s.child && s.result.isNone && args.length == s.args.length)
   let arena::tail::head::words := args | none
   let some .arena := s.get arena | none
   let some .child := s.get tail | none
-  let r ← inspect a.query.layout s (← s.get head)
+  let r ← inspect q.layout s (← s.get head)
   let some .held := r.link | none
   let [some w, none] := r.fields | none
   guard (s.writes.length == 4)
@@ -39,24 +38,25 @@ private def advanceState (a : Accumulator) (s : Frame) (args : List Term) :
 -- pointer and key. The new state is not visible until the recursive call.
 private def accumulatorStep (a : Accumulator) (tag : Nat) (fs : List Bool) (s : Frame)
     (ev : Event) : Option (Option Cell × Frame) := do
-  if let .call f args [] := ev then
-    if !a.reading && f == a.code.self then return ← advanceState a s args
-    if !a.reading && f == a.auxiliary then
-      let [arena,held,key] := args | none
-      let some .arena := s.get arena | none
-      let some .held := s.get held | none
-      guard ((← scalar s key) == .arg (a.query.key+1))
-      return (some (.scalar (.arg 0)),s)
-    if a.reading then
-      guard (a.code.copy != some f.toNat)
-  if a.reading then
+  if let some (auxiliary,q) := a.lookup then
+    if let .call f args [] := ev then
+      if f == a.code.self then return ← advanceState q s args
+      if f == auxiliary then
+        let [arena,held,key] := args | none
+        let some .arena := s.get arena | none
+        let some .held := s.get held | none
+        guard ((← scalar s key) == .arg (q.key+1))
+        return (some (.scalar (.arg 0)),s)
+  else
     if let .store .. := ev then none
+    if let .call f args [] := ev then
+      if f == a.code.self then return ← descend s args
   step a.code tag fs s ev
 
 private def walk (a : Accumulator) (tag : Nat) (fs : List Bool) : Tree → Frame → Plan
   | .ret v,s =>
     if s.live then .reject
-    else if a.reading then
+    else if a.lookup.isNone then
       if s.child then
         match s.get v with
         | some .result => .resume s.arguments none
@@ -83,6 +83,33 @@ private def walk (a : Accumulator) (tag : Nat) (fs : List Bool) : Tree → Frame
       else .fork t (walk a tag fs y s) (walk a tag fs n s)
   | _,_ => .reject
 
+private def inspectWorker (b : Bytes) (a : Accumulator) (layout : Layout) (tag : Nat)
+    (args : List Cell) : Option Plan := do
+  let create := a.code.roles.findSome? fun (i,r) => match r with
+    | .create => some i.toNat
+    | _ => none
+  let fs ← layout[tag]?
+  guard (fs.count true ≤ 1)
+  let tree ← Trace.structuralBody b a.code.self [0] create
+  return walk a tag fs tree {args}
+
+-- The first scalar slot is the word of the current constructor. A
+-- second payload word would alias a register, so reject such layouts.
+-- A scalar result has no copier. Only the checked self call and the
+-- module's arena roles are admissible.
+def readScalar (b : Bytes) (name : List Nat) (layout : Layout) (arity tag : Nat) :
+    Option Plan := do
+  guard (arity ≤ 30)
+  let fs ← layout[tag]?
+  guard (fs.isEmpty || fs == [false,true])
+  let m ← openModule b
+  let h ← privateIndex b name
+  let roles ← Trace.roles b
+  guard (roles.lookup (h : Int)).isNone
+  let _ ← entryBody m h ([96,2+arity,127,127] ++ List.replicate arity 126 ++ [1,126])
+  let args := [Cell.arena,.wrapper] ++ (List.range arity).map fun j => .scalar (.arg (j+1))
+  inspectWorker b ⟨⟨h,none,roles,[]⟩,none⟩ layout tag args
+
 private def traceAccumulator (b : Bytes) (e : Entry) (q : Query) (reading : Bool)
     (tag : Nat) : Option Plan := do
   let m ← openModule b
@@ -95,17 +122,9 @@ private def traceAccumulator (b : Bytes) (e : Entry) (q : Query) (reading : Bool
   let _ ← entryBody m f ([96,3+e.forwarded,127,127,127] ++ List.replicate e.forwarded 126 ++ [1,127])
   let _ ← entryBody m g [96,2,127,127,1,127]
   let _ ← entryBody m h [96,3,127,127,126,1,126]
-  let create := roles.findSome? fun (i,r) => match r with
-    | .create => some i.toNat
-    | _ => none
-  let which := if reading then h else f
-  let code : Code := ⟨which,some g,roles,e.output⟩
-  let fs ← (if reading then q.layout else e.input)[tag]?
-  guard (fs.count true ≤ 1)
-  let tree ← Trace.structuralBody b which [0] create
-  let args : List Cell := if reading then [.arena,.wrapper,.scalar (.arg 1)]
-    else [.arena,.wrapper,.held] ++ (List.range e.forwarded).map fun j => .scalar (.arg (j+1))
-  return walk ⟨code,h,q,reading⟩ tag fs tree {args}
+  if reading then return ← readScalar b q.name q.layout 1 tag
+  let args := [Cell.arena,.wrapper,.held] ++ (List.range e.forwarded).map fun j => .scalar (.arg (j+1))
+  inspectWorker b ⟨⟨f,some g,roles,e.output⟩,some (h,q)⟩ e.input tag args
 
 def accumulated (b : Bytes) (e : Entry) (q : Query) (reading : Bool) (tag : Nat) : Plan :=
   (traceAccumulator b e q reading tag).getD .reject

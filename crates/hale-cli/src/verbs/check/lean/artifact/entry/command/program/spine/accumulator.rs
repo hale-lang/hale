@@ -34,12 +34,19 @@ fn transition(
         machine::action(step)
     )
     .unwrap();
-    let mut rules = a
-        .helpers
+    simplify(out, &a.helpers, &a.masks);
+}
+
+pub(super) fn simplify(
+    out: &mut String,
+    helpers: &std::collections::BTreeSet<usize>,
+    masks: &std::collections::BTreeSet<u64>,
+) {
+    let mut rules = helpers
         .iter()
         .map(|i| format!(", f{i}"))
         .collect::<String>();
-    for &k in &a.masks {
+    for &k in masks {
         write!(
             rules,
             ", withinMask ({k}#64) {} (by decide)",
@@ -61,7 +68,7 @@ fn transition(
 
 // At each decision specialize both the decoded action and the source
 // result. No constraint on the lookup result or other words is assumed.
-fn prove(out: &mut String, step: &Step, indent: &str, leaf: &impl Fn(&Step) -> String) {
+pub(super) fn prove(out: &mut String, step: &Step, indent: &str, leaf: &impl Fn(&Step) -> String) {
     if let Step::Test(op, [x, y], yes, no) = step {
         writeln!(
             out,

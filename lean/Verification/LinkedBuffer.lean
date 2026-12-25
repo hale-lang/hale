@@ -370,10 +370,90 @@ theorem _root_.HaleTrace.Term.strip_word {k : Nat} (le : k ≤ 64) (t : Term) :
     rw [ih]
   | case7 t => rw [Term.strip]; all_goals assumption
 
+def highMaskBit (m : Nat) : Option Nat :=
+  ((List.range 63).map (· + 1)).find? (fun b => m == 2^64 - 2^b)
+
+theorem highMaskBit_spec {m b : Nat} (h : highMaskBit m = some b) :
+    1 ≤ b ∧ b < 64 ∧ m = 2^64 - 2^b := by
+  unfold highMaskBit at h
+  have hmem := List.mem_of_find?_eq_some h
+  have hpred := List.find?_some h
+  rw [beq_iff_eq] at hpred
+  rw [List.mem_map] at hmem
+  obtain ⟨k, hk, rfl⟩ := hmem
+  rw [List.mem_range] at hk
+  exact ⟨by omega, by omega, hpred⟩
+
+private theorem band_high_mask_bounds (x : W) {b : Nat} (_hb1 : 1 ≤ b) (hb2 : b < 63) :
+    x.toInt - ((2^b - 1 : Nat) : Int) ≤ (x &&& BitVec.ofNat 64 (2^64 - 2^b)).toInt ∧
+    (x &&& BitVec.ofNat 64 (2^64 - 2^b)).toInt ≤ x.toInt := by
+  have hx := x.isLt
+  have hpow64 : 2^64 = 2^(64 - b) * 2^b := by rw [← Nat.pow_add]; congr 1; omega
+  have hpow63 : 2^63 = 2^(63 - b) * 2^b := by rw [← Nat.pow_add]; congr 1; omega
+  have h2b_pos : 0 < 2^b := Nat.two_pow_pos b
+  have h2b_lt : 2^b < 2^64 := Nat.pow_lt_pow_right (by omega) (by omega)
+  have hM_eq : 2^64 - 2^b = (2^(64 - b) - 1) * 2^b := by rw [Nat.sub_one_mul, ← hpow64]
+  have hM_lt : 2^64 - 2^b < 2^64 := by omega
+  have hM_div : (2^64 - 2^b) / 2^b = 2^(64 - b) - 1 := by rw [hM_eq, Nat.mul_div_cancel _ h2b_pos]
+  have hM_mod : (2^64 - 2^b) % 2^b = 0 := by rw [hM_eq, Nat.mul_mod_left]
+  have hq_lt : x.toNat / 2^b < 2^(64 - b) := by
+    have hx' : x.toNat < 2^b * 2^(64 - b) := by rw [Nat.mul_comm, ← hpow64]; exact hx
+    exact Nat.div_lt_of_lt_mul hx'
+  have hand_div : (x.toNat &&& (2^64 - 2^b)) / 2^b = x.toNat / 2^b := by
+    rw [Nat.and_div_two_pow, hM_div, Nat.and_two_pow_sub_one_eq_mod, Nat.mod_eq_of_lt hq_lt]
+  have hand_mod : (x.toNat &&& (2^64 - 2^b)) % 2^b = 0 := by
+    rw [Nat.and_mod_two_pow, hM_mod, Nat.and_zero]
+  have hand_nat : (x &&& BitVec.ofNat 64 (2^64 - 2^b)).toNat = 2^b * (x.toNat / 2^b) := by
+    simp only [BitVec.toNat_and, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hM_lt]
+    have hd := (Nat.div_add_mod (x.toNat &&& (2^64 - 2^b)) (2^b)).symm
+    rw [hand_div, hand_mod, Nat.add_zero] at hd
+    exact hd
+  have hdiv_mod := (Nat.div_add_mod x.toNat (2^b)).symm
+  have hrem_lt : x.toNat % 2^b < 2^b := Nat.mod_lt _ h2b_pos
+  have hsign : (2^b * (x.toNat / 2^b) < 2^63) ↔ (x.toNat < 2^63) := by
+    constructor
+    · intro hlt
+      have hq63 : x.toNat / 2^b < 2^(63 - b) := by
+        rw [hpow63, Nat.mul_comm (2^(63 - b))] at hlt
+        exact Nat.lt_of_mul_lt_mul_left hlt
+      have hle : x.toNat / 2^b + 1 ≤ 2^(63 - b) := by omega
+      have hmul : 2^b * (x.toNat / 2^b + 1) ≤ 2^b * 2^(63 - b) := Nat.mul_le_mul_left _ hle
+      rw [Nat.mul_add, Nat.mul_one, Nat.mul_comm (2^b) (2^(63 - b)), ← hpow63] at hmul
+      omega
+    · intro hlt; omega
+  have htx := BitVec.toInt_eq_toNat_cond x
+  have hty := BitVec.toInt_eq_toNat_cond (x &&& BitVec.ofNat 64 (2^64 - 2^b))
+  rw [hand_nat] at hty
+  split at htx <;> split at hty <;> omega
+
+def bandLitRange (ar : Option (Int × Int)) (m : Nat) : Option (Int × Int) :=
+  if m < 2^63 then some (0, m)
+  else match highMaskBit m, ar with
+    | some k, some (lo, hi) =>
+      if k < 63 ∧ -(2^63) ≤ lo - ((2^k - 1 : Nat) : Int) then
+        some (lo - ((2^k - 1 : Nat) : Int), hi)
+      else none
+    | _, _ => none
+
+def shrRange (ar : Option (Int × Int)) (k : Nat) : Option (Int × Int) :=
+  if 1 ≤ k ∧ k ≤ 64 then
+    match ar with
+    | some (lo, hi) =>
+      if 0 ≤ lo ∧ k ≤ 63 then some ((lo.toNat / 2^k : Nat), (hi.toNat / 2^k : Nat))
+      else some (0, (2^(64 - k) : Nat) - 1)
+    | none => some (0, (2^(64 - k) : Nat) - 1)
+  else none
+
 /-- Bounds of a word read as a signed number, where the term shows them. -/
 def _root_.HaleTrace.Term.range : Term → Option (Int × Int)
-  | .lit n => if n < 2^63 then some (n, n) else none
-  | .band _ (.lit m) => if m < 2^63 then some (0, m) else none
+  | .lit n =>
+    if n < 2^63 then some (n, n)
+    else if n < 2^64 then
+      let v : Int := (n : Int) - (2^64 : Nat)
+      some (v, v)
+    else none
+  | .band a (.lit m) => bandLitRange a.range m
+  | .shr a k => shrRange a.range k
   | .plus a d => do
     let (lo, hi) ← a.range
     if -(2^63) ≤ lo + d ∧ hi + d < 2^63 then some (lo + d, hi + d) else none
@@ -385,6 +465,16 @@ def _root_.HaleTrace.Term.range : Term → Option (Int × Int)
     let (lo, hi) ← a.range
     let (lo', hi') ← b.range
     if -(2^63) ≤ lo - hi' ∧ hi - lo' < 2^63 then some (lo - hi', hi - lo') else none
+  | .mul a b => do
+    let (p1, p2) ← a.range
+    let (q1, q2) ← b.range
+    let lo := min (min (p1 * q1) (p1 * q2)) (min (p2 * q1) (p2 * q2))
+    let hi := max (max (p1 * q1) (p1 * q2)) (max (p2 * q1) (p2 * q2))
+    if -(2^63) ≤ lo ∧ hi < 2^63 then some (lo, hi) else none
+  | .pick _ _ _ _ t f => do
+    let (lo, hi) ← t.range
+    let (lo', hi') ← f.range
+    some (min lo lo', max hi hi')
   | _ => none
 
 theorem small_add {x y : W} (lo : -(2^63) ≤ x.toInt + y.toInt) (hi : x.toInt + y.toInt < 2^63) :
@@ -394,6 +484,36 @@ theorem small_add {x y : W} (lo : -(2^63) ≤ x.toInt + y.toInt) (hi : x.toInt +
 theorem small_sub {x y : W} (lo : -(2^63) ≤ x.toInt - y.toInt) (hi : x.toInt - y.toInt < 2^63) :
     (x - y).toInt = x.toInt - y.toInt := by
   rw [BitVec.toInt_sub]; exact Int.bmod_eq_of_le (by omega) (by omega)
+
+theorem small_mul {x y : W} (lo : -(2^63) ≤ x.toInt * y.toInt) (hi : x.toInt * y.toInt < 2^63) :
+    (x * y).toInt = x.toInt * y.toInt := by
+  rw [BitVec.toInt_mul]; exact Int.bmod_eq_of_le (by omega) (by omega)
+
+private theorem int_mul_bounds {p1 p2 q1 q2 x y : Int}
+    (hx1 : p1 ≤ x) (hx2 : x ≤ p2) (hy1 : q1 ≤ y) (hy2 : y ≤ q2) :
+    min (min (p1 * q1) (p1 * q2)) (min (p2 * q1) (p2 * q2)) ≤ x * y ∧
+    x * y ≤ max (max (p1 * q1) (p1 * q2)) (max (p2 * q1) (p2 * q2)) := by
+  have endpt (c : Int) : min (c * q1) (c * q2) ≤ c * y ∧ c * y ≤ max (c * q1) (c * q2) := by
+    by_cases hc : 0 ≤ c
+    · have h1 : 0 ≤ c * (y - q1) := Int.mul_nonneg hc (by omega)
+      have h2 : 0 ≤ c * (q2 - y) := Int.mul_nonneg hc (by omega)
+      rw [Int.mul_sub] at h1 h2
+      omega
+    · have h1 : 0 ≤ (-c) * (y - q1) := Int.mul_nonneg (by omega) (by omega)
+      have h2 : 0 ≤ (-c) * (q2 - y) := Int.mul_nonneg (by omega) (by omega)
+      rw [Int.mul_sub, Int.neg_mul, Int.neg_mul] at h1 h2
+      omega
+  have ep1 := endpt p1
+  have ep2 := endpt p2
+  by_cases hy : 0 ≤ y
+  · have h1 : 0 ≤ (x - p1) * y := Int.mul_nonneg (by omega) hy
+    have h2 : 0 ≤ (p2 - x) * y := Int.mul_nonneg (by omega) hy
+    rw [Int.sub_mul] at h1 h2
+    omega
+  · have h1 : 0 ≤ (x - p1) * (-y) := Int.mul_nonneg (by omega) (by omega)
+    have h2 : 0 ≤ (p2 - x) * (-y) := Int.mul_nonneg (by omega) (by omega)
+    rw [Int.sub_mul, Int.mul_neg, Int.mul_neg] at h1 h2
+    omega
 
 theorem small_nat {n : Nat} (h : n < 2^63) : (BitVec.ofNat 64 n).toInt = n := by
   rw [BitVec.toInt_eq_toNat_cond, BitVec.toNat_ofNat]; omega
@@ -408,17 +528,83 @@ theorem _root_.HaleTrace.Term.range_word : ∀ {t : Term} {r : Int × Int}, t.ra
     subst eq
     simp only [Term.word, Term.eval, small_nat h]
     omega
-  | case3 a m h =>
+  | case2 n h1 h2 =>
     intro r eq
-    simp only [Term.range, h, ite_true, Option.some.injEq] at eq
+    simp only [Term.range, h1, h2, ite_false, ite_true, Option.some.injEq] at eq
     subst eq
-    have : (Term.word reg c (.band a (.lit m))).toNat ≤ m := by
-      simp only [Term.word, Term.eval, BitVec.toNat_and, BitVec.toNat_ofNat]
-      exact Nat.le_trans Nat.and_le_right (Nat.mod_le _ _)
-    rw [BitVec.toInt_eq_toNat_cond]
-    simp only
+    have hneg : (BitVec.ofNat 64 n).toInt = (n : Int) - (2^64 : Nat) := by
+      rw [BitVec.toInt_eq_toNat_cond, BitVec.toNat_ofNat, Nat.mod_eq_of_lt h2]
+      split <;> omega
+    simp only [Term.word, Term.eval, hneg]
     omega
-  | case5 a d ih =>
+  | case3 n h1 h2 => intro r eq; simp [Term.range, h1, h2] at eq
+  | case4 a m iha =>
+    intro r eq
+    simp only [Term.range, bandLitRange] at eq
+    by_cases hm : m < 2^63
+    · simp only [hm, ite_true, Option.some.injEq] at eq
+      subst eq
+      have : (Term.word reg c (.band a (.lit m))).toNat ≤ m := by
+        simp only [Term.word, Term.eval, BitVec.toNat_and, BitVec.toNat_ofNat]
+        exact Nat.le_trans Nat.and_le_right (Nat.mod_le _ _)
+      rw [BitVec.toInt_eq_toNat_cond]
+      simp only
+      omega
+    · simp only [hm, ite_false] at eq
+      cases hk : highMaskBit m with
+      | none => simp [hk] at eq
+      | some k =>
+        cases ha : a.range with
+        | none => simp [hk, ha] at eq
+        | some p =>
+          simp only [hk, ha] at eq
+          split at eq <;> cases eq
+          rename_i hok
+          obtain ⟨hk1, _, rfl⟩ := highMaskBit_spec hk
+          have ha_w := iha ha
+          have hbm := band_high_mask_bounds (a.word reg c) hk1 hok.1
+          change p.1 - ((2^k - 1 : Nat) : Int) ≤ (a.word reg c &&& BitVec.ofNat 64 (2^64 - 2^k)).toInt ∧
+            (a.word reg c &&& BitVec.ofNat 64 (2^64 - 2^k)).toInt ≤ p.2
+          omega
+  | case5 a k iha =>
+    intro r eq
+    simp only [Term.range, shrRange] at eq
+    by_cases hk : 1 ≤ k ∧ k ≤ 64
+    case neg => simp [hk] at eq
+    simp only [hk, and_self, ite_true] at eq
+    have ha_lt : (a.word reg c).toNat < 2^64 := (a.word reg c).isLt
+    have hdiv : (a.word reg c >>> k).toNat < 2^(64 - k) := by
+      rw [BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
+      have hpow : 2^64 = 2^k * 2^(64 - k) := by rw [← Nat.pow_add]; congr 1; omega
+      rw [hpow] at ha_lt
+      exact Nat.div_lt_of_lt_mul ha_lt
+    have hpow63 : 2^(64 - k) ≤ 2^63 := Nat.pow_le_pow_right (by omega) (by omega)
+    have htoInt : (Term.word reg c (.shr a k)).toInt = ((a.word reg c >>> k).toNat : Int) := by
+      change (a.word reg c >>> k).toInt = _
+      rw [BitVec.toInt_eq_toNat_cond]
+      split <;> omega
+    cases ha : a.range with
+    | none =>
+      simp only [ha, Option.some.injEq] at eq
+      subst eq; rw [htoInt]; omega
+    | some p =>
+      simp only [ha] at eq
+      by_cases hpos : 0 ≤ p.1 ∧ k ≤ 63
+      · simp only [hpos, and_self, ite_true, Option.some.injEq] at eq
+        subst eq
+        have ha_w := iha ha
+        have hax := BitVec.toInt_eq_toNat_cond (a.word reg c)
+        have hanat : ((a.word reg c).toNat : Int) = (a.word reg c).toInt := by
+          split at hax <;> omega
+        have hlo_le : p.1.toNat ≤ (a.word reg c).toNat := by omega
+        have hhi_le : (a.word reg c).toNat ≤ p.2.toNat := by omega
+        have hd1 : p.1.toNat / 2^k ≤ (a.word reg c).toNat / 2^k := Nat.div_le_div_right hlo_le
+        have hd2 : (a.word reg c).toNat / 2^k ≤ p.2.toNat / 2^k := Nat.div_le_div_right hhi_le
+        rw [htoInt, BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
+        omega
+      · simp only [hpos, ite_false, Option.some.injEq] at eq
+        subst eq; rw [htoInt]; omega
+  | case6 a d ih =>
     intro r eq
     cases ha : a.range with
     | none => simp [Term.range, ha] at eq
@@ -430,22 +616,6 @@ theorem _root_.HaleTrace.Term.range_word : ∀ {t : Term} {r : Int × Int}, t.ra
     simp only [Term.word, Term.eval] at this ⊢
     rw [BitVec.toInt_add, BitVec.toInt_ofInt, Int.add_bmod_bmod,
       Int.bmod_eq_of_le (by omega) (by omega)]
-    omega
-  | case6 a b iha ihb =>
-    intro r eq
-    cases ha : a.range with
-    | none => simp [Term.range, ha] at eq
-    | some p =>
-    cases hb : b.range with
-    | none => simp [Term.range, ha, hb] at eq
-    | some q =>
-    simp only [Term.range, ha, hb, Option.bind_eq_bind, Option.bind_some] at eq
-    split at eq <;> cases eq
-    rename_i ok
-    have x := iha ha
-    have y := ihb hb
-    simp only [Term.word, Term.eval] at x y ⊢
-    rw [small_add (by omega) (by omega)]
     omega
   | case7 a b iha ihb =>
     intro r eq
@@ -461,10 +631,56 @@ theorem _root_.HaleTrace.Term.range_word : ∀ {t : Term} {r : Int × Int}, t.ra
     have x := iha ha
     have y := ihb hb
     simp only [Term.word, Term.eval] at x y ⊢
+    rw [small_add (by omega) (by omega)]
+    omega
+  | case8 a b iha ihb =>
+    intro r eq
+    cases ha : a.range with
+    | none => simp [Term.range, ha] at eq
+    | some p =>
+    cases hb : b.range with
+    | none => simp [Term.range, ha, hb] at eq
+    | some q =>
+    simp only [Term.range, ha, hb, Option.bind_eq_bind, Option.bind_some] at eq
+    split at eq <;> cases eq
+    rename_i ok
+    have x := iha ha
+    have y := ihb hb
+    simp only [Term.word, Term.eval] at x y ⊢
     rw [small_sub (by omega) (by omega)]
     omega
-  | case2 n h => intro r eq; simp [Term.range, h] at eq
-  | case4 a m h => intro r eq; simp [Term.range, h] at eq
+  | case9 a b iha ihb =>
+    intro r eq
+    cases ha : a.range with
+    | none => simp [Term.range, ha] at eq
+    | some p =>
+    cases hb : b.range with
+    | none => simp [Term.range, ha, hb] at eq
+    | some q =>
+    simp only [Term.range, ha, hb, Option.bind_eq_bind, Option.bind_some] at eq
+    split at eq <;> cases eq
+    rename_i ok
+    have x := iha ha
+    have y := ihb hb
+    have hmul := int_mul_bounds x.1 x.2 y.1 y.2
+    simp only [Term.word, Term.eval] at x y hmul ⊢
+    rw [small_mul (by omega) (by omega)]
+    exact hmul
+  | case10 _ _ _ _ t f iht ihf =>
+    intro r eq
+    cases ht : t.range with
+    | none => simp [Term.range, ht] at eq
+    | some p =>
+    cases hf : f.range with
+    | none => simp [Term.range, ht, hf] at eq
+    | some q =>
+    simp only [Term.range, ht, hf, Option.bind_eq_bind, Option.bind_some, Option.some.injEq] at eq
+    subst eq
+    have x := iht ht
+    have y := ihf hf
+    change min p.1 q.1 ≤ (if _ then (t.word reg c) else (f.word reg c)).toInt ∧
+      (if _ then (t.word reg c) else (f.word reg c)).toInt ≤ max p.2 q.2
+    split <;> omega
   | _ => intro r eq; simp_all [Term.range]
 
 /-- `a` under a mask, without the mask where `a` fits and without what
@@ -540,23 +756,670 @@ theorem _root_.HaleTrace.Term.widened_word (t : Term) : t.widened.word reg c = t
     · rfl
   · rfl
 
+theorem split_word_32 (x : W) :
+    ((x >>> 32) <<< 32) + (x &&& BitVec.ofNat 64 (2^32 - 1)) = x := by
+  apply BitVec.eq_of_toNat_eq
+  have hx := x.isLt
+  simp only [BitVec.toNat_add, BitVec.toNat_shiftLeft, BitVec.toNat_ushiftRight,
+    BitVec.toNat_and, BitVec.toNat_ofNat, Nat.shiftLeft_eq, Nat.shiftRight_eq_div_pow]
+  rw [Nat.mod_eq_of_lt (a := 2^32 - 1) (by omega), Nat.and_two_pow_sub_one_eq_mod]
+  omega
+
+theorem split_mul_64 (a b : W) :
+    (a &&& BitVec.ofNat 64 (2^32 - 1)) * (b &&& BitVec.ofNat 64 (2^32 - 1)) +
+      (((a >>> 32) * (b &&& BitVec.ofNat 64 (2^32 - 1)) +
+        (b >>> 32) * (a &&& BitVec.ofNat 64 (2^32 - 1))) <<< 32) = a * b := by
+  have ha := split_word_32 a
+  have hb := split_word_32 b
+  generalize a &&& BitVec.ofNat 64 (2^32 - 1) = loA at ha ⊢
+  generalize b &&& BitVec.ofNat 64 (2^32 - 1) = loB at hb ⊢
+  generalize a >>> 32 = hiA at ha ⊢
+  generalize b >>> 32 = hiB at hb ⊢
+  subst ha; subst hb
+  simp only [BitVec.shiftLeft_eq_mul_twoPow]
+  have hsq : BitVec.twoPow 64 32 * BitVec.twoPow 64 32 = 0#64 := by decide
+  generalize BitVec.twoPow 64 32 = t at hsq ⊢
+  calc loA * loB + (hiA * loB + hiB * loA) * t
+      = (0#64) + ((hiA * loB) * t + (hiB * loA) * t) + loA * loB := by
+          rw [BitVec.add_mul]; ac_rfl
+    _ = (hiA * hiB) * (t * t) + ((hiA * loB) * t + (hiB * loA) * t) + loA * loB := by
+          rw [hsq, BitVec.mul_zero]
+    _ = (hiA * t + loA) * (hiB * t + loB) := by
+          simp only [BitVec.add_mul, BitVec.mul_add]
+          ac_rfl
+
+/-- Shift a masked word `(a & m) >>> k` into `(a >>> k) & (m >>> k)` and
+    collapse nested logical right shifts `(a >>> j) >>> k` into `a >>> (j + k)`. -/
+def combineShr (t : Term) (k : Nat) : Term :=
+  if k = 0 then t
+  else match t with
+  | .shr a j => .shr a (j + k)
+  | _ => .shr t k
+
+theorem combineShr_word (t : Term) (k : Nat) :
+    (combineShr t k).word reg c = (Term.shr t k).word reg c := by
+  unfold combineShr
+  by_cases hk : k = 0
+  · subst hk
+    change t.word reg c = t.word reg c >>> 0
+    simp
+  · simp only [hk, ite_false]
+    split
+    · rename_i a j
+      change a.word reg c >>> (j + k) = (a.word reg c >>> j) >>> k
+      apply BitVec.eq_of_toNat_eq
+      simp only [BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow, Nat.pow_add,
+        Nat.div_div_eq_div_mul]
+    · rfl
+
+def tidyShr (t : Term) (k : Nat) : Term :=
+  match t with
+  | .band a (.lit m) => (combineShr a k).masked ((m % 2^64) / 2^k)
+  | _ => combineShr t k
+
+theorem tidyShr_word (t : Term) (k : Nat) :
+    (tidyShr t k).word reg c = (Term.shr t k).word reg c := by
+  unfold tidyShr
+  split
+  · rename_i a m
+    rw [Term.masked_word, combineShr_word]
+    change ((a.word reg c) >>> k) &&& BitVec.ofNat 64 ((m % 2^64) / 2^k) =
+      ((a.word reg c &&& BitVec.ofNat 64 m) >>> k)
+    have hm : BitVec.ofNat 64 ((m % 2^64) / 2^k) = (BitVec.ofNat 64 m) >>> k := by
+      apply BitVec.eq_of_toNat_eq
+      simp only [BitVec.toNat_ofNat, BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
+      exact Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.div_le_self _ _) (Nat.mod_lt _ (by decide)))
+    have hand (x y : W) : (x >>> k) &&& (y >>> k) = (x &&& y) >>> k := by
+      ext i hi; simp
+    rw [hm, hand]
+  · exact combineShr_word t k
+
+private theorem nat_and_mod_two_pow_of_lt {x n b : Nat} (hx : x < 2^b) :
+    x &&& (n % 2^b) = x &&& n := by
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [Nat.testBit_and, Nat.testBit_and, Nat.testBit_mod_two_pow]
+  by_cases hi : i < b
+  · simp [hi]
+  · have hlt : x < 2^i := Nat.lt_of_lt_of_le hx (Nat.pow_le_pow_right (by omega) (by omega))
+    simp [Nat.testBit_lt_two_pow hlt]
+
+def trimMaskFor (a : Term) (m : Nat) : Nat :=
+  match a.range with
+  | some (lo, hi) =>
+    if 0 ≤ lo then
+      let b := Nat.log2 hi.toNat + 1
+      if b ≤ 63 ∧ hi < ((2^b : Nat) : Int) then (m % 2^64) % 2^b else m % 2^64
+    else m % 2^64
+  | none => m % 2^64
+
+private theorem trimMaskFor_word (a : Term) (m : Nat) :
+    a.word reg c &&& BitVec.ofNat 64 (trimMaskFor a m) = a.word reg c &&& BitVec.ofNat 64 m := by
+  unfold trimMaskFor
+  cases hr : a.range with
+  | none =>
+    apply BitVec.eq_of_toNat_eq
+    simp [BitVec.toNat_and, BitVec.toNat_ofNat]
+  | some p =>
+    dsimp only
+    by_cases hlo : 0 ≤ p.1
+    · simp only [hlo, ite_true]
+      generalize Nat.log2 p.2.toNat + 1 = b
+      by_cases hb : b ≤ 63 ∧ p.2 < ((2^b : Nat) : Int)
+      · simp only [hb, and_self, ite_true]
+        have hw := Term.range_word (reg := reg) (c := c) hr
+        have htx := BitVec.toInt_eq_toNat_cond (a.word reg c)
+        have hx_lt : (a.word reg c).toNat < 2^b := by split at htx <;> omega
+        have h2b_lt : 2^b < 2^64 := Nat.pow_lt_pow_right (by omega) (by omega)
+        apply BitVec.eq_of_toNat_eq
+        simp only [BitVec.toNat_and, BitVec.toNat_ofNat]
+        rw [Nat.mod_eq_of_lt (Nat.lt_trans (Nat.mod_lt _ (Nat.two_pow_pos b)) h2b_lt),
+          nat_and_mod_two_pow_of_lt hx_lt]
+      · simp only [hb, ite_false]
+        apply BitVec.eq_of_toNat_eq
+        simp [BitVec.toNat_and, BitVec.toNat_ofNat]
+    · simp only [hlo, ite_false]
+      apply BitVec.eq_of_toNat_eq
+      simp [BitVec.toNat_and, BitVec.toNat_ofNat]
+
+def tidyBandLit (a : Term) (m : Nat) : Term :=
+  let m2 := trimMaskFor a m
+  match a with
+  | .band x (.lit m1) => x.masked ((m1 % 2^64) &&& (m2 % 2^64))
+  | _ => a.masked m2
+
+private theorem tidyBandLit_word (a : Term) (m : Nat) :
+    (tidyBandLit a m).word reg c = (Term.band a (.lit m)).word reg c := by
+  change (tidyBandLit a m).word reg c = a.word reg c &&& BitVec.ofNat 64 m
+  unfold tidyBandLit
+  dsimp only
+  rw [← trimMaskFor_word a m]
+  generalize trimMaskFor a m = m2
+  split
+  · rename_i x m1
+    rw [Term.masked_word]
+    change x.word reg c &&& BitVec.ofNat 64 ((m1 % 2^64) &&& (m2 % 2^64)) =
+      (x.word reg c &&& BitVec.ofNat 64 m1) &&& BitVec.ofNat 64 m2
+    rw [BitVec.and_assoc]
+    congr 1
+    apply BitVec.eq_of_toNat_eq
+    simp only [BitVec.toNat_ofNat, BitVec.toNat_and]
+    exact Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt Nat.and_le_left (Nat.mod_lt m1 (by decide : 0 < 2^64)))
+  · exact Term.masked_word _ m2
+
+private theorem tidyBandLit_word_left (m : Nat) (b : Term) :
+    (tidyBandLit b m).word reg c = (Term.band (.lit m) b).word reg c := by
+  rw [tidyBandLit_word]
+  exact BitVec.and_comm _ _
+
+def tidyBand (a b : Term) : Term :=
+  match b with
+  | .lit m => tidyBandLit a m
+  | _ =>
+    match a with
+    | .lit m => tidyBandLit b m
+    | _ => .band a b
+
+theorem tidyBand_word (a b : Term) :
+    (tidyBand a b).word reg c = (Term.band a b).word reg c := by
+  cases b <;> first
+    | exact tidyBandLit_word a _
+    | (cases a <;> dsimp only [tidyBand] <;> first | exact tidyBandLit_word_left _ _ | rfl)
+
+def splitMulTarget (u v : Term) : Term :=
+  let uLo := tidyBandLit u (2^32 - 1)
+  let vLo := tidyBandLit v (2^32 - 1)
+  let uHi := tidyShr u 32
+  let vHi := tidyShr v 32
+  .add (.mul uLo vLo) (.shl (.add (.mul uHi vLo) (.mul vHi uLo)) 32)
+
+theorem splitMulTarget_word (u v : Term) :
+    (splitMulTarget u v).word reg c = (Term.mul u v).word reg c := by
+  change (tidyBandLit u (2^32 - 1)).word reg c * (tidyBandLit v (2^32 - 1)).word reg c +
+      ((((tidyShr u 32).word reg c * (tidyBandLit v (2^32 - 1)).word reg c) +
+        ((tidyShr v 32).word reg c * (tidyBandLit u (2^32 - 1)).word reg c)) <<< 32) =
+    u.word reg c * v.word reg c
+  rw [tidyBandLit_word, tidyBandLit_word, tidyShr_word, tidyShr_word]
+  exact split_mul_64 (u.word reg c) (v.word reg c)
+
+def low32MaskBit (m : Nat) : Option Nat :=
+  ((List.range 31).map (· + 1)).find? (fun b => m == 2^32 - 2^b)
+
+def low32Source : Term → Term
+  | .band u (.lit 4294967295) => u
+  | .band (.lit 4294967295) u => u
+  | .band u (.lit m) =>
+    match low32MaskBit m with
+    | some k => .band u (.lit (2^64 - 2^k))
+    | none => .band u (.lit m)
+  | u => u
+
+def shr32Factor : Term → Option Term
+  | .mul (.shr u 32) _ => some u
+  | .mul _ (.shr u 32) => some u
+  | _ => none
+
+def tryUnsplit (orig u v : Term) : Option Term :=
+  if alike orig (splitMulTarget u v) then some (.mul u v) else none
+
+theorem tryUnsplit_word {orig u v res : Term} (h : tryUnsplit orig u v = some res) :
+    res.word reg c = orig.word reg c := by
+  unfold tryUnsplit at h
+  split at h
+  · rename_i hsame
+    injection h with h
+    subst h
+    rw [alike_word (reg := reg) (c := c) hsame, splitMulTarget_word]
+  · cases h
+
+def tryUnsplitList (orig : Term) : List (Term × Term) → Term
+  | [] => orig
+  | (u, v) :: rest =>
+    match tryUnsplit orig u v with
+    | some res => res
+    | none => tryUnsplitList orig rest
+
+theorem tryUnsplitList_word (orig : Term) (cs : List (Term × Term)) :
+    (tryUnsplitList orig cs).word reg c = orig.word reg c := by
+  induction cs with
+  | nil => rfl
+  | cons p rest ih =>
+    unfold tryUnsplitList
+    cases h : tryUnsplit orig p.1 p.2 with
+    | some res => exact tryUnsplit_word h
+    | none => exact ih
+
+def unsplitCandidates (x y : Term) : List (Term × Term) :=
+  let parts := match x, y with
+    | lo, .shl (.add p1 p2) 32 => some (lo, p1, p2)
+    | .shl (.add p1 p2) 32, lo => some (lo, p1, p2)
+    | _, _ => none
+  match parts with
+  | some (lo, p1, p2) =>
+    let c1 := match lo with
+      | .mul a b => [(low32Source a, low32Source b)]
+      | _ => []
+    let c2 := match shr32Factor p1, shr32Factor p2 with
+      | some u, some v => [(u, v)]
+      | _, _ => []
+    c1 ++ c2
+  | none => []
+
+def unsplitMul (x y : Term) : Term :=
+  tryUnsplitList (.add x y) (unsplitCandidates x y)
+
+theorem unsplitMul_word (x y : Term) :
+    (unsplitMul x y).word reg c = (Term.add x y).word reg c :=
+  tryUnsplitList_word (.add x y) (unsplitCandidates x y)
+
+private theorem pick8_word_lt (a b t f : Term) :
+    (Term.pick 8 .lt a b t f).word reg c =
+      if (a.word reg c).slt (b.word reg c) then t.word reg c else f.word reg c := rfl
+
+private theorem pick8_word_le (a b t f : Term) :
+    (Term.pick 8 .le a b t f).word reg c =
+      if (a.word reg c).sle (b.word reg c) then t.word reg c else f.word reg c := rfl
+
+private theorem pick8_min_le (x y : W) :
+    (if x.sle y then x else y) = (if x.slt y then x else y) := by
+  rw [BitVec.sle_eq_decide, BitVec.slt_eq_decide]
+  by_cases h : x = y
+  · subst h; simp
+  · have hne : x.toInt ≠ y.toInt := fun e => h (BitVec.toInt_inj.mp e)
+    by_cases hlt : x.toInt < y.toInt
+    · have hle : x.toInt ≤ y.toInt := by omega
+      simp [hlt, hle]
+    · have hle : ¬ x.toInt ≤ y.toInt := by omega
+      simp [hlt, hle]
+
+private theorem pick8_max_le (x y : W) :
+    (if x.sle y then y else x) = (if x.slt y then y else x) := by
+  rw [BitVec.sle_eq_decide, BitVec.slt_eq_decide]
+  by_cases h : x = y
+  · subst h; simp
+  · have hne : x.toInt ≠ y.toInt := fun e => h (BitVec.toInt_inj.mp e)
+    by_cases hlt : x.toInt < y.toInt
+    · have hle : x.toInt ≤ y.toInt := by omega
+      simp [hlt, hle]
+    · have hle : ¬ x.toInt ≤ y.toInt := by omega
+      simp [hlt, hle]
+
+private theorem pick8_min_swap (x y : W) :
+    (if y.slt x then y else x) = (if x.slt y then x else y) := by
+  rw [BitVec.slt_eq_decide, BitVec.slt_eq_decide]
+  by_cases h : x = y
+  · subst h; simp
+  · have hne : x.toInt ≠ y.toInt := fun e => h (BitVec.toInt_inj.mp e)
+    by_cases hlt : x.toInt < y.toInt
+    · have hgt : ¬ y.toInt < x.toInt := by omega
+      simp [hlt, hgt]
+    · have hgt : y.toInt < x.toInt := by omega
+      simp [hlt, hgt]
+
+private theorem pick8_max_swap (x y : W) :
+    (if y.slt x then x else y) = (if x.slt y then y else x) := by
+  rw [BitVec.slt_eq_decide, BitVec.slt_eq_decide]
+  by_cases h : x = y
+  · subst h; simp
+  · have hne : x.toInt ≠ y.toInt := fun e => h (BitVec.toInt_inj.mp e)
+    by_cases hlt : x.toInt < y.toInt
+    · have hgt : ¬ y.toInt < x.toInt := by omega
+      simp [hlt, hgt]
+    · have hgt : y.toInt < x.toInt := by omega
+      simp [hlt, hgt]
+
+def normMinMax (rel : Rel) (a b t f : Term) : Term :=
+  if rel = .lt ∨ rel = .le then
+    if alike t a && alike f b then
+      match a, b with
+      | .lit _, .lit _ => .pick 8 .lt a b a b
+      | .lit _, _ => .pick 8 .lt b a b a
+      | _, _ => .pick 8 .lt a b a b
+    else if alike t b && alike f a then
+      match a, b with
+      | .lit _, .lit _ => .pick 8 .lt a b b a
+      | .lit _, _ => .pick 8 .lt b a a b
+      | _, _ => .pick 8 .lt a b b a
+    else .pick 8 rel a b t f
+  else .pick 8 rel a b t f
+
+theorem normMinMax_word (rel : Rel) (a b t f : Term) :
+    (normMinMax rel a b t f).word reg c = (Term.pick 8 rel a b t f).word reg c := by
+  unfold normMinMax
+  cases rel with
+  | eq => simp
+  | lt =>
+    simp only [true_or, ite_true]
+    by_cases hmin : (alike t a && alike f b) = true
+    · simp only [hmin, ite_true]
+      rw [Bool.and_eq_true] at hmin
+      have hta := alike_word (reg := reg) (c := c) hmin.1
+      have hfb := alike_word (reg := reg) (c := c) hmin.2
+      rw [pick8_word_lt a b t f, hta, hfb]
+      split
+      · rw [pick8_word_lt]
+      · rw [pick8_word_lt]; exact pick8_min_swap _ _
+      · rw [pick8_word_lt]
+    · simp only [hmin, Bool.false_eq_true, ite_false]
+      by_cases hmax : (alike t b && alike f a) = true
+      · simp only [hmax, ite_true]
+        rw [Bool.and_eq_true] at hmax
+        have htb := alike_word (reg := reg) (c := c) hmax.1
+        have hfa := alike_word (reg := reg) (c := c) hmax.2
+        rw [pick8_word_lt a b t f, htb, hfa]
+        split
+        · rw [pick8_word_lt]
+        · rw [pick8_word_lt]; exact pick8_max_swap _ _
+        · rw [pick8_word_lt]
+      · simp only [hmax, Bool.false_eq_true, ite_false]
+  | le =>
+    simp only [or_true, ite_true]
+    by_cases hmin : (alike t a && alike f b) = true
+    · simp only [hmin, ite_true]
+      rw [Bool.and_eq_true] at hmin
+      have hta := alike_word (reg := reg) (c := c) hmin.1
+      have hfb := alike_word (reg := reg) (c := c) hmin.2
+      rw [pick8_word_le a b t f, hta, hfb, pick8_min_le]
+      split
+      · rw [pick8_word_lt]
+      · rw [pick8_word_lt]; exact pick8_min_swap _ _
+      · rw [pick8_word_lt]
+    · simp only [hmin, Bool.false_eq_true, ite_false]
+      by_cases hmax : (alike t b && alike f a) = true
+      · simp only [hmax, ite_true]
+        rw [Bool.and_eq_true] at hmax
+        have htb := alike_word (reg := reg) (c := c) hmax.1
+        have hfa := alike_word (reg := reg) (c := c) hmax.2
+        rw [pick8_word_le a b t f, htb, hfa, pick8_max_le]
+        split
+        · rw [pick8_word_lt]
+        · rw [pick8_word_lt]; exact pick8_max_swap _ _
+        · rw [pick8_word_lt]
+      · simp only [hmax, Bool.false_eq_true, ite_false]
+
+def sameAtEq (a b t f : Term) : Bool :=
+  (alike t a && alike f b) || (alike t b && alike f a)
+
+private theorem sameAtEq_word {a b t f : Term}
+    (hs : sameAtEq a b t f = true) (hab : a.word reg c = b.word reg c) :
+    t.word reg c = f.word reg c := by
+  unfold sameAtEq at hs
+  rw [Bool.or_eq_true, Bool.and_eq_true, Bool.and_eq_true] at hs
+  rcases hs with ⟨h1, h2⟩ | ⟨h1, h2⟩
+  · rw [alike_word h1, alike_word h2, hab]
+  · rw [alike_word h1, alike_word h2, hab]
+
+/-- Simplify word-wide `pick` where ranges settle the test or canonicalize
+    `min` / `max` comparisons across `<` / `≤` and operand order. -/
+def tidyPick (bytes : Nat) (rel : Rel) (a b t f : Term) : Term :=
+  if bytes = 8 then
+    let eqv := sameAtEq a b t f
+    match a.range, b.range, rel with
+    | some (alo, ahi), some (blo, bhi), .lt =>
+      if ahi < blo ∨ (eqv = true ∧ ahi ≤ blo) then t
+      else if bhi ≤ alo then f
+      else normMinMax .lt a b t f
+    | some (alo, ahi), some (blo, bhi), .le =>
+      if ahi ≤ blo then t
+      else if bhi < alo ∨ (eqv = true ∧ bhi ≤ alo) then f
+      else normMinMax .le a b t f
+    | _, _, _ => normMinMax rel a b t f
+  else .pick bytes rel a b t f
+
+theorem tidyPick_word (bytes : Nat) (rel : Rel) (a b t f : Term) :
+    (tidyPick bytes rel a b t f).word reg c = (Term.pick bytes rel a b t f).word reg c := by
+  unfold tidyPick
+  by_cases hb8 : bytes = 8
+  case neg => simp [hb8]
+  subst hb8
+  simp only [ite_true]
+  cases ha : a.range with
+  | some ra =>
+    cases hb : b.range with
+    | some rb =>
+      have hra := Term.range_word (reg := reg) (c := c) ha
+      have hrb := Term.range_word (reg := reg) (c := c) hb
+      cases rel with
+      | lt =>
+        dsimp only
+        by_cases h1 : ra.2 < rb.1 ∨ (sameAtEq a b t f = true ∧ ra.2 ≤ rb.1)
+        · simp only [h1, ite_true, pick8_word_lt]
+          cases hc : (a.word reg c).slt (b.word reg c) with
+          | true => rfl
+          | false =>
+            rw [BitVec.slt_eq_decide] at hc
+            have hge : (b.word reg c).toInt ≤ (a.word reg c).toInt := by
+              exact Int.not_lt.mp (of_decide_eq_false hc)
+            rcases h1 with hlt | ⟨hs, hle⟩
+            · omega
+            · have hab : a.word reg c = b.word reg c := BitVec.eq_of_toInt_eq (by omega)
+              exact sameAtEq_word hs hab
+        · simp only [h1, ite_false]
+          by_cases h2 : rb.2 ≤ ra.1
+          · simp only [h2, ite_true, pick8_word_lt]
+            have hcond : (a.word reg c).slt (b.word reg c) = false := by
+              rw [BitVec.slt_eq_decide]; exact decide_eq_false (by omega)
+            simp only [hcond, Bool.false_eq_true, ite_false]
+          · simp only [h2, ite_false, normMinMax_word]
+      | le =>
+        dsimp only
+        by_cases h1 : ra.2 ≤ rb.1
+        · simp only [h1, ite_true, pick8_word_le]
+          have hcond : (a.word reg c).sle (b.word reg c) = true := by
+            rw [BitVec.sle_eq_decide]; exact decide_eq_true (by omega)
+          simp only [hcond, ite_true]
+        · simp only [h1, ite_false]
+          by_cases h2 : rb.2 < ra.1 ∨ (sameAtEq a b t f = true ∧ rb.2 ≤ ra.1)
+          · simp only [h2, ite_true, pick8_word_le]
+            cases hc : (a.word reg c).sle (b.word reg c) with
+            | false => rfl
+            | true =>
+              rw [BitVec.sle_eq_decide] at hc
+              have hle_ab : (a.word reg c).toInt ≤ (b.word reg c).toInt := of_decide_eq_true hc
+              rcases h2 with hlt | ⟨hs, hle⟩
+              · omega
+              · have hab : a.word reg c = b.word reg c := BitVec.eq_of_toInt_eq (by omega)
+                exact (sameAtEq_word hs hab).symm
+          · simp only [h2, ite_false, normMinMax_word]
+      | eq => exact normMinMax_word .eq a b t f
+    | none => exact normMinMax_word rel a b t f
+  | none => exact normMinMax_word rel a b t f
+
+private theorem or_two_pow_sub_one {q d : Nat} (hq : q < 2^d) :
+    q ||| (2^d - 1) = 2^d - 1 := by
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [Nat.testBit_or, Nat.testBit_two_pow_sub_one]
+  by_cases hi : i < d
+  · simp [hi]
+  · have hge : d ≤ i := by omega
+    have hlt : q < 2^i := Nat.lt_of_lt_of_le hq (Nat.pow_le_pow_right (by omega) hge)
+    simp [hi, Nat.testBit_lt_two_pow hlt]
+
+private theorem bor_high_mask (x : W) {b : Nat} (_hb1 : 1 ≤ b) (hb2 : b < 64) :
+    x ||| BitVec.ofNat 64 (2^64 - 2^b) =
+      (x &&& BitVec.ofNat 64 (2^b - 1)) + BitVec.ofNat 64 (2^64 - 2^b) := by
+  apply BitVec.eq_of_toNat_eq
+  have hx := x.isLt
+  have hpow : 2^64 = (2^(64 - b)) * 2^b := by rw [← Nat.pow_add]; congr 1; omega
+  have h2b_lt : 2^b < 2^64 := Nat.pow_lt_pow_right (by omega) hb2
+  have h2b_pos : 0 < 2^b := Nat.two_pow_pos b
+  have hM_eq : 2^64 - 2^b = (2^(64 - b) - 1) * 2^b := by
+    rw [Nat.sub_one_mul, ← hpow]
+  have hM_lt : 2^64 - 2^b < 2^64 := by omega
+  have hM_div : (2^64 - 2^b) / 2^b = 2^(64 - b) - 1 := by
+    rw [hM_eq, Nat.mul_div_cancel _ h2b_pos]
+  have hM_mod : (2^64 - 2^b) % 2^b = 0 := by
+    rw [hM_eq, Nat.mul_mod_left]
+  have hq_lt : x.toNat / 2^b < 2^(64 - b) := by
+    have hx' : x.toNat < 2^b * 2^(64 - b) := by rw [Nat.mul_comm, ← hpow]; exact hx
+    exact Nat.div_lt_of_lt_mul hx'
+  have hor_div : (x.toNat ||| (2^64 - 2^b)) / 2^b = 2^(64 - b) - 1 := by
+    rw [Nat.or_div_two_pow, hM_div, or_two_pow_sub_one hq_lt]
+  have hor_mod : (x.toNat ||| (2^64 - 2^b)) % 2^b = x.toNat % 2^b := by
+    rw [Nat.or_mod_two_pow, hM_mod, Nat.or_zero]
+  have hor_val : x.toNat ||| (2^64 - 2^b) = (x.toNat % 2^b) + (2^64 - 2^b) := by
+    have hd := (Nat.div_add_mod (x.toNat ||| (2^64 - 2^b)) (2^b)).symm
+    rw [hor_div, hor_mod, Nat.mul_comm, ← hM_eq, Nat.add_comm] at hd
+    exact hd
+  have hand_val : (x &&& BitVec.ofNat 64 (2^b - 1)).toNat = x.toNat % 2^b := by
+    simp only [BitVec.toNat_and, BitVec.toNat_ofNat]
+    rw [Nat.mod_eq_of_lt (a := 2^b - 1) (by omega), Nat.and_two_pow_sub_one_eq_mod]
+  have hr_lt : x.toNat % 2^b < 2^b := Nat.mod_lt _ h2b_pos
+  simp only [BitVec.toNat_or, BitVec.toNat_ofNat, BitVec.toNat_add, hand_val]
+  rw [Nat.mod_eq_of_lt (a := 2^64 - 2^b) hM_lt, hor_val,
+    Nat.mod_eq_of_lt (a := x.toNat % 2^b + (2^64 - 2^b)) (by omega)]
+
+/-- Rewrite two's-complement high-bit OR `a | (2^64 - 2^b)` to `(a & (2^b - 1)) + (2^64 - 2^b)`. -/
+def tidyBorLit (x : Term) (m : Nat) (orig : Term) : Term :=
+  match highMaskBit m with
+  | some k => .add (x.masked (2^k - 1)) (.lit (2^64 - 2^k))
+  | none => orig
+
+private theorem tidyBorLit_word_right (x : Term) (m : Nat) :
+    (tidyBorLit x m (.bor x (.lit m))).word reg c = (Term.bor x (.lit m)).word reg c := by
+  unfold tidyBorLit
+  cases hk : highMaskBit m with
+  | some k =>
+    dsimp only
+    obtain ⟨hk1, hk2, rfl⟩ := highMaskBit_spec hk
+    change (x.masked (2^k - 1)).word reg c + BitVec.ofNat 64 (2^64 - 2^k) =
+      x.word reg c ||| BitVec.ofNat 64 (2^64 - 2^k)
+    rw [Term.masked_word, bor_high_mask _ hk1 hk2]
+  | none => rfl
+
+private theorem tidyBorLit_word_left (m : Nat) (x : Term) :
+    (tidyBorLit x m (.bor (.lit m) x)).word reg c = (Term.bor (.lit m) x).word reg c := by
+  unfold tidyBorLit
+  cases hk : highMaskBit m with
+  | some k =>
+    dsimp only
+    obtain ⟨hk1, hk2, rfl⟩ := highMaskBit_spec hk
+    change (x.masked (2^k - 1)).word reg c + BitVec.ofNat 64 (2^64 - 2^k) =
+      BitVec.ofNat 64 (2^64 - 2^k) ||| x.word reg c
+    rw [Term.masked_word, BitVec.or_comm, bor_high_mask _ hk1 hk2]
+  | none => rfl
+
+def tidyBor (a b : Term) : Term :=
+  match b with
+  | .lit m => tidyBorLit a m (.bor a (.lit m))
+  | _ =>
+    match a with
+    | .lit m => tidyBorLit b m (.bor (.lit m) b)
+    | _ => .bor a b
+
+theorem tidyBor_word (a b : Term) :
+    (tidyBor a b).word reg c = (Term.bor a b).word reg c := by
+  cases b <;> first
+    | exact tidyBorLit_word_right _ _
+    | (cases a <;> first | exact tidyBorLit_word_left _ _ | rfl)
+
+private def termNodes : Term → Nat
+  | .plus a _ | .shl a _ | .shr a _ => termNodes a + 1
+  | .add a b | .sub a b | .mul a b | .band a b | .bor a b | .bxor a b =>
+    termNodes a + termNodes b + 1
+  | .pick _ _ a b t f => termNodes a + termNodes b + termNodes t + termNodes f + 1
+  | _ => 1
+
+private theorem bv_sub_mul (x y z : W) : (x - y) * z = x * z - y * z := by
+  rw [BitVec.sub_eq_add_neg, BitVec.add_mul, BitVec.neg_mul, ← BitVec.sub_eq_add_neg]
+
+private theorem bv_mul_sub (x y z : W) : x * (y - z) = x * y - x * z := by
+  rw [BitVec.sub_eq_add_neg, BitVec.mul_add, BitVec.mul_neg, ← BitVec.sub_eq_add_neg]
+
+/-- Distribute small products over sums and constant offsets so factored
+    linear combinations match expanded ones under `Term.lin`. -/
+def expandMul : Nat → Term → Term → Term
+  | 0, a, b => .mul a b
+  | fuel + 1, a, b =>
+    if termNodes a + termNodes b > 40 then .mul a b
+    else match a, b with
+      | .add u v, _ => .add (expandMul fuel u b) (expandMul fuel v b)
+      | .sub u v, _ => .sub (expandMul fuel u b) (expandMul fuel v b)
+      | .plus u d, _ => .add (expandMul fuel u b) (expandMul fuel (.lit (BitVec.ofInt 64 d).toNat) b)
+      | _, .add u v => .add (expandMul fuel a u) (expandMul fuel a v)
+      | _, .sub u v => .sub (expandMul fuel a u) (expandMul fuel a v)
+      | _, .plus u d => .add (expandMul fuel a u) (expandMul fuel a (.lit (BitVec.ofInt 64 d).toNat))
+      | _, _ => .mul a b
+
+theorem expandMul_word (fuel : Nat) (a b : Term) :
+    (expandMul fuel a b).word reg c = (Term.mul a b).word reg c := by
+  induction fuel generalizing a b with
+  | zero => rfl
+  | succ fuel ih =>
+    unfold expandMul
+    by_cases hbig : termNodes a + termNodes b > 40
+    · simp [hbig]
+    · simp only [hbig, ite_false]
+      split
+      · rename_i u v
+        change (expandMul fuel u b).word reg c + (expandMul fuel v b).word reg c =
+          (u.word reg c + v.word reg c) * b.word reg c
+        rw [ih, ih]; exact BitVec.add_mul.symm
+      · rename_i u v
+        change (expandMul fuel u b).word reg c - (expandMul fuel v b).word reg c =
+          (u.word reg c - v.word reg c) * b.word reg c
+        rw [ih, ih]; exact (bv_sub_mul _ _ _).symm
+      · rename_i u d
+        change (expandMul fuel u b).word reg c +
+            (expandMul fuel (.lit (BitVec.ofInt 64 d).toNat) b).word reg c =
+          (u.word reg c + BitVec.ofInt 64 d) * b.word reg c
+        rw [ih, ih]
+        change u.word reg c * b.word reg c +
+            BitVec.ofNat 64 (BitVec.ofInt 64 d).toNat * b.word reg c = _
+        rw [BitVec.ofNat_toNat, BitVec.setWidth_eq]
+        exact BitVec.add_mul.symm
+      · rename_i u v _ _ _
+        change (expandMul fuel a u).word reg c + (expandMul fuel a v).word reg c =
+          a.word reg c * (u.word reg c + v.word reg c)
+        rw [ih, ih]; exact BitVec.mul_add.symm
+      · rename_i u v _ _ _
+        change (expandMul fuel a u).word reg c - (expandMul fuel a v).word reg c =
+          a.word reg c * (u.word reg c - v.word reg c)
+        rw [ih, ih]; exact (bv_mul_sub _ _ _).symm
+      · rename_i u d _ _ _
+        change (expandMul fuel a u).word reg c +
+            (expandMul fuel a (.lit (BitVec.ofInt 64 d).toNat)).word reg c =
+          a.word reg c * (u.word reg c + BitVec.ofInt 64 d)
+        rw [ih, ih]
+        change a.word reg c * u.word reg c +
+            a.word reg c * BitVec.ofNat 64 (BitVec.ofInt 64 d).toNat = _
+        rw [BitVec.ofNat_toNat, BitVec.setWidth_eq]
+        exact BitVec.mul_add.symm
+      · rfl
+
+def tidySub (a b : Term) : Term :=
+  match a, b with
+  | .lit x, .lit y => .lit ((BitVec.ofNat 64 x - BitVec.ofNat 64 y).toNat)
+  | _, _ => .sub a b
+
+theorem tidySub_word (a b : Term) :
+    (tidySub a b).word reg c = (Term.sub a b).word reg c := by
+  cases a with
+  | lit x =>
+    cases b with
+    | lit y =>
+      change BitVec.ofNat 64 (BitVec.ofNat 64 x - BitVec.ofNat 64 y).toNat =
+        BitVec.ofNat 64 x - BitVec.ofNat 64 y
+      rw [BitVec.ofNat_toNat, BitVec.setWidth_eq]
+    | _ => rfl
+  | _ => rfl
+
 /-- The same word, with masks and sign extensions that do nothing removed. -/
 def _root_.HaleTrace.Term.tidy : Term → Term
   | .plus (.bxor (.band t (.lit m)) (.lit n)) d =>
     if m = 2^32 - 1 ∧ n = 2^31 ∧ d = -(2^31) then t.tidy.widened
     else .plus (.bxor (t.tidy.masked m) (.lit n)) d
-  | .band a (.lit m) => a.tidy.masked m
-  | .band (.lit m) b => b.tidy.masked m
-  | .band a b => .band a.tidy b.tidy
+  | .band a b => tidyBand a.tidy b.tidy
   | .plus a d => .plus a.tidy d
-  | .add a b => .add a.tidy b.tidy
-  | .sub a b => .sub a.tidy b.tidy
+  | .add a b => unsplitMul a.tidy b.tidy
+  | .sub a b => tidySub a.tidy b.tidy
   | .mul a b => .mul a.tidy b.tidy
-  | .bor a b => .bor a.tidy b.tidy
+  | .bor a b => tidyBor a.tidy b.tidy
   | .bxor a b => .bxor a.tidy b.tidy
   | .shl a n => .shl a.tidy n
-  | .shr a n => .shr a.tidy n
-  | .pick n r a b t f => .pick n r a.tidy b.tidy t.tidy f.tidy
+  | .shr a n => tidyShr a.tidy n
+  | .pick n r a b t f => tidyPick n r a.tidy b.tidy t.tidy f.tidy
   | t => t
 
 theorem _root_.HaleTrace.Term.tidy_word (t : Term) : t.tidy.word reg c = t.word reg c := by
@@ -572,13 +1435,59 @@ theorem _root_.HaleTrace.Term.tidy_word (t : Term) : t.tidy.word reg c = t.word 
     rw [ih] at this
     simp only [Term.word, Term.eval] at this ⊢
     rw [this]
-  | case3 a m ih => rw [Term.tidy, Term.masked_word, ih]; rfl
-  | case4 m b other ih =>
-    have eq : Term.tidy (.band (.lit m) b) = b.tidy.masked m := by rw [Term.tidy]; exact other
-    rw [eq, Term.masked_word, ih, BitVec.and_comm]
-    rfl
+  | case3 a b iha ihb =>
+    rw [Term.tidy, tidyBand_word]
+    change a.tidy.word reg c &&& b.tidy.word reg c = a.word reg c &&& b.word reg c
+    rw [iha, ihb]
+  | case5 a b iha ihb =>
+    rw [Term.tidy, unsplitMul_word]
+    change a.tidy.word reg c + b.tidy.word reg c = a.word reg c + b.word reg c
+    rw [iha, ihb]
+  | case6 a b iha ihb =>
+    rw [Term.tidy, tidySub_word]
+    change a.tidy.word reg c - b.tidy.word reg c = a.word reg c - b.word reg c
+    rw [iha, ihb]
+  | case8 a b iha ihb =>
+    rw [Term.tidy, tidyBor_word]
+    change a.tidy.word reg c ||| b.tidy.word reg c = a.word reg c ||| b.word reg c
+    rw [iha, ihb]
+  | case11 a n iha =>
+    rw [Term.tidy, tidyShr_word]
+    change a.tidy.word reg c >>> n = a.word reg c >>> n
+    rw [iha]
+  | case12 n r a b t f iha ihb iht ihf =>
+    rw [Term.tidy, tidyPick_word]
+    change (if r.test n (a.tidy.word reg c) (b.tidy.word reg c) then t.tidy.word reg c else f.tidy.word reg c) =
+      (if r.test n (a.word reg c) (b.word reg c) then t.word reg c else f.word reg c)
+    rw [iha, ihb, iht, ihf]
   | _ =>
     simp only [Term.tidy, Term.word, Term.eval] at *
+    try simp_all
+
+def _root_.HaleTrace.Term.expandProducts : Term → Term
+  | .plus a d => .plus a.expandProducts d
+  | .add a b => .add a.expandProducts b.expandProducts
+  | .sub a b => .sub a.expandProducts b.expandProducts
+  | .mul a b => expandMul 4 a.expandProducts b.expandProducts
+  | .band a b => .band a.expandProducts b.expandProducts
+  | .bor a b => .bor a.expandProducts b.expandProducts
+  | .bxor a b => .bxor a.expandProducts b.expandProducts
+  | .shl a n => .shl a.expandProducts n
+  | .shr a n => .shr a.expandProducts n
+  | .pick n r a b t f =>
+    .pick n r a.expandProducts b.expandProducts t.expandProducts f.expandProducts
+  | t => t
+
+theorem _root_.HaleTrace.Term.expandProducts_word (t : Term) :
+    t.expandProducts.word reg c = t.word reg c := by
+  induction t with
+  | mul a b iha ihb =>
+    rw [Term.expandProducts, expandMul_word]
+    change a.expandProducts.word reg c * b.expandProducts.word reg c =
+      a.word reg c * b.word reg c
+    rw [iha, ihb]
+  | _ =>
+    simp only [Term.expandProducts, Term.word, Term.eval] at *
     try simp_all
 
 /-! ### Memory -/
@@ -2347,13 +3256,17 @@ theorem settle_word (m : Heap) : ∀ {xs ys : List Cell} {gs : List (Term × Ter
     simp only [commit]
     rw [ih hs fun g hg => ok g (by simp [hg]), ok (p.2, v) (by simp)]
 
-def settled (a b : Term) : Bool := alike a b || alike a.tidy b.tidy
+def settled (a b : Term) : Bool :=
+  alike a b || alike a.tidy b.tidy || alike a.tidy.expandProducts b.tidy.expandProducts
 
 theorem settled_word {a b : Term} (h : settled a b = true) : a.word reg c = b.word reg c := by
   simp only [settled, Bool.or_eq_true] at h
-  rcases h with h | h
+  rcases h with (h | h) | h
   · exact alike_word h
   · rw [← Term.tidy_word a, ← Term.tidy_word b]
+    exact alike_word h
+  · rw [← Term.tidy_word a, ← Term.tidy_word b,
+      ← Term.expandProducts_word a.tidy, ← Term.expandProducts_word b.tidy]
     exact alike_word h
 
 /-- Two words are the same on a path: as terms, or by its tests. -/
