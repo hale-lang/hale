@@ -33,6 +33,9 @@ pub(super) fn artifact_root<'a>(row: &'a Value, key: &str) -> Result<&'a str, St
         .is_some_and(|(i, r)| i.parse::<u64>().is_ok() && r.parse::<u64>().is_ok());
     // Bytes and capacity describe the model even when the optional
     // projection inventory has been removed.
+    if role.ends_with("_publish") {
+        return Err(format!("publication {name} cannot certify another role"));
+    }
     if role.ends_with("_observed") {
         return Err(format!(
             "reader comparison {name} cannot certify another role"

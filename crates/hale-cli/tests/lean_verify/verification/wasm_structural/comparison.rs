@@ -118,3 +118,119 @@ fn a_changed_full_reader_keeps_the_sample_total_but_loses_agreement() {
         "{log}"
     );
 }
+
+// This history retains arbitrary words. Publication requires a separate
+// premise about the input. A successful command cannot discharge it.
+#[test]
+fn retained_readings_require_byte_fit_before_caller_publication() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("ring_telemetry.hl", "wasm-history-publication");
+    let path = dir.join("main.hl");
+    let src = fs::read_to_string(&path).unwrap();
+    let (prefix, _) = src.split_once("claims {").unwrap();
+    let law = r#"claims { saved: require refines(all trimSteps, dropOldestSpec); }
+fn tally(log: Readings) -> Int {
+    return match log.node {
+        SampleCell::Empty -> 0,
+        SampleCell::Push(x, rest) -> x + tally(rest),
+    };
+}
+fn main() {
+    let end = Readings { node: SampleCell::Empty };
+    let samples = pushReading(511, pushReading(3, end));
+    println(tally(trimmedDrop(samples, 3)) + tally(trimmedDrop(samples, 2)));
+}"#;
+    fs::write(&path, format!("{prefix}{law}\n")).unwrap();
+    build_derived(&dir);
+    execute(&dir, 1025, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    let bound = &m["sequence_bounds"][0];
+    assert!(bound.get("word_fit").is_none());
+    assert_eq!(
+        bound["conditional_word_fit"]["requires"],
+        json!([
+            {"argument":0,"predicate":"exact_words"}
+        ])
+    );
+    let transfers = a["byte_transfers"].as_array().unwrap();
+    assert_eq!(transfers.len(), 1);
+    let t = &transfers[0];
+    assert_eq!(t["scope"], "caller");
+    assert_eq!(t["bits"], 32);
+    assert_eq!(t["binding"], a["bindings"][0]["theorem"]);
+    audit_results(&dir, "app.wasm", &m, "checked", None);
+    let graph: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("checked/coverage.json")).unwrap()).unwrap();
+    assert_eq!(
+        graph["package"]["claim_rows"][0]["byte_transfers"],
+        a["byte_transfers"]
+    );
+    assert!(graph["roots"].as_array().unwrap().contains(&t["theorem"]));
+    for (key, value) in [
+        ("scope", json!("linked_stores")),
+        ("bits", json!(64)),
+        ("requires", json!(["address_and_room_fit"])),
+        ("theorem", t["binding"].clone()),
+    ] {
+        let mut bad = m.clone();
+        bad["artifact"]["byte_transfers"][0][key] = value;
+        audit_results(
+            &dir,
+            "app.wasm",
+            &bad,
+            key,
+            Some("invalid publication contract"),
+        );
+    }
+    let mut unguarded = m.clone();
+    unguarded["sequence_bounds"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("conditional_word_fit");
+    audit_results(
+        &dir,
+        "app.wasm",
+        &unguarded,
+        "unguarded",
+        Some("invalid publication evidence"),
+    );
+    let mut substituted = m.clone();
+    substituted["artifact"]["bindings"][0]["theorem"] = t["theorem"].clone();
+    audit_results(
+        &dir,
+        "app.wasm",
+        &substituted,
+        "substituted",
+        Some("cannot certify another role"),
+    );
+
+    // Keep the proof valid and all named dependencies intact. Even so,
+    // an extra restriction on the caller's offset changes the contract.
+    let artifact = dir.join("pkg/Artifact.lean");
+    let source = fs::read_to_string(&artifact).unwrap();
+    let (prefix, body) = source.split_once(t["theorem"].as_str().unwrap()).unwrap();
+    let restricted = body
+        .replacen("∀ m b off, Fits 32", "∀ m b off, off = 0 → Fits 32", 1)
+        .replacen("m b off fit", "m b off _zero fit", 1);
+    assert!(restricted.contains("off = 0 → Fits 32"));
+    let changed = format!("{prefix}{}{restricted}", t["theorem"].as_str().unwrap());
+    let digest: String = openssl::sha::sha256(changed.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let mut restricted = m.clone();
+    restricted["files"]["Artifact.lean"] = digest.into();
+    fs::write(artifact, changed).unwrap();
+    audit_results(
+        &dir,
+        "app.wasm",
+        &restricted,
+        "offset",
+        Some("structural observations against the imported package"),
+    );
+}

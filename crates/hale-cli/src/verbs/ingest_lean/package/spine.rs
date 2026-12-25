@@ -2,6 +2,7 @@
 //! A projection, copy theorem or closed command cannot occupy a member slot.
 mod comparison;
 mod framed;
+mod publication;
 mod stream;
 mod update;
 mod word;
@@ -22,6 +23,13 @@ fn initial_words(args: &[Value]) -> Result<Vec<String>, String> {
 pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, String> {
     let a = &m["artifact"];
     let mut groups = BTreeMap::new();
+    let mut transfers = BTreeMap::new();
+    for t in a["byte_transfers"].as_array().into_iter().flatten() {
+        let binding = theorem(t, "binding")?;
+        if transfers.insert(binding, t).is_some() {
+            return Err(format!("duplicate publication for {binding}"));
+        }
+    }
     let mut tests = word::checks(m, ds)?;
     let partial = a["partial_groups"].as_array().into_iter().flatten();
     let members = partial
@@ -656,6 +664,15 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
             input.clone()
         };
         let output = format!("{ns}.Output.image");
+        if let Some(transfer) = transfers.remove(root) {
+            if subset || forwarded == 0 || limit.is_empty() {
+                return Err(format!("unexpected publication for {root}"));
+            }
+            publication::check(
+                &mut tests, ds, bound.ok_or("missing publication bound")?, transfer,
+                row, &extra, &format!("HaleWasm.Heap.Spine.{relation} ({subject} x){state} ({output} ({source}.f{r} x{extra}))")
+            )?;
+        }
         let entry_name = if wrapped {
             format!("{ns}.wrapper")
         } else if inline {
@@ -699,6 +716,9 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{relation} ({subject} x){state} ({ou
                 return Err(format!("invalid unbound member for c_{id}"));
             }
         }
+    }
+    if !transfers.is_empty() {
+        return Err("publication needs a complete recursive binding".into());
     }
     let updates = update::checks(m, ds)?;
     if groups.is_empty() && updates.is_empty() {

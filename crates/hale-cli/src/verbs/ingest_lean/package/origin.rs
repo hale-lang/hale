@@ -14,6 +14,25 @@ impl<'a> Roots<'a> {
         Ok(name)
     }
 
+    pub(super) fn publication(&mut self, row: &'a Value) -> Result<&'a str, String> {
+        let id = super::ordinal(row)?;
+        let f = row["function"]
+            .as_u64()
+            .ok_or("missing publication entry")?;
+        let name = super::theorem(row, "theorem")?;
+        if row
+            != &serde_json::json!({
+                "ordinal":id,"function":f,"theorem":format!("c_{id}_f{f}_publish"),
+                "binding":format!("c_{id}_f{f}_bytes"),"scope":"caller","bits":32,
+                "requires":["conditional_word_fit","address_and_room_fit"]
+            })
+        {
+            return Err(format!("invalid publication contract for {name}"));
+        }
+        self.0.insert(name);
+        Ok(name)
+    }
+
     // Additional evidence for an already linked claim. Reserve its name
     // so a comparison cannot double as a standalone entry or command.
     pub(super) fn comparison(

@@ -7,6 +7,7 @@ mod component;
 mod framed;
 mod lookup;
 mod machine;
+mod publication;
 mod stream;
 mod update;
 use super::*;
@@ -272,6 +273,7 @@ fn images(text: &mut String, p: &Program, k: usize, j: usize, prior: bool) {
 
 #[derive(Default)]
 pub(in super::super::super) struct Components {
+    pub byte_transfers: Vec<serde_json::Value>,
     pub partial_groups: Vec<serde_json::Value>,
     pub words: Vec<serde_json::Value>,
     pub updates: Vec<serde_json::Value>,
@@ -279,7 +281,10 @@ pub(in super::super::super) struct Components {
 
 impl Components {
     pub fn is_empty(&self) -> bool {
-        self.words.is_empty() && self.updates.is_empty() && self.partial_groups.is_empty()
+        self.words.is_empty()
+            && self.updates.is_empty()
+            && self.partial_groups.is_empty()
+            && self.byte_transfers.is_empty()
     }
 }
 
@@ -681,12 +686,13 @@ pub(in super::super::super) fn emit(
             } else {
                 String::new()
             };
+            let run = format!("HaleWasm.Heap.Spine.{relation} ({ns}.{subject}Input.image x){held} ({ns}.Output.image (f{reference} x{args}))");
             writeln!(
                 text,
                 "end {ns}
 open HaleIR.Equations{n} {ns} in
 theorem {root} (x : D{k}){bind} :
-    HaleWasm.Heap.Spine.{relation} ({ns}.{subject}Input.image x){held} ({ns}.Output.image (f{reference} x{args})){limit} := by
+    {run}{limit} := by
 {establish}  have same : f{i} x{args} = f{reference} x{args} := c_{n}.2.2{member}.1 {input} trivial
   rw [← same]
   exact {label}_map x{args}"
@@ -708,6 +714,10 @@ theorem {root} (x : D{k}){bind} :
             }
             entries.push(entry);
             if unbound.is_empty() {
+                publication::emit(
+                    text, &mut helpers.byte_transfers, proof, n, position, &binding,
+                    &run,
+                );
                 bindings.push(binding);
             } else {
                 members.push(binding);

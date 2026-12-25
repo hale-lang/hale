@@ -222,17 +222,23 @@ def frame : HaleWasm.Heap.Spine.Stream :=
         induction(out, p, k, &candidate, &prefix, &history);
         let empty = format!("({history}.Output.image D{}.c{})", a.state, a.empty);
         let member = ".2".repeat(position);
+        let call = format!("HaleWasm.Heap.Spine.Streams artifactBytes {ns}.frame ({ns}.Input.image x) {empty} {vector}");
+        let result = format!("({ns}.Output.image (f{reference} x {vars}))");
         writeln!(out,"theorem _root_.{prefix}_map (x : D{k}) ({vars} : BitVec 64) :
     Streams artifactBytes frame (Input.image x) {empty} {vector} (Output.image (f{i} x {vars})) :=
   {prefix}_all x {} D{}.c{} {}
 end {ns}
 open HaleIR.Equations{n} {ns} in
 theorem {root} (x : D{k}) ({vars} : BitVec 64) :
-    HaleWasm.Heap.Spine.Streams artifactBytes {ns}.frame ({ns}.Input.image x) {empty} {vector}
-      ({ns}.Output.image (f{reference} x {vars})){limit} := by
+    {call}
+      {result}{limit} := by
 {bound}  have same : f{i} x {vars} = f{reference} x {vars} := c_{n}.2.2{member}.1 (x, {tuple}) trivial
   rw [← same]
   exact {prefix}_map x {vars}",regs[0],a.state,a.empty,regs[1..].join(" ")).unwrap();
+        publication::emit(
+            out, &mut components.byte_transfers, proof, n, position, &binding,
+            &format!("{call} {result}"),
+        );
         entries.push(entry);
         bindings.push(binding);
     }

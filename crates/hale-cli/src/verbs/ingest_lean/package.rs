@@ -685,6 +685,20 @@ fn inventory_with_origins<'a>(
                 .unwrap()
                 .push(binding.clone());
         }
+        if a.get("byte_transfers").is_some() {
+            for transfer in rows(a, "byte_transfers")? {
+                let id = ordinal(transfer)?;
+                let name = origins.publication(transfer)?;
+                let row = claims.get_mut(&id).ok_or("missing publication claim")?;
+                if !roots.insert(name) || row["sequence_bound"].get("conditional_word_fit").is_none()
+                    || !rows(row, "bindings")?.iter().any(|b| b["theorem"] == transfer["binding"])
+                {
+                    return Err(format!("invalid publication evidence for {name}"));
+                }
+                row.as_object_mut().unwrap().entry("byte_transfers")
+                    .or_insert_with(||json!([])).as_array_mut().unwrap().push(transfer.clone());
+            }
+        }
         // Per-member theorems remain available for replay. Neither the
         // group's linked verdict nor its public binding follows from them.
         if a.get("partial_groups").is_some() {

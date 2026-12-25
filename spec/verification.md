@@ -3127,6 +3127,19 @@ a conditional inventory entry. No model or linked claim is added.
 A caller using `Ready.write` must still establish the listed predicates
 and a fitting destination.
 
+When a complete Wasm32 recursive binding also carries the capacity,
+`artifact.byte_transfers` can identify a `c_N_fF_publish` theorem for
+that member. Ingestion checks the member execution and the publication
+against the same reference call. Only the publication requires the
+listed input predicates and `Fits 32` for the caller's span, offset
+and unsigned budget. Under those premises `Written` recovers the result
+from the emitted bytes and the full terminal, including a failure after
+a valid prefix. It preserves every address outside the written prefix.
+This contract applies to the caller's memory adapter. The backend still
+owes input mapping, writable ownership, disjointness from live inputs
+and agreement of actual stores, count and terminal. Supplemental roots
+do not contribute another linked claim.
+
 In `plan_ranges.hl`, `expand` requires byte-valued `Literal` fields and
 passes unrestricted `Copy` distances to the window and lookup checks.
 An arbitrary public plan may contain a literal of 511. The producer
