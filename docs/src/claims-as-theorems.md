@@ -693,6 +693,18 @@ that commit atomically and a host that stops on the first error.
 A refusal can change host state. Partial byte writes and the concrete
 error behavior of the runtime require separate evidence.
 
+`tests/lean/verification/ray_crew.hl` draws the same image with two
+`pinned` workers. Each traces every other row and sends a cell's
+position and total to an `Image` locus, which prints after 64 messages.
+Its package has `c_0_sampling_0_crew` in place of the trace: in every
+order of draws, sends and deliveries, the program prints nothing or one
+image, and that image is the reference's for the answers the workers
+took. Start both workers with `first: 0`, or print after 63 messages,
+and the theorem is gone from the package. `claim_crew.hl` splits the
+draws of each cell between three workers instead. The proof is about the
+source. It assumes that a message arrives unchanged and at most once, and
+it doesn't show that every message arrives.
+
 To check the linked Wasm32 command as well, build the same source
 with the same target and supply the emitted module.
 

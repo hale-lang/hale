@@ -19,6 +19,9 @@ mod device;
 mod inferred;
 mod lifecycle;
 mod methods;
+#[path = "../check/lean/native_window.rs"]
+#[allow(dead_code)]
+mod native_window;
 mod origin;
 mod structural;
 mod spine;
@@ -479,6 +482,24 @@ fn inventory_with_origins<'a>(
                             && source.get("entry").is_none()
                             && source["reason"].is_string() => {}
                         _ => return Err(format!("invalid sampled command status for claim {id}")),
+                    }
+                }
+                if let Some(crew) = output.get("crew") {
+                    // Workers have no one order of calls, so the row has
+                    // neither the ordered trace nor its command.
+                    if crew["status"] != "checked"
+                        || theorem(crew, "theorem")? != format!("{name}_crew")
+                        || theorem(crew, "sums")? != format!("{name}_sums")
+                        || crew["entry"] != format!("sweep_{id}_{slot}_crew")
+                        || output["source"]["status"] == "checked"
+                        || output.get("trace").is_some()
+                        || crew["workers"].as_u64().is_none_or(|n| {
+                            n == 0 || crew["threads"].as_u64().is_none_or(|t| t > n)
+                        })
+                        || !roots.insert(theorem(crew, "theorem")?)
+                        || !roots.insert(theorem(crew, "sums")?)
+                    {
+                        return Err(format!("invalid sampled crew for claim {id}"));
                     }
                 }
                 if let Some(frames) = output.get("frames") {
@@ -1150,6 +1171,220 @@ fn inventory_with_origins<'a>(
     }
     inferred::inventory(m, &mut roots)?;
     lifecycle::inventory(m, &mut roots)?;
+    if !a.is_null() {
+        let wasm = a["target"].as_str().unwrap_or_default().starts_with("wasm32-");
+        if a.get("quantized_transfers").is_some() {
+            let mut seen_qt = BTreeSet::new();
+            for row in rows(a, "quantized_transfers")? {
+                let fn_id = row["function"]
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or("invalid linked quantized transfer function")?;
+                let transfer_thm = theorem(row, "transfer")?;
+                let root = origins.read(row, "theorem")?;
+                let scatter = match row["kind"].as_str() {
+                    Some("scatter") => true,
+                    Some("word") => false,
+                    _ => return Err("invalid linked quantized transfer kind".into()),
+                };
+                let model_row = m["external_transfers"]
+                    .as_array()
+                    .and_then(|ts| {
+                        ts.iter().find(|t| {
+                            t["theorem"].as_str() == Some(transfer_thm)
+                                && t["function"].as_u64() == Some(fn_id as u64)
+                                && t.get("written").is_some()
+                                && (t["origin"] == "buffer") == scatter
+                        })
+                    })
+                    .ok_or_else(|| format!("missing written model transfer for {root}"))?;
+                let _ = model_row;
+                let expected =
+                    crate::verbs::buffer_reports::linked_transfer(fn_id, transfer_thm, scatter, wasm);
+                if row != &expected
+                    || root != format!("linked_{transfer_thm}")
+                    || !seen_qt.insert(transfer_thm)
+                    || !roots.contains(format!("carries_{fn_id}").as_str())
+                    || !roots.contains(format!("execution_{fn_id}").as_str())
+                    || !roots.contains(transfer_thm)
+                    || !roots.insert(root)
+                {
+                    return Err(format!("invalid linked quantized transfer {root}"));
+                }
+            }
+        }
+        if a.get("mapped_weights").is_some() {
+            let mut seen_mw = BTreeSet::new();
+            for row in rows(a, "mapped_weights")? {
+                let fn_id = row["function"]
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or("invalid linked mapped_weights function")?;
+                let source_thm = theorem(row, "source")?;
+                let root = origins.read(row, "theorem")?;
+                let out_port = row["output_port"]
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or("invalid linked mapped_weights output_port")?;
+                let eligible: Vec<usize> = serde_json::from_value(row["eligible_ports"].clone())
+                    .map_err(|_| "invalid linked mapped_weights eligible_ports")?;
+                let model_row = m["mapped_weights"]
+                    .as_array()
+                    .and_then(|ms| {
+                        ms.iter().find(|r| {
+                            r["theorem"].as_str() == Some(source_thm)
+                                && r["function"].as_u64() == Some(fn_id as u64)
+                                && r["output_port"].as_u64() == Some(out_port as u64)
+                                && r["eligible_ports"] == row["eligible_ports"]
+                        })
+                    })
+                    .ok_or_else(|| format!("missing model mapped_weights for {root}"))?;
+                let model_disps = model_row["dispatches"]
+                    .as_array()
+                    .map_or(&[][..], Vec::as_slice);
+                let dispatches_val: Vec<Value> = match row.get("dispatches") {
+                    None => {
+                        if !model_disps.is_empty() {
+                            return Err(format!("missing linked mapped dispatches for {root}"));
+                        }
+                        Vec::new()
+                    }
+                    Some(_) => {
+                        let ds = rows(row, "dispatches")?;
+                        if ds.is_empty() || ds.len() != model_disps.len() {
+                            return Err(format!("mismatched linked mapped dispatches for {root}"));
+                        }
+                        for (d, md) in ds.iter().zip(model_disps.iter()) {
+                            let owner = d["owner"].as_u64().ok_or("invalid dispatch owner")?;
+                            let ext = d["external"].as_u64().ok_or("invalid dispatch external")?;
+                            let src = theorem(d, "source")?;
+                            let droot = origins.read(d, "theorem")?;
+                            if md["owner"].as_u64() != Some(owner)
+                                || md["external"].as_u64() != Some(ext)
+                                || md["theorem"].as_str() != Some(src)
+                                || droot != format!("linked_{src}")
+                                || *d != json!({"owner":owner,"external":ext,"source":src,"theorem":droot})
+                                || !roots.contains(src)
+                                || !roots.insert(droot)
+                            {
+                                return Err(format!("invalid linked mapped dispatch {droot}"));
+                            }
+                        }
+                        ds.to_vec()
+                    }
+                };
+                let expected = crate::verbs::buffer_reports::linked_mapped_transfer(
+                    fn_id,
+                    source_thm,
+                    out_port,
+                    &eligible,
+                    &dispatches_val,
+                    wasm,
+                );
+                if row != &expected
+                    || root != format!("linked_{source_thm}")
+                    || !seen_mw.insert(source_thm)
+                    || !roots.contains(format!("carries_{fn_id}").as_str())
+                    || !roots.contains(format!("execution_{fn_id}").as_str())
+                    || !roots.contains(source_thm)
+                    || !roots.insert(root)
+                {
+                    return Err(format!("invalid linked mapped_weights {root}"));
+                }
+            }
+        }
+        if a.get("buffer_pipelines").is_some() {
+            let mut seen_lp = BTreeSet::new();
+            for row in rows(a, "buffer_pipelines")? {
+                let fn_id = row["function"]
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or("invalid linked pipeline function")?;
+                let s1_id = row["stage1"]
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or("invalid linked pipeline stage1")?;
+                let s2_id = row["stage2"]
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or("invalid linked pipeline stage2")?;
+                let mid_port = row["mid_port"]
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or("invalid linked pipeline mid_port")?;
+                let out_port = row["out_port"]
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or("invalid linked pipeline out_port")?;
+                let src_thm = theorem(row, "source")?;
+                let root = origins.read(row, "theorem")?;
+                let model_row = m["buffer_pipelines"]
+                    .as_array()
+                    .and_then(|ps| {
+                        ps.iter().find(|p| {
+                            p["function"].as_u64() == Some(fn_id as u64)
+                                && p["stage1"].as_u64() == Some(s1_id as u64)
+                                && p["stage2"].as_u64() == Some(s2_id as u64)
+                                && p["mid_port"].as_u64() == Some(mid_port as u64)
+                                && p["out_port"].as_u64() == Some(out_port as u64)
+                                && p["theorem"].as_str() == Some(src_thm)
+                        })
+                    })
+                    .ok_or_else(|| format!("missing model buffer_pipeline for {root}"))?;
+                let accel_val = match (row.get("accelerated_stage1"), model_row.get("accelerated_stage1")) {
+                    (None, None) => None,
+                    (Some(acc), Some(macc)) => {
+                        let asrc = theorem(acc, "source")?;
+                        let aroot = origins.read(acc, "theorem")?;
+                        let w_id = acc["wrapper"].as_u64().ok_or("invalid linked accel wrapper")?;
+                        let ext_id = acc["external"].as_u64().ok_or("invalid linked accel external")?;
+                        let success = acc["success_status"]
+                            .as_i64()
+                            .ok_or("invalid linked accel success_status")?;
+                        let expected_acc = json!({
+                            "source": asrc,
+                            "theorem": format!("linked_{asrc}"),
+                            "wrapper": w_id,
+                            "external": ext_id,
+                            "fallback": s1_id,
+                            "success_status": success,
+                            "status": "conditional",
+                            "independent_stage2_saturation_on_untrusted_device": "proved_under_frame",
+                            "recovery_on_device_failure": "proved_under_frame_and_mapped_placement"
+                        });
+                        if macc["theorem"].as_str() != Some(asrc)
+                            || macc["wrapper"].as_u64() != Some(w_id)
+                            || macc["external"].as_u64() != Some(ext_id)
+                            || macc["success_status"].as_i64() != Some(success)
+                            || acc != &expected_acc
+                            || !roots.contains(asrc)
+                            || !roots.insert(aroot)
+                        {
+                            return Err(format!("invalid linked accelerated_stage1 {aroot}"));
+                        }
+                        Some(acc.clone())
+                    }
+                    _ => return Err(format!("mismatched accelerated_stage1 on {root}")),
+                };
+                let expected = crate::verbs::buffer_reports::linked_pipeline_report(
+                    fn_id, s1_id, s2_id, mid_port, out_port, accel_val, wasm,
+                );
+                if row != &expected
+                    || src_thm != format!("pipeline_{fn_id}")
+                    || root != format!("linked_pipeline_{fn_id}")
+                    || !seen_lp.insert(fn_id)
+                    || !roots.contains(format!("carries_{s1_id}").as_str())
+                    || !roots.contains(format!("carries_{s2_id}").as_str())
+                    || !roots.contains(format!("execution_{s1_id}").as_str())
+                    || !roots.contains(format!("execution_{s2_id}").as_str())
+                    || !roots.contains(src_thm)
+                    || !roots.insert(root)
+                {
+                    return Err(format!("invalid linked buffer_pipeline {root}"));
+                }
+            }
+        }
+    }
     if roots.is_empty() {
         return Err("no emitted theorem to ingest".into());
     }
@@ -1184,6 +1419,15 @@ fn inventory_with_origins<'a>(
     }
     if let Some(bp) = m.get("buffer_pipelines") {
         summary["buffer_pipelines"] = bp.clone();
+    }
+    if let Some(qt) = a.get("quantized_transfers") {
+        summary["linked_quantized_transfers"] = qt.clone();
+    }
+    if let Some(lmw) = a.get("mapped_weights") {
+        summary["linked_mapped_weights"] = lmw.clone();
+    }
+    if let Some(lbp) = a.get("buffer_pipelines") {
+        summary["linked_buffer_pipelines"] = lbp.clone();
     }
     Ok((roots, summary))
 }
@@ -1236,6 +1480,93 @@ fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(),
                 return Err(format!(
                     "accelerated pipeline dependency mismatch for {accel_thm}"
                 ));
+            }
+        }
+    }
+    let check_linked_entry = |id: u64| -> Result<String, String> {
+        let entry_name = format!("linked_run_{id}");
+        let carries_name = format!("carries_{id}");
+        let d = declarations
+            .get(&entry_name)
+            .ok_or_else(|| format!("missing definition `{entry_name}`"))?;
+        if !d.proof_uses.contains(&carries_name) {
+            return Err(format!(
+                "linked entry `{entry_name}` does not depend on `{carries_name}`"
+            ));
+        }
+        Ok(entry_name)
+    };
+    for row in m["artifact"]["quantized_transfers"].as_array().into_iter().flatten() {
+        let id = row["function"].as_u64().ok_or("invalid linked transfer function")?;
+        let name = theorem(row, "theorem")?;
+        let transfer = theorem(row, "transfer")?;
+        let entry_name = check_linked_entry(id)?;
+        let exec_name = format!("execution_{id}");
+        let proof = declarations
+            .get(name)
+            .ok_or_else(|| format!("missing theorem `{name}`"))?;
+        if !proof.proof_uses.contains(&entry_name)
+            || !proof.proof_uses.contains(&exec_name)
+            || !proof.proof_uses.contains(transfer)
+        {
+            return Err(format!("linked quantized transfer dependency mismatch for {name}"));
+        }
+    }
+    for row in m["artifact"]["mapped_weights"].as_array().into_iter().flatten() {
+        let id = row["function"].as_u64().ok_or("invalid linked mapped function")?;
+        let name = theorem(row, "theorem")?;
+        let src = theorem(row, "source")?;
+        let entry_name = check_linked_entry(id)?;
+        let exec_name = format!("execution_{id}");
+        let proof = declarations
+            .get(name)
+            .ok_or_else(|| format!("missing theorem `{name}`"))?;
+        if !proof.proof_uses.contains(&entry_name)
+            || !proof.proof_uses.contains(&exec_name)
+            || !proof.proof_uses.contains(src)
+        {
+            return Err(format!("linked mapped_weights dependency mismatch for {name}"));
+        }
+        for d in row["dispatches"].as_array().into_iter().flatten() {
+            let dname = theorem(d, "theorem")?;
+            let dsrc = theorem(d, "source")?;
+            let dproof = declarations
+                .get(dname)
+                .ok_or_else(|| format!("missing theorem `{dname}`"))?;
+            if !dproof.proof_uses.contains(&entry_name) || !dproof.proof_uses.contains(dsrc) {
+                return Err(format!("linked mapped dispatch dependency mismatch for {dname}"));
+            }
+        }
+    }
+    for row in m["artifact"]["buffer_pipelines"].as_array().into_iter().flatten() {
+        let name = theorem(row, "theorem")?;
+        let src = theorem(row, "source")?;
+        let s1 = row["stage1"].as_u64().ok_or("invalid linked pipeline stage1")?;
+        let s2 = row["stage2"].as_u64().ok_or("invalid linked pipeline stage2")?;
+        let e1 = check_linked_entry(s1)?;
+        let e2 = check_linked_entry(s2)?;
+        let ex1 = format!("execution_{s1}");
+        let ex2 = format!("execution_{s2}");
+        let proof = declarations
+            .get(name)
+            .ok_or_else(|| format!("missing theorem `{name}`"))?;
+        for needed in [e1.as_str(), e2.as_str(), ex1.as_str(), ex2.as_str(), src] {
+            if !proof.proof_uses.contains(needed) {
+                return Err(format!("linked pipeline dependency mismatch for {name} -> {needed}"));
+            }
+        }
+        if let Some(acc) = row.get("accelerated_stage1") {
+            let aname = theorem(acc, "theorem")?;
+            let asrc = theorem(acc, "source")?;
+            let aproof = declarations
+                .get(aname)
+                .ok_or_else(|| format!("missing theorem `{aname}`"))?;
+            for needed in [e1.as_str(), e2.as_str(), ex2.as_str(), asrc] {
+                if !aproof.proof_uses.contains(needed) {
+                    return Err(format!(
+                        "linked accelerated pipeline dependency mismatch for {aname} -> {needed}"
+                    ));
+                }
             }
         }
     }
@@ -1425,14 +1756,15 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     let mut origins = origin::Roots::default();
     let (roots, mut summary) = inventory_with_origins(&manifest, &mut origins)?;
     // What ties the interpreted input to the supplied file: the bytes
-    // of a Wasm32 module, or the image, data and reader of a native
-    // linked sampling theorem.
-    let input = if let Some(file) = artifact {
+    // of a Wasm32 module, the image, data and reader of a native linked
+    // sampling theorem, and the resolved windows and rodata of native
+    // linked buffer entries.
+    let (input, native_buffers) = if let Some(file) = artifact {
         let data = fs::read(file).map_err(io)?;
         if summary["artifact_sha256"] != sha(&data) || manifest["artifact"]["size"] != data.len() {
             return Err("linked file does not match the manifest".into());
         }
-        match wasm_input(&summary["target"], &data)? {
+        let primary = match wasm_input(&summary["target"], &data)? {
             Some(check) => Some((
                 "WasmInput.lean",
                 check,
@@ -1445,9 +1777,10 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
                     "could not match the supplied linked file to the imported command image",
                 )
             }),
-        }
+        };
+        (primary, native_buffer_input(&manifest["artifact"], &data)?)
     } else {
-        None
+        (None, None)
     };
     summary["manifest_sha256"] = json!(sha(&bytes));
     summary["artifact_digest_checked"] = json!(artifact.is_some());
@@ -1481,6 +1814,20 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
             .success()
         {
             return Err(refusal.into());
+        }
+    }
+    if let Some(input) = native_buffers {
+        let check = path.join("NativeBufferInput.lean");
+        fs::write(&check, input).map_err(io)?;
+        if !Command::new(&lake)
+            .current_dir(dir)
+            .args(["env", "lean"])
+            .arg(&check)
+            .status()
+            .map_err(io)?
+            .success()
+        {
+            return Err("could not match the supplied native file to imported buffer windows".into());
         }
     }
     check_files(dir, &manifest)?;
@@ -1547,6 +1894,136 @@ fn wasm_input(target: &Value, bytes: &[u8]) -> Result<Option<String>, String> {
     }
     check.push_str("⟩ : HaleWasm.Bytes) := rfl\n");
     Ok(Some(check))
+}
+
+fn native_buffer_input(artifact: &Value, bytes: &[u8]) -> Result<Option<String>, String> {
+    use std::fmt::Write;
+    let target = artifact["target"].as_str().unwrap_or_default();
+    if target.starts_with("wasm32-") {
+        return Ok(None);
+    }
+    let Some(buffers) = artifact["buffers"].as_array() else {
+        return Ok(None);
+    };
+    let linked_rows: Vec<&Value> = buffers
+        .iter()
+        .filter(|row| row["status"] == "linked")
+        .collect();
+    if linked_rows.is_empty() {
+        return Ok(None);
+    }
+    let target_spec = hale_types::target::TargetSpec::parse(target)
+        .map_err(|_| "invalid native buffer artifact target".to_string())?;
+    const LIMIT: u64 = 1024;
+    const RUNTIME_WINDOW: u64 = 128;
+    const RUNTIME: [&str; 3] = [
+        "lotus_arena_create_subregion",
+        "lotus_arena_destroy",
+        "lotus_set_caller_arena",
+    ];
+    let mut resolved_runtime = BTreeMap::new();
+    for name in RUNTIME {
+        if native_window::defined(target_spec, bytes, name, true)? {
+            let w = native_window::window_size(target_spec, bytes, name, true, RUNTIME_WINDOW)?;
+            resolved_runtime.insert(name.to_owned(), w.address);
+        }
+    }
+    let fmt_bytes = |bs: &[u8]| {
+        bs.iter()
+            .map(u8::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut check = String::new();
+    for row in linked_rows {
+        let id = row["function"].as_u64().ok_or("invalid linked buffer function")?;
+        let symbol = row["symbol"].as_str().ok_or("invalid linked buffer symbol")?;
+        let addr = row["address"].as_u64().ok_or("invalid linked buffer address")?;
+        let off = row["offset"].as_u64().ok_or("invalid linked buffer offset")?;
+        let win = row["window"].as_u64().ok_or("invalid linked buffer window")?;
+        let reported_runtime: BTreeMap<String, u64> =
+            serde_json::from_value(row["runtime"]["targets"].clone())
+                .map_err(|_| "invalid linked buffer runtime targets")?;
+        if reported_runtime != resolved_runtime {
+            return Err("linked file runtime targets do not match manifest".into());
+        }
+        let resolved = native_window::window_size(target_spec, bytes, symbol, false, LIMIT)?;
+        if (resolved.bytes.len() as u64) >= LIMIT {
+            return Err("linked buffer entry exceeds reader window limit".into());
+        }
+        if resolved.address != addr
+            || resolved.offset != off
+            || (resolved.bytes.len() as u64) != win
+        {
+            return Err("linked buffer entry mapping does not match manifest".into());
+        }
+        writeln!(
+            check,
+            "example : array_window_{id} = [{}] := rfl",
+            fmt_bytes(resolved.bytes)
+        )
+        .unwrap();
+        if row.get("rodata").is_some() {
+            let mut ro_items = Vec::new();
+            for r in rows(row, "rodata")? {
+                let raddr = r["address"].as_u64().ok_or("invalid rodata address")?;
+                let roff = r["offset"].as_u64().ok_or("invalid rodata offset")?;
+                let expected: [u8; 8] = serde_json::from_value(r["bytes"].clone())
+                    .map_err(|_| "invalid rodata bytes")?;
+                let Some((resolved_off, resolved_word)) =
+                    native_window::readonly_word(target_spec, bytes, raddr)?
+                else {
+                    return Err(
+                        "linked file has no verified read-only word at reported address".into(),
+                    );
+                };
+                if resolved_off != roff || resolved_word != expected {
+                    return Err("linked file rodata mapping does not match manifest".into());
+                }
+                let word = u64::from_le_bytes(resolved_word);
+                ro_items.push(format!("({raddr}, {word})"));
+            }
+            writeln!(
+                check,
+                "example : array_rodata_{id} = [{}] := rfl",
+                ro_items.join(", ")
+            )
+            .unwrap();
+        }
+        if row.get("helpers").is_some() {
+            let mut h_items = Vec::new();
+            for h in rows(row, "helpers")? {
+                let hsym = h["symbol"].as_str().ok_or("invalid helper symbol")?;
+                let haddr = h["address"].as_u64().ok_or("invalid helper address")?;
+                let hoff = h["offset"].as_u64().ok_or("invalid helper offset")?;
+                let hwin = h["window"].as_u64().ok_or("invalid helper window")?;
+                let resolved_h =
+                    native_window::window_size(target_spec, bytes, hsym, false, LIMIT)?;
+                if (resolved_h.bytes.len() as u64) >= LIMIT {
+                    return Err("linked helper window exceeds reader limit".into());
+                }
+                if resolved_h.address != haddr
+                    || resolved_h.offset != hoff
+                    || (resolved_h.bytes.len() as u64) != hwin
+                {
+                    return Err("linked helper mapping does not match manifest".into());
+                }
+                h_items.push(format!("({haddr}, [{}])", fmt_bytes(resolved_h.bytes)));
+            }
+            writeln!(
+                check,
+                "example : array_helpers_{id} = [{}] := rfl",
+                h_items.join(", ")
+            )
+            .unwrap();
+        }
+    }
+    if check.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(format!(
+        "import Main\nset_option maxRecDepth 16384\n{check}"
+    )))
 }
 
 #[cfg(test)]
@@ -2158,5 +2635,98 @@ mod tests {
         assert!(inventory(&manifest)
             .unwrap_err()
             .contains("without a model theorem"));
+    }
+
+    #[test]
+    fn linked_quantized_mapped_and_pipeline_roots_require_matching_model_and_carries_theorems() {
+        use crate::verbs::buffer_reports as br;
+        let targets = BTreeMap::from([("lotus_arena_destroy".to_owned(), 64)]);
+        let b1 = br::linked_ext(
+            1,
+            "stage1",
+            &[1, 2, 3],
+            &targets,
+            [4096, 128, 64],
+            &[json!({"address": 8192, "offset": 256, "bytes": [128, 255, 255, 255, 255, 255, 255, 255]})],
+            &[json!({"function": 0, "symbol": "helper", "address": 4200, "offset": 192, "window": 32})],
+        );
+        let b2 = br::linked(2, "stage2", &[1, 2, 3], &targets, [4300, 320, 64]);
+        let comps = [json!({"slot": 0, "index": 0, "error": [-4, 4]}), json!({"slot": 1, "index": 1, "error": [-4, 4]})];
+        let t1 = br::components(1, &comps, &[], true);
+        let t2 = br::components(2, &comps, &[], true);
+        let mw1 = br::mapped_transfer(1, "transfer_buffer_1", "mapped_transfer_buffer_1", 2, &[0, 1], &[]);
+        let e2e = [json!({"slot": 0, "index": 0, "error": [-8, 8]})];
+        let ranges = [json!({"slot": 0, "index": 0, "range": [0, 255]})];
+        let pipe = br::pipeline_report(
+            9,
+            1,
+            2,
+            &[0, 1, 2],
+            &[2, 3, 4],
+            2,
+            4,
+            &[Some(2), Some(2), Some(2), Some(2), Some(2)],
+            &[(0, Some(0)), (1, Some(0))],
+            &e2e,
+            &ranges,
+            &[0, 1, 3],
+            None,
+        );
+        let lqt1 = br::linked_transfer(1, "transfer_buffer_1", true, false);
+        let lmw1 = br::linked_mapped_transfer(1, "mapped_transfer_buffer_1", 2, &[0, 1], &[], false);
+        let lpipe = br::linked_pipeline_report(9, 1, 2, 2, 4, None, false);
+        let m = json!({
+            "theorems": [],
+            "not_emitted": [],
+            "files": {"Artifact.lean": "sha"},
+            "buffers": [
+                {"function": 1, "theorem": "bounds_1",
+                 "store": {"theorem": "store_1", "little_endian": {"theorem": "bytes_1"},
+                           "words": [{"slot": 0, "index": 0}, {"slot": 1, "index": 1}]},
+                 "execution": {"status": "proved", "theorem": "execution_1"}},
+                {"function": 2, "theorem": "bounds_2",
+                 "store": {"theorem": "store_2", "little_endian": {"theorem": "bytes_2"},
+                           "words": [{"slot": 0, "index": 0}, {"slot": 1, "index": 1}]},
+                 "execution": {"status": "proved", "theorem": "execution_2"}}
+            ],
+            "external_transfers": [t1, t2],
+            "mapped_weights": [mw1],
+            "buffer_pipelines": [pipe],
+            "artifact": {
+                "entries": [],
+                "bindings": [],
+                "buffers": [b1, b2],
+                "quantized_transfers": [lqt1],
+                "mapped_weights": [lmw1],
+                "buffer_pipelines": [lpipe]
+            }
+        });
+        let mut origins = origin::Roots::default();
+        let (roots, summary) = inventory_with_origins(&m, &mut origins).unwrap();
+        for expected in [
+            "carries_1",
+            "carries_2",
+            "linked_transfer_buffer_1",
+            "linked_mapped_transfer_buffer_1",
+            "linked_pipeline_9",
+        ] {
+            assert!(roots.contains(expected), "missing {expected}");
+        }
+        assert_eq!(summary["linked_claims"], 0);
+        assert_eq!(summary["linked_quantized_transfers"], m["artifact"]["quantized_transfers"]);
+        assert_eq!(summary["linked_mapped_weights"], m["artifact"]["mapped_weights"]);
+        assert_eq!(summary["linked_buffer_pipelines"], m["artifact"]["buffer_pipelines"]);
+
+        for mutate in [
+            &(|v: &mut Value| v["artifact"]["quantized_transfers"][0]["theorem"] = json!("transfer_buffer_1")) as &dyn Fn(&mut Value),
+            &|v| v["artifact"]["mapped_weights"][0]["eligible_ports"] = json!([0, 2]),
+            &|v| v["artifact"]["buffer_pipelines"][0]["stage2"] = json!(1),
+            &|v| v["artifact"]["buffers"][1] = json!({"function": 2, "symbol": "stage2", "status": "open", "reason": "unfollowed"}),
+            &|v| v["artifact"]["buffers"][0]["rodata"] = json!([]),
+        ] {
+            let mut bad = m.clone();
+            mutate(&mut bad);
+            assert!(inventory(&bad).is_err());
+        }
     }
 }
