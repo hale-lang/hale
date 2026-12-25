@@ -126,6 +126,40 @@ fn linked(manifest: &Value, dump: &Dump) -> Result<(), String> {
     Ok(())
 }
 
+/// The theorem of a command with workers is about the crew that is named
+/// in the row, and rests on the output theorem and the crew's own sums.
+fn crew(out: &Value, dump: &Dump, sampling: &str, sweep: &str) -> Result<(), String> {
+    let row = &out["crew"];
+    if row.is_null() {
+        return Ok(());
+    }
+    let entry = theorem(row, "entry")?;
+    let sums = theorem(row, "sums")?;
+    let root = proof(dump, theorem(row, "theorem")?)?;
+    let parents = |d: &Decl, consumer: &str| -> Vec<String> {
+        d.bindings
+            .iter()
+            .filter(|b| b.consumer == consumer && !b.provider.contains('.'))
+            .map(|b| b.provider.clone())
+            .collect()
+    };
+    let reduced = proof(dump, sums)?;
+    if row["status"] != "checked"
+        || !definition(dump, entry)
+        || !["HaleIR.Sampling.Fleet.Renders", entry, sweep]
+            .iter()
+            .all(|d| root.type_uses.contains(*d))
+        || !["HaleIR.Sampling.Fleet.Reduced", sweep]
+            .iter()
+            .all(|d| reduced.type_uses.contains(*d))
+        || parents(root, "HaleIR.Sampling.Fleet.source") != [theorem(out, "theorem")?, sums]
+        || parents(reduced, "HaleIR.Sampling.Fleet.reduced") != [sampling]
+    {
+        return Err(format!("sampling crew mismatch for {sampling}"));
+    }
+    Ok(())
+}
+
 /// A native linked sampling theorem is about the package's own image,
 /// data and reader. Find the three again in the linked file, as the
 /// compiler does, and state in Lean that the package's are those. The
@@ -244,6 +278,7 @@ pub(super) fn check(manifest: &Value, dump: &Dump) -> Result<(), String> {
             &[trace],
             source["entry"].as_str(),
         )?;
+        crew(out, dump, name, sweep)?;
         application(&out["variance"], "Rendered.squared", &[out], None)?;
         application(visible, "Visibility.certify", &[out], None)?;
         application(depth, "Visibility.Depth.certified", &[visible], None)?;
