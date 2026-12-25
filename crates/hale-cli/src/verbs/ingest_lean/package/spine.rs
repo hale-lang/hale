@@ -398,13 +398,8 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image x) ({ns}.O
                 .filter(|n| (1 + u64::from(accumulating)..=arguments as u64).contains(n))
                 .ok_or("invalid recursive capacity argument")?;
             let name = theorem(b, "theorem")?;
-            let expected = if slot == 1 {
-                format!("c_{id}_capacity")
-            } else {
-                format!("c_{id}_capacity_arg{slot}")
-            };
             if row["capacity"] != name
-                || name != expected
+                || super::Capacity::theorem_at(id, slot).as_deref() != Some(name)
                 || b["interpretation"] != "unsigned"
                 || b["unit"] != "nonterminal_constructor"
                 || !uses.proof_uses.contains(name)

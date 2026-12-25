@@ -541,6 +541,46 @@ fn linked_ramp_checks_the_peak_even_when_the_count_is_unchanged() {
 }
 
 #[test]
+fn recursive_capacity_uses_the_forwarded_budget_after_the_bias() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("shifted_readings.hl", "wasm-shifted-readings");
+    build(&dir);
+    check_export(&dir, "17\n19\n0\n");
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let b = &m["artifact"]["bindings"][0];
+    assert_eq!(b["forwarded_words"], 2);
+    assert_eq!(b["capacity"], "c_0_capacity_arg2");
+    assert_eq!(m["sequence_bounds"][0]["argument"], 2);
+    assert_eq!(m["sequence_bounds"][0]["theorem"], b["capacity"]);
+    audit_results(&dir, "app.wasm", &m, "checked", None);
+
+    // Both inputs are words. Neither a moved model slot nor a relabelled
+    // linked binding may turn the bias into the output bound.
+    let mut moved = m.clone();
+    moved["sequence_bounds"][0]["argument"] = serde_json::json!(1);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &moved,
+        "wrong_slot",
+        Some("invalid sequence bound"),
+    );
+    let mut renamed = m;
+    renamed["artifact"]["bindings"][0]["capacity"] = serde_json::json!("c_0_capacity");
+    audit_results(
+        &dir,
+        "app.wasm",
+        &renamed,
+        "wrong_root",
+        Some("recursive image evidence"),
+    );
+}
+
+#[test]
 fn carried_capacity_is_not_a_closed_constant() {
     if !available() {
         return;
