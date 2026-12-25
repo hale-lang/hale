@@ -141,11 +141,16 @@ pub(in super::super) fn word_signature(bytes: &[u8], symbol: &str, arity: usize)
     })
 }
 
-// Arena, new word, history, control word. Decline a specialized
+// Arena, new word, history and any control words. Decline a specialized
 // signature without treating this filter as instruction evidence.
-pub(in super::super) fn update_signature(bytes: &[u8], symbol: &str) -> Option<bool> {
+pub(in super::super) fn update_signature(
+    bytes: &[u8],
+    symbol: &str,
+    controls: usize,
+) -> Option<bool> {
     signature(bytes, symbol, |params, results| {
-        params == [0x7f, 0x7e, 0x7f, 0x7e] && results == [0x7f]
+        matches!(params, [0x7f, 0x7e, 0x7f, ws @ ..] if ws.len() == controls && ws.iter().all(|b| *b == 0x7e))
+            && results == [0x7f]
     })
 }
 

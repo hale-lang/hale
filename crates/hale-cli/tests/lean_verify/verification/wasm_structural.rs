@@ -1247,9 +1247,16 @@ fn main() {{
         ),
     )
     .unwrap();
-    // This command observes an invalid header. Only the window-size
-    // calculation also has an independent all-input binding.
-    observed_command(&dir, 2, 8, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12], &[10]);
+    // The invalid header never reaches a copy. Expansion and the
+    // window-size calculation have separate all-input bindings.
+    observed_command(&dir, 2, 8, &[0, 1, 2, 3, 4, 5, 6, 8, 9, 11, 12], &[10, 7]);
+    let m = manifest(&dir);
+    let stream = &m["artifact"]["bindings"][1];
+    assert_eq!(stream["observation"], "stateful-recursive-image");
+    assert_eq!(stream["capacity"], "c_7_capacity");
+    assert_eq!(stream["forwarded_words"], 2);
+    assert_eq!(stream["state"]["arity"], 1);
+    assert!(stream["state"].get("word").is_none());
 
     // An empty-name custom section leaves execution unchanged. Count
     // all of its bytes, even though the proof never reads its payload.
@@ -1833,6 +1840,63 @@ fn retained_stream_binds_the_exact_query_update_and_word_helper() {
     assert!(!open.contains(&serde_json::json!(14)));
     // The other owner of the same update has a different worker.
     assert!(open.contains(&serde_json::json!(9)));
+}
+
+#[test]
+fn a_direct_history_links_the_stored_flags_and_the_complete_tail() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("archive_flags.hl", "wasm-archive-flags");
+    build(&dir);
+    execute(&dir, 84, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    let stream = &a["bindings"][0];
+    let update = &a["state_updates"][0];
+    assert_eq!(stream["symbol"], "scan");
+    assert_eq!(stream["state"]["symbol"], "sample");
+    assert_eq!(stream["state"]["update"], update["update_execution"]);
+    assert!(stream["state"].get("word").is_none());
+    assert_eq!(update["symbol"], "save");
+    assert_eq!(update["arity"], 2);
+    assert!(update.get("pass").is_none());
+    assert!(update.get("pass_symbol").is_none());
+    assert_eq!(stream["capacity"], "c_0_capacity");
+    audit_results(&dir, "app.wasm", &m, "verified", None);
+
+    let mut forged = m.clone();
+    forged["artifact"]["state_updates"][0]["pass_symbol"] = serde_json::json!("save");
+    audit_results(
+        &dir,
+        "app.wasm",
+        &forged,
+        "pass",
+        Some("structural state update mismatch"),
+    );
+    let mut foreign = m.clone();
+    foreign["artifact"]["bindings"][0]["state"]["word"] = update["update_execution"].clone();
+    audit_results(
+        &dir,
+        "app.wasm",
+        &foreign,
+        "word",
+        Some("invalid stream helper"),
+    );
+
+    // Change the shift for channel two. The command only reads the
+    // unmodified first sample. A later echo can observe the changed bit.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x42, 3, 0x88, 0x42, 2, 0x83], 1, 4);
+    execute(&dir, 84, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("Artifact.lean"),
+        "{out} {err}"
+    );
 }
 
 #[test]

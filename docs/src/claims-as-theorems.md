@@ -1700,6 +1700,24 @@ comparison. In both programs the worker assumes live immutable inputs,
 faithful symbols and sufficient arena and stack resources. The caller
 that constructs the initial inputs needs its own proof.
 
+For `expansion` in `tests/lean/verification/zlib.hl`, look for the
+retained `stream` worker, `at` lookup and `put` update. A successful
+copy reads the same distance three times. Each read must use the old
+history, and the next step must receive the history with that byte
+prepended. The proof checks the distance limit, missing-history and
+output-full results too. The capacity bound counts emitted cells.
+It puts no bound on the size of the old history. This binding starts
+at the worker with an empty history and the supplied room and window.
+The closed command that rejects a header is separate evidence.
+
+In `tests/lean/verification/archive_flags.hl`, a sensor stores the low
+bit of each of 16 channels and can replay an earlier sample. The first
+sample prints correctly even if the stored flags are wrong. The proof
+also checks the packed word, the entire copied archive and each echo.
+Both direct updates take two arguments. Neither has a trim pass or a
+checksum helper. If the compiler inlines the update and no separately
+checkable entry survives, this proof path leaves the claim model-only.
+
 The fixed-code literal reader in `tests/lean/verification/literal_run.hl`
 starts at the first code of a block and takes one bit from each input
 cell. It handles adjacent 8- and 9-bit literals without byte alignment.

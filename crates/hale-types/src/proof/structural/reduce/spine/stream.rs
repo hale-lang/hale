@@ -18,7 +18,7 @@ pub struct Stream {
     pub empty: usize,
     pub update: usize,
     pub query: Scalar,
-    pub helper: usize,
+    pub helper: Option<usize>,
     pub initial: Vec<i64>,
     pub arms: Vec<StreamArm>,
     pub helpers: BTreeSet<usize>,
@@ -27,10 +27,10 @@ pub struct Stream {
 
 struct Projection<'p> {
     p: &'p Program,
-    guard: &'p StateGuard,
-    update: usize,
+    worker: usize,
+    update: Option<usize>,
     query: Option<usize>,
-    helper: usize,
+    helper: Option<usize>,
     calls: Calls,
     helpers: BTreeSet<usize>,
     masks: BTreeSet<u64>,
@@ -73,6 +73,13 @@ impl Projection<'_> {
                 self.word(x, d)?;
                 self.word(y, d)?;
             }
+            Branch(_, test, yes, no) => {
+                for x in test.iter() {
+                    self.word(x, d)?;
+                }
+                self.word(yes, d)?;
+                self.word(no, d)?;
+            }
             Apply(i, args) => {
                 let f = self.p.functions.get(*i)?;
                 if f.result != Sort::Word || f.inputs.len() != args.len() {
@@ -83,8 +90,7 @@ impl Projection<'_> {
                         let [Slot(h), words @ ..] = args.as_slice() else {
                             return None;
                         };
-                        if *h != self.guard.state || self.query.replace(*i).is_some_and(|j| j != *i)
-                        {
+                        if *h != 2 || self.query.replace(*i).is_some_and(|j| j != *i) {
                             return None;
                         }
                         for w in words {
@@ -92,7 +98,7 @@ impl Projection<'_> {
                         }
                         agree(&mut self.calls.query, words)?;
                     }
-                    Equations::Return(_) if *i == self.helper => {
+                    Equations::Return(_) if Some(*i) == self.helper => {
                         for x in args {
                             self.word(x, d)?;
                         }
@@ -128,7 +134,7 @@ impl Projection<'_> {
         let Construct(k, tag, fields) = v else {
             return None;
         };
-        if Sort::Data(*k) != self.p.functions[self.guard.worker].result {
+        if Sort::Data(*k) != self.p.functions[self.worker].result {
             return None;
         }
         if fields.is_empty() {
@@ -143,21 +149,31 @@ impl Projection<'_> {
         let [Slot(child), room, Apply(update, xs), rest @ ..] = args.as_slice() else {
             return None;
         };
-        let [value, Slot(state), control] = xs.as_slice() else {
+        let [value, Slot(state), controls @ ..] = xs.as_slice() else {
             return None;
         };
-        if *worker != self.guard.worker
+        if *worker != self.worker
             || *child != tail?
-            || *update != self.update
-            || *state != self.guard.state
+            || self
+                .update
+                .replace(*update)
+                .is_some_and(|old| old != *update)
+            || controls.len() != usize::from(self.helper.is_some())
+            || *state != 2
             || args.len() != self.p.functions[*worker].inputs.len()
         {
             return None;
         }
         self.word(head, d)?;
         self.word(value, d)?;
-        self.word(control, d)?;
-        agree(&mut self.calls.update, &[value.clone(), control.clone()])?;
+        for x in controls {
+            self.word(x, d)?;
+        }
+        let words = std::iter::once(value)
+            .chain(controls)
+            .cloned()
+            .collect::<Vec<_>>();
+        agree(&mut self.calls.update, &words)?;
         let words = std::iter::once(room)
             .chain(rest)
             .cloned()
@@ -177,6 +193,55 @@ impl StateGuard {
     /// carried image, then the remaining words. Entry initializes only
     /// the empty state and an optional suffix of literal registers.
     pub fn stream(&self, p: &Program, member: usize, helper: usize) -> Option<Stream> {
+        if self.state != 2
+            || self.updates.len() != 1
+            || !self.word_helpers(p).iter().any(|(i, _)| *i == helper)
+        {
+            return None;
+        }
+        let update = *self.updates.first()?;
+        self.prepend(p, update)?;
+        let flow = Stream::discover(p, member, Some(helper))?;
+        (flow.worker == self.worker
+            && flow.update == update
+            && flow.state == self.family
+            && flow.empty == self.empty)
+            .then_some(flow)
+    }
+}
+
+impl Stream {
+    /// A direct prepend keeps the entire old history, so it needs
+    /// neither a reset invariant nor an auxiliary arithmetic entry.
+    pub fn direct(p: &Program, member: usize) -> Option<Self> {
+        let flow = Self::discover(p, member, None)?;
+        flow.direct_head(p)?;
+        Some(flow)
+    }
+
+    /// Check both the head expression and identity of the incoming tail.
+    pub fn direct_head<'a>(&self, p: &'a Program) -> Option<(usize, &'a Value)> {
+        let f = p.functions.get(self.update)?;
+        let sort = Sort::Data(self.state);
+        let Ok(Equations::Return(Construct(k, tag, fields))) = &f.equations else {
+            return None;
+        };
+        let [head, Slot(1)] = fields.as_slice() else {
+            return None;
+        };
+        if self.helper.is_some()
+            || f.inputs != [Sort::Word, sort]
+            || f.result != sort
+            || *k != self.state
+            || p.families[*k].variants.get(*tag)?.1 != [Sort::Word, sort]
+            || !straight(head, 0)
+        {
+            return None;
+        }
+        Some((*tag, head))
+    }
+
+    fn discover(p: &Program, member: usize, helper: Option<usize>) -> Option<Self> {
         let f = p.functions.get(member)?;
         let [Sort::Data(input), words @ ..] = f.inputs.as_slice() else {
             return None;
@@ -191,18 +256,25 @@ impl StateGuard {
         let Ok(Equations::Cases(cases)) = &g.equations else {
             return None;
         };
-        if self.state != 2
-            || self.worker != *worker
-            || self.updates.len() != 1
+        let Construct(state, empty, fields) = args.get(2)? else {
+            return None;
+        };
+        if !fields.is_empty()
             || !linear(p, output)
+            || g.inputs.get(2)? != &Sort::Data(*state)
+            || g.inputs
+                .iter()
+                .enumerate()
+                .skip(1)
+                .any(|(i, t)| i != 2 && *t != Sort::Word)
+            || g.inputs.first()? != &Sort::Data(*input)
+            || f.result != g.result
             || words.is_empty()
             || words.iter().any(|s| *s != Sort::Word)
             || args.len() != g.inputs.len()
             || !(3..=31).contains(&args.len())
             || args.first() != Some(&Slot(0))
             || args.get(1) != Some(&Slot(1))
-            || args.get(2) != Some(&Construct(self.family, self.empty, vec![]))
-            || !self.word_helpers(p).iter().any(|(i, _)| *i == helper)
         {
             return None;
         }
@@ -216,12 +288,10 @@ impl StateGuard {
             .iter()
             .map(|x| if let Lit(k) = x { Some(*k) } else { None })
             .collect::<Option<Vec<_>>>()?;
-        let update = *self.updates.first()?;
-        self.prepend(p, update)?;
         let mut plan = Projection {
             p,
-            guard: self,
-            update,
+            worker: *worker,
+            update: None,
             helper,
             query: None,
             calls: Calls::default(),
@@ -254,18 +324,18 @@ impl StateGuard {
                 update,
             });
         }
-        if !arms.iter().any(|a| a.helper.is_some()) {
+        if helper.is_some() && !arms.iter().any(|a| a.helper.is_some()) {
             return None;
         }
-        let query = accumulator::scalar(p, self.worker, plan.query?)?;
-        if query.state != self.family {
+        let query = accumulator::scalar(p, *worker, plan.query?)?;
+        if query.state != *state {
             return None;
         }
         Some(Stream {
             worker: *worker,
-            state: self.family,
-            empty: self.empty,
-            update,
+            state: *state,
+            empty: *empty,
+            update: plan.update?,
             query,
             helper,
             initial,

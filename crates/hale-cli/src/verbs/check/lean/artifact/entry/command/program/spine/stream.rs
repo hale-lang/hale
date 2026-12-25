@@ -10,33 +10,43 @@ use spine::{Step, Stream, StreamArm};
 const LIBRARY: &str =
     include_str!("../../../../../../../../../../../lean/Verification/StructuralStream.lean");
 
-struct Candidate<'a> {
+struct Candidate {
     flow: Stream,
-    update: &'a serde_json::Value,
-    helper: &'a serde_json::Value,
+    update: serde_json::Value,
+    helper: Option<serde_json::Value>,
     nested: BTreeSet<usize>,
 }
 
-fn discover<'a>(
+fn discover(
     n: u32,
     p: &Program,
     member: usize,
-    guard: &spine::StateGuard,
-    components: &'a Components,
+    guard: Option<&spine::StateGuard>,
+    components: &Components,
     bytes: &[u8],
-) -> Option<Candidate<'a>> {
-    let owner = |e: &&serde_json::Value| {
-        e["ordinal"] == n
-            && e["structural_member"] == member
-            && e["structural_worker"] == guard.worker
+) -> Option<Candidate> {
+    let (flow, helper, update) = if let Some(guard) = guard {
+        let owner = |e: &&serde_json::Value| {
+            e["ordinal"] == n
+                && e["structural_member"] == member
+                && e["structural_worker"] == guard.worker
+        };
+        let mut words = components.words.iter().filter(owner);
+        let helper = words.next()?;
+        if words.next().is_some() {
+            return None;
+        }
+        let flow = guard.stream(p, member, helper["structural_helper"].as_u64()? as usize)?;
+        (
+            flow,
+            Some(helper.clone()),
+            components.updates.iter().find(owner)?.clone(),
+        )
+    } else {
+        let flow = Stream::direct(p, member)?;
+        let update = update::direct(n, p, member, &flow, bytes)?;
+        (flow, None, update)
     };
-    let mut words = components.words.iter().filter(owner);
-    let helper = words.next()?;
-    if words.next().is_some() {
-        return None;
-    }
-    let update = components.updates.iter().find(owner)?;
-    let flow = guard.stream(p, member, helper["structural_helper"].as_u64()? as usize)?;
     let f = &p.functions[flow.worker];
     let Sort::Data(k) = f.inputs[0] else {
         return None;
@@ -73,7 +83,7 @@ pub(super) fn emit(
     proof: &Proof<'_>,
     bytes: &[u8],
     out: &mut String,
-    components: &Components,
+    components: &mut Components,
     entries: &mut Vec<serde_json::Value>,
     bindings: &mut Vec<serde_json::Value>,
 ) -> bool {
@@ -87,7 +97,11 @@ pub(super) fn emit(
         .entries
         .iter()
         .map(|(_, i, _)| {
-            let (_, g) = proof.state_guards.iter().find(|(m, _)| m == i)?;
+            let g = proof
+                .state_guards
+                .iter()
+                .find(|(m, _)| m == i)
+                .map(|(_, g)| g);
             discover(n, p, *i, g, components, bytes)
         })
         .collect::<Option<Vec<_>>>()
@@ -96,6 +110,10 @@ pub(super) fn emit(
     };
     if group.is_empty() {
         return false;
+    }
+    if !out.contains(TRACE) {
+        wasm::libraries(out, false);
+        out.push_str(TRACE);
     }
     lookup::library(out);
     if !out.contains(LIBRARY) {
@@ -119,8 +137,17 @@ pub(super) fn emit(
         let vector = lean_list(&regs);
         let ns = format!("LinkedMap{n}_{f}");
         let history = format!("LinkedUpdate{n}_{i}_{}", a.update);
-        let key = label("update", candidate.update);
-        let helper = label("words", candidate.helper);
+        let key = label("update", &candidate.update);
+        let (helper, word_count) = if let Some(h) = &candidate.helper {
+            (
+                label("words", h),
+                p.functions[a.helper.unwrap()].inputs.len(),
+            )
+        } else {
+            update::emit_direct(n, p, *i, a, &candidate.update, out);
+            components.updates.push(candidate.update.clone());
+            ("[]".to_owned(), 0)
+        };
         let prefix = format!("c_{n}_f{f}");
         let root = format!("{prefix}_bytes");
         let copier = copier(p, j);
@@ -131,8 +158,10 @@ pub(super) fn emit(
             "observation":"stateful-recursive-image","structural_member":i,"structural_reference":reference,
             "structural_worker":worker,"copier":copier,"forwarded_words":forwarded,"initial_words":a.initial,
             "state":{"query":q,"symbol":query.name,"arity":count,"empty":a.empty,"family":a.state,
-                "nested":candidate.nested,"update":candidate.update["update_execution"],
-                "word":candidate.helper["word_execution"]}});
+                "nested":candidate.nested,"update":candidate.update["update_execution"]}});
+        if let Some(h) = &candidate.helper {
+            binding["state"]["word"] = h["word_execution"].clone();
+        }
         let mut limit = String::new();
         let mut bound = String::new();
         if let Some(c) = proof
@@ -186,8 +215,7 @@ def entry : ScalarQuery := ⟨{}, {count}⟩",
             out,
             "end Reader
 def frame : HaleWasm.Heap.Spine.Stream :=
-  ⟨entry, {history}.entry, Reader.entry, {history}.{key}, ⟨{helper}, {}⟩⟩",
-            p.functions[a.helper].inputs.len()
+  ⟨entry, {history}.entry, Reader.entry, {history}.{key}, ⟨{helper}, {word_count}⟩⟩"
         )
         .unwrap();
         copy(&prefix, out, p, j);
@@ -247,14 +275,14 @@ fn args(xs: &[Value]) -> String {
 fn updated(a: &Stream, arm: &StreamArm) -> String {
     arm.update
         .as_ref()
-        .map(|ws| format!("(f{} {} x2 {})", a.update, term(&ws[0]), term(&ws[1])))
+        .map(|ws| format!("(f{} {} x2{})", a.update, term(&ws[0]), args(&ws[1..])))
         .unwrap_or_default()
 }
 
 fn transition(
     out: &mut String,
     p: &Program,
-    c: &Candidate<'_>,
+    c: &Candidate,
     prefix: &str,
     history: &str,
     tag: usize,
@@ -287,13 +315,15 @@ fn transition(
             format!("(f{q} x2{us})")
         },
     );
-    let aux = c.helper["word_execution"].as_str().unwrap();
     let word = arm.helper.as_ref().map_or_else(
         || "(0#64)".to_owned(),
         |ws| {
             let us = args(ws);
+            let aux = c.helper.as_ref().unwrap()["word_execution"]
+                .as_str()
+                .unwrap();
             writeln!(facts, "  have score := {aux}_equation{us}").unwrap();
-            format!("(f{}{us})", a.helper)
+            format!("(f{}{us})", a.helper.unwrap())
         },
     );
     let update = c.update["update_execution"].as_str().unwrap();
@@ -301,10 +331,10 @@ fn transition(
     if let Some(ws) = &arm.update {
         writeln!(
             facts,
-            "  have advanceState := ({update} {} x2 {}).2
+            "  have advanceState := ({update} {} x2{}).2
   rw [stateImage] at advanceState",
             term(&ws[0]),
-            term(&ws[1])
+            args(&ws[1..])
         )
         .unwrap();
     }
@@ -315,7 +345,9 @@ fn transition(
         .collect::<String>();
     // An inlined arithmetic operation is checked in the worker plan itself.
     // A retained call must additionally discharge Calls.word with its own equation.
-    write!(rules, ", f{}", a.helper).unwrap();
+    if let Some(helper) = a.helper {
+        write!(rules, ", f{helper}").unwrap();
+    }
     for &k in &a.masks {
         write!(
             rules,
@@ -334,6 +366,14 @@ fn transition(
     if arm.helper.is_some() {
         discharge.push_str(" | refine Calls.word (s := frame) score ?_");
     }
+    // A conditional read can select a sentinel instead of the query result.
+    // Split the update premise with the transition so each branch retains
+    // the exact word used in the recursive state.
+    let (prepare, finish) = if arm.update.is_some() && arm.query.is_some() && a.helper.is_none() {
+        ("  revert advanceState\n", "    all_goals rw [← hb, ← hf]\n    all_goals intro advanceState\n    all_goals first | refine ⟨_, rfl, ?_⟩ | (exfalso; omega)")
+    } else {
+        ("", "    all_goals first | refine ⟨_, rfl, ?_⟩ | (exfalso; omega)\n    all_goals rw [← hb, ← hf]")
+    };
     let rhs = result(&arm.step, history, &next);
     let slot = tag % machine::STAGES_PER_PROOF;
     let group = tag / machine::STAGES_PER_PROOF;
@@ -344,7 +384,7 @@ fn transition(
   simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some] at hs
   rw [hs]
   clear hs
-  generalize hb : artifactBytes = b
+{prepare}  generalize hb : artifactBytes = b
   generalize hf : frame = fr
   simp (config := {{decide := true, ground := true}}) only [evalStream, StreamCall.eval, act,
       Plan.eval, HaleTrace.Test.holds, HaleTrace.Rel.test, HaleTrace.Term.eval, environment,
@@ -356,20 +396,12 @@ fn transition(
   all_goals
     try simp only [show ∀ a : BitVec 64, a &&& (18446744073709551615#64) = a from fun _ => BitVec.and_allOnes, bias]
     repeat' (split <;> try simp only [eq_self, ite_true])
-    all_goals first | refine ⟨_, rfl, ?_⟩ | (exfalso; omega)
-    all_goals rw [← hb, ← hf]
+{finish}
     all_goals repeat' first | {discharge}
     all_goals fail \"could not verify ordered stream actions\"",a.state,vars.join(" ")).unwrap();
 }
 
-fn induction(
-    out: &mut String,
-    p: &Program,
-    k: usize,
-    c: &Candidate<'_>,
-    prefix: &str,
-    history: &str,
-) {
+fn induction(out: &mut String, p: &Program, k: usize, c: &Candidate, prefix: &str, history: &str) {
     let a = &c.flow;
     let i = a.worker;
     let f = &p.functions[i];

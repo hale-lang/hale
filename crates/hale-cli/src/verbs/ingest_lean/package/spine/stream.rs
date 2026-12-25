@@ -67,12 +67,17 @@ pub(super) fn check(
             .ok_or_else(|| format!("missing stream {kind} for {prefix}"))
     };
     let update = component("update", "state_updates", "update_execution")?;
-    let word = component("word", "word_helpers", "word_execution")?;
     let update_id = index(update, "structural_helper")?;
     let prior = format!("LinkedUpdate{id}_{i}_{update_id}");
     let update_key = label("update", update);
-    let word_key = label("words", word);
-    let word_count = index(word, "arity")?;
+    let (word_key, word_count) = match index(update, "arity")? {
+        2 if s.get("word").is_none() => ("[]".to_string(), 0),
+        3 => {
+            let word = component("word", "word_helpers", "word_execution")?;
+            (label("words", word), index(word, "arity")?)
+        }
+        _ => return Err(format!("invalid stream helper for {prefix}")),
+    };
     let induction = format!("{prefix}_all");
     let requires = |a: &str, b: &str| ds.get(a).is_some_and(|d| d.proof_uses.contains(b));
     let calls = |dep: &str| {

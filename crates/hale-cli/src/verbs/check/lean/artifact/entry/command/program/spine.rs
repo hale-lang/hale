@@ -298,7 +298,7 @@ pub(in super::super::super) fn emit(
             lookup::emit(n, proof, bytes, text, entries, bindings);
             continue;
         };
-        if stream::emit(n, proof, bytes, text, &helpers, entries, bindings) {
+        if stream::emit(n, proof, bytes, text, &mut helpers, entries, bindings) {
             continue;
         }
         let copier = copier(program, j);

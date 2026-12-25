@@ -7526,13 +7526,21 @@ arguments, state changes and result. A separate claim on the helper
 itself keeps its own entry and binding.
 
 The optional `artifact.state_updates` array records a retained history
-update reached from the same kind of structural worker. Its source
-arguments are a word, a history and a control word. The `update_execution`
+update reached from the same structural worker. The `update_execution`
 root pairs source execution with `HaleWasm.Heap.Spine.Updates` on the
-same arguments and complete result image. It quantifies over arbitrary
-well-formed histories, including nonempty histories at the reset value.
+same arguments and complete result image, for arbitrary well-formed
+histories. The source arity determines the required evidence.
 
-One path returns the empty constructor directly. On the other path,
+A direct prepend (arity 2) takes a word and a history. It computes a
+head from the word and links the original history as its tail. The
+checked action has no forwarded control word. The proof requires the
+linked copy of the entire new row and tail. The history entry names
+the prepend itself. Both `pass` and `pass_symbol` must be absent.
+Ingestion requires a binding for the enclosing worker and checks the
+member, worker and update calls in the same source projection.
+
+A guarded prepend (arity 3) also takes a control word. Its reset path
+returns the empty constructor even on nonempty input. On the other path,
 the source branch excludes the reset value, discharging the input
 condition of a guarded recursive pass. The proof checks the actual
 pass arguments, each recursive transition, the new head, the link to
@@ -7547,8 +7555,11 @@ A Wasm32 `stateful-recursive-image` binding connects a whole
 structural law to a retained worker over a finite constructor input,
 a history and word registers. Its `state` record identifies the query
 (index, symbol and arity), the history family and empty tag, any
-additional child families, and the `update_execution` and
-`word_execution` roots of the same member and worker. The worker
+additional child families and the `update_execution` root. A guarded
+stream also identifies the `word_execution` root of the same member
+and worker. For a direct prepend the `word` key must be absent. The
+checked frame then has an empty helper name and zero helper arity.
+The worker
 receives the input, the first forwarded word, the history, the other
 forwarded words and the literal suffix in `initial_words`. The initial
 history is the indicated empty constructor. Entry arity excludes the
@@ -7561,7 +7572,9 @@ decoded plan against the supplied bytes, including the returned tag
 and every field. `Calls` checks the ordered calls on each taken path.
 Repeated queries use identical arguments on the same immutable
 history, even after the next history has been computed. Only that
-update result may feed the recursive call. Inlined word calculations
+update result may feed the recursive call. When a source guard selects
+a query result or a sentinel, the same selection must hold for the
+output and the operands of the corresponding update. Inlined word calculations
 are checked in the worker plan. A retained word call requires a proof
 of its result at the actual operands. The resulting output includes
 the complete copied tail and the terminal status. A terminal input

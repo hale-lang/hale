@@ -18,7 +18,7 @@ pub(super) fn emit(
         for &i in &guard.updates {
             let symbol = &p.functions[i].name;
             if !candidate(bytes, &copy_name)
-                || buffer::update_signature(bytes, symbol) != Some(true)
+                || buffer::update_signature(bytes, symbol, 1) != Some(true)
             {
                 continue;
             }
@@ -101,4 +101,91 @@ end {ns}"
             updates.push(entry);
         }
     }
+}
+
+// A direct prepend has no control register or recursive pass. Only
+// offer it as part of a complete stream candidate with a retained query.
+pub(super) fn direct(
+    n: u32,
+    p: &Program,
+    member: usize,
+    flow: &spine::Stream,
+    bytes: &[u8],
+) -> Option<serde_json::Value> {
+    let i = flow.update;
+    let symbol = &p.functions[i].name;
+    let copier = copier(p, flow.state);
+    if !candidate(bytes, &copier) || buffer::update_signature(bytes, symbol, 0) != Some(true) {
+        return None;
+    }
+    Some(json!({"profile":"structural-update","symbol":symbol,
+        "arity":2,"abi":"hale-arena","evidence":"instruction-semantics",
+        "ordinal":n,"structural_member":member,"structural_worker":flow.worker,
+        "structural_helper":i,"update_execution":format!("structural_update_{n}_{member}_{i}"),
+        "copier":copier,"requires":REQUIRES}))
+}
+
+pub(super) fn emit_direct(
+    n: u32,
+    p: &Program,
+    member: usize,
+    flow: &spine::Stream,
+    entry: &serde_json::Value,
+    out: &mut String,
+) {
+    let (tag, head) = flow.direct_head(p).expect("projected direct history");
+    let i = flow.update;
+    let k = flow.state;
+    let value = term(head);
+    let ns = format!("LinkedUpdate{n}_{member}_{i}");
+    let root = entry["update_execution"].as_str().unwrap();
+    let key = crate::verbs::lean_evidence::label("update", entry);
+    let fields = layout(p, k);
+    writeln!(
+        out,
+        "\nnamespace {ns}\nopen HaleWasm HaleWasm.Heap.Spine HaleIR.Equations{n}"
+    )
+    .unwrap();
+    images(out, p, k, k, false);
+    writeln!(
+        out,
+        "def {key} : List Nat := {}
+def entry : HaleWasm.Heap.Spine.Entry := ⟨{key},{},{fields},{fields},0⟩",
+        lean_list(p.functions[i].name.as_bytes()),
+        lean_list(copier(p, k).as_bytes())
+    )
+    .unwrap();
+    copy(root, out, p, k);
+    writeln!(
+        out,
+        "
+set_option cbv.maxSteps 1000000
+set_option maxRecDepth 32768
+set_option linter.unusedSimpArgs false
+theorem action (x0 : BitVec 64) :
+    act [x0] ((readPrepend artifactBytes {key} entry).getD .reject) =
+      some (.resume [] (some ⟨{tag},[some {value},none]⟩)) := by
+  conv => lhs; arg 2; checkedPlan"
+    )
+    .unwrap();
+    accumulator::simplify_action(
+        out,
+        ", BitVec.and_comm, BitVec.or_comm, BitVec.xor_comm, BitVec.mul_comm",
+        "direct history update",
+    );
+    writeln!(
+        out,
+        "
+theorem _root_.{root} (x0 : BitVec 64) (h : D{k}) :
+    HaleIR.Structural.Runs source (.call (.r{i} x0 h)) (f{i} x0 h) ∧
+    Updates artifactBytes {key} entry [x0] (Input.image h) (Output.image (f{i} x0 h)) := by
+  refine ⟨run_{i} x0 h, ?_⟩
+  have same : Input.image h = Output.image h := by
+    induction h <;> simp_all only [Input.image, Output.image]
+  rw [same]
+  exact .prepend (r := ⟨{tag},[some {value},none]⟩) rfl (action x0) rfl
+    ({root}_copy (D{k}.c{tag} {value} h))
+end {ns}"
+    )
+    .unwrap();
 }
