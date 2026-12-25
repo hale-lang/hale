@@ -1,0 +1,49 @@
+// Classify scores into twelve low buckets and four high ones. The
+// footer is an ordinary record and undergoes the same adjustment.
+type Scores { node: Score = Score::End; }
+type Score = enum { End, Mark(Int, Scores) };
+type Buckets { node: Bucket = Bucket::End; }
+type Bucket = enum { End, Code(Int, Buckets) };
+type Results { node: Grade = Grade::End; }
+type Grade = enum { End, Rank(Int, Int, Results) };
+
+fn classify(xs: Scores) -> Buckets {
+    return match xs.node {
+        Score::End -> Buckets { node: Bucket::Code(25, Buckets { node: Bucket::End }) },
+        Score::Mark(x, rest) -> Buckets { node: Bucket::Code((x & 15) + 1, classify(rest)) },
+    };
+}
+fn award(xs: Buckets) -> Results {
+    return match xs.node {
+        Bucket::End -> Results { node: Grade::End },
+        Bucket::Code(b, rest) -> Results {
+            node: Grade::Rank((b & 31) + 3, if (b & 31) < 13 { 1 } else { 2 }, award(rest)),
+        },
+    };
+}
+fn grade(xs: Scores) -> Results { return award(classify(xs)); }
+
+fn expected(xs: Scores) -> Results {
+    return match xs.node {
+        Score::End -> Results { node: Grade::Rank(28, 2, Results { node: Grade::End }) },
+        Score::Mark(x, rest) -> Results {
+            node: Grade::Rank((x & 15) + 4, if (x & 15) < 12 { 1 } else { 2 }, expected(rest)),
+        },
+    };
+}
+group submissions = { grade };
+claims {
+    scores: require refines(all submissions, expected);
+}
+
+fn count(xs: Results) -> Int {
+    return match xs.node {
+        Grade::End -> 0,
+        Grade::Rank(n, level, rest) -> 1 + count(rest),
+    };
+}
+fn main() {
+    let tail = Scores { node: Score::Mark(271, Scores { }) };
+    let xs = Scores { node: Score::Mark(-16, tail) };
+    println(count(grade(xs)));
+}
