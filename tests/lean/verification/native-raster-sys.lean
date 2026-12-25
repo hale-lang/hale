@@ -47,3 +47,15 @@ example :
 
 example : fold (.shr (.lit (2^64 + 8)) 1) = .lit 4 := by decide +kernel
 example : fold (.shl (.lit (2^63 + 1)) 1) = .lit 2 := by decide +kernel
+
+/-! A RIP-relative load of a runtime guard word (`mov rax, [rip + 0x1000]; call`)
+    emits `.load (.image 8199) 8` when `rodata` is empty and is read as zero. -/
+
+private def guarded : List Nat :=
+  [0x48, 0x8b, 0x05, 0x00, 0x10, 0x00, 0x00, 0xe8, 0, 0, 0, 0]
+
+example :
+    ((reach ((sys []).arch (image guarded)) [(8199, 8)] none 16 0
+        (tidy ((sys []).arch (image guarded)) {sp := depth}) 0).map
+      fun (p, s, _) => (p, s.get 0)) = some (7, .lit 0) := by
+  decide +kernel

@@ -248,3 +248,17 @@ example :
     [HaleTrace.Quantized.storesOnly (s := rwShape) [] [1, 2] 1 rwRoutine goodOutTree,
      HaleTrace.Quantized.storesOnly (s := rwShape) [] [1, 2] 1 rwRoutine rogueInputStoreTree] =
     [true, false] := by decide +kernel
+
+-- An x86-64 RIP-relative word load (`mov rax, [rip + 0x1000]; ret` at 0x1000)
+-- resolves to `.lit` when supplied in `rodata`, and falls through to
+-- `.step (.load (.image 0x2007) 8)` when `rodata` is empty (preserving guard-word
+-- and table readers).
+example :
+    (match followSysVExt 0x1000 [] [] [(0x2007, 99)] []
+        [0x48, 0x8b, 0x05, 0x00, 0x10, 0x00, 0x00, 0xc3] with
+     | .ret (.lit 99) => true
+     | _ => false) &&
+    (match followSysVExt 0x1000 [] [] [] []
+        [0x48, 0x8b, 0x05, 0x00, 0x10, 0x00, 0x00, 0xc3] with
+     | .step (.load (.image 0x2007) 8) (.ret (.read 0)) => true
+     | _ => false) = true := by decide +kernel

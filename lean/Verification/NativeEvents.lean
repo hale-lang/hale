@@ -313,6 +313,15 @@ def State.entry (s : State) (a : Term) (bytes : Nat) : Option Term := do
   return ((List.range m).zip rows).foldr
     (fun (k, w) rest => .pick 8 .eq i (.lit k) (.lit w) rest) (.lit 0)
 
+/-- A verified 64-bit word from immutable `rodata` at an image address. -/
+def State.rodataWord (s : State) (a : Term) (bytes : Nat) : Option Term := do
+  guard (bytes == 8)
+  let addr ← match a with
+    | .image addr => some addr
+    | .plus (.image base) off => some (base + off)
+    | _ => none
+  return .lit (← s.rodata.lookup addr)
+
 /-- A load. The frame answers from what this function stored there,
     direct image constants from verified `rodata`, and bounded table
     loads from `tables`. -/
@@ -322,15 +331,14 @@ def State.load (s : State) (a : Term) (bytes r : Nat) (pc : Nat) : Option Next :
     let (n,v) ← s.frame.lookup o
     guard (n == bytes)
     return .go pc (s.put r v)
-  | .image addr => do
-    guard (bytes == 8)
-    let w ← s.rodata.lookup addr
-    return .go pc (s.put r (.lit w))
   | a =>
-    match s.entry a bytes with
+    match s.rodataWord a bytes with
     | some v => some (.go pc (s.put r v))
-    | none => some (.emit (.load a bytes) pc
-      ({s with site := s.site+1, widths := (s.site,bytes) :: s.widths}.put r (.read s.site)))
+    | none =>
+      match s.entry a bytes with
+      | some v => some (.go pc (s.put r v))
+      | none => some (.emit (.load a bytes) pc
+        ({s with site := s.site+1, widths := (s.site,bytes) :: s.widths}.put r (.read s.site)))
 
 /-- An instruction that reads `bytes` bytes of memory and goes on with
     the value, zero-extended. -/
@@ -341,12 +349,11 @@ def State.fetch (s : State) (a : Term) (bytes : Nat) (f : State → Term → Sta
     let (n,v) ← s.frame.lookup o
     guard (n == bytes)
     return .go pc (f s v)
-  | .image addr => do
-    guard (bytes == 8)
-    let w ← s.rodata.lookup addr
-    return .go pc (f s (.lit w))
-  | a => some (.emit (.load a bytes) pc
-      (f {s with site := s.site+1, widths := (s.site,bytes) :: s.widths} (.read s.site)))
+  | a =>
+    match s.rodataWord a bytes with
+    | some v => some (.go pc (f s v))
+    | none => some (.emit (.load a bytes) pc
+        (f {s with site := s.site+1, widths := (s.site,bytes) :: s.widths} (.read s.site)))
 
 /-- A comparison with a literal. A value zero-extended from a load of
     one or two bytes is compared at that load's width, and such a record
@@ -406,13 +413,12 @@ def State.fetch2 (s : State) (a : Term) (f : State → Term → Term → State) 
     let (m,y) ← s.frame.lookup (o+8)
     guard (n == 8 && m == 8)
     return .go pc (f s x y)
-  | .image addr => do
-    let x ← s.rodata.lookup addr
-    let y ← s.rodata.lookup (addr + 8)
-    return .go pc (f s (.lit x) (.lit y))
-  | a => some (.emit2 (.load a 8) (.load (a.offset 8) 8) pc
-      (f {s with site := s.site+2, widths := (s.site+1,8) :: (s.site,8) :: s.widths}
-        (.read s.site) (.read (s.site+1))))
+  | a =>
+    match s.rodataWord a 8, s.rodataWord (a.offset 8) 8 with
+    | some x, some y => some (.go pc (f s x y))
+    | _, _ => some (.emit2 (.load a 8) (.load (a.offset 8) 8) pc
+        (f {s with site := s.site+2, widths := (s.site+1,8) :: (s.site,8) :: s.widths}
+          (.read s.site) (.read (s.site+1))))
 
 /-- Two words to memory, the first at the lower address. -/
 def State.store2 (s : State) (a : Term) (x y : Term) (pc : Nat) : Option Next := do
@@ -659,15 +665,17 @@ def State.fetchQuad (s : State) (wide : Bool) (a : Term) (f : State → Quad →
       guard (n == 8)
       return v
     return .go pc (f s (← word 0, ← word 1, ← word 2, ← word 3))
-  | .image addr => do
-    let word (i : Int) : Option Term := do
-      return .lit (← s.rodata.lookup (addr + 8 * i))
-    return .go pc (f s (← word 0, ← word 1, ← word 2, ← word 3))
   | a =>
-    let site := s.site
-    some (.emits ((List.range 4).map fun i : Nat => .load (a.offset (8 * i)) 8) pc
-      (f {s with site := site+4, widths := (List.range 4).map (fun i => (site+i,8)) ++ s.widths}
-        (.read site, .read (site+1), .read (site+2), .read (site+3))))
+    let ro : Option Quad := do
+      return (← s.rodataWord a 8, ← s.rodataWord (a.offset 8) 8,
+              ← s.rodataWord (a.offset 16) 8, ← s.rodataWord (a.offset 24) 8)
+    match ro with
+    | some q => some (.go pc (f s q))
+    | none =>
+      let site := s.site
+      some (.emits ((List.range 4).map fun i : Nat => .load (a.offset (8 * i)) 8) pc
+        (f {s with site := site+4, widths := (List.range 4).map (fun i => (site+i,8)) ++ s.widths}
+          (.read site, .read (site+1), .read (site+2), .read (site+3))))
 
 /-- Four words to memory, or two, in the order of their addresses. -/
 def State.storeQuad (s : State) (wide : Bool) (a : Term) (q : Quad) (pc : Nat) : Option Next := do
