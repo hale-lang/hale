@@ -24,14 +24,19 @@ pub(super) fn check(
         .ok_or("missing byte reference")?;
     let budget = bound["argument"].as_u64().ok_or("missing byte capacity")?;
     let capacity = theorem(bound, "theorem")?;
-    let fit = &bound["conditional_word_fit"];
-    let (implication, _) = byte_output::conditions(fit, id, capacity)?;
+    let (ready, premises) = if let Some(fit) = bound.get("word_fit") {
+        (theorem(fit, "theorem")?, &[][..])
+    } else {
+        let fit = &bound["conditional_word_fit"];
+        let (ready, _) = byte_output::conditions(fit, id, capacity)?;
+        (ready, rows(fit, "requires")?)
+    };
     let decl = ds.get(root).ok_or("missing publication theorem")?;
     if row["capacity"] != capacity
         || transfer["binding"] != output
         || ![
             output,
-            implication,
+            ready,
             "HaleIR.Structural.Output.Ready.write",
             &format!("{ns}.returns_{i}"),
             &format!("{ns}.run_{i}"),
@@ -43,7 +48,7 @@ pub(super) fn check(
     }
     // conditions has checked the canonical slot and family numbers.
     let mut assumptions = String::new();
-    for h in rows(fit, "requires")? {
+    for h in premises {
         let slot = h["argument"].as_u64().ok_or("missing byte argument")?;
         let arg = if slot == 0 {
             "x".to_owned()

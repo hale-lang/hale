@@ -14,17 +14,26 @@ impl<'a> Roots<'a> {
         Ok(name)
     }
 
-    pub(super) fn publication(&mut self, row: &'a Value) -> Result<&'a str, String> {
+    pub(super) fn publication(
+        &mut self,
+        row: &'a Value,
+        conditional: bool,
+    ) -> Result<&'a str, String> {
         let id = super::ordinal(row)?;
         let f = row["function"]
             .as_u64()
             .ok_or("missing publication entry")?;
         let name = super::theorem(row, "theorem")?;
+        let requires = if conditional {
+            serde_json::json!(["conditional_word_fit", "address_and_room_fit"])
+        } else {
+            serde_json::json!(["address_and_room_fit"])
+        };
         if row
             != &serde_json::json!({
                 "ordinal":id,"function":f,"theorem":format!("c_{id}_f{f}_publish"),
                 "binding":format!("c_{id}_f{f}_bytes"),"scope":"caller","bits":32,
-                "requires":["conditional_word_fit","address_and_room_fit"]
+                "requires":requires
             })
         {
             return Err(format!("invalid publication contract for {name}"));

@@ -14,12 +14,24 @@ pub(super) fn emit(
     run: &str,
 ) {
     let Some(bound) = &proof.capacity else { return };
-    let Some(premises) = byte_premises(proof) else {
+    let Some(capacity) = binding.get("capacity").and_then(|v| v.as_str()) else {
         return;
     };
-    if binding.get("capacity").is_none() {
+    let (ready, premises, requires) = if proof.bytes.as_ref().is_some_and(|p| p.unconditional()) {
+        (
+            format!("{capacity}_bytes"),
+            &[][..],
+            json!(["address_and_room_fit"]),
+        )
+    } else if let Some(slots) = byte_premises(proof) {
+        (
+            "conditionalReady".to_string(),
+            slots,
+            json!(["conditional_word_fit", "address_and_room_fit"]),
+        )
+    } else {
         return;
-    }
+    };
     let (id, i, _) = &proof.entries[position];
     let f = id.index();
     let label = format!("c_{n}_f{f}");
@@ -69,7 +81,7 @@ theorem {root}{bind} :
         Written stream (f{reference} {args}) m after 32 b off {room}.toNat) := by
   refine ⟨({label}_bytes {args}).1, ?_⟩
   intro{hypotheses} m b off fit
-  have ready := conditionalReady{member}.1 {args}{hypotheses}
+  have ready := {ready}{member}.1 {args}{hypotheses}
   obtain ⟨after, wrote, valid⟩ := ready.write (run_{i} {args}) m fit
   have same : f{i} {args} = f{reference} {args} := returns_{i} ({tuple}) trivial
   rw [same] at wrote
@@ -78,6 +90,6 @@ theorem {root}{bind} :
     .unwrap();
     transfers.push(json!({
         "ordinal": n, "function": f, "theorem":root, "binding":binding["theorem"],
-        "scope":"caller", "bits":32, "requires":["conditional_word_fit","address_and_room_fit"]
+        "scope":"caller", "bits":32, "requires":requires
     }));
 }

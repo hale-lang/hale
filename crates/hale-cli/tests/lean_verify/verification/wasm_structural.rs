@@ -2510,6 +2510,8 @@ fn stored_compositions_keep_all_original_laws_and_capacity_slots() {
     assert_eq!(a["coverage"]["whole_program"], false);
     let rows = a["bindings"].as_array().unwrap();
     assert_eq!(rows.len(), 4);
+    let transfers = a["byte_transfers"].as_array().unwrap();
+    assert_eq!(transfers.len(), 2);
     for (n, (name, arity)) in [("corrupt", 1), ("scan", 6), ("stream", 7), ("stream", 7)]
         .into_iter()
         .enumerate()
@@ -2518,6 +2520,10 @@ fn stored_compositions_keep_all_original_laws_and_capacity_slots() {
         assert_eq!(rows[n]["symbol"], name);
         assert_eq!(a["entries"][n]["arity"], arity);
         if n >= 2 {
+            let t = &transfers[n - 2];
+            assert_eq!(t["ordinal"], n);
+            assert_eq!(t["binding"], rows[n]["theorem"]);
+            assert_eq!(t["requires"], serde_json::json!(["address_and_room_fit"]));
             assert_eq!(rows[n]["capacity"], format!("c_{n}_capacity"));
             assert_eq!(rows[n]["initial_offset"], 0);
             assert_eq!(rows[n]["forwarded_words"], 1);

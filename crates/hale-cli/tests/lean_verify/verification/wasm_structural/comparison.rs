@@ -22,6 +22,7 @@ fn both_entries_use_the_same_readings_including_incomplete_samples() {
     assert_eq!(rows.len(), 1);
     let row = &rows[0];
     assert_eq!(row["symbol"], "sample");
+    assert!(m["artifact"].get("byte_transfers").is_none());
     assert_eq!(row["capacity"], "c_0_capacity");
     let peer = &row["reader_comparison"];
     assert_eq!(peer["symbol"], "collect");
@@ -233,4 +234,51 @@ fn main() {
         "offset",
         Some("structural observations against the imported package"),
     );
+}
+
+#[test]
+fn masked_measurements_discharge_the_byte_premise_for_all_readings() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("paired_readings.hl", "wasm-measurement-bytes");
+    let path = dir.join("main.hl");
+    let original = fs::read_to_string(&path).unwrap();
+    // Both readers retain the low eight bits. Their printed observations
+    // agree with the wider program, which lacks a byte guarantee.
+    fs::write(path, original.replace("4095", "255")).unwrap();
+    build_derived(&dir);
+    execute(&dir, 180, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert!(m["sequence_bounds"][0].get("word_fit").is_some());
+    assert_eq!(
+        a["byte_transfers"][0]["requires"],
+        json!(["address_and_room_fit"])
+    );
+    assert_eq!(
+        a["byte_transfers"][0]["binding"],
+        a["bindings"][0]["theorem"]
+    );
+    audit_results(&dir, "app.wasm", &m, "checked", None);
+    let mut missing = m.clone();
+    missing["sequence_bounds"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("word_fit");
+    audit_results(
+        &dir,
+        "app.wasm",
+        &missing,
+        "missing",
+        Some("invalid publication evidence"),
+    );
+    // Removing the optional publication still permits the ordinary bound.
+    missing["artifact"]
+        .as_object_mut()
+        .unwrap()
+        .remove("byte_transfers");
+    audit_results(&dir, "app.wasm", &missing, "bounded", None);
 }

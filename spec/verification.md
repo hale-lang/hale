@@ -3130,9 +3130,10 @@ and a fitting destination.
 When a complete Wasm32 recursive binding also carries the capacity,
 `artifact.byte_transfers` can identify a `c_N_fF_publish` theorem for
 that member. Ingestion checks the member execution and the publication
-against the same reference call. Only the publication requires the
-listed input predicates and `Fits 32` for the caller's span, offset
-and unsigned budget. Under those premises `Written` recovers the result
+against the same reference call. Publication requires `Fits 32` for
+the caller's span, offset and unsigned budget. With `word_fit`, the
+compiler discharges the byte requirement on every input. Otherwise
+the caller must also prove all `conditional_word_fit` predicates. Under those premises `Written` recovers the result
 from the emitted bytes and the full terminal, including a failure after
 a valid prefix. It preserves every address outside the written prefix.
 This contract applies to the caller's memory adapter. The backend still
