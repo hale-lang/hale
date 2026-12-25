@@ -109,10 +109,16 @@ private def immediate (b : Bytes) (op p : Nat) : Option (Nat × Nat) := do
   return (0,p)
 
 private def operand (structural : Bool) (b : Bytes) (op p : Nat) : Option (Nat × Nat) :=
-  -- The two unsigned byte loads have identical memory operands.
-  if structural && op == 0x31 then immediate b 0x2d p
-  else if structural && [0x46,0x54,0x56,0x58,0x5a,0x81,0x82,0x83,0x84,0x85,0x88,0xa7,0xad].contains op then some (0,p)
-  else immediate b op p
+  -- Most instructions are common to both profiles. In a kernel replay
+  -- every enclosing block scans their operands again. Consult the
+  -- structural extensions only when the ordinary decoder refuses.
+  match immediate b op p with
+  | some args => some args
+  | none =>
+    -- The two unsigned byte loads have identical memory operands.
+    if structural && op == 0x31 then immediate b 0x2d p
+    else if structural && [0x46,0x54,0x56,0x58,0x5a,0x81,0x82,0x83,0x84,0x85,0x88,0xa7,0xad].contains op then some (0,p)
+    else none
 
 private def blockEnd (structural : Bool) (b : Bytes) (pc stop depth : Nat) : Nat → Option Nat
   | 0 => none
