@@ -17,12 +17,17 @@ inductive Action where
 def act (xs : List W) : Plan → Option Action
   | .fork t y n =>
     if t.holds 128 (fun _ => 8) (environment xs) then act xs y else act xs n
+  | .srem i v k next =>
+    if xs.length = i then
+      let value := Term.eval 128 (fun _ => 8) (environment xs) v
+      act (xs ++ [value.srem (BitVec.ofNat 64 k)]) next
+    else none
   | .resume args emit =>
     let eval := Term.eval 128 (fun _ => 8) (environment xs)
     some (.resume (args.map eval) (emit.map fun (j,fs) => ⟨j,fs.map (Option.map eval)⟩))
   | p => (p.eval xs).map Action.stop
 
--- The phase follows any forwarded words. Variable zero is the
+-- The phase follows the leading forwarded words. Variable zero is the
 -- constructor's first word (zero when absent), followed by registers.
 def advance (b : Bytes) (e : Entry) (r : Row) (args : List W) : Option Action := do
   let phase ← args[e.forwarded]?
@@ -116,6 +121,64 @@ theorem joinLow (x y : W) (power low : W) (n : Nat)
     simp [no]
   · simp [BitVec.getLsbD_shiftLeft,Nat.lt_of_not_ge h]
 
+
+-- Bit selection can discard bits known to be clear on a taken branch.
+theorem reduceMask (mask value full rest : W)
+    {x : W} (test : x &&& mask = value)
+    (clear : rest = full &&& (~~~mask ||| value)) : x &&& rest = x &&& full := by
+  rw [clear,← test]
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp [hi]
+  cases full[i] <;> cases mask[i] <;> cases x[i] <;> rfl
+
+theorem maskedDifference (x y k : W) :
+    (x ^^^ y) &&& k = (x &&& k) ^^^ (y &&& k) := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp [hi]
+  cases x[i] <;> cases y[i] <;> cases k[i] <;> rfl
+
+theorem maskedEqual (x y k : W) :
+    (x &&& k) ^^^ (y &&& k) = k ↔ (x &&& k) = (y &&& k) ^^^ k := by
+  rw [← BitVec.xor_left_inj (y &&& k) (y := (y &&& k) ^^^ k),BitVec.xor_comm (y &&& k) k,
+    BitVec.xor_assoc k (y &&& k),BitVec.xor_self]
+  simp
+
+theorem addLow (k power : W) (n : Nat)
+    (hp : power.toNat = 2^n) (hl : k.toNat < 2^n) (x y : W) :
+    y * power + (x &&& k) = (x &&& k) ||| (y * power) := by
+  have lt : (x &&& k).toNat < 2^n := by
+    rw [BitVec.toNat_and]
+    exact Nat.lt_of_le_of_lt Nat.and_le_right hl
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_add,BitVec.toNat_or,BitVec.toNat_mul,hp,Nat.mul_comm y.toNat,
+    Nat.mod_add_mod,Nat.two_pow_add_eq_or_of_lt lt,Nat.or_mod_two_pow,
+    Nat.mod_eq_of_lt (x &&& k).isLt,Nat.or_comm]
+
+theorem disjointAdd (x y k power : W)
+    (hp : power.toNat = 2^power.toNat.log2) (hl : k.toNat < 2^power.toNat.log2) :
+    (x &&& k) ||| (y * power) = y * power + (x &&& k) :=
+  (addLow k power _ hp hl x y).symm
+
+theorem liftedMask (x power high : W)
+    (hp : power = BitVec.twoPow 64 power.toNat.log2)
+    (hh : high = (high >>> power.toNat.log2) <<< power.toNat.log2) :
+    (x * power) &&& high = (x &&& (high >>> power.toNat.log2)) <<< power.toNat.log2 :=
+  shiftMask power high _ _ hp hh x
+
+-- Reuse the module decode across a finite family of closed stages.
+-- Only a kernel decision can turn the proposed plans into evidence.
+open Lean Meta Elab Term in
+scoped elab "checkedStages " t:term : term => do
+  let input ← elabTermEnsuringType t (mkApp (mkConst ``List [.zero]) (mkConst ``Plan))
+  synthesizeSyntheticMVarsNoPostponing
+  let input ← instantiateMVars input
+  let .step rhs _ _ _ ← Lean.Meta.Tactic.Cbv.cbvEntry input | throwError "cannot reduce stages"
+  let goal ← mkEq input rhs
+  let proof ← mkDecideProof goal
+  let name ← withOptions (Elab.async.set · false) <| mkAuxLemma [] goal proof
+  return mkConst name
 
 -- Use reduction only to propose a closed plan. Recheck its equality
 -- with the decoded body by kernel decision, keeping the intermediate

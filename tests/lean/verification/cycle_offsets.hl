@@ -1,0 +1,54 @@
+// A turnstile reports the offset within a 17-step cycle. A reset
+// changes the next reading and consumes a place like any other event.
+type Queue { node: Reading = Reading::End; }
+type Reading = enum { End, Item(Int, Queue) };
+type Reports { node: Report = Report::Done; }
+type Report = enum { Done, Full, Sample(Int, Reports) };
+
+fn mode(x: Int) -> Int { return if x == 0 { 3 } else { 0 }; }
+
+fn collect(xs: Queue, phase: Int, free: Int) -> Reports {
+    return match xs.node {
+        Reading::End -> Reports { node: Report::Done },
+        Reading::Item(x, rest) -> if free == 0 {
+            Reports { node: Report::Full }
+        } else {
+            if phase == 3 {
+                Reports { node: Report::Sample((x + 5) % 17, collect(rest, mode(x), free - 1)) }
+            } else {
+                Reports { node: Report::Sample(x % 17, collect(rest, mode(x), free - 1)) }
+            }
+        },
+    };
+}
+fn observe(xs: Queue, phase: Int, free: Int) -> Reports {
+    return match xs.node {
+        Reading::End -> Reports { node: Report::Done },
+        Reading::Item(x, rest) -> if free != 0 {
+            if phase != 3 {
+                Reports { node: Report::Sample(x % 17, observe(rest, mode(x), free - 1)) }
+            } else {
+                Reports { node: Report::Sample((5 + x) % 17, observe(rest, mode(x), free - 1)) }
+            }
+        } else { Reports { node: Report::Full } },
+    };
+}
+fn samples(xs: Queue, free: Int) -> Reports { return collect(xs, 0, free); }
+fn expected(xs: Queue, free: Int) -> Reports { return observe(xs, 0, free); }
+group collectors = { samples };
+claims {
+    cycles: require refines(all collectors, expected);
+}
+
+fn first(xs: Reports) -> Int {
+    return match xs.node {
+        Report::Done -> -1,
+        Report::Full -> -2,
+        Report::Sample(x, rest) -> x,
+    };
+}
+fn main() {
+    let tail = Queue { node: Reading::Item(11, Queue { }) };
+    let queue = Queue { node: Reading::Item(9, tail) };
+    println(first(samples(queue, 3)) + first(samples(queue, 1)));
+}

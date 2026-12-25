@@ -7227,11 +7227,15 @@ A Wasm32 `initialized-recursive-image` binding uses the same frame
 interpretation and assumptions for a retained recursive worker. The
 source member must be a single application of the worker to the
 unchanged input, zero or more word parameters passed through in order,
-and literal initial words. The binding records the
+and a contiguous block of literal initial words. The binding records the
 member, the worker's index in the projected equations, the worker's
 actual linked symbol and the initial words in order. When present,
-`forwarded_words` counts the universally quantified words before
-those constants. Ingestion checks the tuple entry against the original
+`forwarded_words` counts the universally quantified words. The
+constants follow those words unless `initial_offset` specifies how many
+forwarded words precede them. Zero places the constants immediately
+after the input. Only an initialized worker with at least one trailing
+word may specify this offset. The linked entry's `forwarded` field
+counts the leading words. Ingestion checks the tuple entry against the original
 function on arbitrary arguments, including the forwarding order. Entry arity
 counts the input and all those words. The membership identity still
 belongs to the source member. An inlined wrapper has no linked symbol
@@ -7240,8 +7244,11 @@ caller's setup and any exported invocation to their own proofs.
 
 `StructuralState.lean` gives the relation `HaleWasm.Heap.Spine.Processes`.
 The first initialized word selects a control state. Discovery follows
-constant successors, including wrapping increments and decrements, to
-a fixed point within the structural case budget. Each
+literal successors, closed wrapping increments and decrements, and
+conditional selections of literal successors to a fixed point within
+the structural case budget. For a computed selection the compiler
+proves that the original expression returns one of the discovered
+values and applies the corresponding induction hypothesis. Each
 reachable state gets an induction hypothesis for every value of the
 remaining registers. For every input constructor the proof checks the
 actual linked next arguments, branch decisions, completed output
@@ -7252,6 +7259,17 @@ value observed in a closed command. Ingestion checks the initializer
 against the imported source definition and checks that the induction
 depends on the copy proof. Composed wrappers, missing worker arguments
 and control graphs outside the budget remain outside this rule.
+
+For conditional control flow the compiler can reduce the closed
+stage plans together. A kernel decision checks their equality to the
+stages decoded from the module. Every transition then selects its
+own input constructor and control word from that equality. Signed
+remainder instructions require a nonzero literal divisor. The proof
+evaluates the actual dividend over the current word environment and
+appends the signed result at the checked temporary index. A later
+operation may read that result. Unsigned remainder cannot substitute
+for this instruction. The word proofs also check guarded mask
+simplifications and disjoint addition against the emitted bit operations.
 
 A `composed-recursive-image` binding with `structural_adapter` uses
 this initialization rule at the second stage. The adapter must call the

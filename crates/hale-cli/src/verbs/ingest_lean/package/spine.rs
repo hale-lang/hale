@@ -97,6 +97,13 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
                 })
                 .ok_or("invalid forwarded words")? as usize,
         };
+        let control = match row.get("initial_offset") {
+            None => forwarded,
+            Some(v) => v
+                .as_u64()
+                .filter(|k| (initialized || adapter.is_some()) && *k < forwarded as u64)
+                .ok_or("invalid initializer position")? as usize,
+        };
         let arguments = forwarded + usize::from(accumulating);
         let vars = (1..=arguments).map(|i| format!("x{i}")).collect::<Vec<_>>();
         let extra = vars.iter().map(|v| format!(" {v}")).collect::<String>();
@@ -138,7 +145,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             writeln!(tests,"
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkImage `{ns}.State.image `{ns}.query `HaleWasm.Heap.Spine.Query.layout
-example : {ns}.entry.forwarded = {forwarded} := rfl
+example : {ns}.entry.forwarded = {control} := rfl
 example : {ns}.query.name = {} := rfl
 example : {ns}.query.key = {} := rfl
 example : ∀ h k, HaleWasm.Heap.Spine.Reads artifactBytes {ns}.entry {ns}.query ({ns}.State.image h) k ({source}.f{index} h k) := @{lookup}", lean_list(name.as_bytes()), key-2).unwrap();
@@ -157,17 +164,16 @@ example : ∀ h k, HaleWasm.Heap.Spine.Reads artifactBytes {ns}.entry {ns}.query
             if args.is_empty() || args.len() + forwarded > 30 || worker == i {
                 return Err(format!("invalid initializer for {root}"));
             }
-            let literals = initial_words(args)?;
+            let mut values = vars.clone();
+            values.splice(control..control, initial_words(args)?);
             writeln!(
                 tests,
-                "example : ∀ x{extra}, {source}.f{i} x{extra} = {source}.f{worker} x{extra} {} := fun x{extra} => rfl",
-                literals.join(" ")
+                "example : ∀ x{extra}, {source}.f{i} x{extra} = {source}.f{worker} x {} := fun x{extra} => rfl",
+                values.join(" ")
             )
             .unwrap();
-            let mut values = vars.clone();
-            values.extend(literals);
             if forwarded > 0 || ds.contains_key("HaleWasm.Heap.Spine.Entry.forwarded") {
-                writeln!(tests, "example : {ns}.entry.forwarded = {forwarded} := rfl").unwrap();
+                writeln!(tests, "example : {ns}.entry.forwarded = {control} := rfl").unwrap();
             }
             let induction = format!("c_{id}_f{f}_all");
             if !ds
@@ -271,15 +277,14 @@ example : ∀ h k, HaleWasm.Heap.Spine.Reads artifactBytes {ns}.entry {ns}.query
                 {
                     return Err(format!("missing composed initializer for {root}"));
                 }
-                let ws = initial_words(args)?;
+                let mut values = vars.clone();
+                values.splice(control..control, initial_words(args)?);
                 writeln!(
                     tests,
-                    "example : ∀ x{extra}, {source}.f{j} x{extra} = {source}.f{worker} x{extra} {} := fun x{extra} => rfl",
-                    ws.join(" ")
+                    "example : ∀ x{extra}, {source}.f{j} x{extra} = {source}.f{worker} x {} := fun x{extra} => rfl",
+                    values.join(" ")
                 )
                 .unwrap();
-                let mut values = vars.clone();
-                values.extend(ws);
                 let words = lean_list(&values);
                 (
                     j,
@@ -318,7 +323,7 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 example : {ns}.Prior.entry.name = {} := rfl
 example : {ns}.Prior.entry.copier = {} := rfl
 example : {ns}.Prior.entry.forwarded = 0 := rfl
-example : {ns}.entry.forwarded = {forwarded} := rfl
+example : {ns}.entry.forwarded = {control} := rfl
 example : {ns}.Prior.Output.image = {ns}.Input.image := rfl
 example : ∀ x{extra}, {source}.f{i} x{extra} = {source}.f{outer} ({source}.f{inner} x){extra} := fun x{extra} => rfl
 example : ∀ x, HaleWasm.Heap.Spine.Runs artifactBytes {ns}.Prior.entry .copy ({ns}.Prior.Output.image x) ({ns}.Prior.Output.image x) := @{prefix}_copy
