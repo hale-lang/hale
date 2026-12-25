@@ -745,7 +745,10 @@ worker's message is the rounded sum of values within `η` of the exact
 scene, then in any order every printed cell is within a budget of the
 exact total. The budget adds up a rounding allowance for each message the
 cell receives. A cell whose draws are split between two workers can print
-a different number from one worker's, and it gets a larger budget.
+a different number from one worker's, and it gets a larger budget. An
+offset a worker adds before it drops the fraction, like the `+ 0.5` in
+`Int(t * 10.0 + 0.5)`, counts once per message: a cell split into two
+messages gets it twice.
 `tests/lean/verification/fleet-numeric.lean` checks this on hand-written
 shades with three partitions of the same image.
 
