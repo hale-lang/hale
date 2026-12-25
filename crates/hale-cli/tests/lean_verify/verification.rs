@@ -407,6 +407,49 @@ fn proof_claims_do_not_require_a_special_export() {
     assert!(err.contains("leakage model"), "{err}");
 }
 
+fn audit_results(
+    dir: &Path,
+    module: &str,
+    m: &serde_json::Value,
+    dest: &str,
+    refusal: Option<&str>,
+) {
+    let path = dir.join("pkg/MANIFEST.json");
+    let original = fs::read(&path).unwrap();
+    fs::write(&path, m.to_string()).unwrap();
+    let (code, out, err) = run(
+        &[
+            "ingest-lean", "--fold-imports", "--package", "pkg", "--artifact", module, "-o", dest,
+        ],
+        dir,
+    );
+    fs::write(path, original).unwrap();
+    let coverage = dir.join(dest).join("coverage.json");
+    if let Some(reason) = refusal {
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(format!("{out}{err}").contains(reason), "{out} {err}");
+        assert!(!coverage.exists());
+    } else {
+        assert_eq!(code, 0, "{out} {err}");
+        let report: serde_json::Value = serde_json::from_slice(&fs::read(coverage).unwrap()).unwrap();
+        let bound = m["artifact"]["bindings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["ordinal"].as_u64().unwrap())
+            .collect::<std::collections::BTreeSet<_>>();
+        let model_only: Vec<_> = m["theorems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["ordinal"].as_u64().unwrap())
+            .filter(|n| !bound.contains(n))
+            .collect();
+        assert_eq!(report["package"]["linked_claims"], bound.len());
+        assert_eq!(report["package"]["model_only_ordinals"], serde_json::json!(model_only));
+    }
+}
+
 fn linked_ordinary(wasm: bool) {
     let dir = fixture(
         "ordinary.hl",
@@ -466,6 +509,36 @@ fn linked_ordinary(wasm: bool) {
     if lake().is_some() {
         let (code, out, err) = verify("main.hl", &["--check-lean", "pkg"]);
         assert_eq!(code, 0, "{out}\n{err}");
+        audit_results(&dir, module, &m, "accepted", None);
+        // The same entry is used in the exact, quantified and named laws.
+        // Neither the ABI nor the word refinement is one of those laws.
+        for role in ["invoke", "refine"] {
+            let mut other = m.clone();
+            let row = &mut other["artifact"]["bindings"][1];
+            row["theorem"] = format!("{role}_{}", row["function"]).into();
+            audit_results(&dir, module, &other, role, Some("incorrect linked result group"));
+        }
+        if !wasm {
+            // Even keeping both direct dependencies and a kernel-checked
+            // proof does not license a weaker postcondition.
+            let altered = pr
+                .replace(
+                    "((x0 = x1) → (x2 = (x0 + x1))) :=",
+                    "(((x0 = x1) → (x2 = (x0 + x1))) ∨ True) :=",
+                )
+                .replace("c_1 x0 x1⟩", "Or.inl (c_1 x0 x1)⟩");
+            assert_ne!(altered, pr);
+            let path = dir.join("pkg/Artifact.lean");
+            fs::write(&path, &altered).unwrap();
+            let mut weaker = m.clone();
+            let digest: String = openssl::sha::sha256(altered.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            weaker["files"]["Artifact.lean"] = digest.into();
+            audit_results(&dir, module, &weaker, "weaker", Some("linked postcondition mismatch"));
+            fs::write(path, &pr).unwrap();
+        }
     }
     // The source costs three abstract steps. The Wasm shift uses four
     // instructions including the end opcode.
@@ -2261,6 +2334,65 @@ fn an_unbound_caller_keeps_the_callee_and_the_full_claim_inventory() {
         let mut ordinals: Vec<_> = bindings.iter().map(|b| b["ordinal"].as_u64().unwrap()).collect();
         ordinals.sort_unstable();
         assert_eq!(ordinals, if wasm { vec![0, 1, 2, 2] } else { vec![0] });
+        if !wasm && lake().is_some() {
+            audit_results(&dir, module, &m, "unbound", None);
+            // The caller has no linked entry. Borrowing the callee's
+            // invocation cannot turn "forwarded" into a linked result.
+            let mut forged = m.clone();
+            let caller = serde_json::json!({
+                "ordinal": 1, "function": 2, "symbol": sites[0]["caller"],
+                "theorem": a["entries"][0]["invocation"]
+            });
+            forged["artifact"]["bindings"].as_array_mut().unwrap().push(caller);
+            audit_results(
+                &dir,
+                module,
+                &forged,
+                "borrowed",
+                Some("incorrect linked result group for c_1"),
+            );
+            // Obligations are optional. Dropping one or all cannot
+            // supply the missing proof or lose an unbound model claim.
+            forged["obligations"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|row| row["ordinal"] != 1);
+            let refusal = Some("invalid binding for c_1");
+            audit_results(&dir, module, &forged, "missing-row", refusal);
+            forged.as_object_mut().unwrap().remove("obligations");
+            audit_results(&dir, module, &forged, "missing-array", refusal);
+            forged["artifact"]["bindings"].as_array_mut().unwrap().pop();
+            audit_results(&dir, module, &forged, "unbound-no-array", None);
+        }
+        if wasm && lake().is_some() {
+            let mut reordered = m.clone();
+            let links = reordered["artifact"]["bindings"].as_array_mut().unwrap();
+            links.reverse();
+            audit_results(&dir, module, &reordered, "reverse", None);
+            let mut swapped = reordered.clone();
+            let mut pair: Vec<_> = swapped["artifact"]["bindings"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .filter(|row| row["ordinal"] == 2)
+                .collect();
+            let [first, second] = &mut pair[..] else {
+                panic!("expected a pair");
+            };
+            std::mem::swap(&mut first["theorem"], &mut second["theorem"]);
+            audit_results(&dir, module, &swapped, "swapped", Some("wrong linked result member"));
+            let mut partial = reordered.clone();
+            let links = partial["artifact"]["bindings"].as_array_mut().unwrap();
+            let i = links.iter().position(|r| r["ordinal"] == 2).unwrap();
+            links.remove(i);
+            audit_results(&dir, module, &partial, "partial", Some("incorrect linked result group"));
+            // With no binding for the pair, both singleton laws survive.
+            partial["artifact"]["bindings"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|r| r["ordinal"] != 2);
+            audit_results(&dir, module, &partial, "singles", None);
+        }
     }
 }
 

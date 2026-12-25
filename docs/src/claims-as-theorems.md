@@ -323,6 +323,15 @@ The importer rejects an inventory that substitutes a claim for
 If present, `idempotency` lists method results separately. A checked
 counterexample adds a theorem root while leaving the method refuted.
 
+For a scalar `ensures` or named `theorem` on a linked word function,
+Hale checks that the entry returns a value satisfying that member's
+model claim. For example, in `tests/lean/verification/ordinary.hl`,
+the ABI and refinement proofs for `quote` are shared by three claims.
+Neither proof alone establishes `relational`. The importer checks the
+result against that claim, including the extra quantified variable
+`k`. A group needs one matching result per member. Omitting the whole
+group leaves it in `model_only_ordinals`.
+
 For a single theorem in a trusted, built Lake project, try
 `hale ingest-lean --module Example Example.headline -o seed` after
 building `tests/lean/verification/mathematics.lean` as module `Example`.
