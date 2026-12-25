@@ -291,10 +291,15 @@ impl<'a> Search<'a> {
     }
 }
 
-pub(super) fn discover(p: &Proof<'_>, proved: &Proved) -> Option<(Transport, BTreeSet<usize>)> {
+pub(super) fn discover(
+    p: &Proof<'_>,
+    proved: &Proved,
+    order: &[usize],
+    spec: usize,
+    seed: Option<&Transport>,
+) -> Option<(Transport, BTreeSet<usize>)> {
     let c = p.capacity.as_ref()?;
     let cell = c.byte_output(p.program)?;
-    let spec = p.spec.1;
     let mut search = Search {
         ir: p.program,
         output: c.result,
@@ -308,13 +313,28 @@ pub(super) fn discover(p: &Proof<'_>, proved: &Proved) -> Option<(Transport, BTr
         .needs
         .fields
         .insert(c.result, BTreeSet::from([(cell.tag, 0), (cell.tag, 1)]));
+    if let Some(seed) = seed.filter(|_| c.result != p.family) {
+        let k = p.family;
+        search.needs.fields.insert(k, seed.fields.get(&k)?.clone());
+        search
+            .needs
+            .bits
+            .extend(seed.bits.iter().copied().filter(|key| key.0 == k));
+        search.needs.contracts.fields.extend(
+            seed.contracts
+                .fields
+                .iter()
+                .filter(|(key, _)| key.0 == k)
+                .map(|(key, val)| (*key, *val)),
+        );
+    }
     for _ in 0..64 {
         search.needs.changed = false;
         let mut functions = vec![];
         // Discover a producer's demand at its consumer, and a consumer's
         // premises at the actual call. Repeat to account for changed
         // arguments and for recursion at the tails of different tags.
-        for &owner in p.order.iter().rev() {
+        for &owner in order.iter().rev() {
             if search.needs.functions.contains_key(&owner) {
                 functions.push(search.transfer(owner)?);
             }

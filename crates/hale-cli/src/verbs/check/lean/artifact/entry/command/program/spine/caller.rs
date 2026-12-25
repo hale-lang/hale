@@ -12,7 +12,8 @@ pub(super) fn emit(
 ) -> Vec<serde_json::Value> {
     let mut uses = vec![];
     let reference = p.spec.1;
-    for site in spine::reader_uses(p, member, &structural_functions(p)) {
+    let order = structural_functions(p);
+    for site in spine::reader_uses(p, member, &order) {
         let caller = site.path[0];
         let function = &p.program.functions[caller];
         let root = format!("{label}_via_{caller}");
@@ -44,7 +45,21 @@ theorem {root}{bind} :
   refine ⟨{reaches}, {label}_publish {values}, ?_⟩
   have same : f{member} {values} = f{reference} {values} := returns_{member} ({tuple}) trivial
   exact (congrArg (fun y => Runs source (.call (.r{caller}{inputs})) ((fun x{hole} : D{k} => {context}) y)) same).mp (run_{caller}{inputs})").unwrap();
-        uses.push(json!({"theorem":root,"scope":"source","path":site.path}));
+        let mut observation = json!({"theorem":root,"scope":"source","path":site.path});
+        if let Some(Value::Apply(index, operands)) = site.arguments.first() {
+            if hale_types::proof::structural::range::producer(p, &order, *index).is_some() {
+                let actual = operands
+                    .iter()
+                    .map(replay::structural_term)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let apply =
+                    format!("({root}{inputs}).2.1.2 (Prepared{index}.established {actual})");
+                writeln!(out,"open HaleIR.Equations{n} in\ntheorem {root}_prepared{bind} : type_of% ({apply}) := {apply}").unwrap();
+                observation["prepared"] = json!({"theorem":format!("{root}_prepared"),"producer":index,"requires":["address_and_room_fit"]});
+            }
+        }
+        uses.push(observation);
     }
     uses
 }

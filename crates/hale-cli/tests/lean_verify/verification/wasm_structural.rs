@@ -1272,6 +1272,13 @@ fn main() {{
     let uses = transfer["source_calls"].as_array().unwrap();
     assert_eq!(uses.len(), 2);
     assert!(uses.iter().all(|s| s["scope"] == "source"));
+    // The reader law still takes arbitrary plans. At these two uses
+    // the parser itself supplies the required literal invariant.
+    assert_eq!(transfer["requires"][0], "conditional_word_fit");
+    for site in uses {
+        assert_eq!(site["prepared"]["requires"], serde_json::json!(["address_and_room_fit"]));
+        assert_eq!(site["prepared"]["producer"], uses[0]["prepared"]["producer"]);
+    }
     assert!(uses.iter().any(|s| s["path"].as_array().unwrap().len() == 2));
 
     // An empty-name custom section leaves execution unchanged. Count

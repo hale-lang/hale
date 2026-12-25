@@ -220,6 +220,11 @@ fn main() {
         .replacen("m b off fit", "m b off _zero fit", 1);
     assert!(restricted.contains("off = 0 → Fits 32"));
     let changed = format!("{prefix}{}{restricted}", t["theorem"].as_str().unwrap());
+    reject_restriction(&dir, &m, &changed);
+}
+
+fn reject_restriction(dir: &Path, m: &serde_json::Value, changed: &str) {
+    let artifact = dir.join("pkg/Artifact.lean");
     let digest: String = openssl::sha::sha256(changed.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -228,7 +233,7 @@ fn main() {
     restricted["files"]["Artifact.lean"] = digest.into();
     fs::write(artifact, changed).unwrap();
     audit_results(
-        &dir,
+        dir,
         "app.wasm",
         &restricted,
         "offset",
@@ -362,4 +367,93 @@ fn main() {
         "scope",
         Some("invalid source reader use"),
     );
+}
+
+#[test]
+fn published_history_needs_the_actual_producers_byte_invariant() {
+    if !available() {
+        return;
+    }
+    let law = r#"claims { saved: require refines(all trimSteps, dropOldestSpec); }
+fn tally(log: Readings) -> Int {
+    return match log.node {
+        SampleCell::Empty -> 0,
+        SampleCell::Push(x, rest) -> x + tally(rest),
+    };
+}
+fn publishLatest(log: Readings, n: Int) -> Readings {
+    return trimmedDrop(clampReadings(log), n);
+}
+fn main() {
+    let end = Readings { node: SampleCell::Empty };
+    let samples = pushReading(95, pushReading(3, end));
+    println(tally(publishLatest(samples, 3)) + tally(publishLatest(samples, 2)));
+}"#;
+    for (tag, mask) in [("prepared-history", "255"), ("wide-history", "4095")] {
+        let dir = fixture("ring_telemetry.hl", tag);
+        let path = dir.join("main.hl");
+        let src = fs::read_to_string(&path).unwrap();
+        let (prefix, _) = src.split_once("claims {").unwrap();
+        let prefix = prefix.replace(
+            "x & 255, clampReadings",
+            &format!("x & {mask}, clampReadings"),
+        );
+        fs::write(&path, format!("{prefix}{law}\n")).unwrap();
+        build_derived(&dir);
+        execute(&dir, 193, 0);
+        let (code, out, err) = verify(&dir);
+        assert_eq!(code, 0, "{out} {err}");
+        let m = manifest(&dir);
+        let row = &m["artifact"]["byte_transfers"][0];
+        assert_eq!(row["requires"][0], "conditional_word_fit");
+        let site = &row["source_calls"][0];
+        assert_eq!(site["scope"], "source");
+        audit_results(&dir, "app.wasm", &m, "actual", None);
+        // All sample values fit both masks. Only the first mask works
+        // on every possible input to the reader's producer.
+        if mask != "255" {
+            assert!(site.get("prepared").is_none());
+            continue;
+        }
+        let functions = m["structural_projections"][0]["functions"]
+            .as_array()
+            .unwrap();
+        let index =
+            |name: &str| functions.iter().find(|f| f["name"] == name).unwrap()["index"].clone();
+        let ready = &site["prepared"];
+        assert_eq!(ready["producer"], index("clampReadings"));
+        assert_eq!(ready["requires"], json!(["address_and_room_fit"]));
+        let mut wrong = m.clone();
+        wrong["artifact"]["byte_transfers"][0]["source_calls"][0]["prepared"]["producer"] =
+            index("keepRecent");
+        audit_results(
+            &dir,
+            "app.wasm",
+            &wrong,
+            "wrong",
+            Some("missing producer dependencies"),
+        );
+        let mut promoted = m.clone();
+        promoted["artifact"]["bindings"][0]["theorem"] = ready["theorem"].clone();
+        audit_results(
+            &dir,
+            "app.wasm",
+            &promoted,
+            "promoted",
+            Some("cannot certify another role"),
+        );
+        // A valid proof restricted to a single horizon no longer
+        // promises publication for every call.
+        let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+        let (before, after) = artifact
+            .split_once(ready["theorem"].as_str().unwrap())
+            .unwrap();
+        let restricted = after.replacen(" : type_of%", " (_only : x1 = 2#64) : type_of%", 1);
+        assert_ne!(after, restricted);
+        reject_restriction(
+            &dir,
+            &m,
+            &format!("{before}{}{restricted}", ready["theorem"].as_str().unwrap()),
+        );
+    }
 }

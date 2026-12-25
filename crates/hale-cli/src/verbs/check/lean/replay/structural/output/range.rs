@@ -191,8 +191,15 @@ fn induction(
     }
 }
 
-pub(super) fn emit(out: &mut String, p: &Proof<'_>, ns: &str, tail: usize, parent: &str) {
-    let Some(batch) = &p.bytes else { return };
+mod producer;
+
+fn facts(
+    out: &mut String,
+    p: &Proof<'_>,
+    ns: &str,
+    tail: usize,
+    batch: &hale_types::proof::structural::range::Plan,
+) -> (String, String) {
     if let Some(t) = &batch.transport {
         if !t.states.is_empty() || t.contracts.signed {
             phase::prelude(out);
@@ -244,6 +251,12 @@ pub(super) fn emit(out: &mut String, p: &Proof<'_>, ns: &str, tail: usize, paren
         .map(|t| transport::emit(out, p, t, tail))
         .unwrap_or_default();
     writeln!(out, "end {ns}").unwrap();
+    (premises, names)
+}
+
+pub(super) fn emit(out: &mut String, p: &Proof<'_>, ns: &str, tail: usize, parent: &str) {
+    let Some(batch) = &p.bytes else { return };
+    let (premises, names) = facts(out, p, ns, tail, batch);
     let spec = p.spec.1;
     let args = (0..p.program.functions[spec].inputs.len())
         .map(|j| format!(" x{j}"))
@@ -278,6 +291,7 @@ pub(super) fn emit(out: &mut String, p: &Proof<'_>, ns: &str, tail: usize, paren
         )
         .unwrap();
     } else {
+        producer::emit(out, p, ns, tail);
         // An auxiliary implication, never an unconditional inventory root.
         writeln!(out,"namespace {ns}\nopen HaleIR.Structural.Output\ntheorem conditionalReady :\n  {goal} :=\n  {derivation}\nend {ns}").unwrap();
     }

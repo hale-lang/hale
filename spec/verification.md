@@ -3159,6 +3159,23 @@ no such unconditional assertion. These observations have `scope: source`.
 The outer routine, its input producer and postprocessing still require
 their own target proofs.
 
+A source call may have a `prepared` entry for a producer P passed as
+the reader's first argument. This requires a single byte premise on
+that argument. The compiler starts with the reader's field demands,
+infers any additional fields needed in P, and proves the required
+predicate over P's output for all its inputs. For selected fields,
+structural induction projects the stronger invariant to the reader's
+predicate. This projection currently supports word and recursive fields.
+For the output family, the predicate is exact byte fit of the word list.
+
+The `c_N_fF_via_C_prepared` theorem applies this proof to the actual
+arguments at the call. It preserves the destination and room condition.
+Ingestion checks P's identity, the universal producer theorem and the
+specialized conclusion against the original publication. An unknown
+producer, a remaining producer premise or an unsupported projection
+leaves the original conditional publication intact. This is still
+publication of F's result before C's postprocessing.
+
 In `plan_ranges.hl`, `expand` requires byte-valued `Literal` fields and
 passes unrestricted `Copy` distances to the window and lookup checks.
 An arbitrary public plan may contain a literal of 511. The producer

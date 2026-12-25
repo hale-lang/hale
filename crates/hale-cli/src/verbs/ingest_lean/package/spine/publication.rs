@@ -54,7 +54,10 @@ pub(super) fn check(
             .map(|j| j.as_u64().ok_or("invalid source reader path"))
             .collect::<Result<Vec<_>, _>>()?;
         let caller = path.first().ok_or("empty source reader path")?;
-        if path.iter().any(|j| !projected.iter().any(|f| f["index"] == *j)) {
+        if path
+            .iter()
+            .any(|j| !projected.iter().any(|f| f["index"] == *j))
+        {
             return Err(format!("unprojected reader caller for {term}"));
         }
         let uses = &ds
@@ -68,6 +71,28 @@ pub(super) fn check(
         {
             return Err(format!("missing reader dependencies for {term}"));
         }
+        let mut producer = "none".to_string();
+        if let Some(prepared) = site.get("prepared") {
+            let proof = theorem(prepared, "theorem")?;
+            let j = prepared["producer"]
+                .as_u64()
+                .ok_or("missing reader producer")?;
+            if premises.len() != 1
+                || premises[0]["argument"] != 0
+                || !projected.iter().any(|f| f["index"] == j)
+            {
+                return Err(format!("invalid reader producer for {term}"));
+            }
+            let supplies = format!("{ns}.Prepared{j}.established");
+            let deps = &ds
+                .get(proof)
+                .ok_or("missing prepared publication")?
+                .proof_uses;
+            if !deps.contains(term) || !deps.contains(&supplies) {
+                return Err(format!("missing producer dependencies for {proof}"));
+            }
+            producer = format!("(some (`{proof}, `{ns}.f{j}, `{supplies}))");
+        }
         let names = path
             .iter()
             .map(|j| format!("`{ns}.f{j}"))
@@ -76,7 +101,7 @@ pub(super) fn check(
         writeln!(
             tests,
             "\nrun_cmd Lean.Elab.Command.liftTermElabM do
-  checkReaderUse `{term} `{root} `{run_name} `{ns}.source `{ns}.Request.r{caller} `{ns}.Request.r{i} `{ns}.f{i} `{ns}.f{r} [{names}]"
+  checkReaderUse `{term} `{root} `{run_name} `{ns}.source `{ns}.Request.r{caller} `{ns}.Request.r{i} `{ns}.f{i} `{ns}.f{r} [{names}] {producer}"
         )
         .unwrap();
     }

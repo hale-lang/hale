@@ -51,7 +51,7 @@ private def readerBody (f : Name) (args : Array Expr) : MetaM Expr := do
   return (d.value.beta args).consumeMData
 
 private def checkReaderUse (proof publication run source outer request member reference : Name)
-    (path : List Name) : MetaM Unit := do
+    (path : List Name) (prepared : Option (Name × Name × Name)) : MetaM Unit := do
   let caller :: rest := path | throwError "empty reader path"
   let types := (← getConstInfo caller).type
   let statement := (← getConstInfo proof).type
@@ -88,3 +88,22 @@ private def checkReaderUse (proof publication run source outer request member re
         eq applied published &&
         eq observed (mkApp original.appFn! expected) do
       throwError "source reader observation mismatch for {proof}"
+    if let some (result, producer, supplies) := prepared then
+      -- Drop just the checked premise on the actual producer. The
+      -- universal destination quantifiers and Fits condition survive.
+      unless args.size > 0 && args[0]!.isAppOf producer && published.isAppOfArity ``And 2 do
+        throwError "wrong input producer for {result}"
+      let .forallE _ premise rest _ := published.appArg! |
+        throwError "missing byte premise for {result}"
+      unless !rest.hasLooseBVars && Kernel.isDefEqGuarded env {}
+          (← getConstInfo result).type (← mkForallFVars xs rest) do
+        throwError "wrong prepared publication for {result}"
+      -- Check the parser fact for arbitrary arguments, even where a
+      -- caller specializes them to a strict subset of its domain.
+      forallTelescope (← getConstInfo producer).type fun ys _ => do
+        let output := mkAppN (mkConst producer) ys
+        let needed := premise.replace fun e => if e == args[0]! then some output else none
+        let expected ← mkForallFVars ys needed
+        unless !expected.hasFVar && Kernel.isDefEqGuarded env {}
+            (← getConstInfo supplies).type expected do
+          throwError "wrong producer guarantee for {result}"

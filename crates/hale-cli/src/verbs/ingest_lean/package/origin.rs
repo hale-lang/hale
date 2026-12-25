@@ -47,11 +47,24 @@ impl<'a> Roots<'a> {
                     .and_then(Value::as_u64)
                     .ok_or("missing reader caller")?;
                 let root = super::theorem(site, "theorem")?;
+                let mut source = serde_json::json!({"theorem":format!("c_{id}_f{f}_via_{caller}"),
+                        "scope":"source", "path":path});
+                if let Some(prepared) = site.get("prepared") {
+                    let proof = super::theorem(prepared, "theorem")?;
+                    let producer = prepared["producer"]
+                        .as_u64()
+                        .ok_or("missing reader producer")?;
+                    if !conditional || !roots.insert(proof) {
+                        return Err(format!("invalid prepared publication for {name}"));
+                    }
+                    source["prepared"] = serde_json::json!({
+                        "theorem":format!("{root}_prepared"),"producer":producer,
+                        "requires":["address_and_room_fit"]});
+                    self.0.insert(proof);
+                }
                 if path.len() > 16
                     || path.iter().any(|i| !i.is_u64())
-                    || site
-                        != &serde_json::json!({"theorem":format!("c_{id}_f{f}_via_{caller}"),
-                        "scope":"source", "path":path})
+                    || site != &source
                     || !roots.insert(root)
                 {
                     return Err(format!("invalid source reader use for {name}"));
