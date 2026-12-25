@@ -732,6 +732,20 @@ fn main() {{
             let b = &m["artifact"]["bindings"][0];
             assert_eq!(b["symbol"], "packed");
             assert_eq!(b["initial_words"], serde_json::json!([0, 0, 0, 0]));
+            let bound = &m["structural_projections"][0]["reader_bound"];
+            assert_eq!(bound["input_per_output"], 4);
+            assert_eq!(bound["theorem"], "c_0_consumption");
+            assert_eq!(b["reader_bound"], bound["theorem"]);
+            let mut wrong = m.clone();
+            wrong["structural_projections"][0]["reader_bound"]["input_per_output"] =
+                serde_json::json!(5);
+            audit_results(
+                &dir,
+                "app.wasm",
+                &wrong,
+                "wrong_consumption",
+                Some("could not confirm linked reference or structural observations"),
+            );
             // This valid command never takes the corrupt branch. Change
             // only the worker's corrupt result to the truncated tag.
             let bytes = fs::read(dir.join("app.wasm")).unwrap();

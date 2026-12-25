@@ -54,6 +54,9 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         if row.get("writer_size").is_some() && (subset || !wrapped) {
             return Err(format!("unexpected writer size for {root}"));
         }
+        if row.get("reader_bound").is_some() && (subset || !initialized) {
+            return Err(format!("unexpected reader bound for {root}"));
+        }
         if row.get("reader_comparison").is_some() && (subset || !initialized) {
             return Err(format!("unexpected reader comparison for {root}"));
         }
@@ -640,14 +643,16 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
         } else if row.get("capacity").is_some() {
             return Err(format!("unexpected recursive capacity for {root}"));
         }
-        if row.get("writer_size").is_some() {
-            let w = super::byte_output::writer(&projection["writer_size"], id)?;
+        if row.get("writer_size").is_some() || row.get("reader_bound").is_some() {
+            let w = super::byte_output::size(projection, id)?
+                .ok_or_else(|| format!("missing sequence size for {root}"))?;
             if w.member != i
                 || w.reference != r
-                || row["writer_size"] != w.theorem
+                || row[w.key()] != w.theorem
+                || !limit.is_empty()
                 || !uses.proof_uses.contains(w.theorem)
             {
-                return Err(format!("writer size mismatch for {root}"));
+                return Err(format!("{} mismatch for {root}", w.key()));
             }
             limit = format!(" ∧ {}", w.result(&source));
         }

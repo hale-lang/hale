@@ -22,44 +22,100 @@ pub(super) fn validate<'a>(row: &'a Value, capacity: &str, id: u64) -> Result<&'
     theorem(row, "theorem")
 }
 
-pub(super) struct Writer<'a> {
+enum Measure {
+    Writer {
+        stride: u64,
+        overhead: u64,
+        bytes: bool,
+    },
+    Reader {
+        stride: u64,
+    },
+}
+
+pub(super) struct Size<'a> {
     pub theorem: &'a str,
     pub member: u64,
     pub reference: u64,
-    stride: u64,
-    overhead: u64,
-    bytes: bool,
+    measure: Measure,
 }
 
-pub(super) fn writer(row: &Value, id: u64) -> Result<Writer<'_>, String> {
+// Both observations use the same checked input and output spines. The
+// writer proves equality, the reader a bound on the complete prefix.
+pub(super) fn size(projection: &Value, id: u64) -> Result<Option<Size<'_>>, String> {
+    let (row, writer) = match (
+        projection.get("writer_size"),
+        projection.get("reader_bound"),
+    ) {
+        (None, None) => return Ok(None),
+        (Some(row), None) => (row, true),
+        (None, Some(row)) => (row, false),
+        _ => return Err(format!("ambiguous size observation for claim {id}")),
+    };
     let term = theorem(row, "theorem")?;
     let number = |key: &str| {
         row[key]
             .as_u64()
-            .ok_or_else(|| format!("invalid writer {key}"))
+            .ok_or_else(|| format!("invalid sequence {key}"))
     };
-    if term != format!("c_{id}_size")
-        || row["unit"] != "nonterminal_constructor"
-        || row["scope"] != "model"
-    {
-        return Err(format!("invalid writer size for claim {id}"));
+    let member = number("member")?;
+    let reference = number("reference")?;
+    if row["unit"] != "nonterminal_constructor" || row["scope"] != "model" {
+        return Err(format!("invalid sequence size for claim {id}"));
     }
-    Ok(Writer {
+    let measure = if writer {
+        if term != format!("c_{id}_size") {
+            return Err(format!("invalid writer size for claim {id}"));
+        }
+        Measure::Writer {
+            stride: number("per_element")?,
+            overhead: number("overhead")?,
+            bytes: row["byte_fit"].as_bool().ok_or("missing writer byte fit")?,
+        }
+    } else {
+        let stride = number("input_per_output")?;
+        if stride < 2
+            || row
+                != &json!({
+                    "theorem":format!("c_{id}_consumption"),"member":member,"reference":reference,
+                    "unit":"nonterminal_constructor","scope":"model","input_per_output":stride
+                })
+        {
+            return Err(format!("invalid reader bound for claim {id}"));
+        }
+        Measure::Reader { stride }
+    };
+    Ok(Some(Size {
         theorem: term,
-        member: number("member")?,
-        reference: number("reference")?,
-        stride: number("per_element")?,
-        overhead: number("overhead")?,
-        bytes: row["byte_fit"].as_bool().ok_or("missing writer byte fit")?,
-    })
+        member,
+        reference,
+        measure,
+    }))
 }
 
-impl Writer<'_> {
+impl Size<'_> {
+    pub(super) fn key(&self) -> &'static str {
+        match self.measure {
+            Measure::Writer { .. } => "writer_size",
+            Measure::Reader { .. } => "reader_bound",
+        }
+    }
+
     pub(super) fn result(&self, ns: &str) -> String {
-        let size = format!("{ns}.inputSpan x * {} + {}", self.stride, self.overhead);
+        let (size, relation, contract) = match self.measure {
+            Measure::Writer {
+                stride,
+                overhead,
+                bytes,
+            } => (
+                format!("{ns}.inputSpan x * {stride} + {overhead}"),
+                "=",
+                if bytes { "Ready" } else { "Provides" },
+            ),
+            Measure::Reader { stride } => (format!("{ns}.inputSpan x / {stride}"), "≤", "Provides"),
+        };
         let output = format!("({ns}.f{} x)", self.reference);
-        let contract = if self.bytes { "Ready" } else { "Provides" };
-        format!("{ns}.span {output} = {size} ∧ HaleIR.Structural.Output.{contract} {ns}.source (.r{} x) {ns}.stream {output} ({size})",self.member)
+        format!("{ns}.span {output} {relation} {size} ∧ HaleIR.Structural.Output.{contract} {ns}.source (.r{} x) {ns}.stream {output} ({size})",self.member)
     }
 }
 
@@ -142,11 +198,14 @@ pub(super) fn dependencies(
             .ok_or_else(|| format!("missing byte output dependency {name}"))
     };
     for projection in m["structural_projections"].as_array().into_iter().flatten() {
-        let Some(row) = projection.get("writer_size") else {
+        let id = ordinal(projection)?;
+        let Some(w) = size(projection, id)? else {
             continue;
         };
-        let id = ordinal(projection)?;
-        let w = writer(row, id)?;
+        let lemma = match w.measure {
+            Measure::Writer { .. } => "emittedSpan",
+            Measure::Reader { .. } => "consumed",
+        };
         let ns = format!("HaleIR.Equations{id}");
         let size = get(w.theorem)?;
         let claim = get(&format!("c_{id}"))?;
@@ -156,13 +215,13 @@ pub(super) fn dependencies(
         if !claim.proof_uses.contains(&returns)
             || !size.proof_uses.contains(&returns)
             || !size.proof_uses.contains(&runs)
-            || !size.proof_uses.contains(&format!("{ns}.emittedSpan"))
+            || !size.proof_uses.contains(&format!("{ns}.{lemma}"))
             || !size.proof_uses.contains(ADAPTER)
             || indices(size.type_uses.iter(), &format!("{ns}.Request.r"))
                 != BTreeSet::from([member])
             || indices(size.type_uses.iter(), &format!("{ns}.f")) != BTreeSet::from([w.reference])
         {
-            return Err(format!("writer size dependency mismatch for claim {id}"));
+            return Err(format!("{} dependency mismatch for claim {id}", w.key()));
         }
         writeln!(
             checks,
@@ -360,6 +419,43 @@ example : ∀ x, {} := @{}",
 mod tests {
     use super::super::inventory;
     use serde_json::json;
+
+    #[test]
+    fn reader_bounds_cannot_be_relabelled_as_byte_fit_or_linked_evidence() {
+        let row = json!({
+            "theorem": "c_7_consumption", "member": 3, "reference": 8, "scope": "model",
+            "unit": "nonterminal_constructor", "input_per_output": 4
+        });
+        let m = json!({
+            "theorems": [{"ordinal": 7, "theorem": "c_7"}], "not_emitted": [],
+            "structural_projections": [{"ordinal": 7, "theorem": "c_7_projection",
+                "functions": [{"index": 3, "name": "scan"}, {"index": 8, "name": "reference"}],
+                "reader_bound": row}]
+        });
+        let (roots, coverage) = inventory(&m).unwrap();
+        assert!(roots.contains("c_7_consumption"));
+        assert_eq!(coverage["linked_claims"], 0);
+        assert_eq!(
+            coverage["claim_rows"][0]["structural_projection"]["reader_bound"],
+            row
+        );
+        for (key, value) in [
+            ("theorem", json!("c_6_consumption")),
+            ("scope", json!("linked")),
+            ("unit", json!("byte")),
+            ("byte_fit", json!(true)),
+            ("input_per_output", json!(0)),
+            ("member", json!(2)),
+            ("reference", json!(9)),
+        ] {
+            let mut bad = m.clone();
+            bad["structural_projections"][0]["reader_bound"][key] = value;
+            assert!(inventory(&bad).is_err(), "{key}");
+        }
+        let mut ambiguous = m.clone();
+        ambiguous["structural_projections"][0]["writer_size"] = row;
+        assert!(inventory(&ambiguous).is_err());
+    }
 
     #[test]
     fn byte_output_requires_one_structural_bound_and_all_conditions() {

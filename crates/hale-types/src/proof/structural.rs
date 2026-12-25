@@ -1,6 +1,8 @@
 //! Discovery of structural refinement lemmas for ordinary recursive data.
 mod observation;
 pub mod range;
+mod consumption;
+pub use consumption::Consumption;
 mod expansion;
 pub use expansion::{Expansion, Segment};
 pub use observation::Observation;
@@ -461,6 +463,8 @@ pub struct Proof<'a> {
     pub observed_reader: Option<spine::ObservedReader>,
     /// An exact size for a writer without an explicit room argument.
     pub expansion: Option<Expansion>,
+    /// Output bound inferred from the reader's input consumption.
+    pub consumption: Option<Consumption>,
 }
 
 /// A position in the result type contributing one element to its
@@ -907,6 +911,7 @@ pub(super) fn try_refinement<'a>(
         remainders: vec![],
         observed_reader: None,
         expansion: None,
+        consumption: None,
     };
     Some((|| {
         use Refusal::{Invalid, Missing};
@@ -977,6 +982,9 @@ pub(super) fn try_refinement<'a>(
             proof.observed_reader = spine::observed_reader(&proof);
             if decl.inputs.len() == 1 {
                 proof.expansion = proof.entries.iter().find_map(|&(_, i, _)| Expansion::discover(ir, i));
+                if proof.expansion.is_none() && proof.capacity.is_none() {
+                    proof.consumption = proof.entries.iter().find_map(|&(_, i, _)| Consumption::discover(ir, i));
+                }
             }
             for &(_, member, _) in &proof.entries {
                 if let Some(guard) = spine::remainder(ir, member) {

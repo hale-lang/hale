@@ -550,6 +550,15 @@ pub(in super::super::super) fn emit(
                 limit = format!(" ∧\n    span (f{reference} x) = {size} ∧\n    HaleIR.Structural.Output.{contract} source (.r{i} x) stream (f{reference} x) ({size})");
                 establish = format!("  refine ⟨?_, {root} x⟩\n");
             }
+            if let Some(c) = proof.consumption.as_ref().filter(|c| {
+                c.member == *i && unbound.is_empty() && matches!(plan, ProofPlan::Initialized(_))
+            }) {
+                let root = format!("c_{n}_consumption");
+                let size = format!("inputSpan x / {}", c.stride);
+                binding["reader_bound"] = json!(root);
+                limit = format!(" ∧\n    span (f{reference} x) ≤ {size} ∧\n    HaleIR.Structural.Output.Provides source (.r{i} x) stream (f{reference} x) ({size})");
+                establish = format!("  refine ⟨?_, {root} x⟩\n");
+            }
             let comparison = match (&plan, &proof.observed_reader) {
                 (ProofPlan::Initialized(m), Some(r)) if unbound.is_empty() => {
                     comparison::bind(&mut binding, &label, program, m, r, bytes)

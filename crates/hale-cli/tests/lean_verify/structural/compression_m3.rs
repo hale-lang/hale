@@ -1106,3 +1106,64 @@ fn main() {}
     project(&dir, &src.replace("{ 18 }", "{ 17 }"), true, 1, &[0]);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn input_count_covers_the_first_result_and_every_restart() {
+    let src = r#"type Samples { node: Input = Input::End; }
+type Input = enum { End, Sample(Int, Samples) };
+type Report { node: Result = Result::End; }
+type Result = enum { End, Short, Fault, Reading(Int, Report) };
+
+fn measure(xs: Samples, mode: Int, a: Int) -> Report {
+    return match xs.node {
+        Input::End -> if mode == 5 { Report { node: Result::End } } else { Report { node: Result::Short } },
+        Input::Sample(x, t) -> if mode == 5 { measure(t, 9, x) }
+            else { if mode == 9 { measure(t, 2, a + x) }
+            else { if x < 0 { Report { node: Result::Fault } }
+            else { Report { node: Result::Reading(a + x, measure(t, 5, 0)) } } } },
+    };
+}
+fn reduceReading(xs: Samples, mode: Int, a: Int) -> Report {
+    return match xs.node {
+        Input::End -> if mode != 5 { Report { node: Result::Short } } else { Report { node: Result::End } },
+        Input::Sample(x, t) -> if mode == 5 { reduceReading(t, 9, x) }
+            else { if mode == 9 { reduceReading(t, 2, a + x) }
+            else { if x >= 0 { Report { node: Result::Reading(a + x, reduceReading(t, 5, 0)) } }
+            else { Report { node: Result::Fault } } } },
+    };
+}
+fn scan(xs: Samples) -> Report { return measure(xs, 5, 0); }
+fn expected(xs: Samples) -> Report { return reduceReading(xs, 5, 0); }
+group meters = { scan };
+claims { total: require refines(all meters, expected); }
+fn main() {}
+"#;
+    let dir = scratch("reader-consumption");
+    let bound = |src: &str, derive: bool| {
+        let m = project(&dir, src, derive, 1, &[0]);
+        m["structural_projections"][0]["reader_bound"]["input_per_output"].as_u64()
+    };
+    assert_eq!(bound(src, false), None);
+    assert_eq!(bound(src, true), Some(3));
+    let proof = check(&dir, src);
+    assert!(proof.contains("theorem c_0_consumption "));
+    assert!(proof.contains("≤ inputSpan x / 3"));
+    audit_clean(&dir, "pkg", "meter", 1);
+    // Both implementations still agree if they start or restart in the
+    // middle of a group. Retaining the three-cell bound would be false.
+    for edge in ["xs", "t"] {
+        let alter =
+            |state| src.replace(&format!("({edge}, 5, 0)"), &format!("({edge}, {state}, 0)"));
+        let two = alter(9);
+        assert_eq!(bound(&two, true), Some(2));
+        assert!(check(&dir, &two).contains("≤ inputSpan x / 2"));
+        assert_eq!(bound(&alter(2), true), None);
+    }
+    // Changing only one restart loses the refinement and its bound.
+    let changed = src.replace("reduceReading(t, 5, 0)", "reduceReading(t, 9, 0)");
+    project(&dir, &changed, true, 1, &[]);
+    assert!(!fs::read_to_string(dir.join("pkg/Proofs.lean"))
+        .unwrap()
+        .contains("theorem c_0_consumption "));
+    fs::remove_dir_all(dir).unwrap();
+}
