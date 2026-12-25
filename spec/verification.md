@@ -7305,10 +7305,13 @@ stage signatures. A missing helper or an unverified operation supplies
 no universal binding. All intermediate images must stay live and
 immutable while used.
 
-The emitter uses reduction to propose a closed transition plan and
-the kernel decides its equality with the result of reading the linked
-body. Only the resulting equality is needed to evaluate the plan under
-arbitrary register values. Word rewrites include disjoint insertion
+The emitter proposes closed transition plans by reduction. The kernel
+checks up to 16 plans in one list equality so the transitions share
+the work of decoding the linked body. Each transition projects its
+own equality at the corresponding index before evaluating the plan
+on arbitrary register values. The grouping limits the size of a
+single check and leaves the input domain and reachable states unchanged.
+Word rewrites include disjoint insertion
 by mask and shift, and the effect of flipping the sign bit on signed
 comparisons. No sample of accumulator values defines the domain.
 

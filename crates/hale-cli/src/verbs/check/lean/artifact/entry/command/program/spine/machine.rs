@@ -105,6 +105,11 @@ fn arithmetic(m: &Machine) -> String {
     rules
 }
 
+// Share the kernel's module decode across transitions, including readers
+// whose successors are all constants. Bound both the closed decision and
+// the cost of selecting one result from its list.
+const STAGES_PER_PROOF: usize = 16;
+
 fn transition(
     out: &mut String,
     m: &Machine,
@@ -140,17 +145,15 @@ fn transition(
         action(step)
     )
     .unwrap();
-    if m.choices.is_empty() {
-        writeln!(out, "  conv => lhs; arg 2; checkedPlan").unwrap();
-    } else {
-        writeln!(
-            out,
-            "  have hs := congrArg (fun ps : List Plan => ps[{index}]?.getD .reject) knownStages
+    let group = index / STAGES_PER_PROOF;
+    let slot = index % STAGES_PER_PROOF;
+    writeln!(
+        out,
+        "  have hs := congrArg (fun ps : List Plan => ps[{slot}]?.getD .reject) knownStages{group}
   simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some] at hs
   rw [hs]"
-        )
-        .unwrap();
-    }
+    )
+    .unwrap();
     if moves(step) {
         writeln!(out, "  rfl").unwrap();
     } else {
@@ -320,18 +323,23 @@ pub(super) fn worker(
         "set_option cbv.maxSteps 1000000\nset_option linter.unusedSimpArgs false"
     )
     .unwrap();
-    if !m.choices.is_empty() {
-        let arity = register.len();
-        let mut stages = vec![];
-        for (state, steps) in &m.phases {
-            for tag in 0..steps.len() {
-                stages.push(format!(
-                    "stage artifactBytes entry {tag} ({}#64) {arity}",
-                    *state as u64
-                ));
-            }
+    let arity = register.len();
+    let mut stages = vec![];
+    for (state, steps) in &m.phases {
+        for tag in 0..steps.len() {
+            stages.push(format!(
+                "stage artifactBytes entry {tag} ({}#64) {arity}",
+                *state as u64
+            ));
         }
-        writeln!(out, "set_option maxRecDepth 32768\nset_option linter.defProp false in\nprivate def knownStages := checkedStages {}",lean_list(&stages)).unwrap();
+    }
+    for (group, plans) in stages.chunks(STAGES_PER_PROOF).enumerate() {
+        writeln!(
+            out,
+            "set_option maxRecDepth 32768 in\nset_option linter.defProp false in\nprivate def knownStages{group} := checkedStages {}",
+            lean_list(plans)
+        )
+        .unwrap();
     }
     for (pos, (state, steps)) in m.phases.iter().enumerate() {
         let phase = *state as u64;
