@@ -2732,6 +2732,43 @@ a zero, and it takes the processor's default floating-point
 environment for granted. A proof that uses it has to keep its values
 in the normal range, or zero.
 
+**Several workers that shade in floating point.** A crew's package
+whose sweep has a checked visibility theorem also carries
+`HaleIR.Sampling.Fleet.Crew.Near`, the numerical form of the crew
+theorem, on every target. As with the contract of one cell, no reader
+supplies a shaded worker from linked code yet. The integer crews are
+still held to the reference word for word.
+
+- `Crew.Near` asks of each job that its word, as a signed integer, is
+  within the job's tolerance of the exact contribution of its answers,
+  and at most the job's size. The sizes of the jobs of a cell add up to
+  less than 2^63, so the collector's additions are those of the
+  integers (`sum_toInt`) and their order does not matter.
+- `near`: in every reachable state of the crew, under any order of
+  draws, sends and deliveries, nothing is printed yet, or one image is,
+  no work is left, every job was taken once, and each cell is within
+  the sum of its jobs' tolerances (`Crew.budget`) of the exact total
+  of the answers the workers took for it. `near_image` gives the same
+  over a valid tape of the sweep.
+- `shaded`: a job that prints at scale `g` the rounded sum of its
+  answers' machine values (`HaleRound.printed`), each at most `B` and
+  within `η` of the exact value, is within
+  `HaleRound.slack B g n + n·η·|g|` of the exact contribution, for its
+  `n` draws.
+- `rendered_near` puts the three together with `Visibility.accurate`.
+  If the visibility contract holds at `η` (`Visibility.Errors`) and
+  each job prints the rounded sum of the values it allows, then every
+  image the crew can print is, cell by cell, within its budget of the
+  reference's exact totals, at scale `g`, over the answers the workers
+  took. `nearB` decides the rest of the premises by evaluation, and
+  `rendered_shaded` concludes from it.
+
+A cell's budget is a sum over its jobs, because each job rounds its own
+sum and drops its own fraction. So a cell split between more workers
+may print a different number from one that is not split, and its
+budget is larger. Overflow, values below the normal range, NaNs and
+signed zeros are outside the model, as for one cell.
+
 For repeated invocations, `c_N_sampling_i_frames` checks the signed
 lines of each frame in the ordered trace. The host state carries across
 frame boundaries. A failed request ends the sequence and retains the

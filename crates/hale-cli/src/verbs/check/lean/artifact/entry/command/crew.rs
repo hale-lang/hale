@@ -7,7 +7,7 @@
 //! module. The readers in NativeCrew.lean and WasmCrew.lean say what the
 //! code sends, adds and prints, and one theorem for each worker and one
 //! for the handler compare it with the source.
-use super::raster::{libraries, shared, transfers};
+use super::raster::{libraries, numeric, shared, transfers};
 use super::*;
 use crate::verbs::lean_evidence::sampling::CrewInput;
 use object::{Object, ObjectSymbol};
@@ -16,6 +16,9 @@ use serde_json::Value;
 const LINKED: &str = include_str!("../../../../../../../../../lean/Verification/LinkedCrew.lean");
 const READER: &str = include_str!("../../../../../../../../../lean/Verification/NativeCrew.lean");
 const MODULE: &str = include_str!("../../../../../../../../../lean/Verification/WasmCrew.lean");
+// Workers that shade in floating point: what a cell's jobs may be off
+// by, in any order, from the numerical contract of their draws.
+const SHADED: &str = include_str!("../../../../../../../../../lean/Verification/FleetNumeric.lean");
 const LIMIT: u64 = 64 * 1024;
 
 /// Services that a worker, its thread's entry or the handler calls and
@@ -437,7 +440,11 @@ pub(in crate::verbs::check::lean::artifact::entry) fn emit(
         libraries(text, target, target.arch == TargetArch::Aarch64);
         &[LINKED, READER]
     };
-    for &lib in own {
+    let shaded = row["output"]["visibility"]["status"] == "checked";
+    if shaded {
+        numeric(text);
+    }
+    for &lib in own.iter().chain(if shaded { &[SHADED][..] } else { &[] }) {
         if !text.contains(lib) {
             text.push_str(lib);
         }

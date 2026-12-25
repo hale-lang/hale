@@ -738,6 +738,17 @@ The theorems have the same names. Here the part of `main` that starts the
 workers is read as well: which workers it runs, with which fields, which
 handler it registers, and that the image starts at zero.
 
+The ray crew's package also has a visibility theorem, so it also carries
+`rendered_near`, the statement for workers that shade in floating point.
+No reader of linked code supplies one yet. The statement is that if each
+worker's message is the rounded sum of values within `η` of the exact
+scene, then in any order every printed cell is within a budget of the
+exact total. The budget adds up a rounding allowance for each message the
+cell receives. A cell whose draws are split between two workers can print
+a different number from one worker's, and it gets a larger budget.
+`tests/lean/verification/fleet-numeric.lean` checks this on hand-written
+shades with three partitions of the same image.
+
 To check the linked Wasm32 command as well, build the same source
 with the same target and supply the emitted module.
 
