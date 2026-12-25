@@ -159,6 +159,18 @@ pub(in crate::verbs) fn linked(index: usize, row: &Value) -> Value {
     })
 }
 
+/// The Wasm32 row of a command whose cells compute in binary64: the
+/// integer row, with the arithmetic named and the premise it adds.
+pub(in crate::verbs) fn linked_float(index: usize, row: &Value) -> Value {
+    let mut contract = linked(index, row);
+    contract["arithmetic"] = json!("binary64");
+    contract["requires"]
+        .as_array_mut()
+        .expect("the row's premises are a list")
+        .push(json!("binary64 arithmetic rounds each result to the nearest value, a tie to the even one"));
+    contract
+}
+
 /// The same for a native target. `draw` is the address of the draw
 /// routine and `cell` the offset in `main` of a cell's first
 /// instruction: the reader is given both and checks them by what the
@@ -267,6 +279,11 @@ pub(in crate::verbs) fn native_float_reader(ordinal: u64, slot: u64, draw: u64, 
     format!(
         "HaleRaster.Native.readFloat renderTarget commandImage {draw} renderData\n    {sweep}.prefixLines {sweep}.axes {sweep}.domain {sweep}.draws {cell}"
     )
+}
+
+/// The Wasm32 binary64 reader applied to the same inputs.
+pub(in crate::verbs) fn wasm_float_reader(ordinal: u64, slot: u64) -> String {
+    reader(ordinal, slot).replacen("HaleWasm.Raster.readCommand", "HaleWasm.RasterFloat.readCommand", 1)
 }
 
 /// Build this term from compiler-owned names and numeric indices only.

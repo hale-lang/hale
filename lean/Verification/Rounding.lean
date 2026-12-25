@@ -438,6 +438,29 @@ example : slack 1 (255 / 4) 4 < 1 + 1 / 2^40 := by decide +kernel
 
 end Examples
 
+/-- The bits of a binary64 value. A number that is not one has none, and
+    so has zero, whose sign the numbers here do not keep. The bits are
+    checked against the decoder. -/
+def bitsOf (v : Rat) : Option Nat := do
+  guard (v ≠ 0)
+  let a := if v < 0 then -v else v
+  let b ← do
+    -- The exponent: `2^e ≤ a < 2^(e+1)`.
+    let guess : Int := (Nat.log2 a.num.natAbs : Int) - (Nat.log2 a.den : Int)
+    let e := if two guess ≤ a then guess else guess - 1
+    if e < -1022 then
+      let m := a * two 1074
+      guard (m.den == 1 && m.num < 2^52)
+      pure m.num.toNat
+    else
+      guard (e ≤ 1023)
+      let m := a * two (52 - e)
+      guard (m.den == 1 && m.num ≥ 2^52 && m.num < 2^53)
+      pure ((e + 1023).toNat * 2^52 + (m.num.toNat - 2^52))
+  let bits := (if v < 0 then 2^63 else 0) + b
+  guard (ofBits bits == some v)
+  pure bits
+
 /-! Binary64 rounding of any finite result. `rnd` rounds to 53
     significant bits at any size: that is the machine's rounding of a
     result in the normal range. Below it the machine rounds to a

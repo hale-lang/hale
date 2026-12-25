@@ -836,8 +836,14 @@ compilers disagree again: on ARM64 the total is a chain of scalar
 additions, a build with four independent draws adds two lanes at a
 time, and the x86-64 portable build keeps the total in a stack slot
 between draws. The row adds one premise, that the processor rounds to
-nearest with ties to even in its default environment. Wasm32 builds
-that compute in binary64 are not read yet.
+nearest with ties to even in its default environment.
+
+The same works for Wasm32: build `rays-shaded.hl` with `--target
+wasm32` and verify `rays.hl` against the module. Wasm keeps an f64
+local as its 64 bits, so the locals at each cell are words and the
+cell reads the f64 ones as the numbers their bits hold. The print is
+the compiler's guarded conversion, a range test before
+`i64.trunc_f64_s`, and the check shows every line is in range.
 
 For a renderer that shades in floating point, the package states what
 such a cell will be held to, in `HaleRaster.Numeric`. A shade is the

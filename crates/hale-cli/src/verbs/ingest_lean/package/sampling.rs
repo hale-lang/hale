@@ -48,10 +48,12 @@ fn linked(manifest: &Value, dump: &Dump) -> Result<(), String> {
     let wasm = artifact["target"]
         .as_str()
         .is_some_and(|t| t.starts_with("wasm32"));
-    // A native command whose cells compute in binary64 has its own row:
-    // its reader, its theorem and one more premise.
-    let float = !wasm && command["arithmetic"] == "binary64";
-    let contract = if wasm {
+    // A command whose cells compute in binary64 has its own row: its
+    // reader, its theorem and one more premise.
+    let float = command["arithmetic"] == "binary64";
+    let contract = if wasm && float {
+        crate::verbs::lean_evidence::sampling::linked_float(index, row)
+    } else if wasm {
         crate::verbs::lean_evidence::sampling::linked(index, row)
     } else {
         let number = |key: &str| {
@@ -85,7 +87,13 @@ fn linked(manifest: &Value, dump: &Dump) -> Result<(), String> {
         theorem(out, "theorem")?,
         theorem(&out["trace"], "theorem")?,
     ];
-    let (corresponds, certified, reads): (_, _, &[&str]) = if wasm {
+    let (corresponds, certified, reads): (_, _, &[&str]) = if wasm && float {
+        (
+            "HaleRaster.Float.Corresponds",
+            "HaleRaster.Float.certified",
+            &["HaleWasm.RasterFloat.readCommand", "artifactBytes"],
+        )
+    } else if wasm {
         (
             "HaleWasm.Raster.Corresponds",
             "HaleWasm.Raster.certified",
@@ -307,7 +315,16 @@ pub(super) fn native_input(manifest: &Value, file: &[u8]) -> Result<Option<Strin
     let command = &artifact["command"];
     let triple = artifact["target"].as_str().unwrap_or_default();
     let crewed = command["observation"] == "any_schedule_sampled_image";
-    if command["theorem"] != "command_rendered" || triple.starts_with("wasm32") && !crewed {
+    if command["theorem"] != "command_rendered" {
+        return Ok(None);
+    }
+    if triple.starts_with("wasm32") && !crewed {
+        // The module is compared elsewhere. How its cells compute is
+        // found again here.
+        let float = crate::verbs::check::lean::float_main(file);
+        if (command["arithmetic"] == "binary64") != float {
+            return Err("linked sampling input mismatch".into());
+        }
         return Ok(None);
     }
     let target = hale_types::target::TargetSpec::known()

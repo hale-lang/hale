@@ -16,12 +16,78 @@ pub(in crate::verbs::check::lean::artifact::entry) fn machine(text: &mut String)
     }
 }
 
+/// Whether the module's `main` keeps a binary64 local. The integer
+/// reader refuses such a `main` outright, and it is read in binary64.
+/// The name section names `main`, as the reader's own search does not
+/// need: Lean finds the entry again from the module.
+pub(in crate::verbs::check::lean::artifact::entry) fn float_main(module: &[u8]) -> bool {
+    use object::read::Bytes;
+    fn part<'a>(b: &mut Bytes<'a>) -> Option<Bytes<'a>> {
+        let n = usize::try_from(b.read_uleb128().ok()?).ok()?;
+        b.read_bytes(n).ok()
+    }
+    let scan = || -> Option<bool> {
+        let mut b = Bytes(module.get(8..)?);
+        let (mut imported, mut main, mut code) = (0u64, None, Vec::new());
+        while !b.is_empty() {
+            let id = *b.read::<u8>().ok()?;
+            let mut section = part(&mut b)?;
+            match id {
+                0 if part(&mut section)?.0 == b"name" => {
+                    while !section.is_empty() {
+                        let kind = *section.read::<u8>().ok()?;
+                        let mut sub = part(&mut section)?;
+                        if kind == 1 {
+                            for _ in 0..sub.read_uleb128().ok()? {
+                                let index = sub.read_uleb128().ok()?;
+                                if part(&mut sub)?.0 == b"main" {
+                                    main = Some(index);
+                                }
+                            }
+                        }
+                    }
+                }
+                2 => {
+                    for _ in 0..section.read_uleb128().ok()? {
+                        part(&mut section)?;
+                        part(&mut section)?;
+                        let kind = *section.read::<u8>().ok()?;
+                        match kind {
+                            0 => {
+                                section.read_uleb128().ok()?;
+                                imported += 1;
+                            }
+                            _ => return None,
+                        }
+                    }
+                }
+                10 => {
+                    for _ in 0..section.read_uleb128().ok()? {
+                        code.push(part(&mut section)?);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut body = *code.get(usize::try_from(main?.checked_sub(imported)?).ok()?)?;
+        for _ in 0..body.read_uleb128().ok()? {
+            body.read_uleb128().ok()?;
+            if *body.read::<u8>().ok()? == 0x7c {
+                return Some(true);
+            }
+        }
+        Some(false)
+    };
+    scan().unwrap_or(false)
+}
+
 pub(in crate::verbs::check::lean::artifact::entry) fn emit(
     model: &ApplicationModel,
     rows: &[serde_json::Value],
     subjects: &BTreeSet<usize>,
     checked: &mut BTreeMap<usize, String>,
     text: &mut String,
+    bytes: &[u8],
 ) -> Result<serde_json::Value, String> {
     let row = rows
         .iter()
@@ -50,10 +116,39 @@ pub(in crate::verbs::check::lean::artifact::entry) fn emit(
     text.push_str(include_str!(
         "../../../../../../../../../lean/Verification/WasmRenderProof.lean"
     ));
-    let reader = crate::verbs::lean_evidence::sampling::reader(
+    let (ordinal, slot) = (
         row["ordinal"].as_u64().ok_or("missing sampling ordinal")?,
         row["slot"].as_u64().ok_or("missing sampling slot")?,
     );
+    // A `main` with binary64 locals is read as the numbers its cells
+    // compute, and held to the sweep's lines exactly.
+    if float_main(bytes) {
+        for lib in [
+            include_str!("../../../../../../../../../lean/Verification/Rounding.lean"),
+            include_str!("../../../../../../../../../lean/Verification/RasterFloat.lean"),
+            include_str!("../../../../../../../../../lean/Verification/WasmRasterFloat.lean"),
+        ] {
+            if !text.contains(lib) {
+                text.push_str(lib);
+            }
+        }
+        let reader = crate::verbs::lean_evidence::sampling::wasm_float_reader(ordinal, slot);
+        writeln!(
+            text,
+            "
+def renderedMachine : Option HaleRaster.Float.Execution :=
+  {reader}
+
+theorem command_rendered :
+    HaleRaster.Float.Corresponds {sweep}_source {sweep} {proof}_output renderedMachine :=
+  HaleRaster.Float.certified {proof}_command {proof}_output {proof}_trace renderedMachine
+    (by first | decide +kernel | fail \"the linked command was not read as the source's sweep in binary64, or a cell's rounding error is not below a half\")"
+        )
+        .unwrap();
+        checked.insert(index, "command_rendered".into());
+        return Ok(crate::verbs::lean_evidence::sampling::linked_float(index, row));
+    }
+    let reader = crate::verbs::lean_evidence::sampling::reader(ordinal, slot);
     writeln!(
         text,
         "

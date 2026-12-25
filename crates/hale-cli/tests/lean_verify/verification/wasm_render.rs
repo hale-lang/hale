@@ -197,6 +197,139 @@ fn stale_image(dir: &Path) {
     assert!(!dir.join("stale/coverage.json").exists());
 }
 
+/// The ray tracer's scene shaded in binary64, as Wasm32. The integer
+/// source is verified against the module built from `rays-shaded.hl`,
+/// whose `main` keeps binary64 locals and is read as the numbers its
+/// cells compute. Changed bytes of that `main` are each refused by the
+/// reading that accepts the module.
+fn shaded(dir: &Path) {
+    fs::copy(
+        repo().join("tests/lean/verification/rays-shaded.hl"),
+        dir.join("shaded.hl"),
+    )
+    .unwrap();
+    let (code, out, err) = run(
+        &["build", "shaded.hl", "--target", "wasm32", "--lean-derive", "-o", "app.wasm"],
+        dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "--lean-derive",
+            "--lean",
+            "pkg",
+            "--lean-artifact",
+            "app.wasm",
+            "--check-lean",
+            "pkg",
+        ],
+        dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let meta = manifest(dir);
+    let command = &meta["artifact"]["command"];
+    assert_eq!(command["theorem"], "command_rendered", "{command}");
+    assert_eq!(command["arithmetic"], "binary64", "{command}");
+    assert!(
+        command["requires"].to_string().contains("rounds each result to the nearest value"),
+        "{command}"
+    );
+    let (code, out, err) = audit(dir, "graph");
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(format!("{out}{err}").contains(" 0 flagged"), "{out} {err}");
+    // Without the arithmetic the row is the integer one, and the audit
+    // finds the module's binary64 locals.
+    let mut m = meta.clone();
+    m["artifact"]["command"]
+        .as_object_mut()
+        .unwrap()
+        .remove("arithmetic");
+    fs::write(dir.join("pkg/MANIFEST.json"), serde_json::to_vec(&m).unwrap()).unwrap();
+    let (code, out, err) = audit(dir, "unnamed");
+    assert_ne!(code, 0, "{out} {err}");
+    fs::write(dir.join("pkg/MANIFEST.json"), serde_json::to_vec(&meta).unwrap()).unwrap();
+
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    let pkg = dir.join("pkg");
+    let artifact = fs::read_to_string(pkg.join("Artifact.lean")).unwrap();
+    let (_, rhs) = artifact
+        .split_once("def renderedMachine : Option HaleRaster.Float.Execution :=")
+        .unwrap();
+    let (rhs, _) = rhs.split_once("theorem command_rendered").unwrap();
+    assert_eq!(rhs.matches("artifactBytes").count(), 1);
+    let mut test = format!(
+        "import Artifact
+set_option maxRecDepth 8192
+def readImage (b : HaleWasm.Bytes) := {}
+def valid {{k : Nat}} {{d : HaleIR.Sampling.Sweep k}} {{s : HaleIR.Body k}}
+    (_ : HaleIR.Sampling.Rendered d s) (b : HaleWasm.Bytes) :=
+  (readImage b).any (HaleRaster.Float.agrees d s)
+example : valid c_0_sampling_0_output artifactBytes = true := by decide +kernel
+",
+        rhs.replace("artifactBytes", "b")
+    );
+    let mut change = |part: &[u8], slot: usize, value: u8, what: &str| {
+        let pos = bytes
+            .windows(part.len())
+            .rposition(|w| w == part)
+            .unwrap_or_else(|| panic!("no instruction for: {what}"))
+            + slot;
+        let mask = bytes[pos] ^ value;
+        assert_ne!(mask, 0);
+        writeln!(
+            test,
+            "-- {what}
+example : valid c_0_sampling_0_output
+    {{artifactBytes with data := artifactBytes.data ^^^ ({mask} <<< {shift})}} = false := by
+  decide +kernel",
+            shift = pos * 8
+        )
+        .unwrap();
+    };
+    // f64.const 0.5 becomes 0.25.
+    change(&[0x44, 0, 0, 0, 0, 0, 0, 0xe0, 0x3f], 7, 0xd0, "the print adds a quarter");
+    // f64.const 16.0 then f64.le becomes f64.lt.
+    change(&[0x44, 0, 0, 0, 0, 0, 0, 0x30, 0x40, 0x65], 9, 0x63, "the nearest test is strict");
+    // f64.const 10.0 then f64.mul becomes f64.add.
+    change(&[0x44, 0, 0, 0, 0, 0, 0, 0x24, 0x40, 0xa2], 9, 0xa0, "the total is added to the scale");
+    // The bits of 22.4 change.
+    change(
+        &[0x44, 0x67, 0x66, 0x66, 0x66, 0x66, 0x66, 0x36, 0x40],
+        7,
+        0x37,
+        "the nearest sphere's radiance changes",
+    );
+    // i64.const 2 then i64.div_s divides by four.
+    change(&[0x42, 2, 0x7f], 1, 4, "the draw's row half divides by four");
+    // local.get 7; local.get 6; f64.add adds the first value twice.
+    change(&[0x20, 7, 0x20, 6, 0xa0], 3, 7, "a draw's value is added twice");
+    fs::write(dir.join("FloatChanges.lean"), test).unwrap();
+    let result = Command::new(lake().unwrap())
+        .args(["env", "lean", "../FloatChanges.lean"])
+        .current_dir(pkg)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
+fn wasm_render_in_binary64_is_held_to_the_integer_sweep() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("rays.hl", "wasm-render-shaded");
+    shaded(&dir);
+}
+
 #[test]
 fn wasm_render_checks_linked_draws_stores_and_status() {
     if !available() {

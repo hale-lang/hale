@@ -2070,6 +2070,12 @@ pub(crate) fn render_inputs(
     artifact::render_inputs(target, bytes)
 }
 
+/// Whether a Wasm32 module's `main` keeps a binary64 local: its
+/// cells are then read in binary64.
+pub(crate) fn float_main(module: &[u8]) -> bool {
+    artifact::float_main(module)
+}
+
 /// The same for a sampled command with workers.
 pub(crate) fn crew_inputs(
     target: hale_types::target::TargetSpec,
