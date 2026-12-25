@@ -2414,6 +2414,11 @@ what is assumed of the rest of the program:
   not compared with anything. The handler takes one message at a time.
 * The runtime services around these steps, with the arguments they are
   given, leave the words of a worker and of the handler alone.
+* The process is not asked to drain before the image is printed. A worker
+  tests the runtime's draining flag between draws. If it is set in the
+  middle of a cell, the worker sends the draws it has added so far and
+  stops, and when that was its last cell the printed image can be one the
+  reference does not allow.
 
 The code that starts the threads, what a thread does after its last
 message, and the delivery of every message are in `open`. Code the readers
