@@ -283,46 +283,35 @@ fn foreign_data(dir: &Path) {
     assert!(!dir.join("foreign/coverage.json").exists());
 }
 
-#[cfg(any(
-    all(target_os = "linux", target_arch = "x86_64"),
-    all(target_os = "macos", target_arch = "aarch64")
-))]
-#[test]
-fn a_linked_render_is_read_cell_by_cell_and_held_to_the_source_sweep() {
-    if lake().is_none() {
-        return;
-    }
+/// The ray tracer: read, audited, and the audit's refusals.
+fn read_and_audited() {
     let dir = fixture("rays.hl", "native-render");
     check(&dir);
+    // The reader's own steps on code written by hand: what a cell is
+    // taken to have written to the stack, and where the reading of the
+    // code between cells ends.
+    check_examples(
+        &dir,
+        if cfg!(target_arch = "aarch64") {
+            "native-raster-arm"
+        } else {
+            "native-raster-sys"
+        },
+    );
     foreign_cell(&dir);
     foreign_data(&dir);
 }
 
-// A test of its own: each change is a reading by the kernel, and the
-// test above is long enough.
-#[cfg(any(
-    all(target_os = "linux", target_arch = "x86_64"),
-    all(target_os = "macos", target_arch = "aarch64")
-))]
-#[test]
-fn a_changed_linked_render_is_refused_by_the_reading_that_accepts_the_file() {
-    if lake().is_none() {
-        return;
-    }
+/// The ray tracer with changed bytes, each a reading by the kernel.
+fn changed() {
     let dir = fixture("rays.hl", "native-render-changes");
     verify(&dir);
     controls(&dir);
 }
 
-#[cfg(any(
-    all(target_os = "linux", target_arch = "x86_64"),
-    all(target_os = "macos", target_arch = "aarch64")
-))]
-#[test]
-fn a_linked_render_of_signed_payouts_is_bound_to_its_own_sweep() {
-    if lake().is_none() {
-        return;
-    }
+/// An unrelated example: signed payouts, three draws a cell, thirteen
+/// rows of nine. A row bound to another sweep is refused.
+fn payouts() {
     let dir = fixture("../regressions/wasm-payouts.hl", "native-payouts");
     check(&dir);
     let mut m = manifest(&dir);
@@ -335,4 +324,48 @@ fn a_linked_render_of_signed_payouts_is_bound_to_its_own_sweep() {
     let (code, out, err) = audit(&dir, "changed");
     assert_ne!(code, 0);
     assert!(format!("{out}{err}").contains("sampling"), "{out} {err}");
+}
+
+// On Linux the three are tests of their own: the runner there ends a
+// test at eight minutes, and each has several readings by the kernel.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn a_linked_render_is_read_cell_by_cell_and_held_to_the_source_sweep() {
+    if lake().is_none() {
+        return;
+    }
+    read_and_audited();
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn a_changed_linked_render_is_refused_by_the_reading_that_accepts_the_file() {
+    if lake().is_none() {
+        return;
+    }
+    changed();
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn a_linked_render_of_signed_payouts_is_bound_to_its_own_sweep() {
+    if lake().is_none() {
+        return;
+    }
+    payouts();
+}
+
+// On macOS ARM64 they are one test, one after another. The job that
+// checks ARM64 packages runs this binary's tests as threads of one
+// process on a machine with 7 GB, and at its peak each of the three has
+// the kernel hold about 4 GB. No limit ends a long test there.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn a_linked_render_is_read_cell_by_cell_and_held_to_the_source_sweep() {
+    if lake().is_none() {
+        return;
+    }
+    read_and_audited();
+    changed();
+    payouts();
 }

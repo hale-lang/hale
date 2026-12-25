@@ -20,9 +20,13 @@
    What is read is the statement. The theorem that uses this file is
    about `main` as it is read here, with the trace reader's meaning of
    an instruction and the command reader's contracts for the runtime's
-   routines. The steps this file adds of its own (the joining of a
-   branch's two sides, the evaluation of known words, the zero of a
-   guard word) are definitions, not theorems about a processor. Scalar
+   routines. Of the steps this file adds of its own, two are proved
+   against the meaning of a word: evaluating what is known keeps a
+   word's value (`fold_eval`), and the word two sides of a branch are
+   joined in has the value of the side the test picks (`joined_eval`).
+   The zero of a guard word is the assumption about the runtime. The
+   rest, such as where two sides have met and which calls end a cell,
+   are definitions, not theorems about a processor. Scalar
    integer code is followed. A vector register, floating-point
    arithmetic and a call of anything but the draw routine and the
    print are refused. -/
@@ -47,11 +51,36 @@ def based : Sym → Sym × Int
     conditional move of a running total is the total plus what the
     condition adds. -/
 def chosen (bytes : Nat) (rel : HaleTrace.Rel) (a b t f : Sym) : Sym :=
-  let (x, d) := based t
-  let (y, e) := based f
-  if d != e && x == y then
-    .add x (.pick bytes rel a b (.lit (d % (2^64 : Int)).toNat) (.lit (e % (2^64 : Int)).toNat))
+  if (based t).2 != (based f).2 && (based t).1 == (based f).1 then
+    .add (based t).1 (.pick bytes rel a b (.lit ((based t).2 % (2^64 : Int)).toNat)
+      (.lit ((based f).2 % (2^64 : Int)).toNat))
   else .pick bytes rel a b t f
+
+theorem based_eval (sp : Nat) (w : Nat → Nat) (e : HaleTrace.Env) (t : Sym) :
+    t.eval sp w e = (based t).1.eval sp w e + BitVec.ofInt 64 (based t).2 := by
+  cases t <;> simp [based, HaleTrace.Term.eval]
+
+theorem lit_offset (d : Int) :
+    BitVec.ofNat 64 (d % (2^64 : Int)).toNat = BitVec.ofInt 64 d := by
+  apply BitVec.eq_of_toNat_eq
+  simp [BitVec.toNat_ofInt]
+  omega
+
+/-- `chosen` has the value of the choice it stands for. -/
+theorem chosen_eval (sp : Nat) (w : Nat → Nat) (e : HaleTrace.Env) (bytes : Nat)
+    (rel : HaleTrace.Rel) (a b t f : Sym) :
+    (chosen bytes rel a b t f).eval sp w e =
+      (HaleTrace.Term.pick bytes rel a b t f).eval sp w e := by
+  unfold chosen
+  split
+  · rename_i h
+    have same : (based t).1 = (based f).1 := by
+      have := (Bool.and_eq_true _ _).mp h
+      simpa using this.2
+    simp only [HaleTrace.Term.eval, lit_offset]
+    rw [based_eval sp w e t, based_eval sp w e f, same]
+    by_cases c : rel.test bytes (a.eval sp w e) (b.eval sp w e) = true <;> simp [c]
+  · rfl
 
 /-- A term with what is known in it evaluated: an operation of two
     literals is its result, a zero is dropped from a sum, a mask by
@@ -89,13 +118,119 @@ def fold : Sym → Sym
     | .lit x => .lit ((x <<< n) % 2^64)
     | x => .shl x n
   | .shr a n => match fold a with
-    | .lit x => .lit (x % 2^64 >>> n)
+    | .lit x => .lit ((x % 2^64) >>> n)
     | x => .shr x n
   | .pick bytes rel a b t f => match fold a, fold b with
     | .lit x, .lit y =>
       if rel.test bytes (BitVec.ofNat 64 x) (BitVec.ofNat 64 y) then fold t else fold f
     | x, y => chosen bytes rel x y (fold t) (fold f)
   | t => t
+
+/-! What `fold` does to two literals is what the operation does to their
+    words, so a folded term has the value of the term. -/
+
+theorem add_lit (x y : Nat) :
+    BitVec.ofNat 64 ((x + y) % 2^64) = BitVec.ofNat 64 x + BitVec.ofNat 64 y := by
+  apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_add]
+
+theorem sub_lit (x y : Nat) :
+    BitVec.ofNat 64 ((x % 2^64 + 2^64 - y % 2^64) % 2^64) = BitVec.ofNat 64 x - BitVec.ofNat 64 y := by
+  apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_sub]; omega
+
+theorem mul_lit (x y : Nat) :
+    BitVec.ofNat 64 (x * y % 2^64) = BitVec.ofNat 64 x * BitVec.ofNat 64 y := by
+  apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_mul, Nat.mul_mod]
+
+theorem and_lit (x y : Nat) :
+    BitVec.ofNat 64 (x % 2^64 &&& y % 2^64) = BitVec.ofNat 64 x &&& BitVec.ofNat 64 y := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_ofNat, BitVec.toNat_and]
+  exact Nat.mod_eq_of_lt (Nat.and_lt_two_pow _ (Nat.mod_lt _ (by decide)))
+
+theorem or_lit (x y : Nat) :
+    BitVec.ofNat 64 (x % 2^64 ||| y % 2^64) = BitVec.ofNat 64 x ||| BitVec.ofNat 64 y := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_ofNat, BitVec.toNat_or]
+  exact Nat.mod_eq_of_lt (Nat.or_lt_two_pow (Nat.mod_lt _ (by decide)) (Nat.mod_lt _ (by decide)))
+
+theorem xor_lit (x y : Nat) :
+    BitVec.ofNat 64 (x % 2^64 ^^^ y % 2^64) = BitVec.ofNat 64 x ^^^ BitVec.ofNat 64 y := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_ofNat, BitVec.toNat_xor]
+  exact Nat.mod_eq_of_lt (Nat.xor_lt_two_pow (Nat.mod_lt _ (by decide)) (Nat.mod_lt _ (by decide)))
+
+theorem shl_lit (x n : Nat) :
+    BitVec.ofNat 64 ((x <<< n) % 2^64) = BitVec.ofNat 64 x <<< n := by
+  apply BitVec.eq_of_toNat_eq
+  simp [BitVec.toNat_shiftLeft, Nat.shiftLeft_eq, Nat.mul_mod]
+
+theorem shr_lit (x n : Nat) :
+    BitVec.ofNat 64 ((x % 2^64) >>> n) = BitVec.ofNat 64 x >>> n := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_ofNat, BitVec.toNat_ushiftRight]
+  exact Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.shiftRight_le _ _) (Nat.mod_lt _ (by decide : 0 < 2^64)))
+
+theorem plus_lit (n : Nat) (d : Int) :
+    BitVec.ofNat 64 (((n : Int) + d) % (2^64 : Int)).toNat = BitVec.ofNat 64 n + BitVec.ofInt 64 d := by
+  rw [lit_offset, BitVec.ofInt_add]; simp
+
+theorem offset_eval (sp : Nat) (w : Nat → Nat) (e : HaleTrace.Env) (t : Sym) (d : Int) :
+    (t.offset d).eval sp w e = t.eval sp w e + BitVec.ofInt 64 d := by
+  unfold HaleTrace.Term.offset
+  split
+  next o => simp [HaleTrace.Term.eval, BitVec.ofInt_add, BitVec.add_assoc]
+  next a => simp [HaleTrace.Term.eval, BitVec.ofInt_add]
+  next b k =>
+    split
+    next h =>
+      have h0 : k + d = 0 := by simpa using h
+      simp only [HaleTrace.Term.eval]
+      rw [BitVec.add_assoc, ← BitVec.ofInt_add, h0]; simp
+    next h => simp [HaleTrace.Term.eval, BitVec.ofInt_add, BitVec.add_assoc]
+  next => split <;> simp_all [HaleTrace.Term.eval]
+
+theorem zero_lit : BitVec.ofNat 64 0 = 0#64 := rfl
+
+/-- Evaluating what is known keeps a word's value. -/
+theorem fold_eval (sp : Nat) (w : Nat → Nat) (e : HaleTrace.Env) (t : Sym) :
+    (fold t).eval sp w e = t.eval sp w e := by
+  induction t with
+  | plus b d ih =>
+    simp only [HaleTrace.Term.eval]; rw [← ih]; clear ih; simp only [fold]
+    split
+    · simp_all only [HaleTrace.Term.eval, plus_lit]
+    · rw [offset_eval]
+  | add a b iha ihb =>
+    simp only [HaleTrace.Term.eval]; rw [← iha, ← ihb]; clear iha ihb; simp only [fold]
+    split <;> simp_all only [HaleTrace.Term.eval, add_lit, zero_lit, BitVec.zero_add, BitVec.add_zero]
+  | sub a b iha ihb =>
+    simp only [HaleTrace.Term.eval]; rw [← iha, ← ihb]; clear iha ihb; simp only [fold]
+    split <;> simp_all only [HaleTrace.Term.eval, sub_lit, zero_lit, BitVec.sub_zero]
+  | mul a b iha ihb =>
+    simp only [HaleTrace.Term.eval]; rw [← iha, ← ihb]; clear iha ihb; simp only [fold]
+    split <;> simp_all only [HaleTrace.Term.eval, mul_lit]
+  | band a b iha ihb =>
+    simp only [HaleTrace.Term.eval]; rw [← iha, ← ihb]; clear iha ihb; simp only [fold]
+    split <;> simp_all only [HaleTrace.Term.eval, and_lit, zero_lit, BitVec.zero_and, BitVec.and_zero]
+  | bor a b iha ihb =>
+    simp only [HaleTrace.Term.eval]; rw [← iha, ← ihb]; clear iha ihb; simp only [fold]
+    split <;> simp_all only [HaleTrace.Term.eval, or_lit, zero_lit, BitVec.zero_or, BitVec.or_zero]
+  | bxor a b iha ihb =>
+    simp only [HaleTrace.Term.eval]; rw [← iha, ← ihb]; clear iha ihb; simp only [fold]
+    split <;> simp_all only [HaleTrace.Term.eval, xor_lit]
+  | shl a n ih =>
+    simp only [HaleTrace.Term.eval]; rw [← ih]; clear ih; simp only [fold]
+    split <;> simp_all only [HaleTrace.Term.eval, shl_lit]
+  | shr a n ih =>
+    simp only [HaleTrace.Term.eval]; rw [← ih]; clear ih; simp only [fold]
+    split <;> simp_all only [HaleTrace.Term.eval, shr_lit]
+  | pick bytes rel a b t f iha ihb iht ihf =>
+    simp only [HaleTrace.Term.eval]; rw [← iha, ← ihb, ← iht, ← ihf]; clear iha ihb iht ihf
+    simp only [fold]
+    split
+    · split <;> simp_all [HaleTrace.Term.eval]
+    · rw [chosen_eval]; simp only [HaleTrace.Term.eval]
+  | _ => rfl
 
 /-- How a test of two known words comes out. -/
 def known (c : HaleTrace.Test) : Option Bool :=
@@ -192,6 +327,33 @@ def joined (c : HaleTrace.Test) (x y : Sym) : Sym :=
     else .pick c.bytes c.rel c.a c.b x y
   | _, _ => .pick c.bytes c.rel c.a c.b x y
 
+/-- A joined word has the value of the side the test picks. -/
+theorem joined_eval (sp : Nat) (w : Nat → Nat) (e : HaleTrace.Env) (c : HaleTrace.Test)
+    (x y : Sym) :
+    (joined c x y).eval sp w e = if c.holds sp w e then x.eval sp w e else y.eval sp w e := by
+  unfold joined
+  split
+  · rename_i h
+    have same : x = y := by simpa using h
+    subst same; simp
+  · split
+    · split
+      · rename_i h
+        have same := eq_of_beq h
+        subst same
+        simp only [HaleTrace.Term.eval, HaleTrace.Test.holds]
+        by_cases t : c.rel.test c.bytes (c.a.eval sp w e) (c.b.eval sp w e) = true <;> simp [t]
+      · split
+        · rename_i h
+          have same := eq_of_beq h
+          subst same
+          simp only [HaleTrace.Term.eval, HaleTrace.Test.holds]
+          by_cases t : c.rel.test c.bytes (c.a.eval sp w e) (c.b.eval sp w e) = true <;> simp [t]
+        · by_cases t : c.rel.test c.bytes (c.a.eval sp w e) (c.b.eval sp w e) = true <;>
+            simp [t, HaleTrace.Term.eval, HaleTrace.Test.holds]
+    · by_cases t : c.rel.test c.bytes (c.a.eval sp w e) (c.b.eval sp w e) = true <;>
+        simp [t, HaleTrace.Term.eval, HaleTrace.Test.holds]
+
 /-- The two sides of a branch, at the place where they meet. Both have
     to have the stack pointer in the same place and the same slots of
     the frame written, and a slot holds the choice of its two words. -/
@@ -205,6 +367,16 @@ def join (a : Arch) (c : HaleTrace.Test) (x y : State) : Option State := do
     carry := if x.carry == y.carry then x.carry else none,
     lanes := []}
 
+/-- The stack pointer a cell is read with, as an offset below the top
+    of the frame it works in. A cell stores above it and has it back
+    in place at the print. -/
+def depth : Int := -4096
+
+/-- The end of the highest slot in a state's frame, in bytes above the
+    cell's stack pointer. -/
+def extent (s : State) : Nat :=
+  s.frame.foldl (fun n (o, bytes, _) => max n (o - depth + bytes).toNat) 0
+
 /-- Read from a place to the next call, or to the first place at or
     past `stop` where that comes first. A branch on known words goes
     one way. Any other is followed on both sides to the place where
@@ -214,40 +386,46 @@ def join (a : Arch) (c : HaleTrace.Test) (x y : State) : Option State := do
     place. Where that does not bring the two together, each is read to
     the next call, which has to be the same one. A load of a guard
     word is zero. Any other event, and an instruction the reader does
-    not follow, is refused. -/
+    not follow, is refused. The last number is how far above the cell's
+    stack pointer the code has written so far: the highest end of a
+    slot in any state on the way, on either side of a branch. A later
+    store can replace a slot by a narrower one, and the bytes the wider
+    one wrote are written all the same. -/
 def reach (a : Arch) (guards : List (Nat × Nat)) (stop : Option Nat) :
-    Nat → Nat → State → Option (Nat × State)
-  | 0, _, _ => none
-  | fuel+1, pc, s =>
-    if (a.call pc).isSome || stop.any (pc ≥ ·) then some (pc, s) else
+    Nat → Nat → State → Nat → Option (Nat × State × Nat)
+  | 0, _, _, _ => none
+  | fuel+1, pc, s, top =>
+    if (a.call pc).isSome || stop.any (pc ≥ ·) then some (pc, s, top) else
     match (a.step pc s).filter fun
       | .go _ s' | .emit _ _ s' | .fork _ _ _ s' => scalar s'
       | _ => true with
-    | some (.go next s') => reach a guards stop fuel next (tidy a s')
+    | some (.go next s') => reach a guards stop fuel next (tidy a s') (max top (extent s'))
     | some (.emit (.load (.image addr) n) next s') =>
       if addr ≥ 0 && guards.contains (addr.toNat, n) then
-        reach a guards stop fuel next (tidy a (quiet s s'))
+        reach a guards stop fuel next (tidy a (quiet s s')) (max top (extent s'))
       else none
     | some (.fork c yes no s') =>
+      let top := max top (extent s')
       let s' := tidy a s'
       match known c with
-      | some true => reach a guards stop fuel yes s'
-      | some false => reach a guards stop fuel no s'
+      | some true => reach a guards stop fuel yes s' top
+      | some false => reach a guards stop fuel no s' top
       | none =>
-        let met : Option (Nat × State) := do
+        let met : Option (Nat × State × Nat) := do
           guard (pc < yes && pc < no)
-          let (p, x) ← reach a guards (some (max yes no)) fuel (min yes no) s'
+          let (p, x, u) ← reach a guards (some (max yes no)) fuel (min yes no) s' top
           guard (p ≥ max yes no)
-          let (q, y) ← reach a guards (some p) fuel (max yes no) s'
+          let (q, y, v) ← reach a guards (some p) fuel (max yes no) s' top
           guard (p == q)
           -- `x` is the side that started lower.
           let s ← if yes ≤ no then join a c x y else join a c y x
-          return (p, s)
+          return (p, s, max u v)
         match met with
-        | some (p, s) => reach a guards stop fuel p s
+        | some (p, s, top) => reach a guards stop fuel p s top
         | none =>
-          match reach a guards stop fuel yes s', reach a guards stop fuel no s' with
-          | some (p, x), some (q, y) => if p == q then (join a c x y).map fun s => (p, s) else none
+          match reach a guards stop fuel yes s' top, reach a guards stop fuel no s' top with
+          | some (p, x, u), some (q, y, v) =>
+            if p == q then (join a c x y).map fun s => (p, s, max u v) else none
           | _, _ => none
     | _ => none
 
@@ -288,7 +466,8 @@ structure Cell where
   reads : List Nat
   -- The registers the cell leaves as it found them.
   kept : List Nat
-  -- How many bytes from the stack pointer up the cell wrote.
+  -- How many bytes from the stack pointer up the cell wrote, at any
+  -- point of its reading.
   span : Nat
   -- The address of the format its line is printed with.
   format : Nat
@@ -298,12 +477,12 @@ structure Cell where
 /-- The draws of a cell, from a place to the call that prints. Each draw
     is a call of the draw routine with the bound as its argument. -/
 def drawn (a : Arch) (im : Image) (draw : Int) (bound count : Nat) :
-    Nat → Nat → Nat → State → Option (Nat × State)
-  | 0, _, _, _ => none
-  | fuel+1, k, pc, s =>
-    match reach a im.guards none 4096 pc s with
+    Nat → Nat → Nat → State → Nat → Option (Nat × State × Nat)
+  | 0, _, _, _, _ => none
+  | fuel+1, k, pc, s, top =>
+    match reach a im.guards none 4096 pc s top with
     | none => none
-    | some (p, s) =>
+    | some (p, s, top) =>
       match a.call p with
       | none => none
       | some (target, next) =>
@@ -313,22 +492,18 @@ def drawn (a : Arch) (im : Image) (draw : Int) (bound count : Nat) :
               (r, if r == 0 then HaleTrace.Term.arg (drawAt k)
                   else if a.keep.contains r then s.get r else .fresh (64*k + r))
             drawn a im draw bound count fuel (k+1) next
-              {s with regs, flags := none, carry := none, lanes := []}
+              {s with regs, flags := none, carry := none, lanes := []} top
           else none
         else if k == count && target ≥ 0 &&
-            im.services.lookup target.toNat == some .print then some (p, s)
+            im.services.lookup target.toNat == some .print then some (p, s, top)
         else none
-
-/-- The stack pointer a cell is read with, as an offset below the top
-    of the frame it works in. A cell stores above it and never moves it. -/
-def depth : Int := -4096
 
 /-- Read the cell at `enter`. `pins` are the registers read as addresses
     of the image. -/
 def cell (a : Arch) (im : Image) (draw : Int) (bound count : Nat) (pins : List (Nat × Nat))
     (enter : Nat) : Option Cell := do
   let initial : State := {sp := depth, regs := pins.map fun (r, at_) => (r, .image at_)}
-  let (p, s) ← drawn a im draw bound count (count + 1) 0 enter (tidy a initial)
+  let (p, s, span) ← drawn a im draw bound count (count + 1) 0 enter (tidy a initial) 0
   let (_, leave) ← a.call p
   let .image format := fold (s.get a.first) | none
   guard (format ≥ 0 && im.formats.contains format.toNat && a.ready s && s.sp == depth)
@@ -337,7 +512,6 @@ def cell (a : Arch) (im : Image) (draw : Int) (bound count : Nat) (pins : List (
   let e ← HaleTrace.Term.expr order (fold total)
   let terms ← split count e
   let kept := a.keep.filter fun r => fold (s.get r) == (tidy a initial).get r
-  let span := s.frame.foldl (fun n (o, bytes, _) => max n (o - depth + bytes).toNat) 0
   return ⟨terms, (others count e).eraseDups, kept, span, format.toNat, leave⟩
 
 /-! ### The command -/
@@ -420,7 +594,7 @@ inductive Way where
     inputs. It ends at the cell's first instruction, or in front of
     the first instruction that is a call, reads or writes memory other
     than a guard word, or is not followed here: there the runner on
-    numbers takes over. It has to leave the stack as it found it. -/
+    numbers takes over. No instruction it follows touches the stack. -/
 def ways (a : Arch) (guards : List (Nat × Nat)) (enter : Nat) (initial : State) :
     Nat → Nat → State → Option Way
   | 0, _, _ => none
@@ -433,8 +607,13 @@ def ways (a : Arch) (guards : List (Nat × Nat)) (enter : Nat) (initial : State)
           if v == initial.get r then none else some (r, v)))
       else none
     if pc == enter || (a.call pc).isSome then here else
+    -- An instruction that moves the stack pointer or writes the frame
+    -- is not followed here either: nothing this reading does to the
+    -- stack could then be lost from view before the end.
     match (a.step pc s).filter fun
-      | .go _ s' | .emit _ _ s' | .fork _ _ _ s' => scalar s'
+      | .go _ s' | .emit _ _ s' | .fork _ _ _ s' =>
+        scalar s' && s'.sp == initial.sp && s'.frame == initial.frame &&
+          s'.saved == initial.saved && s'.exposed == initial.exposed
       | _ => true with
     | some (.go next s') => ways a guards enter initial fuel next (tidy a s')
     | some (.emit (.load (.image addr) n) next s') =>
