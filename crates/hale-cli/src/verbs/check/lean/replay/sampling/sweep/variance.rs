@@ -116,6 +116,7 @@ mod tests {
             callee: String::new(),
             slot: 0,
             arguments: vec![Term::Lit(0), Term::Arg(0)],
+            crew: None,
         };
         assert_eq!(evaluate(&d, &Term::Arg(1)), Ok((3, 2)));
         assert_eq!(
