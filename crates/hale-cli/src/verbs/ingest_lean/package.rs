@@ -481,6 +481,24 @@ fn inventory_with_origins<'a>(
                         _ => return Err(format!("invalid sampled command status for claim {id}")),
                     }
                 }
+                if let Some(crew) = output.get("crew") {
+                    // Workers have no one order of calls, so the row has
+                    // neither the ordered trace nor its command.
+                    if crew["status"] != "checked"
+                        || theorem(crew, "theorem")? != format!("{name}_crew")
+                        || theorem(crew, "sums")? != format!("{name}_sums")
+                        || crew["entry"] != format!("sweep_{id}_{slot}_crew")
+                        || output["source"]["status"] == "checked"
+                        || output.get("trace").is_some()
+                        || crew["workers"].as_u64().is_none_or(|n| {
+                            n == 0 || crew["threads"].as_u64().is_none_or(|t| t > n)
+                        })
+                        || !roots.insert(theorem(crew, "theorem")?)
+                        || !roots.insert(theorem(crew, "sums")?)
+                    {
+                        return Err(format!("invalid sampled crew for claim {id}"));
+                    }
+                }
                 if let Some(frames) = output.get("frames") {
                     let t = theorem(frames, "theorem")?;
                     if t != format!("{name}_frames") || frames["status"] != "conditional"

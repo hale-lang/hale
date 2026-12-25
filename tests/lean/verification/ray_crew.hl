@@ -1,0 +1,95 @@
+// Orthographic camera looking along +z. The near sphere is in front of
+// the far sphere. A tangent counts as a hit. The code selects one of
+// four integer subpixels within each fixed pixel, with replacement.
+fn lower(code: Int) -> Int {
+    if code < 2 { return 0; }
+    return 1;
+}
+
+fn reference(sum: Int, column: Int, row: Int, code: Int) -> Int {
+    let first = lower(code);
+    let x = column * 2 + (code - 2 * first);
+    let y = row * 2 + first;
+    let dx = x - 5;
+    let dy = y - 8;
+    if dx * dx + dy * dy <= 16 { return sum + 224; }
+    let u = x - 10;
+    let v = y - 7;
+    if u * u + v * v <= 25 { return sum + 96; }
+    return sum + 16;
+}
+
+fn square(t: Int) -> Int { return t * t; }
+
+fn intensity(px: Int, py: Int, draw: Int) -> Int {
+    let j = lower(draw);
+    let i = draw - 2 * j;
+    let x = px * 2 + i;
+    let y = py * 2 + j;
+    if square(x - 5) + square(y - 8) > 16 {
+        if square(x - 10) + square(y - 7) > 25 { return 16; }
+        return 96;
+    }
+    return 224;
+}
+
+fn trace(total: Int, x: Int, y: Int, draw: Int) -> Int {
+    return total + intensity(x, y, draw);
+}
+
+group sensors = { intensity };
+group rays = { trace };
+
+type Shade { x: Int; y: Int; light: Int; }
+topic Shaded { payload: Shade; }
+
+// Every other row. Two of these cover the image.
+locus Tracer {
+    params { first: Int = 0; }
+    bus { publish Shaded; }
+    run() {
+        for k in 0..4 {
+            let y = k * 2 + self.first;
+            for x in 0..8 {
+                let mut total = 0;
+                for i in 0..4 {
+                    let draw = std::rand::next_int(4);
+                    total = trace(total, x, y, draw);
+                }
+                Shaded <- Shade { x: x, y: y, light: total };
+            }
+        }
+    }
+}
+
+// The only locus that stores into the image, or prints.
+locus Image {
+    params { light: [Int; 64] = [0; 64]; seen: Int = 0; }
+    bus { subscribe Shaded as add; }
+    fn add(s: Shade) {
+        let at = s.y * 8 + s.x;
+        self.light[at] = self.light[at] + s.light;
+        self.seen = self.seen + 1;
+        if self.seen == 64 {
+            println("P2");
+            println("8 8");
+            println(1020);
+            for i in 0..64 { println(self.light[i]); }
+        }
+    }
+}
+
+main locus App {
+    claims {
+        radiance: require refines(all rays, reference);
+        exposure: require ensures(all sensors, result >= 16 && result <= 224);
+    }
+    params {
+        image: Image = Image { };
+        even: Tracer = Tracer { first: 0 };
+        odd: Tracer = Tracer { first: 1 };
+    }
+    placement { even: pinned; odd: pinned; }
+}
+
+fn main() { App { }; }
