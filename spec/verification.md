@@ -2333,6 +2333,51 @@ An unsupported substitution or a limit leaves just `output.source`
 open. Resolution of typed calls, extraction of pure word terms, matching
 the supported statement forms and serialization remain trusted.
 
+**Commands with several workers.** The projection also reads a `main`
+that only starts a main locus whose fields are one collector and any
+number of workers. A worker's `run` visits zero-based ranges, takes the
+draws of a cell in one loop, and sends one message with the cell's
+coordinates and the total of those draws. The collector's one handler
+adds the total to the cell its index expression names, counts the
+message, and prints the header and all cells in order at a literal
+count. Range ends and coordinates can use a worker's own `Int` fields,
+which the start sets to literals and nothing assigns. The topic is
+unkeyed and unbounded, and its payload has only `Int` fields. Workers
+may be `pinned` or left on the main thread. The collector may not be
+`pinned`. Anything else in these declarations leaves the command
+unprojected.
+
+The sweep of such a command is the one whose rows are the collector's
+cells in order. `output.source` is open with the reason
+`several_workers`, and there is no ordered trace or frame record,
+because the calls have no single order. `output.crew` names
+`c_N_sampling_i_crew`, of type `HaleIR.Sampling.Fleet.Renders`:
+
+* The kernel evaluates the partition. Every message goes to a row of the
+  sweep, the draws of the messages for a row add up to the sweep's, and
+  the collector prints at the number of messages there are. A cell can
+  belong to one worker, or several can each do a share of its draws.
+* A worker's step sees a cell only through the coordinates it sends, for
+  arbitrary loop indices, counter, draw and running total. So the
+  reduction at a cell does not depend on which worker does it.
+* `HaleIR.Sampling.Fleet.Step` lets any worker draw or send next, and any
+  message in flight be the next one the collector takes. In every state
+  reachable in any such order there is no image yet, or there is exactly
+  one. That image is the reference's output for a valid tape. The tape
+  gives each cell the answers its workers took for it, and every message
+  was used once.
+
+Which answer of the shared generator a cell gets depends on the order,
+so two runs may print different allowed images. The theorem fixes the
+image as a function of the answers. Its assumptions about the runtime
+are that each worker runs once, successful draws are below the bound, a
+message reaches the handler unchanged and at most once, and the handler
+takes one message at a time. That every message is delivered, and hence
+that an image is printed at all, is not claimed. Linked code of a command
+with workers is not read. A `wasm32` module has one thread and refuses
+`pinned`; the same workers without the placement have the same theorem.
+This projection stops at 4,096 messages and three coordinates.
+
 For each coordinate, a fixed population consists of the integers from
 zero up to the exclusive bound. The reference maps each integer and
 the coordinate to a contribution. Statistical guarantees assume
@@ -2478,7 +2523,7 @@ parameters or the reason reconstruction remained open. In particular
 a failed fit does not affect the ordered comparisons, the independently
 proved range or the statistical error law.
 
-For each projected sweep, `c_N_sampling_i_trace` gives a
+For each sweep projected from one loop, `c_N_sampling_i_trace` gives a
 `HaleIR.Sampling.Host.Certified` contract. It uses the same update and
 argument mapping as the image theorem. The required sequence is defined
 by the header, ordered coordinates, bound, tape and specified signal.
