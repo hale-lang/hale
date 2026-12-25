@@ -738,9 +738,28 @@ The theorems have the same names. Here the part of `main` that starts the
 workers is read as well: which workers it runs, with which fields, which
 handler it registers, and that the image starts at zero.
 
+Workers can shade in `Float` too. `ray_crew_shaded.hl` keeps the
+members and the crew of `ray_crew.hl` and computes each message's total
+as `Int(total * 10.0 + 0.5)` over a `Float` total. Verify the integer
+source against its linked file:
+
+```sh
+hale build tests/lean/verification/ray_crew_shaded.hl --target-cpu portable --lean-derive -o shaded
+hale verify "$src" --lean-derive --lean crew-binary64 \
+  --lean-artifact shaded --check-lean crew-binary64
+```
+
+Each worker's message is read as the rounded sum of its draws' values,
+scaled and offset, and checked to be the source's integer total on
+every answer. The theorems are the integer crew's. The row says
+`binary64` and adds the premise that the processor rounds as binary64
+does. This is on macOS ARM64 and Linux x86-64; Wasm32 workers in `Float`
+are not read yet.
+
 The ray crew's package also has a visibility theorem, so it also carries
-`rendered_near`, the statement for workers that shade in floating point.
-No reader of linked code supplies one yet. The statement is that if each
+`rendered_near`, the statement for workers whose rounding is not within
+half a level, as the binary64 crew's above is. No reader of linked code
+supplies such a worker yet. The statement is that if each
 worker's message is the rounded sum of values within `η` of the exact
 scene, then in any order every printed cell is within a budget of the
 exact total. The budget adds up a rounding allowance for each message the

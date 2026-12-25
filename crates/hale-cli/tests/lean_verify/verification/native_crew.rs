@@ -401,6 +401,178 @@ pub(super) fn shaded(dir: &Path) {
     assert!(artifact.contains("theorem rendered_shaded"));
 }
 
+/// The workers of `ray_crew.hl` shading each draw in binary64: the
+/// integer source is verified against the linked file of a program that
+/// keeps its members and its crew and computes each message's total in a
+/// Float, scaled back and rounded with a half. Each message is then the
+/// source's integer total of its draws, so the image is one the
+/// reference allows, as for integer workers.
+fn binary64() {
+    let dir = fixture("ray_crew.hl", "native-crew-binary64");
+    fs::copy(
+        repo().join("tests/lean/verification/ray_crew_shaded.hl"),
+        dir.join("shaded.hl"),
+    )
+    .unwrap();
+    let build = [
+        "build",
+        "shaded.hl",
+        "--lean-derive",
+        "--target-cpu",
+        "portable",
+        "-o",
+        "app",
+    ];
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let verify = [
+        "verify",
+        "main.hl",
+        "--lean-derive",
+        "--lean",
+        "pkg",
+        "--lean-artifact",
+        "app",
+        "--check-lean",
+        "pkg",
+    ];
+    let (code, out, err) = run(&verify, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let meta = manifest(&dir);
+    let command = &meta["artifact"]["command"];
+    assert_eq!(command["theorem"], "command_rendered", "{command}");
+    assert_eq!(command["arithmetic"], "binary64", "{command}");
+    assert_eq!(command["code"]["arithmetic"], "binary64", "{command}");
+    assert!(
+        command["requires"]
+            .to_string()
+            .contains("binary64 arithmetic rounds each result to the nearest value"),
+        "{command}"
+    );
+    let (status, text) = audit(&dir, "graph");
+    assert_eq!(status, 0, "{text}");
+    assert!(text.contains(" 0 flagged"), "{text}");
+    shaded(&dir);
+    // The joins the worker's reading needs, on states written by hand.
+    check_examples(&dir, "native-raster-join");
+    // Changed instructions of the worker, each refused.
+    let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    let mut test = format!(
+        "import Artifact
+open HaleRaster.Crew
+def spec {{k : Nat}} {{d : HaleIR.Sampling.Sweep k}} {{s : HaleIR.Body k}}
+    (_ : HaleIR.Sampling.Rendered d s) := s
+def thread (runs : HaleCommand.Image) : Bool :=
+  ({}).any (·.matches sweep_0_0 (spec c_0_sampling_0_output) 2 sweep_0_0_crew_0)
+#guard thread crewRun_0
+",
+        value(&artifact, "crewThread_0").replace("crewRun_0", "runs"),
+    );
+    let bytes = self::code(&artifact, "crewRun_0");
+    let mut change = |part: &[u8], slot: usize, to: u8, kernel: bool, what: &str| {
+        let pos = bytes
+            .windows(part.len())
+            .rposition(|w| w == part)
+            .unwrap_or_else(|| panic!("no instruction for: {what}"))
+            + slot;
+        let mask = bytes[pos] ^ to;
+        assert_ne!(mask, 0);
+        let reading = format!(
+            "thread {{crewRun_0 with code := crewRun_0.code ^^^ ({mask} <<< {})}}",
+            pos * 8
+        );
+        writeln!(test, "-- {what}\n#guard !{reading}").unwrap();
+        if kernel {
+            writeln!(test, "example : {reading} = false := by decide +kernel").unwrap();
+        }
+    };
+    if cfg!(target_arch = "aarch64") {
+        // FMOV D1,#0.5 and FMOV D0,#10 before FCVTZS.
+        change(
+            &[1, 0x10, 0x6c, 0x1e],
+            2,
+            0x6a,
+            true,
+            "the print adds a quarter",
+        );
+        change(
+            &[0, 0x90, 0x64, 0x1e],
+            1,
+            0x50,
+            false,
+            "the print scales by nine",
+        );
+        // FADD D10,D10,D2: the running total.
+        change(
+            &[0x4a, 0x29, 0x62, 0x1e],
+            1,
+            0x39,
+            false,
+            "a draw's value is taken off",
+        );
+        // FMOV D11,#16: the near sphere's squared radius.
+        change(
+            &[0x0b, 0x10, 0x66, 0x1e],
+            1,
+            0x30,
+            false,
+            "the near sphere is larger",
+        );
+    } else {
+        // VMULSD and VADDSD of the print's constants, then VCVTTSD2SI.
+        change(
+            &[0xc5, 0xfb, 0x58, 0x05],
+            2,
+            0x5c,
+            true,
+            "the print takes the half off",
+        );
+        change(
+            &[0xc5, 0xfb, 0x59, 0x05],
+            2,
+            0x58,
+            false,
+            "the print adds ten",
+        );
+        // VADDSD %xmm2,%xmm0,%xmm0: the running total.
+        change(
+            &[0xc5, 0xfb, 0x58, 0xc2],
+            2,
+            0x5c,
+            false,
+            "a draw's value is taken off",
+        );
+        change(
+            &[0xc4, 0xe1, 0xfb, 0x2c],
+            3,
+            0x2d,
+            false,
+            "the print rounds instead of truncating",
+        );
+    }
+    fs::write(dir.join("Changes.lean"), test).unwrap();
+    let result = Command::new(lake().unwrap())
+        .args(["env", "lean", "-M", "9000", "-j1", "../Changes.lean"])
+        .current_dir(dir.join("pkg"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn threads_that_shade_in_binary64_print_only_allowed_images() {
+    if lake().is_some() {
+        binary64();
+    }
+}
+
 /// Two threads share the rows of an image.
 fn rows() {
     let dir = fixture("ray_crew.hl", "native-crew-rows");
@@ -445,4 +617,5 @@ fn threads_that_share_draws_print_only_allowed_images() {
 pub(super) fn linked() {
     rows();
     draws();
+    binary64();
 }

@@ -2805,12 +2805,44 @@ in the normal range, or zero. The linked binary64 reading uses
 to a multiple of the least subnormal value and gives an overflow no
 value, and it follows the sign of a zero where the code makes one.
 
+**Workers that compute in binary64.** On macOS ARM64 and Linux x86-64 a
+worker's `run` may compute each message's total in binary64, as
+`Int(total * 10.0 + 0.5)` over a `Float` total does. The integer source
+is then verified against the linked file of a program that keeps its
+members and its crew and only shades its workers in `Float`
+(`tests/lean/verification/ray_crew_shaded.hl`). The row's `arithmetic`
+and its `code` say `binary64`, and `requires` adds that binary64
+arithmetic rounds each result to the nearest value, a tie to the even
+one, in the default floating-point environment. The audit finds the
+code again in the file, so a package cannot leave the premise out.
+
+- The worker is read with the floating-point side of the cell reader.
+  `run` starts with the caller's numbers in the registers a call keeps,
+  which its prologue saves in its frame. A cell starts with the numbers
+  the loop gives it: a constant that is the same at every cell (checked
+  at each one), or an input of the cell in a register a call keeps or in
+  a slot of the frame, whose number the code between cells computes from
+  the words and numbers of the cell before. A cell reads no other number.
+  A call, and a quiet call on one side of a test only, leaves only the
+  registers a call keeps. On the two sides of a test, a word that
+  differs is unknown after them.
+- The total of a message is a number with its fraction dropped: the
+  cell's sum of its draws' values, scaled and offset. The comparison of
+  a cell that computes in binary64 (`HaleRaster.Float.cellFit`) holds at
+  the coordinates the cell sends, so the total is the source's integer
+  total of the draws' contributions on every answer (`cell_printed`).
+  `crew_thread_i`, `crew_collector` and `command_rendered` are then the
+  integer crew's, and every image the workers can print, in any order,
+  is one the reference allows.
+- Wasm32 workers in binary64 are not read yet.
+
 **Several workers that shade in floating point.** A crew's package
 whose sweep has a checked visibility theorem also carries
 `HaleIR.Sampling.Fleet.Crew.Near`, the numerical form of the crew
-theorem, on every target. As with the contract of one cell, no reader
-supplies a shaded worker from linked code yet. The integer crews are
-still held to the reference word for word.
+theorem, on every target. A binary64 worker as above is held to the
+reference word for word, because its rounding stays within half a level.
+`Crew.Near` is for a print whose rounding does not, and no reader
+supplies such a worker from linked code yet.
 
 - `Crew.Near` asks of each job that its word, as a signed integer, is
   within the job's tolerance of the exact contribution of its answers

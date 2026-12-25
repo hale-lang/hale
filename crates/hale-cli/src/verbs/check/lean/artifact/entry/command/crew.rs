@@ -7,7 +7,7 @@
 //! module. The readers in NativeCrew.lean and WasmCrew.lean say what the
 //! code sends, adds and prints, and one theorem for each worker and one
 //! for the handler compare it with the source.
-use super::raster::{libraries, numeric, shared, transfers};
+use super::raster::{binary64, libraries, numeric, shared, transfers};
 use super::*;
 use crate::verbs::lean_evidence::lean_list;
 use crate::verbs::lean_evidence::sampling::CrewInput;
@@ -211,6 +211,8 @@ pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
     let mut defs: Vec<CrewInput> = vec![];
     let mut code = vec![];
     let mut runs = BTreeMap::new();
+    // Whether a worker computes in binary64, which adds a premise to the row.
+    let mut float = false;
     let mut taken = BTreeMap::<String, usize>::new();
     let mut threads = vec![];
     let mut id = None;
@@ -238,6 +240,17 @@ pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
                 "List (Nat × Nat × Nat)",
                 program::constants(&symbols.file, &w, arm)?,
             ));
+            float |= binary64(w.bytes, arm);
+            // The binary64 constants an x86-64 `run` reads relative to its
+            // instruction pointer. ARM64 forms their addresses, which the
+            // data above covers.
+            if !arm {
+                defs.push((
+                    format!("crewFloats_{at}"),
+                    "List (Nat × Nat × Nat)",
+                    program::float_constants(&symbols.file, &w, arm)?,
+                ));
+            }
             runs.insert(locus.clone(), (at, cells));
         }
         let (at, cells) = runs[&locus].clone();
@@ -303,6 +316,11 @@ pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
     };
     let id = id.ok_or("a crew without workers")?;
     for (i, at, zero, starts, draws) in threads {
+        let arch = if arm {
+            arch.to_owned()
+        } else {
+            format!("(HaleRaster.Native.sys [] crewFloats_{at}).arch")
+        };
         defs.push((
             format!("crewThread_{i}"),
             "Option HaleRaster.Crew.Worked",
@@ -334,7 +352,11 @@ pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
     ));
     Ok((
         defs,
-        json!({"threads":code, "handler":handler, "subject":id}),
+        if float {
+            json!({"threads":code, "handler":handler, "subject":id, "arithmetic":"binary64"})
+        } else {
+            json!({"threads":code, "handler":handler, "subject":id})
+        },
     ))
 }
 

@@ -136,6 +136,12 @@ structure Forms where
   -- on x86-64 and from its start on ARM64, which is `short`.
   branch : Image → Nat → Option Branch
   arguments : List Nat
+  -- The floating-point instructions of a worker beside those of a cell,
+  -- with the data at the addresses the code forms.
+  floats : Image → List (Nat × Nat × Nat) → Nat → State → Floats → Option FStep :=
+    fun _ _ _ _ _ => none
+  -- The floating-point registers a function gives back as it found them.
+  saved : List Nat := []
 
 /-- One instruction, read by the shared reader from sixteen bytes at the
     instruction's own address. The reader looks at its code as a list of
@@ -189,9 +195,20 @@ def Policy.step (p : Policy) (f : Forms) (mk : Image → Arch) (im : Image) (pc 
 /-- The target under a policy, for a function that may only store to its
     frame. A load of a word that is not known gives an unknown word. A
     return stops the reading, as a call that is an event does. -/
-def worker (p : Policy) (f : Forms) (mk : Image → Arch) (im : Image) : Arch :=
+def worker (p : Policy) (f : Forms) (mk : Image → Arch) (im : Image)
+    (data : List (Nat × Nat × Nat) := []) : Arch :=
   let a := mk im
   {a with
+    -- A quiet call leaves only the floating-point registers a call keeps.
+    -- The reading tries this before the integer step that takes the call.
+    float := fun pc s fl =>
+      match a.call pc with
+      | some (t,next) =>
+        if p.calls.contains t && (f.arguments.all fun r => !(s.get r).hasFrame) then
+          let s' := called a s none
+          some (.go next s' (fl.calledWith s' a.floatKeep a.floatCount))
+        else none
+      | none => (f.floats im data pc s fl).orElse fun _ => a.float pc s fl
     step := fun pc s =>
       let quiet := fun es => es.all fun | Event.load .. => true | _ => false
       match p.step f mk im pc s with
@@ -248,14 +265,21 @@ def entry (a : Arch) (f : Forms) (inputs : List Nat) : State :=
 
 /-- Run code whose branches are all on known words, to a call or to the
     first of the places. -/
-def straight (a : Arch) (stops : List Nat) : Nat → Nat → State → Option (Nat × State)
-  | 0, _, _ => none
-  | fuel+1, pc, s =>
-    if stops.contains pc || (a.call pc).isSome then some (pc,s) else
+def straight (a : Arch) (stops : List Nat) :
+    Nat → Nat → State → Floats → Option (Nat × State × Floats)
+  | 0, _, _, _ => none
+  | fuel+1, pc, s, f =>
+    if stops.contains pc || (a.call pc).isSome then some (pc,s,f) else
+    match a.float pc s f with
+    | some (.go next s' f') => straight a stops fuel next (tidy a s') f'
+    | some (.fork closed l r taken fall s' f') =>
+      (decided closed l r).bind fun b => straight a stops fuel (if b then taken else fall) (tidy a s') f'
+    | none =>
     match a.step pc s with
-    | some (.go next s') => if scalar s' then straight a stops fuel next (tidy a s') else none
+    | some (.go next s') =>
+      if scalar s' then straight a stops fuel next (tidy a s') (f.written s') else none
     | some (.fork c yes no s') =>
-      (known c).bind fun b => straight a stops fuel (if b then yes else no) (tidy a s')
+      (known c).bind fun b => straight a stops fuel (if b then yes else no) (tidy a s') (f.written s')
     | _ => none
 
 /-! ### The cells of a worker
@@ -317,19 +341,52 @@ where
 structure Loop where
   places : List (Place × Option Sym)
   state : State
+  -- The floating-point registers at a cell: a number that is the same
+  -- at every cell, or none for an input of the cell under the register's
+  -- own number. A caller's number is neither.
+  floats : List (Nat × Option Fv) := []
+  -- The floating-point side the cell is read with. It is closed: a
+  -- register or slot not given here has no number.
+  numbers : Floats := {open_ := false}
+  -- The frame slots that hold an input number of the cell, by offset.
+  slots : List Int := []
 
 /-- `free` are places that hold something else at a later cell. They are
     inputs from the first one on. -/
-def loop (a : Arch) (s : State) (free : List Place) : Loop :=
+def loop (a : Arch) (s : State) (free : List Place) (f : Floats := {open_ := false}) : Loop :=
   let all := (List.range a.registers).map .reg ++ s.frame.map (fun e => .slot e.1 e.2.1) ++
     s.saved.map fun e => .kept e.1
   let ps := all.map fun p => (p,if free.contains p then none else fixed a s p)
   let words := ps.zipIdx.map fun ((p,v),i) => (p,v.getD (.arg (200+i)))
-  ⟨ps,tidy a
+  -- Only a register a call keeps can hold a number from one cell to the
+  -- next: each cell after the first starts after the send.
+  let f := {f with regs := f.regs.filter fun (r,_) => a.floatKeep.contains r}
+  let floats := f.regs.filterMap fun (r,v) => match v with
+    | .saved _ => none
+    | .lit _ => some (r,some v)
+    | _ => some (r,none)
+  -- A register that holds the caller's number has none at a cell: the
+  -- function saved it in its frame, and a cell may write the register.
+  let given := fun (r : Nat) (v : Fv) => match v with
+    | .saved _ => none
+    | .lit _ => some (r,v)
+    | _ => some (r,Fv.entry r)
+  -- A slot that holds a constant, or a caller's number, keeps it.
+  let kept := fun (v : Fv) => match v with
+    | .lit _ | .saved _ => true
+    | _ => false
+  -- A slot that holds another number is an input of the cell, named by
+  -- its offset above the cell's stack pointer as the reader names it.
+  let slots := (f.frame.filter fun e => !kept e.2).map (·.1)
+  let numbers : Floats :=
+    {open_ := false, regs := f.regs.filterMap fun (r,v) => given r v,
+     frame := f.frame.filter (kept ·.2) ++ slots.map fun o => (o, Fv.slot (o - depth))}
+  let state := tidy a
     { sp := s.sp, site := s.site
       regs := words.filterMap fun | (.reg r,t) => some (r,t) | _ => none
       frame := words.filterMap fun | (.slot o n,t) => some (o,n,t) | _ => none
-      saved := words.filterMap fun | (.kept o,t) => some (o,t) | _ => none }⟩
+      saved := words.filterMap fun | (.kept o,t) => some (o,t) | _ => none }
+  ⟨ps,state,floats,numbers,slots⟩
 
 def Loop.names (l : Loop) : List Nat := (List.range l.places.length).map (200 + ·)
 
@@ -341,6 +398,14 @@ def Loop.expr (l : Loop) (t : Sym) : Option Expr :=
 def Loop.lost (l : Loop) (s : State) : List Place :=
   l.places.filterMap fun (p,v) => v.bind fun t =>
     if (p.get s).map fold == some t then none else some p
+
+/-- Whether a state's numbers are those a cell is read with where they are
+    the same at every cell: the constants and the caller's numbers. -/
+def Loop.kept (l : Loop) (f : Floats) : Bool :=
+  (l.numbers.regs.all fun (r,v) => match v with
+    | .entry _ => true
+    | v => f.read r == some v) &&
+  l.numbers.frame.all fun (o,v) => l.slots.contains o || f.frame.lookup o == some v
 
 /-- What the code after a send does: tests on the inputs, and at the end
     the return or the state at the next cell. `α` is that state. -/
@@ -360,10 +425,10 @@ def After.map (f : Nat → α → Option β) : After α → Option (After β)
   | .test c a b yes no => do return .test c a b (← yes.map f) (← no.map f)
 
 def Loop.after (l : Loop) (a : Arch) (enters : List Nat) :
-    Nat → Nat → State → Option (After State)
-  | 0, _, _ => none
-  | fuel+1, pc, s =>
-    if enters.contains pc then some (.cell pc s) else
+    Nat → Nat → State → Floats → Option (After (State × Floats))
+  | 0, _, _, _ => none
+  | fuel+1, pc, s, f =>
+    if enters.contains pc then some (.cell pc (s,f)) else
     match a.call pc with
     | some (t,_) =>
       if t == -1 then
@@ -372,17 +437,25 @@ def Loop.after (l : Loop) (a : Arch) (enters : List Nat) :
         | _ => none
       else none
     | none =>
+    -- A test of two numbers between cells has to come out one way.
+    match a.float pc s f with
+    | some (.go next s' f') => l.after a enters fuel next (tidy a s') f'
+    | some (.fork closed x y taken fall s' f') =>
+      (decided closed x y).bind fun b => l.after a enters fuel (if b then taken else fall) (tidy a s') f'
+    | none =>
     match a.step pc s with
-    | some (.go next s') => if scalar s' then l.after a enters fuel next (tidy a s') else none
+    | some (.go next s') =>
+      if scalar s' then l.after a enters fuel next (tidy a s') (f.written s') else none
     | some (.fork c yes no s') =>
       let s' := tidy a s'
+      let f := f.written s'
       match known c with
-      | some b => l.after a enters fuel (if b then yes else no) s'
+      | some b => l.after a enters fuel (if b then yes else no) s' f
       | none => do
         guard (c.bytes == 8)
         let x ← l.expr c.a
         let y ← l.expr c.b
-        return .test c.rel.cmp x y (← l.after a enters fuel yes s') (← l.after a enters fuel no s')
+        return .test c.rel.cmp x y (← l.after a enters fuel yes s' f) (← l.after a enters fuel no s' f)
     | _ => none
 
 def After.go (xs : List (Option W)) : After α → Option (Option (Nat × α))
@@ -399,29 +472,40 @@ structure Stop (α : Type) where
   loop : Loop
   words : Option (List Expr)
   after : After α
+  -- The word of the message that is a number with its fraction dropped,
+  -- and how the cell computes it.
+  float : Option (Nat × HaleRaster.Float.Execution) := none
+
+/-- A number between cells, at known words and numbers. It reads no draw. -/
+def numValue (xs : List (Option W)) (fs : List (Nat × Rat)) (n : HaleRaster.Float.Num) :
+    Option Rat := do
+  guard ((numWords n).all fun e => (value (none :: xs) e).isSome)
+  n.machine (0 :: xs.map (·.getD 0)) fs
 
 /-- The cells from one place on, to the return. -/
-def cells (read : List (Nat × Stop (List (Option Expr)))) :
-    Nat → Nat → List (Option W) → Option (List Cell)
-  | 0, _, _ => none
-  | fuel+1, pc, xs =>
+def cells (read : List (Nat × Stop (List (Option Expr) × List (Nat × HaleRaster.Float.Num)))) :
+    Nat → Nat → List (Option W) → List (Nat × Rat) → Option (List Cell)
+  | 0, _, _, _ => none
+  | fuel+1, pc, xs, fs =>
     match read.lookup pc with
     | none => none
-    | some ⟨_,none,_⟩ => some []
-    | some ⟨_,some words,w⟩ =>
+    | some ⟨_,none,_,_⟩ => some []
+    | some ⟨_,some words,w,float⟩ =>
+      let here : Cell := ⟨words,xs,fs,float⟩
       match w.go xs with
-      | some none => some [⟨words,xs⟩]
-      | some (some (pc,es)) =>
-        (cells read fuel pc (es.map fun e => e.bind (value xs))).map (⟨words,xs⟩ :: ·)
+      | some none => some [here]
+      | some (some (pc,(es,ns))) => do
+        let fs' ← ns.mapM fun (r,n) => (numValue xs fs n).map (r,·)
+        (cells read fuel pc (es.map fun e => e.bind (value xs)) fs').map (here :: ·)
       | none => none
 
 /-- A cell from its start, and the code after its send. -/
 def once (a : Arch) (f : Forms) (im : Image) (c : Calls) (l : Loop) (enter : Nat) :
-    Option (Stop State) := do
-  -- A worker's cell starts with no floating-point number known: one it
-  -- reads before it writes it is refused.
-  let (p,s,_,_) ← Native.drawn a im c.draw c.bound c.draws [] (· == c.send) (c.draws+1) 0 enter
-    l.state {open_ := false} 0
+    Option (Stop (State × Floats)) := do
+  -- A cell starts with the numbers of its loop: a constant, a caller's
+  -- number, or an input. One it reads that is none of them is refused.
+  let (p,s,fl,_) ← Native.drawn a im c.draw c.bound c.draws [] (· == c.send) (c.draws+1) 0 enter
+    l.state l.numbers 0
   let (_,next) ← a.call p
   let argument := fun i => fold (s.get (f.arguments.getD i 99))
   guard (argument 1 == .lit c.subject)
@@ -429,55 +513,90 @@ def once (a : Arch) (f : Forms) (im : Image) (c : Calls) (l : Loop) (enter : Nat
   guard (shows c.data topic (spelled c.topic) && argument 4 == .lit (8*c.order.length))
   let .frame o := argument 3 | none
   let order := (List.range c.draws).map drawAt ++ l.names
-  let words ← c.order.mapM fun i : Nat =>
-    (held s (o + 8*i)).bind fun t => HaleTrace.Term.expr order (fold t)
-  return ⟨l,some words,← l.after a c.enters 4096 next (called a s none)⟩
+  let held' ← c.order.mapM fun i : Nat => held s (o + 8*i)
+  -- Each word of the message is an expression of the inputs, but one may
+  -- be a number with its fraction dropped: the code's sum of the draws'
+  -- values, scaled and offset.
+  let ints := held'.map fun t => HaleTrace.Term.expr order (fold t)
+  let float ← match ints.findIdx? (·.isNone) with
+    | none => some none
+    | some i => do
+      guard ((ints.drop (i+1)).all (·.isSome))
+      let (scale,offset,sum,shades) ← floatPrint fl (← held'[i]?) c.draws
+      let names := drawAt 0 :: l.names
+      let forms := shades.eraseDups
+      let m : HaleRaster.Float.Execution :=
+        { header := [], bound := c.bound, draws := c.draws,
+          shades := ← forms.mapM (·.toNum names), shadeOf := shades.map forms.idxOf, sum,
+          scale := ← scale.toNum names, offset := ← offset.toNum names, frames := [], exitCode := 0 }
+      some (some (i,m))
+  let s' := called a s none
+  return ⟨l,some (ints.map (·.getD (.lit 0))),
+    ← l.after a c.enters 4096 next s' (fl.calledWith s' a.floatKeep a.floatCount),float⟩
 
 /-- Read the places the code comes to. The compiler may keep other code,
     which no path on these words comes to. -/
-def explore (a : Arch) (read : Nat → Loop → Option (Stop State)) (free : List (Nat × Place)) :
-    Nat → List (Nat × State) → List (Nat × Stop State) → Option (List (Nat × Stop State))
+def explore (a : Arch) (read : Nat → Loop → Option (Stop (State × Floats)))
+    (free : List (Nat × Place)) :
+    Nat → List (Nat × (State × Floats)) → List (Nat × Stop (State × Floats)) →
+      Option (List (Nat × Stop (State × Floats)))
   | 0, _, _ => none
   | _+1, [], done => some done
-  | fuel+1, (e,s) :: rest, done =>
+  | fuel+1, (e,(s,f)) :: rest, done =>
     if (done.lookup e).isSome then explore a read free fuel rest done else
-    match read e (loop a s (free.filterMap fun (x,p) => if x == e then some p else none)) with
+    match read e (loop a s (free.filterMap fun (x,p) => if x == e then some p else none) f) with
     | some r => explore a read free fuel (r.after.starts ++ rest) ((e,r) :: done)
     | none => none
 
 /-- The words at the next cell, where every fixed one is as it was. -/
-def Loop.inputs (l next : Loop) (s : State) : Option (List (Option Expr)) := do
-  guard (s.sp == next.state.sp && (next.lost s).isEmpty)
-  return next.places.map fun (p,v) => if v.isSome then none else (p.get s).bind l.expr
+def Loop.inputs (l next : Loop) (s : State) (f : Floats) :
+    Option (List (Option Expr) × List (Nat × HaleRaster.Float.Num)) := do
+  guard (s.sp == next.state.sp && (next.lost s).isEmpty && next.kept f)
+  -- The numbers that are inputs of the next cell, over this one's.
+  let names := drawAt 0 :: l.names
+  let ns ← (next.floats.filterMap fun (r,v) => if v.isNone then some r else none).mapM fun r => do
+    pure (r, ← (← f.read r).toNum names)
+  let ss ← next.slots.mapM fun o => do
+    pure (slotName (o - depth), ← (← f.frame.lookup o).toNum names)
+  let ns := ns ++ ss
+  return (next.places.map fun (p,v) => if v.isSome then none else (p.get s).bind l.expr, ns)
 
 /-- Read `run`. The code to the first cell is followed on known words.
     The cell ends at the send, whose message is read from the frame. Where
     a place turns out to hold something else at a later cell, the cells
     are read again with that as an input. -/
 def worked (a : Arch) (f : Forms) (im : Image) (c : Calls) (fuel : Nat) : Option Worked := do
-  let (p,s) ← straight a c.enters 4096 0 (entry a f [self])
+  -- `run` starts with the caller's numbers in the registers a call keeps.
+  let (p,s,fl) ← straight a c.enters 4096 0 (entry a f [self])
+    {open_ := false, regs := f.saved.map fun r => (r,.saved r)}
   let read := fun e l =>
     match once a f im c l e with
     | some r => some r
-    | none => match l.after a [] 4096 e l.state with
-      | some .ended => some ⟨l,none,.ended⟩
+    | none => match l.after a [] 4096 e l.state l.numbers with
+      | some .ended => some ⟨l,none,.ended,none⟩
       | _ => none
-  let all := fun free => explore a read free (4*c.enters.length+4) [(p,s)] []
+  let all := fun free => explore a read free (4*c.enters.length+4) [(p,(s,fl))] []
   let rs ← all []
-  let lost := rs.flatMap fun (_,r) => r.after.starts.flatMap fun (e,s) =>
+  let lost := rs.flatMap fun (_,r) => r.after.starts.flatMap fun (e,(s,_)) =>
     match rs.lookup e with
     | some r => (r.loop.lost s).map fun p => (e,p)
     | none => []
   let rs ← if lost.isEmpty then some rs else all lost
   let rs ← rs.mapM fun (e,r) =>
-    (r.after.map fun e s => (rs.lookup e).bind fun next => r.loop.inputs next.loop s).map fun w =>
-      (e,⟨r.loop,r.words,w⟩)
+    (r.after.map fun e (s,f) => (rs.lookup e).bind fun next => r.loop.inputs next.loop s f).map fun w =>
+      (e,⟨r.loop,r.words,w,r.float⟩)
   let start ← rs.lookup p
   let first := start.loop.places.map fun (p,v) =>
     match v, (p.get s).map fold with
     | none, some (.lit n) => some (BitVec.ofNat 64 n)
     | _, _ => none
-  return ⟨c.bound,c.draws,← cells rs fuel p first⟩
+  -- The first cell's numbers are known: they are computed from known words.
+  let numbers ← (start.loop.floats.filterMap fun (r,v) => if v.isNone then some r else none).mapM
+    fun r => do pure (r, ← (← (← fl.read r).toNum [drawAt 0]).machine [0] [])
+  let slots ← start.loop.slots.mapM fun o => do
+    pure (slotName (o - depth), ← (← (← fl.frame.lookup o).toNum [drawAt 0]).machine [0] [])
+  let numbers := numbers ++ slots
+  return ⟨c.bound,c.draws,← cells rs fuel p first numbers⟩
 
 /-! ### The entry of a thread, and the collector's handler -/
 
@@ -614,7 +733,7 @@ def threaded (mk : Image → Arch) (f : Forms) (q : Quiet) (zero : List Int) (en
   let p : Policy := {calls := q.calls, guards := q.guards, locals := q.locals, fields := rest,
                      block := [.arg self]}
   let log ← follow mk f enters {run := runs.start} 4096 p 0 (entry (mk enters) f [message])
-  worked (worker {p with fields := ← log.fields} f mk runs) f runs c (cells+1)
+  worked (worker {p with fields := ← log.fields} f mk runs c.data) f runs c (cells+1)
 
 /-- The collector's handler, called with the locus and a message. -/
 def collected (mk : Image → Arch) (f : Forms) (q : Quiet) (zero : List Int) (counter : Int)
@@ -627,6 +746,44 @@ def collected (mk : Image → Arch) (f : Forms) (q : Quiet) (zero : List Int) (c
   handled order data header counter log
 
 def armForms : Forms where
+  saved := [8, 9, 10, 11, 12, 13, 14, 15]
+  -- LDR Dt,[Xn,#imm] where Xn holds an address of the image: the eight
+  -- bytes the data gives there, as a binary64 number.
+  floats im data pc s f := do
+    let w ← im.fetch (im.start+pc) 4
+    let rd := w % 32
+    let rn := (w >>> 5) % 32
+    let go := fun (s : State) (f : Floats) => some (FStep.go (pc+4) s f)
+    -- STP and LDP Dt1,Dt2,[SP,#imm], signed offset, and STR and LDR
+    -- Dt,[SP,#imm]: slots of the frame, through the frame rules of the
+    -- integer reader. A caller's number stored this way comes back as it.
+    -- (`main`'s own prologue is run on numbers by the cell reader.)
+    if (w &&& 0xffc00000 == 0x6d000000 || w &&& 0xffc00000 == 0x6d400000) && rn == 31 then
+      let rt2 := (w >>> 10) % 32
+      let o := s.sp + 8 * HaleTrace.signed ((w >>> 15) % 128) 7
+      if w &&& 0x00400000 == 0 then
+        let (s, f) ← f.store s o (← f.read rd)
+        let (s, f) ← f.store s (o+8) (← f.read rt2)
+        return ← go s f
+      else
+        let x ← f.load s o
+        let y ← f.load s (o+8)
+        guard (rd != rt2)
+        return ← go s ((f.set rd x).set rt2 y)
+    if (w &&& 0xffc00000 == 0xfd000000 || w &&& 0xffc00000 == 0xfd400000) && rn == 31 then
+      let o := s.sp + 8 * ((w >>> 10) % 4096 : Nat)
+      if w &&& 0x00400000 == 0 then
+        let (s, f) ← f.store s o (← f.read rd)
+        return ← go s f
+      else return ← go s (f.set rd (← f.load s o))
+    guard (w &&& 0xffc00000 == 0xfd400000)
+    guard (rn != 31)
+    let .image base := fold (s.get rn) | none
+    let at_ := base + 8 * ((w >>> 10) % 4096 : Nat)
+    guard (at_ ≥ 0)
+    let bytes ← textAt data at_ 8
+    let bits := bytes.foldr (fun b n => n * 256 + b) 0
+    return .go (pc+4) s (f.set (w % 32) (.lit (← HaleRound.ofBits bits)))
   more im p a pc s := do
     let w ← im.fetch (im.start+pc) 4
     if w &&& 0xffe0fc00 == 0xf8606800 then
