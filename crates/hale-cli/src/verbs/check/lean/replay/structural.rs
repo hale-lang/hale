@@ -494,7 +494,11 @@ fn collect_comparison_fns(c: &Comparison, out: &mut BTreeSet<usize>) {
             collect_comparison_fns(a, out);
             collect_comparison_fns(b, out);
         }
-        Comparison::Same | Comparison::Impossible | Comparison::Words | Comparison::Routed(..) => {}
+        Comparison::Same
+        | Comparison::Impossible
+        | Comparison::Words
+        | Comparison::Routed(..)
+        | Comparison::Sum(..) => {}
     }
 }
 

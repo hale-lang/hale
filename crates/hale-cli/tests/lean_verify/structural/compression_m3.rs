@@ -824,6 +824,37 @@ fn main() {}
     assert_eq!(original.matches("(t, 1, x & 255)").count(), 2);
     fs::write(&p, original.replace("(t, 1, x & 255)", "(t, 1, x)")).unwrap();
     no_range(src);
+
+    // The unrestricted law has no initialization premise. Even if the
+    // multiply or add wraps, a permutation gives the same signed dividend.
+    let (prefix, fields) = original.split_once("fn fields(").unwrap();
+    let swapped = fields.replace("cmf * 256 + (x & 255)", "(x & 255) + cmf * 256");
+    assert_ne!(swapped, fields);
+    let write = |body: &str| fs::write(&p, format!("{prefix}fn fields({body}")).unwrap();
+    write(&swapped);
+    project(&dir, src, false, 2, &[]);
+    let proof = check(&dir, src);
+    assert!(proof.contains(":= by ac_rfl"));
+    audit_clean(&dir, "pkg", "reordered", 2);
+
+    // At phase 1, cmf = 2^55 - 1 and x = 248, adding the divisor
+    // wraps the dividend. The signed remainder changes from 0 to -16.
+    let carried = src.replace("xs, 0, 0", "xs, 1, 36028797018963967");
+    write(&swapped.replace("+ cmf * 256)", "+ cmf * 256 + 31)"));
+    project(&dir, &carried, true, 2, &[]);
+    write(&swapped.replace(" % 31", " % 29"));
+    project(&dir, src, true, 2, &[]);
+
+    let packed = fields.replace("cmf * 256 + (x & 255)", "(cmf << 8) | (x & 255)");
+    write(&packed);
+    project(&dir, src, false, 2, &[]);
+    let proof = check(&dir, src);
+    assert!(proof.contains("BitVec.mul_twoPow_eq_shiftLeft"));
+    assert!(proof.contains("Certified.join"));
+    write(&packed.replace("cmf << 8", "(cmf & 255) << 8"));
+    // With a carried -1 and next byte 8 the original dividend is -248.
+    // Truncating the carry to one byte changes divisibility by 31.
+    project(&dir, &src.replace("xs, 0, 0", "xs, 1, -1"), true, 2, &[]);
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -883,6 +914,42 @@ fn main() {}
     ] {
         assert_eq!(src.matches(from).count(), 2);
         assert!(extra(&src.replace(from, to), true).is_none());
+    }
+
+    // Here the remainder is returned as data, rather than tested in a guard.
+    let swapped = src.replace(
+        "previous * 37 + ((x & 127) & 127)",
+        "(x & 127) + previous * 37",
+    );
+    project(&dir, &swapped, false, 2, &[]);
+    assert!(check(&dir, &swapped).contains(":= by ac_rfl"));
+    let twice = "(previous * 37 + previous * 37) + (x & 127)";
+    let repeated = swapped
+        .replace(
+            "previous * 37 + (x & 127)",
+            "previous * 37 + ((x & 127) + (previous * 37))",
+        )
+        .replace("(x & 127) + previous * 37", twice);
+    assert!(check(&dir, &repeated).contains(":= by ac_rfl"));
+    let packed = swapped
+        .replace("(x & 127) + previous * 37", "(x & 127) | (previous << 7)")
+        .replace("previous * 37", "previous * 128");
+    assert!(check(&dir, &packed).contains("Certified.join"));
+    // Both sides use the same scale. One overlapping bit suffices
+    // for addition and OR to disagree.
+    let overlap = packed.replace("* 128", "* 64").replace("<< 7", "<< 6");
+    project(&dir, &overlap, true, 2, &[]);
+    for bad in [
+        packed.replace("<< 7", "<< 6"),
+        swapped.replace("(x & 127) + previous * 37", "(x & 127) + previous * 38"),
+        repeated.replace(twice, "(x & 127) + previous * 37 + (x & 127)"),
+    ] {
+        let m = project(&dir, &bad, true, 2, &[]);
+        assert!(m["not_emitted"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["verdict"] == "violated"));
     }
     fs::remove_dir_all(dir).unwrap();
 }

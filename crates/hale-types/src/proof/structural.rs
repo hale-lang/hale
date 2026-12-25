@@ -93,6 +93,8 @@ pub enum Comparison {
     Balanced(Vec<WordFact>, Box<Self>, Box<Self>),
     /// Result payloads that agree at all 64 bit positions.
     Routed(Box<(Term, Term)>),
+    /// Whole-word equality, including routed or permuted addends.
+    Sum(Vec<WordFact>),
     Apply(Box<Self>, Box<Self>),
 }
 
@@ -100,6 +102,9 @@ pub enum Comparison {
 #[derive(Debug)]
 pub enum WordFact {
     Equal(Term, Term),
+    Reordered(Term, Term),
+    /// A power-of-two scale is a left shift, including at wrap.
+    Scale(Term, u8),
     /// Disjoint bits and their union.
     Join(Term, Term, Term),
     /// A submask and its complement within the third operand.
@@ -116,7 +121,7 @@ pub struct ResidueLaw {
 impl Comparison {
     fn uses_alignment(&self) -> bool {
         match self {
-            Self::Aligned(..) | Self::Balanced(..) => true,
+            Self::Aligned(..) | Self::Balanced(..) | Self::Sum(..) => true,
             Self::Left(a, b) | Self::Right(a, b) | Self::Shared(a, b) | Self::Apply(a, b) => {
                 a.uses_alignment() || b.uses_alignment()
             }
