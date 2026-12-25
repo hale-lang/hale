@@ -969,6 +969,16 @@ to pass and the export to return zero. The host must render the signed
 argument with one newline. The same check on
 `tests/lean/regressions/wasm-weights.hl` gives `-13`.
 
+The same Wasm commands work with `stop_sheet.hl`. The export prints
+`162435` and returns zero. With `returned_values` in the command
+record, Lean checks the complete returned sheet in live memory before
+`summary` reads it. Adding a minute to each time and subtracting it
+in the summary leaves the line unchanged. The proof rejects that
+module because the returned times differ. A command in this case
+prints once and has no assertions. Each call of a retained source
+function must match a call in the source trace. Inlining can change
+the number of calls.
+
 The linked proof covers the expression in `main`. The equality for all
 expressions is still a theorem about the source, so its ordinal stays in
 `model_only_ordinals`. The runtime's allocator, its assertion counter

@@ -179,8 +179,19 @@ pub(super) fn linked(
     let wasm = artifact["target"]
         .as_str()
         .is_some_and(|t| t.starts_with("wasm32"));
+    let returned = wasm
+        && declarations
+            .get("WasmCommand.report")
+            .is_some_and(|d| d.proof_uses.contains("HaleWasm.inspectedProgram"));
+    if wasm
+        && (command.get("returned_values").is_some() != returned
+            || (returned && command["returned_values"] != true))
+    {
+        return Err("Wasm returned value evidence mismatch".into());
+    }
     let structural_wasm = wasm
-        && (artifact["profile"] == "hale-command-v1"
+        && (returned
+            || artifact["profile"] == "hale-command-v1"
             || command.get("input_frame").is_some()
             || command.get("reference_outcome").is_some());
     if !structural_wasm && command.get("calls").is_none() {
@@ -217,7 +228,62 @@ pub(super) fn linked(
         ],
         &[],
     )?;
-    if wasm {
+    if returned {
+        let input = theorem(command, "input_frame")?;
+        let outcome = theorem(command, "reference_outcome")?;
+        if (run, calls, prints, input)
+            != (
+                "command_checked",
+                "command_calls",
+                "command_prints",
+                "command_input",
+            )
+            || command["assertions"] != 0
+            || outcome != format!("c_{id}_outcome")
+        {
+            return Err("invalid Wasm returned value roots".into());
+        }
+        uses(
+            "WasmCommand.report",
+            &[],
+            &[
+                "artifactBytes",
+                "HaleWasm.inspectedProgram",
+                "WasmCommand.fromSource",
+            ],
+        )?;
+        uses(
+            "WasmCommand.fromSource",
+            &[],
+            &[
+                &list,
+                "artifactBytes",
+                "HaleWasm.Heap.indices",
+                "WasmCommand.answers",
+            ],
+        )?;
+        uses(
+            "WasmCommand.answers",
+            &[],
+            &["HaleWasm.Heap.answers", "artifactBytes"],
+        )?;
+        uses(
+            input,
+            &["HaleWasm.Heap.located", "HaleWasm.Heap.Stored"],
+            &["HaleWasm.Heap.located_stored"],
+        )?;
+        let label = crate::verbs::lean_evidence::label("wasm_return", command);
+        let mut evidence = vec!["HaleWasm.Heap.indices", "artifactBytes"];
+        if command.get("consumer_if_inlined").is_some() {
+            evidence.push(&list);
+        }
+        uses(&label, &[], &evidence)?;
+        uses(
+            "targetCommand",
+            &[],
+            &["HaleWasm.Heap.returned", &label, "WasmCommand.report"],
+        )?;
+    } else if wasm {
         let input = theorem(command, "input_frame")?;
         let outcome = theorem(command, "reference_outcome")?;
         let i = command["printed"]
@@ -297,9 +363,11 @@ pub(super) fn linked(
     uses("sourceCommand", &[], &[&word])?;
     // The linked calls are compared with the list the source is proved
     // to make, inside the run itself.
-    uses("targetCommand", &[], &["commandProgram", "commandImage"])?;
-    uses("commandProgram", &[], &[&name("fromSource")])?;
-    uses(&name("fromSource"), &[], &[&list])?;
+    if !returned {
+        uses("targetCommand", &[], &["commandProgram", "commandImage"])?;
+        uses("commandProgram", &[], &[&name("fromSource")])?;
+        uses(&name("fromSource"), &[], &[&list])?;
+    }
     uses(prints, &["HaleIR.PrintsWord", "targetCommand"], &[run])?;
     if command.get("reference_outcome").is_some() {
         let outcome = theorem(command, "reference_outcome")?;
@@ -351,7 +419,42 @@ pub(super) fn observations(
         }
     }
     let command = &m["artifact"]["command"];
-    if command.get("input_frame").is_some()
+    if command["returned_values"] == true {
+        use crate::verbs::lean_evidence::{label, lean_list, wasm_services};
+
+        let id = ordinal(command)?;
+        let names = rows(command, "dependencies")?
+            .iter()
+            .map(|index| {
+                let i = index.as_u64().ok_or("missing Wasm command dependency")?;
+                Ok(format!("WasmCommand.sourceName{i}"))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let symbols = lean_list(&names);
+        let services = wasm_services();
+        let boundary = label("wasm_return", command);
+        writeln!(
+            checks,
+            "
+private def expectedInspector (c : HaleWasm.Trace.Invocation) : Bool :=
+  !(HaleWasm.Heap.indices artifactBytes {symbols}).contains c.index ||
+    HaleIR.Equations{id}.commandCalls.any (WasmCommand.answers c)
+private def expectedReport :=
+  HaleWasm.inspectedProgram artifactBytes {services} (some WasmCommand.fromSource)
+private def expectedTarget := HaleWasm.Heap.returned {boundary} WasmCommand.report
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkWasmInspector `WasmCommand.fromSource ``expectedInspector
+  checkWasmInspector `WasmCommand.report ``expectedReport
+  checkWasmInspector `targetCommand ``expectedTarget
+
+example : HaleCommand.agrees sourceCommand targetCommand := command_checked
+example : HaleIR.Equations{id}.sourcePrinted = referencePrinted := command_reference
+example : HaleIR.PrintsWord HaleWasm.stdout HaleWasm.status (fun _ : Unit => True)
+    (fun _ => targetCommand) (fun _ => referencePrinted) := command_prints"
+        )
+        .unwrap();
+    } else if command.get("input_frame").is_some()
         && m["artifact"]["target"]
             .as_str()
             .is_some_and(|t| t.starts_with("wasm32"))

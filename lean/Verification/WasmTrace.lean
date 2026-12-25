@@ -108,16 +108,28 @@ private def immediate (b : Bytes) (op p : Nat) : Option (Nat × Nat) := do
   guard ([0x00,0x0f,0x47,0x45,0x6a,0x6b,0x01,0x0b,0x1a,0x1b,0x50,0x51,0x52,0x53,0x55,0x57,0x59,0x7c,0x7d,0x7e,0x86].contains op)
   return (0,p)
 
-private def blockEnd (b : Bytes) (pc stop depth : Nat) : Nat → Option Nat
+private def operand (structural : Bool) (b : Bytes) (op p : Nat) : Option (Nat × Nat) :=
+  -- Most instructions are common to both profiles. In a kernel replay
+  -- every enclosing block scans their operands again. Consult the
+  -- structural extensions only when the ordinary decoder refuses.
+  match immediate b op p with
+  | some args => some args
+  | none =>
+    -- The two unsigned byte loads have identical memory operands.
+    if structural && op == 0x31 then immediate b 0x2d p
+    else if structural && [0x46,0x54,0x56,0x58,0x5a,0x81,0x82,0x83,0x84,0x85,0x88,0xa7,0xad].contains op then some (0,p)
+    else none
+
+private def blockEnd (structural : Bool) (b : Bytes) (pc stop depth : Nat) : Nat → Option Nat
   | 0 => none
   | fuel+1 => do
     guard (pc+1 < stop)
     let op := byte b pc
-    let (a,q) ← immediate b op (pc+1)
+    let (a,q) ← operand structural b op (pc+1)
     if op == 0x0b && depth == 0 then return q
     if op == 2 then guard (a == 0x40)
     let d := if op == 2 then depth+1 else if op == 0x0b then depth-1 else depth
-    blockEnd b q stop d fuel
+    blockEnd structural b q stop d fuel
 
 -- Test represents equality or a signed order. Reverse the operands
 -- for greater-than and use the complement branch for inequality.
@@ -193,7 +205,7 @@ private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Opti
   let op := byte b s.pc
   -- Structural functions and receiver methods have no private frame.
   if s.structural || s.result != .unit then guard (op != 0x23 && op != 0x24)
-  let (a,q) ← immediate b op (s.pc+1)
+  let (a,q) ← operand s.structural b op (s.pc+1)
   let t := {s with pc := q}
   if op == 0x00 then return .halt
   -- Branch tables target enclosing empty blocks. The selector is
@@ -220,7 +232,7 @@ private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Opti
     return .go {t with labels := s.labels.tail}
   if op == 2 then
     guard (a == 0x40 && s.stack.isEmpty)
-    let dst ← blockEnd b q stop 0 (stop-q)
+    let dst ← blockEnd s.structural b q stop 0 (stop-q)
     return .go {t with labels := dst :: s.labels}
   if op == 0x0c || op == 0x0d then
     let taken ← jump s a
@@ -262,11 +274,23 @@ private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Opti
   if op == 0x45 then
     let (c,inv) ← asTest s y
     return .go {t with stack := .flag c (!inv) :: ys}
-  if s.structural && (op == 0x6a || op == 0x47 || op == 0x36) then
+  if s.structural && op == 0xad then
+    let z ← match y with
+      | .ptr x => some x.low32
+      | .flag c inv =>
+        let yes := Term.lit (if inv then 0 else 1)
+        let no := Term.lit (if inv then 1 else 0)
+        some (.pick c.bytes c.rel c.a c.b yes no)
+      | _ => none
+    return .go {t with stack := .word z :: ys}
+  if s.structural && op == 0xa7 then
+    let .word v := y | none
+    return .go {t with stack := .ptr v.low32 :: ys}
+  if s.structural && (op == 0x6a || op == 0x46 || op == 0x47 || op == 0x36) then
     let .ptr v := y | none
     let .ptr x :: tail := ys | none
     if op == 0x36 then return .emit (.store (x.offset a) 4 v) {t with site := s.site+1, stack := tail}
-    if op == 0x47 then return .go {t with stack := .flag ⟨4,x,v,.eq⟩ true :: tail}
+    if op == 0x46 || op == 0x47 then return .go {t with stack := .flag ⟨4,x,v,.eq⟩ (op == 0x47) :: tail}
     return .go {t with stack := .ptr (add32 x v) :: tail}
   if op == 0x6a || op == 0x6b then
     let .ptr (.lit k) := y | none
@@ -285,9 +309,11 @@ private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Opti
   if op == 0x21 || op == 0x22 then
     guard (y.ty == (← s.locals[a]?).ty)
     return .go {t with locals := s.locals.set a y, stack := if op == 0x21 then ys else s.stack}
-  if op == 0x28 || op == 0x29 || op == 0x2d then
+  if op == 0x28 || op == 0x29 || op == 0x2d || op == 0x31 then
     let .ptr base := y | none
     if let .frame _ := base then none
+    if op == 0x31 then
+      return .emit (.load (base.offset a) 1) {t with site := s.site+1, stack := .word (.read s.site) :: ys}
     if op == 0x2d then
       return .emit (.load (base.offset a) 1) {t with
         site := s.site+1, bytes := s.site :: s.bytes, stack := .ptr (.read s.site) :: ys}
@@ -311,6 +337,24 @@ private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Opti
       return .go {t with stack := rest, frame := (off,8,v) :: keep}
     return .emit (.store (base.offset a) 8 v) {t with site := s.site+1, stack := rest}
   let .word u :: rest := ys | none
+  -- As in the native command reader, negative indices name internal
+  -- arithmetic. A Wasm call reads an unsigned function index.
+  let variableShift := match v with
+    | .lit _ => false
+    | _ => op == 0x86 || op == 0x88
+  if s.structural && (op == 0x81 || op == 0x82 || variableShift) then
+    return .emit (.call (-(op : Int)) [u,v] [])
+      {t with site := s.site+1, stack := .word (.result s.site) :: rest}
+  if s.structural && [0x54,0x56,0x58,0x5a,0x83,0x84,0x85,0x88].contains op then
+    let z ← match op with
+      | 0x54 | 0x56 | 0x58 | 0x5a => comparison (op-1) u.flipped v.flipped
+      | 0x83 => some (Value.word (.band u v))
+      | 0x84 => some (Value.word (.bor u v))
+      | 0x85 => some (Value.word (.bxor u v))
+      | _ => do
+        let .lit n := v | none
+        pure (Value.word (.shr u (n%64)))
+    return .go {t with stack := z :: rest}
   let z ← match op with
     | 0x7c => some (Value.word (.add u v))
     | 0x7d => some (.word (.sub u v))

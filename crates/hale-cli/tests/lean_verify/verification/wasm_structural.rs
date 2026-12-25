@@ -307,3 +307,407 @@ claims {{ doubled: require refines(all doubles, double); }}
         serde_json::json!([0, 1, 3])
     );
 }
+
+fn rejects_returned(dir: &Path) {
+    let (code, out, err) = verify(dir);
+    assert_ne!(code, 0, "{out} {err}");
+    let report = format!("{out}{err}");
+    assert!(
+        report.contains("Artifact.lean")
+            && report.contains("linked calls, data or printed result disagree"),
+        "{report}"
+    );
+}
+
+/// A checked call consumes and produces the entire image. Its scalar
+/// observation may only inspect the first element.
+fn returned_command(dir: &Path, answer: i64, ordinal: u32, laws: &[usize]) {
+    observed_command(dir, answer, ordinal, laws, &[])
+}
+
+fn observed_command(dir: &Path, answer: i64, ordinal: u32, laws: &[usize], bindings: &[u64]) {
+    let (code, out, err) = run(
+        &[
+            "build",
+            "--lean-derive",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "-o",
+            "app.wasm",
+        ],
+        dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    execute(dir, answer, 0);
+    let (code, out, err) = verify(dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(dir);
+    let a = &m["artifact"];
+    let c = &a["command"];
+    assert_eq!(c["returned_values"], true);
+    assert_eq!(c["ordinal"], ordinal);
+    assert_eq!(c["reference_outcome"], format!("c_{ordinal}_outcome"));
+    assert_eq!(a["coverage"]["whole_program"], false);
+    assert_eq!(
+        a["coverage"]["model_only_ordinals"],
+        serde_json::json!(laws)
+    );
+    let linked: Vec<_> = a["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["ordinal"].as_u64().unwrap())
+        .collect();
+    assert_eq!(linked, bindings);
+    let audit = |name: &str| {
+        run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "--artifact",
+                "app.wasm",
+                "-o",
+                name,
+            ],
+            dir,
+        )
+    };
+    let (code, out, err) = audit("graph");
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(format!("{out}{err}").contains(" 0 flagged"), "{out} {err}");
+    if laws.len() == 1 {
+        let mut changed = m.clone();
+        changed["artifact"]["command"]
+            .as_object_mut()
+            .unwrap()
+            .remove("returned_values");
+        let path = dir.join("pkg/MANIFEST.json");
+        fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
+        let (code, out, err) = audit("dropped");
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(
+            format!("{out}{err}").contains("returned value evidence"),
+            "{out} {err}"
+        );
+        let mut stripped = m.clone();
+        stripped["artifact"]["command"]
+            .as_object_mut()
+            .unwrap()
+            .remove("requires");
+        fs::write(&path, serde_json::to_vec(&stripped).unwrap()).unwrap();
+        let (code, out, err) = audit("stripped");
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(
+            format!("{out}{err}").contains("wasm_return_evidence"),
+            "{out} {err}"
+        );
+        fs::write(path, serde_json::to_vec(&m).unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn wasm_follows_both_stored_length_readers_and_a_discarded_word() {
+    if !available() {
+        return;
+    }
+    let source =
+        fs::read_to_string(repo().join("tests/lean/verification/length_stream.hl")).unwrap();
+    let (definitions, _) = source.split_once("fn main()").unwrap();
+    for reader in ["direct", "fast"] {
+        let dir = scratch(&format!("wasm-length-{reader}"));
+        let path = dir.join("main.hl");
+        let src = format!(
+            "{definitions}
+fn main() {{
+    let end = Codes {{ node: Code::End }};
+    let data = Codes {{ node: Code::More(12817, Codes {{ node: Code::More(65535, end) }}) }};
+    println(tag({reader}(data)));
+}}
+"
+        );
+        fs::write(&path, &src).unwrap();
+        returned_command(&dir, 12817, 1, &[0, 1]);
+        if reader == "fast" {
+            // Only the second word changes. The command prints the first.
+            fs::write(&path, src.replace("More(65535, end)", "More(65534, end)")).unwrap();
+            let (code, out, err) = run(
+                &[
+                    "build",
+                    "--lean-derive",
+                    "main.hl",
+                    "--target",
+                    "wasm32",
+                    "-o",
+                    "app.wasm",
+                ],
+                &dir,
+            );
+            assert_eq!(code, 0, "{out} {err}");
+            execute(&dir, 12817, 0);
+            fs::write(path, src).unwrap();
+            rejects_returned(&dir);
+        }
+    }
+}
+
+#[test]
+fn wasm_preserves_truncated_and_corrupt_length_results() {
+    if !available() {
+        return;
+    }
+    let source =
+        fs::read_to_string(repo().join("tests/lean/verification/length_stream.hl")).unwrap();
+    let (definitions, _) = source.split_once("fn main()").unwrap();
+    for (input, answer) in [("cut", -2), ("bad", -3)] {
+        let dir = scratch(&format!("wasm-length-{input}"));
+        let suffix = if input == "bad" {
+            "    let bad = Octets { node: Octet::Next(254, Octets { node: Octet::Next(88, Octets { node: Octet::Next(1, cut) }) }) };"
+        } else {
+            ""
+        };
+        fs::write(
+            dir.join("main.hl"),
+            format!(
+                "{definitions}
+fn main() {{
+    let cut = Octets {{ node: Octet::Next(17, Octets {{ node: Octet::End }}) }};
+{suffix}
+    println(tag(compact({input})));
+}}
+"
+            ),
+        )
+        .unwrap();
+        returned_command(&dir, answer, 0, &[0, 1]);
+    }
+}
+
+#[test]
+fn wasm_rejects_a_wrong_returned_list_even_if_the_observer_repairs_it() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("stop_sheet.hl", "wasm-returned-list");
+    returned_command(&dir, 162435, 0, &[0]);
+
+    // Keep all dependency edges, a valid printed result and a matching
+    // file digest. An i32 return must still pass the outgoing heap check.
+    let artifact = dir.join("pkg/Artifact.lean");
+    let original = fs::read_to_string(&artifact).unwrap();
+    let manifest = manifest(&dir);
+    for (name, before, after) in [
+        (
+            "report",
+            "(some fromSource)",
+            "(some (fun c => c.resultType == 127 || fromSource c))",
+        ),
+        (
+            "fromSource",
+            "commandCalls.any (answers c)",
+            "(c.resultType == 127 || commandCalls.any (answers c))",
+        ),
+    ] {
+        assert_eq!(original.matches(before).count(), 1);
+        let changed = original.replace(before, after);
+        fs::write(&artifact, &changed).unwrap();
+        let digest: String = openssl::sha::sha256(changed.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let mut m = manifest.clone();
+        m["files"]["Artifact.lean"] = digest.into();
+        let (code, out, err) = audit_methods(&dir, "app.wasm", &m, name);
+        assert_ne!(code, 0, "{out} {err}");
+        let reason = format!("Wasm returned-value inspection mismatch for WasmCommand.{name}");
+        assert!(format!("{out}{err}").contains(&reason), "{out} {err}");
+    }
+    fs::write(artifact, original).unwrap();
+    fs::write(dir.join("pkg/MANIFEST.json"), manifest.to_string()).unwrap();
+
+    let path = dir.join("main.hl");
+    let src = fs::read_to_string(&path).unwrap();
+    let (functions, _) = src.split_once("group sheets").unwrap();
+    let (_, main) = src.split_once("fn main()").unwrap();
+    let foreign = format!("{functions}fn main(){main}")
+        .replace("at + by, onePass", "at + by + 1, onePass")
+        .replace("seen * 100 + at)", "seen * 100 + at - 1)");
+    fs::write(&path, foreign).unwrap();
+    build(&dir);
+    execute(&dir, 162435, 0);
+    fs::write(path, src).unwrap();
+    rejects_returned(&dir);
+}
+
+#[test]
+fn wasm_fixed_stream_checks_symbols_and_widths_on_both_paths() {
+    if !available() {
+        return;
+    }
+    let source =
+        fs::read_to_string(repo().join("tests/lean/verification/fixed_stream.hl")).unwrap();
+    let (definitions, _) = source.split_once("fn main()").unwrap();
+    for reader in ["roundtrip", "fast"] {
+        let dir = scratch(&format!("wasm-fixed-{reader}"));
+        let path = dir.join("main.hl");
+        // The high bits of both octets are unrelated to the coding width.
+        // The linked encoder can read only the low byte of each slot.
+        let src = format!(
+            "{definitions}
+fn main() {{
+    let high = Octets {{ node: Input::Byte(400, Octets {{ node: Input::End }}) }};
+    let xs = Octets {{ node: Input::Byte(399, high) }};
+    println(total({reader}(xs)));
+}}
+"
+        );
+        fs::write(&path, &src).unwrap();
+        returned_command(&dir, 24, 1, &[0, 1]);
+        if reader == "fast" {
+            // A word load has the same result type and immediate format
+            // as i64.load8_u. Its high bytes change the encoded symbols.
+            let path = dir.join("app.wasm");
+            let mut module = fs::read(&path).unwrap();
+            let loads: Vec<_> = module
+                .windows(3)
+                .enumerate()
+                .filter_map(|(i, op)| (op == [0x31, 0, 4]).then_some(i))
+                .collect();
+            assert_eq!(loads.len(), 1);
+            module[loads[0]] = 0x29;
+            fs::write(path, module).unwrap();
+            execute(&dir, 16, 0);
+            rejects_returned(&dir);
+        }
+    }
+}
+fn window_modules(tag: &str) -> PathBuf {
+    let dir = scratch(tag);
+    let modules = dir.join("deflate");
+    fs::create_dir(&modules).unwrap();
+    for entry in fs::read_dir(repo().join("tests/lean/verification/deflate")).unwrap() {
+        let file = entry.unwrap();
+        fs::copy(file.path(), modules.join(file.file_name())).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn wasm_window_reads_overlapping_copies_and_a_nested_bit_tape() {
+    if !available() {
+        return;
+    }
+    let dir = window_modules("wasm-window");
+    // The second copy reads the first one. The tape occurs only inside
+    // a boundary, which the expander does not include in the result.
+    fs::write(
+        dir.join("main.hl"),
+        r#"import "./deflate" as wire { Plan, Action, Tape, Bit, status, windowed, windowSpec };
+group expansions = { windowed };
+claims { expansion: require refines(all expansions, windowSpec); }
+fn main() {
+    let tape = Tape { node: Bit::Next(1, Tape { node: Bit::End }) };
+    let end = Plan { node: Action::Boundary(tape) };
+    let reuse = Plan { node: Action::Copy(1, Plan { node: Action::Copy(1, end) }) };
+    let input = Plan { node: Action::Literal(65, reuse) };
+    println(status(windowed(input, 3, 1)));
+}
+"#,
+    )
+    .unwrap();
+    returned_command(&dir, 0, 0, &[0]);
+    check_examples(&dir, "wasm-returned");
+}
+#[test]
+fn wasm_checks_a_folded_error_at_its_only_observer() {
+    if !available() {
+        return;
+    }
+    let dir = window_modules("wasm-window-error");
+    let src = r#"import "./deflate" as wire { Octets, Item, status, fullCopy, fusedCopy, copyOutcome };
+group distances = { fullCopy, fusedCopy };
+claims { distance: require refines(all distances, copyOutcome); }
+fn main() {
+    let history = Octets { node: Item::More(65, Octets { node: Item::End }) };
+    println(status(fusedCopy(history, 2, 1, 0)));
+}
+"#;
+    let path = dir.join("main.hl");
+    fs::write(&path, src).unwrap();
+    // A distance beyond the window takes precedence over zero room.
+    // The optimizer can fold the whole producer into main.
+    returned_command(&dir, 4, 0, &[0]);
+    assert!(manifest(&dir)["artifact"]["command"]["consumer_if_inlined"].is_number());
+
+    // Build a different error and have the observer hide the change.
+    // With the original equations the incoming tag must still match.
+    let shared = dir.join("deflate/shared.hl");
+    let original = fs::read_to_string(&shared).unwrap();
+    let changed = original.replace("ResultCode::Header -> 2,", "ResultCode::Header -> 4,");
+    assert_ne!(original, changed);
+    fs::write(&shared, changed).unwrap();
+    fs::write(
+        &path,
+        r#"import "./deflate" as wire { Output, ResultCode, status };
+fn main() {
+    println(status(Output { node: ResultCode::Header }));
+}
+"#,
+    )
+    .unwrap();
+    build(&dir);
+    execute(&dir, 4, 0);
+    fs::write(shared, original).unwrap();
+    fs::write(path, src).unwrap();
+    rejects_returned(&dir);
+}
+
+#[test]
+fn wasm_frame_preserves_the_separate_window_law_and_module_limit() {
+    if !available() {
+        return;
+    }
+    let dir = window_modules("wasm-zlib");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/zlib.hl")).unwrap();
+    let (definitions, _) = source.split_once("fn main()").unwrap();
+    let definitions = definitions.replacen("    Octets,", "    Octets,\n    Item,", 1);
+    fs::write(
+        dir.join("main.hl"),
+        format!(
+            "{definitions}
+fn main() {{
+    let end = Octets {{ node: Item::End }};
+    println(status(inflate(put(136, end), 2)));
+}}
+"
+        ),
+    )
+    .unwrap();
+    // This command observes an invalid header. Only the window-size
+    // calculation also has an independent all-input binding.
+    observed_command(&dir, 2, 8, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12], &[10]);
+
+    // An empty-name custom section leaves execution unchanged. Count
+    // all of its bytes, even though the proof never reads its payload.
+    let path = dir.join("app.wasm");
+    let mut bytes = fs::read(&path).unwrap();
+    let size = 65537 - bytes.len() - 4;
+    assert!((16384..65536).contains(&size));
+    bytes.extend([
+        0,
+        128 + (size & 127) as u8,
+        128 + ((size >> 7) & 127) as u8,
+        (size >> 14) as u8,
+    ]);
+    bytes.resize(65537, 0);
+    fs::write(path, bytes).unwrap();
+    execute(&dir, 2, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("exceeds the 65536 byte profile limit"),
+        "{out} {err}"
+    );
+}
