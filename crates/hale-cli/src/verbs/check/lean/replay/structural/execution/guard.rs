@@ -137,5 +137,13 @@ theorem retained_{member} (x : BitVec 64) (xs : D{k}) (n : BitVec 64) :
         }
         writeln!(out, "end {ns}").unwrap();
     }
+    for guard in &p.remainders {
+        if out.is_empty() && !prior.contains(LIBRARY) {
+            out.push_str(LIBRARY);
+        }
+        let (goal, proof) = super::remainder::emit(&mut out, p, ns, guard);
+        goals = format!("({goal}) ∧ {goals}");
+        proofs = format!("And.intro {proof} ({proofs})");
+    }
     (out, goals, proofs)
 }

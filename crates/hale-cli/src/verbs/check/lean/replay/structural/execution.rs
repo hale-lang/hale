@@ -3,6 +3,7 @@
 mod calls;
 mod command;
 mod guard;
+mod remainder;
 use super::super::super::{structural_command, structural_functions, word_transfers};
 use super::{literal, sort, Equations, Op, Proof, Sort, Value};
 pub(in crate::verbs::check::lean) use calls::calls;

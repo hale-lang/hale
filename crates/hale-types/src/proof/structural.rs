@@ -434,6 +434,7 @@ pub struct Proof<'a> {
     pub bytes: Option<range::Plan>,
     /// Additional execution invariants discovered only by opted-in search.
     pub state_guards: Vec<(usize, spine::StateGuard)>,
+    pub remainders: Vec<spine::Remainder<'a>>,
     /// The full reader under the declared capacity observation, if any.
     pub observed_reader: Option<spine::ObservedReader>,
     /// An exact size for a writer without an explicit room argument.
@@ -881,6 +882,7 @@ pub(super) fn try_refinement<'a>(
         delivery: vec![],
         bytes: None,
         state_guards: vec![],
+        remainders: vec![],
         observed_reader: None,
         expansion: None,
     };
@@ -955,6 +957,9 @@ pub(super) fn try_refinement<'a>(
                 proof.expansion = proof.entries.iter().find_map(|&(_, i, _)| Expansion::discover(ir, i));
             }
             for &(_, member, _) in &proof.entries {
+                if let Some(guard) = spine::remainder(ir, member) {
+                    proof.remainders.push(guard);
+                }
                 if let Some(guard) = spine::state_guard(ir, member) {
                     proof.state_guards.push((member, guard));
                 }

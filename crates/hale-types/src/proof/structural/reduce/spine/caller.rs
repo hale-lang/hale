@@ -12,6 +12,7 @@ pub struct ReaderUse {
     pub steps: Vec<Reach>,
 }
 
+#[derive(Debug)]
 pub enum Reach {
     Inside,
     First,
@@ -57,6 +58,19 @@ fn replace(
         steps.push(Reach::Next(arg.clone()));
     }
     None
+}
+
+/// Evidence for one immediate call site. The surrounding expression
+/// must be strict and the invocation must be unambiguous.
+pub(super) fn strict(body: &Value, worker: usize) -> Option<(Vec<Value>, Vec<Reach>)> {
+    let mut hits = 0;
+    locate(body, worker, &mut hits)?;
+    if hits != 1 {
+        return None;
+    }
+    let mut steps = vec![Reach::Inside];
+    let args = replace(&mut body.clone(), worker, 0, &mut steps)?;
+    Some((args, steps))
 }
 
 fn route(

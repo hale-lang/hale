@@ -400,6 +400,9 @@ pub fn composition(
     })
 }
 
+mod remainder;
+pub(crate) use remainder::discover as remainder;
+pub use remainder::Remainder;
 mod history;
 pub use history::{state_guard, Prepend, StateGuard};
 

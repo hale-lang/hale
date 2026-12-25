@@ -773,3 +773,116 @@ fn main() {}
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn reachable_header_remainders_keep_the_initial_call_in_scope() {
+    let dir = scratch("m3-reachable-header");
+    copy_deflate(&dir);
+    let src = r#"import "./deflate" as wire { Octets, Envelope, prefix, fields };
+
+fn checked(xs: Octets) -> Envelope { return prefix(xs, 0, 0); }
+fn independent(xs: Octets) -> Envelope { return fields(xs, 0, 0); }
+
+group parsers = { prefix };
+group frames = { checked };
+claims {
+    headerLaw: require refines(all parsers, fields);
+    initialized: require refines(all frames, independent);
+}
+fn main() {}
+"#;
+    let proof = check(&dir, src);
+    let head = proof
+        .lines()
+        .find(|l| l.starts_with("theorem reached :"))
+        .unwrap();
+    assert!(head.contains("x2.toNat < 256"));
+    assert!(head.contains("BitVec.srem") && head.contains("BitVec.umod"));
+    assert_eq!(head.matches("Makes source").count(), 2);
+    assert!(head.contains("z0 (0#64) (0#64)"));
+    let projection = |i| {
+        proof
+            .lines()
+            .find(|l| l.starts_with(&format!("theorem c_{i}_projection :")))
+            .unwrap()
+    };
+    assert!(!projection(0).contains(".reached"));
+    assert!(projection(1).contains(".reached"));
+    audit_clean(&dir, "pkg", "graph", 2);
+
+    // Phase one with a negative carried word is possible at the private
+    // entry. The two source implementations still agree on that domain.
+    let no_range = |s: &str| {
+        project(&dir, s, true, 2, &[0, 1]);
+        assert!(!fs::read_to_string(dir.join("pkg/Proofs.lean"))
+            .unwrap()
+            .contains("theorem reached :"));
+    };
+    no_range(&src.replace("xs, 0, 0", "xs, 1, -1"));
+    let p = dir.join("deflate/envelope.hl");
+    let original = fs::read_to_string(&p).unwrap();
+    assert_eq!(original.matches("(t, 1, x & 255)").count(), 2);
+    fs::write(&p, original.replace("(t, 1, x & 255)", "(t, 1, x)")).unwrap();
+    no_range(src);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn reached_ranges_check_every_reset_and_the_product_before_remainder() {
+    let dir = scratch("m3-reached-channel");
+    let src = r#"type Readings { node: Reading = Reading::Done; }
+type Reading = enum { Done, Step(Int, Readings), Recalibrate(Int, Readings) };
+
+fn selectChannel(xs: Readings, previous: Int) -> Int {
+    return match xs.node {
+        Reading::Done -> 0,
+        Reading::Step(x, rest) -> if x < 0 {
+            selectChannel(rest, x & 15)
+        } else { (previous * 37 + (x & 127)) % 11 },
+        Reading::Recalibrate(x, rest) -> selectChannel(rest, x & 63),
+    };
+}
+fn measured(xs: Readings) -> Int { return selectChannel(xs, 2); }
+fn reference(xs: Readings, previous: Int) -> Int {
+    return match xs.node {
+        Reading::Done -> 0,
+        Reading::Step(x, rest) -> if x < 0 {
+            reference(rest, x & 15)
+        } else { (previous * 37 + ((x & 127) & 127)) % 11 },
+        Reading::Recalibrate(x, rest) -> reference(rest, x & 63),
+    };
+}
+fn original(xs: Readings) -> Int { return reference(xs, 2); }
+
+group loops = { selectChannel };
+claims { recurrence: require refines(all loops, reference); }
+group sensors = { measured };
+claims { channel: require refines(all sensors, original); }
+fn main() {}
+"#;
+    let proof = check(&dir, src);
+    assert!(proof.contains("x1.toNat < 64"));
+    assert!(proof.contains("BitVec.umod"));
+    let extra = |s: &str, derive| {
+        project(&dir, s, derive, 2, &[0, 1]);
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        proof
+            .lines()
+            .find(|l| l.starts_with("theorem reached :"))
+            .map(str::to_owned)
+    };
+    assert!(extra(src, false).is_none());
+    assert!(extra(&src.replace("xs, 2", "xs, 128"), true)
+        .unwrap()
+        .contains("x1.toNat < 129"));
+    for (from, to) in [
+        ("xs, 2", "xs, -1"),
+        ("rest, x & 15", "rest, x"),
+        ("rest, x & 63", "rest, x"),
+        ("previous * 37", "previous * 2305843009213693952"),
+    ] {
+        assert_eq!(src.matches(from).count(), 2);
+        assert!(extra(&src.replace(from, to), true).is_none());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
