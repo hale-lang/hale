@@ -4,6 +4,8 @@ use super::{lake, repo, run, scratch};
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
+#[path = "sampling/crew.rs"]
+mod crew;
 #[path = "sampling/failure.rs"]
 mod failure;
 

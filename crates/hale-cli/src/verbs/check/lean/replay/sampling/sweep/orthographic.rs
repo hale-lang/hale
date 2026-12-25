@@ -216,6 +216,7 @@ mod tests {
             callee: "sum".into(),
             slot: 0,
             arguments: vec![],
+            crew: None,
         };
         let mut samples = Vec::new();
         for a in 0..2i128 {

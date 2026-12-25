@@ -4,6 +4,7 @@
 mod results;
 mod sampling;
 use super::{declarations, lake, project, sha, Decl, DUMP, USAGE};
+use hale_types::proof::structural::Capacity;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -393,11 +394,10 @@ fn inventory_with_origins<'a>(
             let id = ordinal(bound)?;
             let name = theorem(bound, "theorem")?;
             let claim = claims.get_mut(&id).ok_or("unknown sequence claim")?;
-            let expected = match bound["argument"].as_u64() {
-                Some(1) => format!("c_{id}_capacity"),
-                Some(k @ 2..=7) => format!("c_{id}_capacity_arg{k}"),
-                _ => return Err(format!("invalid capacity argument for claim {id}")),
-            };
+            let expected = bound["argument"]
+                .as_u64()
+                .and_then(|slot| Capacity::theorem_at(id, slot))
+                .ok_or_else(|| format!("invalid capacity argument for claim {id}"))?;
             if !claim["model"].is_string()
                 || name != expected
                 || claim.get("sequence_bound").is_some()
@@ -482,6 +482,24 @@ fn inventory_with_origins<'a>(
                             && source.get("entry").is_none()
                             && source["reason"].is_string() => {}
                         _ => return Err(format!("invalid sampled command status for claim {id}")),
+                    }
+                }
+                if let Some(crew) = output.get("crew") {
+                    // Workers have no one order of calls, so the row has
+                    // neither the ordered trace nor its command.
+                    if crew["status"] != "checked"
+                        || theorem(crew, "theorem")? != format!("{name}_crew")
+                        || theorem(crew, "sums")? != format!("{name}_sums")
+                        || crew["entry"] != format!("sweep_{id}_{slot}_crew")
+                        || output["source"]["status"] == "checked"
+                        || output.get("trace").is_some()
+                        || crew["workers"].as_u64().is_none_or(|n| {
+                            n == 0 || crew["threads"].as_u64().is_none_or(|t| t > n)
+                        })
+                        || !roots.insert(theorem(crew, "theorem")?)
+                        || !roots.insert(theorem(crew, "sums")?)
+                    {
+                        return Err(format!("invalid sampled crew for claim {id}"));
                     }
                 }
                 if let Some(frames) = output.get("frames") {
@@ -2490,13 +2508,18 @@ mod tests {
             assert!(inventory(&bad).is_err());
         }
         let mut moved = m.clone();
-        moved["sequence_bounds"][0]["argument"] = json!(2);
-        assert!(inventory(&moved).is_err());
-        moved["sequence_bounds"][0]["theorem"] = json!("c_5_capacity_arg2");
-        let (roots, _) = inventory(&moved).unwrap();
-        assert!(roots.contains("c_5_capacity_arg2"));
-        moved["sequence_bounds"][0]["argument"] = json!(3);
-        assert!(inventory(&moved).is_err());
+        for slot in 2..=7 {
+            moved["sequence_bounds"][0]["argument"] = json!(slot);
+            assert!(inventory(&moved).is_err());
+            let name = format!("c_5_capacity_arg{slot}");
+            moved["sequence_bounds"][0]["theorem"] = json!(name);
+            assert!(inventory(&moved).unwrap().0.contains(name.as_str()));
+        }
+        for slot in [0, 1, 8, u64::MAX] {
+            moved["sequence_bounds"][0]["argument"] = json!(slot);
+            moved["sequence_bounds"][0]["theorem"] = json!(format!("c_5_capacity_arg{slot}"));
+            assert!(inventory(&moved).is_err());
+        }
         m["sequence_bounds"] = json!([bound, bound]);
         assert!(inventory(&m).is_err());
     }

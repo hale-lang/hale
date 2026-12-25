@@ -2,6 +2,7 @@
 //! consumes a fresh bounded draw. Only the loop-carried word may
 //! change. Omit the command if any statement lacks these semantics.
 mod command;
+mod fleet;
 use super::execute::Evaluator;
 use crate::stdlib_surface::{row, IntrinsicId, Lower};
 use crate::typed_bodies::{CalleeRef, TypedBodies};
@@ -64,9 +65,9 @@ fn draw(typed: &TypedBodies, expr: &Expr) -> Option<u64> {
         .then_some(*n as u64)
 }
 
-pub(super) fn project(
-    programs: &[&Program],
-    eval: &mut Evaluator<'_>,
+pub(super) fn project<'a>(
+    programs: &[&'a Program],
+    eval: &mut Evaluator<'a>,
     typed: &TypedBodies,
 ) -> Option<SampledOutput> {
     if programs
@@ -74,7 +75,7 @@ pub(super) fn project(
         .flat_map(|p| &p.items)
         .any(|d| matches!(d, TopDecl::Locus(l) if l.is_main))
     {
-        return None;
+        return fleet::project(programs, eval, typed);
     }
     let main = *eval.functions.get("main")?;
     if main.body.tail.is_some()
@@ -218,5 +219,6 @@ pub(super) fn project(
         callee: callee.clone(),
         slot,
         arguments,
+        crew: None,
     })
 }

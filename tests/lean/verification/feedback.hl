@@ -1,0 +1,55 @@
+// The mixer remembers the adjusted level but displays the prior
+// selection. Lag zero feeds each adjustment back on the next tick.
+type Score { node: Cue = Cue::End; }
+type Cue = enum { End, Tick(Score) };
+type Levels { node: Setting = Setting::Empty; }
+type Setting = enum { Empty, Add(Int, Levels) };
+type Playback { node: Frame = Frame::Done; }
+type Frame = enum { Done, Show(Int, Playback) };
+
+fn previous(xs: Levels, lag: Int) -> Int {
+    return match xs.node {
+        Setting::Empty -> 10,
+        Setting::Add(x, rest) -> if lag == 0 { x } else { previous(rest, lag - 1) },
+    };
+}
+fn adjust(n: Score, xs: Levels, lag: Int) -> Playback {
+    return match n.node {
+        Cue::End -> Playback { node: Frame::Done },
+        Cue::Tick(tail) -> Playback { node: Frame::Show(previous(xs, lag) & 7, adjust(tail,
+            Levels { node: Setting::Add(previous(xs, lag) + 3, xs) }, lag)) },
+    };
+}
+fn next(xs: Levels, lag: Int) -> Levels {
+    return Levels { node: Setting::Add(previous(xs, lag) + 3, xs) };
+}
+fn play(n: Score, xs: Levels, lag: Int) -> Playback {
+    return match n.node {
+        Cue::End -> Playback { node: Frame::Done },
+        Cue::Tick(tail) -> Playback { node: Frame::Show(previous(xs, lag),
+            play(tail, next(xs, lag), lag)) },
+    };
+}
+fn visible(p: Playback) -> Playback {
+    return match p.node {
+        Frame::Done -> Playback { node: Frame::Done },
+        Frame::Show(x, rest) -> Playback { node: Frame::Show(x & 7, visible(rest)) },
+    };
+}
+fn reference(n: Score, xs: Levels, lag: Int) -> Playback {
+    return visible(play(n, xs, lag));
+}
+group mixers = { adjust };
+claims { feedback: require refines(all mixers, reference); }
+
+fn first(p: Playback) -> Int {
+    return match p.node {
+        Frame::Done -> 0,
+        Frame::Show(x, rest) -> x,
+    };
+}
+fn main() {
+    let xs = Levels { node: Setting::Add(20, Levels { }) };
+    let n = Score { node: Cue::Tick(Score { node: Cue::Tick(Score { }) }) };
+    println(first(adjust(n, xs, 0)) + first(adjust(n, xs, 1)) + first(adjust(n, xs, 4)));
+}
