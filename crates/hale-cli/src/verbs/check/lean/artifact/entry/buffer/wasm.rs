@@ -73,12 +73,10 @@ impl<'a> Bodies<'a> {
             return None; // Leave an ambiguous name to Lean.
         }
         let mut body = *self.code.get(index)?;
-        for _ in 0..body.read_uleb128().ok()? {
-            body.read_uleb128().ok()?;
-            body.read::<u8>().ok()?;
-        }
+        locals(&mut body)?;
         while !body.is_empty() {
-            match *body.read::<u8>().ok()? {
+            let op = *body.read::<u8>().ok()?;
+            match op {
                 0x10 => {
                     let callee = body.read_uleb128().ok()?;
                     let name = self.names.get(&callee)?;
@@ -86,32 +84,79 @@ impl<'a> Bodies<'a> {
                         return Some("a linked call has no array runtime contract");
                     }
                 }
-                0x02 | 0x0c | 0x0d | 0x20..=0x22 => {
-                    body.read_uleb128().ok()?;
-                }
-                0x29 | 0x37 => {
-                    body.read_uleb128().ok()?;
-                    body.read_uleb128().ok()?;
-                }
-                0x41 | 0x42 => {
-                    body.read_sleb128().ok()?;
-                }
                 0xfd => return Some("the Wasm array reader does not interpret SIMD"),
-                0x00
-                | 0x01
-                | 0x0b
-                | 0x0f
-                | 0x1a
-                | 0x1b
-                | 0x45..=0x5a
-                | 0x6a..=0x78
-                | 0x7c..=0x8a
-                | 0xa7 => {}
-                _ => return None,
+                _ => operands(&mut body, op)?,
             }
         }
         None
     }
+}
+
+fn locals(body: &mut Bytes<'_>) -> Option<()> {
+    for _ in 0..body.read_uleb128().ok()? {
+        body.read_uleb128().ok()?;
+        body.read::<u8>().ok()?;
+    }
+    Some(())
+}
+
+fn operands(body: &mut Bytes<'_>, op: u8) -> Option<()> {
+    match op {
+        0x02 | 0x0c | 0x0d | 0x20..=0x22 => {
+            body.read_uleb128().ok()?;
+        }
+        0x29 | 0x37 => {
+            body.read_uleb128().ok()?;
+            body.read_uleb128().ok()?;
+        }
+        0x41 | 0x42 => {
+            body.read_sleb128().ok()?;
+        }
+        0x00
+        | 0x01
+        | 0x0b
+        | 0x0f
+        | 0x1a
+        | 0x1b
+        | 0x45..=0x5a
+        | 0x6a..=0x78
+        | 0x7c..=0x8a
+        | 0xa7 => {}
+        _ => return None,
+    }
+    Some(())
+}
+
+// A private name can survive specialization even when all recursive
+// calls now pass a constant for the last word. Decline those candidates
+// so independent claims can still replay. Only readPlan and the kernel
+// check the actual parameter vector and its update.
+pub(in super::super) fn carries_register(bytes: &[u8], symbol: &str) -> Option<bool> {
+    let bodies = Bodies::read(bytes)?;
+    let (index, _) = bodies
+        .names
+        .iter()
+        .find(|(_, s)| **s == symbol.as_bytes())?;
+    let mut body = *bodies.code.get(index)?;
+    locals(&mut body)?;
+    let mut literal = false;
+    while !body.is_empty() {
+        let op = *body.read::<u8>().ok()?;
+        match op {
+            0x10 => {
+                if body.read_uleb128().ok()? == *index && !literal {
+                    return Some(true);
+                }
+            }
+            0x28 | 0x36 => {
+                body.read_uleb128().ok()?;
+                body.read_uleb128().ok()?;
+            }
+            _ => operands(&mut body, op)?,
+        }
+        literal = op == 0x42;
+    }
+    Some(false)
 }
 
 // Wasm functions have a typed parameter list. Recover the body, its

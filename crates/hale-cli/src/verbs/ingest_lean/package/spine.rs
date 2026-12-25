@@ -34,6 +34,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             && row["observation"] != "initialized-recursive-image"
             && row["observation"] != "recursive-image"
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.Composed")
+            && !uses.type_uses.contains("HaleWasm.Heap.Spine.ProcessBoth")
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.ProcessAfter")
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.ProcessWrites")
             && row["observation"] != "composed-recursive-image"
@@ -76,6 +77,15 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         let composed = row["observation"] == "composed-recursive-image";
         let adapter = row.get("structural_adapter");
         let writer = row["prior"].get("helpers").is_some();
+        let shared = row["prior"].get("forwarded_words").is_some();
+        if shared
+            && (!composed
+                || adapter.is_some()
+                || writer
+                || row["prior"]["forwarded_words"] != row["forwarded_words"])
+        {
+            return Err(format!("invalid shared registers for {root}"));
+        }
         if (writer && adapter.is_none())
             || composed != row.get("prior").is_some()
             || (adapter.is_some() && !composed)
@@ -93,9 +103,17 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             Some(n) => n
                 .as_u64()
                 .filter(|n| {
-                    (initialized || accumulating || adapter.is_some()) && (1..30).contains(n)
+                    (initialized || accumulating || shared || adapter.is_some())
+                        && (1..30).contains(n)
                 })
                 .ok_or("invalid forwarded words")? as usize,
+        };
+        let control = match row.get("initial_offset") {
+            None => forwarded,
+            Some(v) => v
+                .as_u64()
+                .filter(|k| (initialized || adapter.is_some()) && *k < forwarded as u64)
+                .ok_or("invalid initializer position")? as usize,
         };
         let arguments = forwarded + usize::from(accumulating);
         let vars = (1..=arguments).map(|i| format!("x{i}")).collect::<Vec<_>>();
@@ -138,7 +156,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             writeln!(tests,"
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkImage `{ns}.State.image `{ns}.query `HaleWasm.Heap.Spine.Query.layout
-example : {ns}.entry.forwarded = {forwarded} := rfl
+example : {ns}.entry.forwarded = {control} := rfl
 example : {ns}.query.name = {} := rfl
 example : {ns}.query.key = {} := rfl
 example : ∀ h k, HaleWasm.Heap.Spine.Reads artifactBytes {ns}.entry {ns}.query ({ns}.State.image h) k ({source}.f{index} h k) := @{lookup}", lean_list(name.as_bytes()), key-2).unwrap();
@@ -157,17 +175,16 @@ example : ∀ h k, HaleWasm.Heap.Spine.Reads artifactBytes {ns}.entry {ns}.query
             if args.is_empty() || args.len() + forwarded > 30 || worker == i {
                 return Err(format!("invalid initializer for {root}"));
             }
-            let literals = initial_words(args)?;
+            let mut values = vars.clone();
+            values.splice(control..control, initial_words(args)?);
             writeln!(
                 tests,
-                "example : ∀ x{extra}, {source}.f{i} x{extra} = {source}.f{worker} x{extra} {} := fun x{extra} => rfl",
-                literals.join(" ")
+                "example : ∀ x{extra}, {source}.f{i} x{extra} = {source}.f{worker} x {} := fun x{extra} => rfl",
+                values.join(" ")
             )
             .unwrap();
-            let mut values = vars.clone();
-            values.extend(literals);
             if forwarded > 0 || ds.contains_key("HaleWasm.Heap.Spine.Entry.forwarded") {
-                writeln!(tests, "example : {ns}.entry.forwarded = {forwarded} := rfl").unwrap();
+                writeln!(tests, "example : {ns}.entry.forwarded = {control} := rfl").unwrap();
             }
             let induction = format!("c_{id}_f{f}_all");
             if !ds
@@ -206,7 +223,25 @@ example : ∀ h k, HaleWasm.Heap.Spine.Reads artifactBytes {ns}.entry {ns}.query
             let requires =
                 |root: &str, dep: &str| ds.get(root).is_some_and(|d| d.proof_uses.contains(dep));
             let pair = format!("artifactBytes {ns}.Prior.entry {ns}.entry");
-            let (producer, process) = if writer {
+            let prior_count = if shared { forwarded } else { 0 };
+            let prior_args = if shared { extra.as_str() } else { "" };
+            let stage_input = if shared {
+                format!("({source}.f{inner} x{extra})")
+            } else {
+                "x".into()
+            };
+            let (producer, process) = if shared {
+                if forwarded == 0 || forwarded > 7 {
+                    return Err(format!("invalid shared arity for {root}"));
+                }
+                (
+                    format!(
+                        "Processes artifactBytes {ns}.Prior.entry {}",
+                        lean_list(&vars)
+                    ),
+                    format!("ProcessBoth {pair}"),
+                )
+            } else if writer {
                 // Recover every helper from the projected source and the
                 // actual induction, including helpers used only transitively.
                 let helpers = rows(prior, "helpers")?;
@@ -271,19 +306,31 @@ example : ∀ h k, HaleWasm.Heap.Spine.Reads artifactBytes {ns}.entry {ns}.query
                 {
                     return Err(format!("missing composed initializer for {root}"));
                 }
-                let ws = initial_words(args)?;
+                let mut values = vars.clone();
+                values.splice(control..control, initial_words(args)?);
                 writeln!(
                     tests,
-                    "example : ∀ x{extra}, {source}.f{j} x{extra} = {source}.f{worker} x{extra} {} := fun x{extra} => rfl",
-                    ws.join(" ")
+                    "example : ∀ x{extra}, {source}.f{j} x{extra} = {source}.f{worker} x {} := fun x{extra} => rfl",
+                    values.join(" ")
                 )
                 .unwrap();
-                let mut values = vars.clone();
-                values.extend(ws);
                 let words = lean_list(&values);
                 (
                     j,
                     1 + values.len(),
+                    format!("{process} {words}"),
+                    format!("Processes artifactBytes {ns}.entry {words}"),
+                    all,
+                )
+            } else if shared {
+                let all = format!("c_{id}_f{f}_last_all");
+                if !requires(&last, &all) {
+                    return Err(format!("missing shared induction for {root}"));
+                }
+                let words = lean_list(&vars);
+                (
+                    worker,
+                    1 + forwarded,
                     format!("{process} {words}"),
                     format!("Processes artifactBytes {ns}.entry {words}"),
                     all,
@@ -317,13 +364,13 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkImage `{ns}.Prior.Output.image `{ns}.Prior.entry `HaleWasm.Heap.Spine.Entry.output
 example : {ns}.Prior.entry.name = {} := rfl
 example : {ns}.Prior.entry.copier = {} := rfl
-example : {ns}.Prior.entry.forwarded = 0 := rfl
-example : {ns}.entry.forwarded = {forwarded} := rfl
+example : {ns}.Prior.entry.forwarded = {prior_count} := rfl
+example : {ns}.entry.forwarded = {control} := rfl
 example : {ns}.Prior.Output.image = {ns}.Input.image := rfl
-example : ∀ x{extra}, {source}.f{i} x{extra} = {source}.f{outer} ({source}.f{inner} x){extra} := fun x{extra} => rfl
+example : ∀ x{extra}, {source}.f{i} x{extra} = {source}.f{outer} ({source}.f{inner} x{prior_args}){extra} := fun x{extra} => rfl
 example : ∀ x, HaleWasm.Heap.Spine.Runs artifactBytes {ns}.Prior.entry .copy ({ns}.Prior.Output.image x) ({ns}.Prior.Output.image x) := @{prefix}_copy
-example : ∀ x, HaleWasm.Heap.Spine.{producer} ({ns}.Prior.Input.image x) ({ns}.Prior.Output.image ({source}.f{inner} x)) := @{prefix}_map
-example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image x) ({ns}.Output.image ({source}.f{outer} x{extra})) := @{last}",lean_list(first.as_bytes()),lean_list(helper.as_bytes())).unwrap();
+example : ∀ x{prior_args}, HaleWasm.Heap.Spine.{producer} ({ns}.Prior.Input.image x) ({ns}.Prior.Output.image ({source}.f{inner} x{prior_args})) := @{prefix}_map
+example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_input}) ({ns}.Output.image ({source}.f{outer} {stage_input}{extra})) := @{last}",lean_list(first.as_bytes()),lean_list(helper.as_bytes())).unwrap();
             (arity, relation, worker, induction)
         } else {
             if row["observation"] != "recursive-image"
@@ -341,6 +388,8 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image x) ({ns}.O
         };
         let linked_type = if accumulating {
             "HaleWasm.Heap.Spine.Accumulates"
+        } else if shared {
+            "HaleWasm.Heap.Spine.ProcessBoth"
         } else if writer {
             "HaleWasm.Heap.Spine.ProcessWrites"
         } else if adapter.is_some() {

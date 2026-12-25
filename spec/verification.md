@@ -7474,8 +7474,8 @@ the final link to be the recursive result. The bound on this traversal
 is the number of writes in the frame. The induction still quantifies
 over inputs of arbitrary finite length.
 
-A `composed-recursive-image` binding applies to a projected member
-whose result is exactly `g(f(x))`. Both functions must have retained
+The parameterless form of a `composed-recursive-image` binding applies
+to a projected member whose result is exactly `g(f(x))`. Both functions must have retained
 entries and checked copy helpers. `HaleWasm.Heap.Spine.Composed`
 relates input and output when one intermediate image is both the
 complete result of the first invocation and the input of the second.
@@ -7494,15 +7494,38 @@ sequence of entry invocations. Reachability, routing by an actual
 caller, a separately retained wrapper or fused code require their
 own proofs.
 
+For `g(f(x, w), w)`, the projection must pass the entire vector of
+word parameters `w` in order to both functions. The positive counts
+`prior.forwarded_words` and `forwarded_words` must match.
+`HaleWasm.Heap.Spine.ProcessBoth` requires two finite executions with
+that vector and one common intermediate image. Each step decodes all
+registers symbolically. Each recursive invocation gets the argument
+vector computed by the linked body. Arithmetic wraps at 64 bits.
+
+A second worker may rely on a fact about its input. For a shared test
+against a constant, the producer must return the terminal constructor
+whenever the tested word equals that constant. The compiler proves
+this from every producer equation. The consumer induction reinstates
+the implication at every recursive call, using the branch conditions
+on the updated word. The importer checks the consumer theorem on
+the producer's actual result and both inductions against the linked
+entries. No extra precondition reaches the caller. This rule gives no
+guarantee for the consumer on unreachable inputs or for a worker
+specialized to one caller's fixed register values.
+
 A Wasm32 `initialized-recursive-image` binding uses the same frame
 interpretation and assumptions for a retained recursive worker. The
 source member must be a single application of the worker to the
 unchanged input, zero or more word parameters passed through in order,
-and literal initial words. The binding records the
+and a contiguous block of literal initial words. The binding records the
 member, the worker's index in the projected equations, the worker's
 actual linked symbol and the initial words in order. When present,
-`forwarded_words` counts the universally quantified words before
-those constants. Ingestion checks the tuple entry against the original
+`forwarded_words` counts the universally quantified words. The
+constants follow those words unless `initial_offset` specifies how many
+forwarded words precede them. Zero places the constants immediately
+after the input. Only an initialized worker with at least one trailing
+word may specify this offset. The linked entry's `forwarded` field
+counts the leading words. Ingestion checks the tuple entry against the original
 function on arbitrary arguments, including the forwarding order. Entry arity
 counts the input and all those words. The membership identity still
 belongs to the source member. An inlined wrapper has no linked symbol
@@ -7511,8 +7534,11 @@ caller's setup and any exported invocation to their own proofs.
 
 `StructuralState.lean` gives the relation `HaleWasm.Heap.Spine.Processes`.
 The first initialized word selects a control state. Discovery follows
-constant successors, including wrapping increments and decrements, to
-a fixed point within the structural case budget. Each
+literal successors, closed wrapping increments and decrements, and
+conditional selections of literal successors to a fixed point within
+the structural case budget. For a computed selection the compiler
+proves that the original expression returns one of the discovered
+values and applies the corresponding induction hypothesis. Each
 reachable state gets an induction hypothesis for every value of the
 remaining registers. For every input constructor the proof checks the
 actual linked next arguments, branch decisions, completed output
@@ -7523,6 +7549,17 @@ value observed in a closed command. Ingestion checks the initializer
 against the imported source definition and checks that the induction
 depends on the copy proof. Composed wrappers, missing worker arguments
 and control graphs outside the budget remain outside this rule.
+
+For conditional control flow the compiler can reduce the closed
+stage plans together. A kernel decision checks their equality to the
+stages decoded from the module. Every transition then selects its
+own input constructor and control word from that equality. Signed
+remainder instructions require a nonzero literal divisor. The proof
+evaluates the actual dividend over the current word environment and
+appends the signed result at the checked temporary index. A later
+operation may read that result. Unsigned remainder cannot substitute
+for this instruction. The word proofs also check guarded mask
+simplifications and disjoint addition against the emitted bit operations.
 
 A `composed-recursive-image` binding with `structural_adapter` uses
 this initialization rule at the second stage. The adapter must call the
@@ -7558,10 +7595,13 @@ stage signatures. A missing helper or an unverified operation supplies
 no universal binding. All intermediate images must stay live and
 immutable while used.
 
-The emitter uses reduction to propose a closed transition plan and
-the kernel decides its equality with the result of reading the linked
-body. Only the resulting equality is needed to evaluate the plan under
-arbitrary register values. Word rewrites include disjoint insertion
+The emitter proposes closed transition plans by reduction. The kernel
+checks up to 16 plans in one list equality so the transitions share
+the work of decoding the linked body. Each transition projects its
+own equality at the corresponding index before evaluating the plan
+on arbitrary register values. The grouping limits the size of a
+single check and leaves the input domain and reachable states unchanged.
+Word rewrites include disjoint insertion
 by mask and shift, and the effect of flipping the sign bit on signed
 comparisons. No sample of accumulator values defines the domain.
 
