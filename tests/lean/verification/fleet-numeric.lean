@@ -56,48 +56,56 @@ private def rows : Crew := sweep_0_0_crew.crew 4
 private def mag : Job → Nat := fun _ => 2000
 
 example :=
-  rendered_shaded (c := rows) (mag := mag) (B := 225) (g := 1)
-    c_0_sampling_0_visibility.exact (errors_checked shades) (by decide +kernel)
+  rendered_shaded (c := rows) (mag := mag) c_0_sampling_0_visibility.exact (errors_checked shades)
+    (rounded_close 1 225) (by decide +kernel)
 example :=
-  rendered_shaded (c := halves) (mag := mag) (B := 225) (g := 1)
-    c_0_sampling_0_visibility.exact (errors_checked shades) (by decide +kernel)
+  rendered_shaded (c := halves) (mag := mag) c_0_sampling_0_visibility.exact (errors_checked shades)
+    (rounded_close 1 225) (by decide +kernel)
 example :=
-  rendered_shaded (c := thirds) (mag := mag) (B := 225) (g := 1)
-    c_0_sampling_0_visibility.exact (errors_checked shades) (by decide +kernel)
+  rendered_shaded (c := thirds) (mag := mag) c_0_sampling_0_visibility.exact (errors_checked shades)
+    (rounded_close 1 225) (by decide +kernel)
 -- At a scale that is not a whole number, as the mean of the draws is.
 private def third : Rat := HaleRound.rnd (1 / 3)
 example :=
-  rendered_shaded (c := halves) (mag := mag) (B := 225) (g := third)
-    c_0_sampling_0_visibility.exact (errors_checked shades) (by decide +kernel)
+  rendered_shaded (c := halves) (mag := mag) c_0_sampling_0_visibility.exact (errors_checked shades)
+    (rounded_close third 225) (by decide +kernel)
+-- A job that adds one after it drops the fraction. The target of a cell
+-- has that one once for each of its jobs: twice in halves.
+example :=
+  rendered_shaded (c := halves) (mag := mag) c_0_sampling_0_visibility.exact (errors_checked shades)
+    (plus_close 1 (rounded_close 1 225)) (by decide +kernel)
+example : (rows.shaded ((Print.rounded 1 225).plus 1) value).offset (fun _ => 1) 0 = 1 ∧
+    (halves.shaded ((Print.rounded 1 225).plus 1) value).offset (fun _ => 1) 0 = 2 := by
+  decide +kernel
 
 -- A cell's budget grows with the number of jobs it is split into.
 private def budget (c : Crew) : Rat :=
-  (c.shaded 1 value).budget (fun j => HaleRound.slack 225 1 j.draws + (j.draws : Rat) * η) 0
+  (c.shaded (Print.rounded 1 225) value).budget ((Print.rounded 1 225).tolerance η) 0
 example : budget rows < budget halves ∧ budget halves < budget thirds := by decide +kernel
 
 -- And the split shows. At that scale the first cell, whose four values
 -- are 16, prints 21 from one job and 20 from two halves, because each
 -- half drops its own fraction. Both are within budget of 64/3.
 private def printedAt (c : Crew) (g : Rat) (xs : List (List Nat)) : Int :=
-  (((c.shaded g value).jobs.filter (·.cell == 0)).zip xs |>.map fun (j,a) => (j.value a).toInt).sum
+  (((c.shaded (Print.rounded g 225) value).jobs.filter (·.cell == 0)).zip xs |>.map fun (j,a) => (j.value a).toInt).sum
 example : printedAt rows third [[0,1,2,3]] = 21 ∧ printedAt halves third [[0,1],[2,3]] = 20 := by
   decide +kernel
 
 /-! Crews the check refuses. -/
 
 -- A value bound too small for the values.
-example : nearB (halves.shaded 1 value) sweep_0_0 value 100 1 mag = false := by decide +kernel
+example : nearB (halves.shaded (Print.rounded 1 225) value) sweep_0_0 value 100 (Print.rounded 1 225) mag = false := by decide +kernel
 -- A cell with three draws.
 private def short : Crew :=
   ⟨4,64,128,[(List.range 64).map (⟨·,2,fun _ => 0⟩),(List.range 64).map (⟨·,1,fun _ => 0⟩)]⟩
-example : nearB (short.shaded 1 value) sweep_0_0 value 225 1 mag = false := by decide +kernel
+example : nearB (short.shaded (Print.rounded 1 225) value) sweep_0_0 value 225 (Print.rounded 1 225) mag = false := by decide +kernel
 -- A job for a cell past the image.
 private def outside : Crew :=
   ⟨4,64,128,[(List.range 64).map (⟨·+1,2,fun _ => 0⟩),(List.range 64).map (⟨·,2,fun _ => 0⟩)]⟩
-example : nearB (outside.shaded 1 value) sweep_0_0 value 225 1 mag = false := by decide +kernel
+example : nearB (outside.shaded (Print.rounded 1 225) value) sweep_0_0 value 225 (Print.rounded 1 225) mag = false := by decide +kernel
 -- A scale at which the collector's sum could wrap.
-example : nearB (halves.shaded (2^61) value) sweep_0_0 value 225 (2^61)
-    (fun _ => 2^62) = false := by decide +kernel
+example : nearB (halves.shaded (Print.rounded (2^61) 225) value) sweep_0_0 value 225
+    (Print.rounded (2^61) 225) (fun _ => 2^62) = false := by decide +kernel
 -- A worker with a draw past the bound.
 private def wide : Crew := {halves with bound := 5}
-example : nearB (wide.shaded 1 value) sweep_0_0 value 225 1 mag = false := by decide +kernel
+example : nearB (wide.shaded (Print.rounded 1 225) value) sweep_0_0 value 225 (Print.rounded 1 225) mag = false := by decide +kernel
