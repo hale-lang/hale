@@ -1341,12 +1341,10 @@ fn wrong_state_update_fails_even_if_only_the_first_level_is_printed() {
     );
 }
 
-#[test]
-fn stored_reader_checks_checksum_and_trailing_capacity_for_arbitrary_streams() {
-    if !available() {
-        return;
-    }
-    let dir = fixture("stored.hl", "wasm-stored-capacity");
+// Each test builds and checks its own module. Keep the successful
+// replay and the forged checksum independent of test order.
+fn build_stored_reader(tag: &str) -> PathBuf {
+    let dir = fixture("stored.hl", tag);
     let (code, out, err) = run(
         &[
             "build",
@@ -1361,6 +1359,15 @@ fn stored_reader_checks_checksum_and_trailing_capacity_for_arbitrary_streams() {
     );
     assert_eq!(code, 0, "{out} {err}");
     check_export(&dir, "0\n");
+    dir
+}
+
+#[test]
+fn stored_reader_checks_checksum_and_trailing_capacity_for_arbitrary_streams() {
+    if !available() {
+        return;
+    }
+    let dir = build_stored_reader("wasm-stored-capacity");
     let (code, out, err) = verify(&dir);
     assert_eq!(code, 0, "{out} {err}");
     let m = manifest(&dir);
@@ -1400,7 +1407,14 @@ fn stored_reader_checks_checksum_and_trailing_capacity_for_arbitrary_streams() {
         "past_end",
         Some("invalid initializer position"),
     );
+}
 
+#[test]
+fn stored_reader_rejects_a_changed_checksum_modulus_despite_matching_output() {
+    if !available() {
+        return;
+    }
+    let dir = build_stored_reader("wasm-stored-modulus");
     // Change the modulus for the second checksum sum. All of main's
     // payloads are too short to distinguish the two divisors.
     let bytes = fs::read(dir.join("app.wasm")).unwrap();
