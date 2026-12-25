@@ -203,7 +203,7 @@ theorem liftedMask (x power high : W)
 -- Only a kernel decision can turn the proposed plans into evidence.
 open Lean Meta Elab Term in
 scoped elab "checkedStages " t:term : term => do
-  let input ← elabTermEnsuringType t (mkApp (mkConst ``List [.zero]) (mkConst ``Plan))
+  let input ← elabTermEnsuringType t (mkApp (mkConst ``List [.zero]) (← mkFreshExprMVar (mkSort .one)))
   synthesizeSyntheticMVarsNoPostponing
   let input ← instantiateMVars input
   let .step rhs _ _ _ ← Lean.Meta.Tactic.Cbv.cbvEntry input | throwError "cannot reduce stages"

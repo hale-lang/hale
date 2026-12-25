@@ -149,6 +149,15 @@ pub(in super::super) fn update_signature(bytes: &[u8], symbol: &str) -> Option<b
     })
 }
 
+// Worker arguments exclude the arena. The old history follows the
+// first word. A changed order must be checked by the target reader.
+pub(in super::super) fn stream_signature(bytes: &[u8], symbol: &str, arity: usize) -> Option<bool> {
+    signature(bytes, symbol, |params, results| {
+        matches!(params, [0x7f, 0x7f, 0x7e, 0x7f, words @ ..] if words.iter().all(|b| *b == 0x7e))
+            && params.len() == arity + 1 && results == [0x7f]
+    })
+}
+
 fn signature(
     bytes: &[u8],
     symbol: &str,

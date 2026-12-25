@@ -7428,6 +7428,39 @@ proof dependencies. The usual live immutable input, private symbol,
 stack, memory and arena assumptions for recursive maps apply. This
 component gives no linked credit to its caller or to a length bound.
 
+A Wasm32 `stateful-recursive-image` binding connects a whole
+structural law to a retained worker over a finite constructor input,
+a history and word registers. Its `state` record identifies the query
+(index, symbol and arity), the history family and empty tag, any
+additional child families, and the `update_execution` and
+`word_execution` roots of the same member and worker. The worker
+receives the input, the first forwarded word, the history, the other
+forwarded words and the literal suffix in `initial_words`. The initial
+history is the indicated empty constructor. Entry arity excludes the
+arena and includes both constructor pointers.
+
+The member theorem states `HaleWasm.Heap.Spine.Streams` at that
+initialization. Its induction covers arbitrary histories and word
+registers on each child. For each constructor the kernel checks the
+decoded plan against the supplied bytes, including the returned tag
+and every field. `Calls` checks the ordered calls on each taken path.
+Repeated queries use identical arguments on the same immutable
+history, even after the next history has been computed. Only that
+update result may feed the recursive call. Inlined word calculations
+are checked in the worker plan. A retained word call requires a proof
+of its result at the actual operands. The resulting output includes
+the complete copied tail and the terminal status. A terminal input
+may carry an unused child from another family. Ingestion reconstructs
+that child's image on open variables as well as the worker layouts.
+
+The binding assumes a validated module, faithful private names, live
+immutable input images, sufficient stack and memory, and successful
+fresh, aligned, disjoint allocation and noninterfering arena operations.
+It leaves entry selection, the caller's setup of the initial history
+and registers, and the resource cost open. A separate capacity theorem
+is needed for a numeric output bound. Neither component inventories
+nor closed command observations can establish this binding.
+
 A Wasm32 `initialized-recursive-image` binding uses the same frame
 interpretation and assumptions for a retained recursive worker. The
 source member must be a single application of the worker to the

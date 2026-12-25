@@ -94,6 +94,13 @@ pub(super) fn query(out: &mut String, p: &Program, a: &spine::Scalar, label: &st
     .unwrap();
 }
 
+pub(super) fn library(out: &mut String) {
+    accumulator::library(out);
+    if !out.contains(READ) {
+        out.push_str(READ);
+    }
+}
+
 pub(super) fn emit(
     n: u32,
     proof: &Proof<'_>,
@@ -117,10 +124,7 @@ pub(super) fn emit(
         wasm::libraries(out, false);
         out.push_str(TRACE);
     }
-    accumulator::library(out);
-    if !out.contains(READ) {
-        out.push_str(READ);
-    }
+    library(out);
     for (position, ((id, i, _), a)) in proof.entries.iter().zip(group).enumerate() {
         let f = id.index();
         let q = a.read.query;

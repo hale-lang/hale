@@ -1628,6 +1628,24 @@ also checks the history underneath it, including the phase passed to
 immutable input and successful arena operations. The enclosing scan
 still needs a separate proof of its linked calls.
 
+A `stateful-recursive-image` binding joins these steps. In
+`tests/lean/verification/sliding_window.hl`, the linked proof of
+`fusedWindowLaw` starts at `streamCheckedWindow` with an empty
+history, the caller's room, window and expected checksum, and checksum
+words 1 and 0. On a successful copy the worker reads the old history
+five times. The proof checks the distance and window on every read,
+the byte added to the next history, the checksum arguments and the
+byte placed before the recursive result. It also checks the terminal
+statuses for unavailable history, a full output and a bad checksum.
+
+In `tests/lean/verification/replay_journal.hl`, the same proof path
+handles a recorder that resets at phase 17 and starts with scores 6
+and 5. One command prints just the newest samples. The theorem also
+covers the rest of each report, including replays and the final score
+comparison. In both programs the worker assumes live immutable inputs,
+faithful symbols and sufficient arena and stack resources. The caller
+that constructs the initial inputs needs its own proof.
+
 The fixed-code literal reader in `tests/lean/verification/literal_run.hl`
 starts at the first code of a block and takes one bit from each input
 cell. It handles adjacent 8- and 9-bit literals without byte alignment.

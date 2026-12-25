@@ -3,9 +3,10 @@
 mod accumulator;
 mod builder;
 mod component;
-mod update;
 mod lookup;
 mod machine;
+mod stream;
+mod update;
 use super::*;
 use hale_model::proof::structural::{Program, Value};
 use hale_types::proof::structural::spine::{self, Row};
@@ -263,6 +264,9 @@ pub(in super::super::super) fn emit(
             lookup::emit(n, proof, bytes, text, entries, bindings);
             continue;
         };
+        if stream::emit(n, proof, bytes, text, &helpers, entries, bindings) {
+            continue;
+        }
         let copier = copier(program, j);
         if !candidate(bytes, &copier) {
             continue;

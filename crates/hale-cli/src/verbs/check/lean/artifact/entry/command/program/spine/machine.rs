@@ -108,9 +108,9 @@ fn arithmetic(m: &Machine) -> String {
 // Share the kernel's module decode across transitions, including readers
 // whose successors are all constants. Bound both the closed decision and
 // the cost of selecting one result from its list.
-const STAGES_PER_PROOF: usize = 16;
+pub(super) const STAGES_PER_PROOF: usize = 16;
 
-fn known_stages(out: &mut String, stages: &[String]) {
+pub(super) fn known_stages(out: &mut String, stages: &[String]) {
     for (group, plans) in stages.chunks(STAGES_PER_PROOF).enumerate() {
         writeln!(
             out,
