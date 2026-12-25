@@ -150,7 +150,67 @@ pub(super) fn linked(row: &Value, id: u64, target: &str) -> Result<(), String> {
     let runtime: BTreeMap<String, u64> = field(&row["runtime"], "targets")?;
     let symbol: String = field(row, "symbol")?;
     let place = [field(row, "address")?, field(row, "offset")?, field(row, "window")?];
-    contract(row, buffer_reports::linked(id as usize, &symbol, &registers, &runtime, place))
+    let mut rodata_checked = Vec::new();
+    if row.get("rodata").is_some() {
+        let items = rows(row, "rodata")?;
+        if items.is_empty() {
+            return Err("empty linked buffer rodata".into());
+        }
+        let mut prev_addr = None;
+        for r in items {
+            let addr: u64 = field(r, "address")?;
+            let off: u64 = field(r, "offset")?;
+            let bytes: [u8; 8] = field(r, "bytes")?;
+            if prev_addr.is_some_and(|p| addr <= p) {
+                return Err("unsorted or duplicate linked buffer rodata address".into());
+            }
+            prev_addr = Some(addr);
+            rodata_checked.push(serde_json::json!({
+                "address": addr,
+                "offset": off,
+                "bytes": bytes.as_slice()
+            }));
+        }
+    }
+    let mut helpers_checked = Vec::new();
+    if row.get("helpers").is_some() {
+        let items = rows(row, "helpers")?;
+        if items.is_empty() {
+            return Err("empty linked buffer helpers".into());
+        }
+        let mut prev_addr = None;
+        for h in items {
+            let fn_id: usize = field(h, "function")?;
+            let hsym: String = field(h, "symbol")?;
+            let addr: u64 = field(h, "address")?;
+            let off: u64 = field(h, "offset")?;
+            let win: u64 = field(h, "window")?;
+            if hsym.is_empty() || win == 0 || prev_addr.is_some_and(|p| addr <= p) {
+                return Err("invalid or unsorted linked buffer helper".into());
+            }
+            prev_addr = Some(addr);
+            helpers_checked.push(serde_json::json!({
+                "function": fn_id,
+                "symbol": hsym,
+                "address": addr,
+                "offset": off,
+                "window": win
+            }));
+        }
+    }
+    let expected = buffer_reports::linked_ext(
+        id as usize,
+        &symbol,
+        &registers,
+        &runtime,
+        place,
+        &rodata_checked,
+        &helpers_checked,
+    );
+    if row != &expected {
+        return Err("invalid linked buffer contract".into());
+    }
+    Ok(())
 }
 
 /// The theorem is about these registers, these runtime addresses and the
@@ -182,14 +242,113 @@ example : HaleWasm.ArrayCarries source_{id} {registers:?}
     let quiet: Vec<u64> = runtime.into_values().collect();
     let address: u64 = field(row, "address")?;
     let window = index(row, "window")?;
-    writeln!(
-        lean,
-        "
+    if row.get("rodata").is_none() && row.get("helpers").is_none() {
+        writeln!(
+            lean,
+            "
 example : array_window_{id}.length = {window} := by decide +kernel
 example : HaleTrace.Arrays.Carries {quiet:?} {stack} {registers:?} source_{id}
     (HaleTrace.{reader} {address} [] {quiet:?} array_window_{id}) := carries_{id}"
-    )
-    .unwrap();
+        )
+        .unwrap();
+    } else {
+        let ro_str = match row.get("rodata") {
+            None => String::new(),
+            Some(_) => rows(row, "rodata")?
+                .iter()
+                .map(|r| {
+                    let addr: u64 = field(r, "address")?;
+                    let raw: [u8; 8] = field(r, "bytes")?;
+                    Ok(format!("({addr}, {})", u64::from_le_bytes(raw)))
+                })
+                .collect::<Result<Vec<_>, String>>()?
+                .join(", "),
+        };
+        let h_str = match row.get("helpers") {
+            None => String::new(),
+            Some(_) => rows(row, "helpers")?
+                .iter()
+                .map(|h| {
+                    let addr: u64 = field(h, "address")?;
+                    let win: usize = index(h, "window")?;
+                    Ok(format!("({addr}, {win})"))
+                })
+                .collect::<Result<Vec<_>, String>>()?
+                .join(", "),
+        };
+        writeln!(
+            lean,
+            "
+example : array_window_{id}.length = {window} := by decide +kernel
+example : array_rodata_{id} = [{ro_str}] := rfl
+example : array_helpers_{id}.map (fun p => (p.1, p.2.length)) = [{h_str}] := by decide +kernel
+example : HaleTrace.Arrays.Carries {quiet:?} {stack} {registers:?} source_{id}
+    (HaleTrace.{reader}Ext {address} [] {quiet:?} array_rodata_{id} array_helpers_{id} array_window_{id}) := carries_{id}"
+        )
+        .unwrap();
+    }
+    Ok(())
+}
+
+// A dependency on carries_F alone does not determine a LinkedRun. Check
+// its invocation premise and exact MeetsRW execution over the verified
+// reader tree for every linked native stage.
+fn native_array_runs(artifact: &Value, lean: &mut String) -> Result<(), String> {
+    let target = artifact["target"].as_str().unwrap_or_default();
+    let mut runs = std::collections::BTreeSet::new();
+    for key in ["quantized_transfers", "mapped_weights", "buffer_pipelines"] {
+        let stages: &[&str] = if key == "buffer_pipelines" {
+            &["stage1", "stage2"]
+        } else {
+            &["function"]
+        };
+        for row in artifact[key].as_array().into_iter().flatten() {
+            for stage in stages {
+                runs.insert(index(row, stage)?);
+            }
+        }
+    }
+    if runs.is_empty() {
+        return Ok(());
+    }
+    let (reader, stack) = if target.starts_with("aarch64") {
+        ("followARM", 31)
+    } else if target.starts_with("x86_64") {
+        ("followSysV", 4)
+    } else {
+        return Err("no reader for a linked quantized run on this target".into());
+    };
+    let buffers = rows(artifact, "buffers")?;
+    for id in runs {
+        let row = buffers
+            .iter()
+            .find(|r| r["function"] == id && r["status"] == "linked")
+            .ok_or("missing native linked buffer for quantized run")?;
+        let registers: Vec<u32> = field(row, "registers")?;
+        let runtime: BTreeMap<String, u64> = field(&row["runtime"], "targets")?;
+        let quiet: Vec<u64> = runtime.into_values().collect();
+        let address: u64 = field(row, "address")?;
+        let tree_expr = if row.get("rodata").is_none() && row.get("helpers").is_none() {
+            format!("HaleTrace.{reader} {address} [] {quiet:?} array_window_{id}")
+        } else {
+            format!(
+                "HaleTrace.{reader}Ext {address} [] {quiet:?} array_rodata_{id} array_helpers_{id} array_window_{id}"
+            )
+        };
+        writeln!(
+            lean,
+            "
+example : linked_run_{id}.Ctx = HaleTrace.Env := rfl
+example (e : HaleTrace.Env) (v : HaleIR.Buffer.View) :
+    linked_run_{id}.Ready e v = HaleTrace.Arrays.Placed {registers:?} v e.reg := rfl
+example (e : HaleTrace.Env) (R Wset : HaleTrace.W → Prop)
+    (m : HaleTrace.Arrays.Heap) (post : HaleTrace.W → HaleTrace.Arrays.Heap → Prop) :
+    linked_run_{id}.Exec e R Wset m post =
+      HaleTrace.Quantized.MeetsRW R Wset {quiet:?} {stack} post
+        ({tree_expr}) e 0 (fun _ => 8) m := rfl"
+        )
+        .unwrap();
+    }
     Ok(())
 }
 
@@ -468,6 +627,87 @@ pub(super) fn check(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<()
             entry(row, artifact["target"].as_str().unwrap_or_default(), &mut checks)?;
         }
     }
+    if !artifact["target"]
+        .as_str()
+        .is_some_and(|t| t.starts_with("wasm32-"))
+    {
+        native_array_runs(artifact, &mut checks)?;
+    }
+    for row in artifact["quantized_transfers"].as_array().into_iter().flatten() {
+        let id = index(row, "function")?;
+        let transfer_thm = super::theorem(row, "transfer")?;
+        let thm = super::theorem(row, "theorem")?;
+        if row["kind"] == "scatter" {
+            writeln!(
+                checks,
+                "
+example : HaleTrace.Quantized.LinkedScatterTransfer linked_run_{id} execution_{id} {transfer_thm} := {thm}"
+            )
+            .unwrap();
+        } else {
+            writeln!(
+                checks,
+                "
+example : HaleTrace.Quantized.LinkedWordTransfer linked_run_{id} execution_{id} {transfer_thm} := {thm}"
+            )
+            .unwrap();
+        }
+    }
+    for row in artifact["mapped_weights"].as_array().into_iter().flatten() {
+        let id = index(row, "function")?;
+        let out_port = index(row, "output_port")?;
+        let src = super::theorem(row, "source")?;
+        let thm = super::theorem(row, "theorem")?;
+        let cls = if src.starts_with("mapped_transfer_buffer_") {
+            "LinkedMappedScatter"
+        } else {
+            "LinkedMappedWord"
+        };
+        writeln!(
+            checks,
+            "
+example {{mapped : List Nat}} (h : {out_port} ∉ mapped) :
+    HaleTrace.Quantized.{cls} linked_run_{id} execution_{id} mapped ({src} h) := {thm} h"
+        )
+        .unwrap();
+        for d in row["dispatches"].as_array().into_iter().flatten() {
+            let dsrc = super::theorem(d, "source")?;
+            let dthm = super::theorem(d, "theorem")?;
+            writeln!(
+                checks,
+                "
+example {{mapped : List Nat}} (h : {out_port} ∉ mapped) :
+    HaleTrace.Quantized.LinkedMappedDispatch linked_run_{id} mapped (@{dsrc} mapped h) := {dthm} h"
+            )
+            .unwrap();
+        }
+    }
+    for row in artifact["buffer_pipelines"].as_array().into_iter().flatten() {
+        let pipe_id = index(row, "function")?;
+        let s1 = index(row, "stage1")?;
+        let s2 = index(row, "stage2")?;
+        let src = super::theorem(row, "source")?;
+        let thm = super::theorem(row, "theorem")?;
+        writeln!(
+            checks,
+            "
+example : HaleTrace.Quantized.LinkedPipeline linked_run_{s1} execution_{s1}
+    linked_run_{s2} execution_{s2} {src} := {thm}"
+        )
+        .unwrap();
+        if let Some(acc) = row.get("accelerated_stage1") {
+            let asrc = super::theorem(acc, "source")?;
+            let athm = super::theorem(acc, "theorem")?;
+            writeln!(
+                checks,
+                "
+example : HaleTrace.Quantized.LinkedAcceleratedPipeline linked_run_{s1}
+    linked_run_{s2} execution_{s2} {asrc} := {athm}"
+            )
+            .unwrap();
+        }
+        let _ = pipe_id;
+    }
     if checks.is_empty() {
         return Ok(());
     }
@@ -537,6 +777,58 @@ pub(super) fn links(
             || !uses(name, &format!("pipe_end_to_end_{id}"))
         {
             return Err(format!("pipeline stage mismatch for {name}"));
+        }
+    }
+    let a = &m["artifact"];
+    for row in a["quantized_transfers"].as_array().into_iter().flatten() {
+        let name = super::theorem(row, "theorem")?;
+        let id = index(row, "function")?;
+        let transfer = super::theorem(row, "transfer")?;
+        if !uses(name, &format!("linked_run_{id}"))
+            || !uses(name, &format!("execution_{id}"))
+            || !uses(name, transfer)
+        {
+            return Err(format!("linked transfer type mismatch for {name}"));
+        }
+    }
+    for row in a["mapped_weights"].as_array().into_iter().flatten() {
+        let name = super::theorem(row, "theorem")?;
+        let id = index(row, "function")?;
+        let src = super::theorem(row, "source")?;
+        if !uses(name, &format!("linked_run_{id}"))
+            || !uses(name, &format!("execution_{id}"))
+            || !uses(name, src)
+        {
+            return Err(format!("linked mapped_weights type mismatch for {name}"));
+        }
+        for d in row["dispatches"].as_array().into_iter().flatten() {
+            let dname = super::theorem(d, "theorem")?;
+            let dsrc = super::theorem(d, "source")?;
+            if !uses(dname, &format!("linked_run_{id}")) || !uses(dname, dsrc) {
+                return Err(format!("linked mapped dispatch type mismatch for {dname}"));
+            }
+        }
+    }
+    for row in a["buffer_pipelines"].as_array().into_iter().flatten() {
+        let name = super::theorem(row, "theorem")?;
+        let src = super::theorem(row, "source")?;
+        let s1 = index(row, "stage1")?;
+        let s2 = index(row, "stage2")?;
+        if !uses(name, &format!("linked_run_{s1}"))
+            || !uses(name, &format!("linked_run_{s2}"))
+            || !uses(name, src)
+        {
+            return Err(format!("linked pipeline type mismatch for {name}"));
+        }
+        if let Some(acc) = row.get("accelerated_stage1") {
+            let aname = super::theorem(acc, "theorem")?;
+            let asrc = super::theorem(acc, "source")?;
+            if !uses(aname, &format!("linked_run_{s1}"))
+                || !uses(aname, &format!("linked_run_{s2}"))
+                || !uses(aname, asrc)
+            {
+                return Err(format!("linked accelerated pipeline type mismatch for {aname}"));
+            }
         }
     }
     Ok(())
