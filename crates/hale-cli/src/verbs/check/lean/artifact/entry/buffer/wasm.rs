@@ -76,16 +76,30 @@ impl<'a> Bodies<'a> {
         if entries.next().is_some() {
             return None; // Leave an ambiguous name to Lean.
         }
-        let mut body = *self.code.get(index)?;
+        self.unsupported_body(*index, true)
+    }
+
+    fn unsupported_body(&self, index: u64, allow_helper: bool) -> Option<&'static str> {
+        let Some(mut body) = self.code.get(&index).copied() else {
+            return Some("a linked call has no array runtime contract");
+        };
         locals(&mut body)?;
         while !body.is_empty() {
             let op = *body.read::<u8>().ok()?;
             match op {
                 0x10 => {
                     let callee = body.read_uleb128().ok()?;
-                    let name = self.names.get(&callee)?;
-                    if !RUNTIME.iter().any(|role| role.as_bytes() == *name) {
-                        return Some("a linked call has no array runtime contract");
+                    if !self
+                        .names
+                        .get(&callee)
+                        .is_some_and(|name| RUNTIME.iter().any(|role| role.as_bytes() == *name))
+                    {
+                        if !allow_helper || callee == index {
+                            return Some("nested array helpers are not supported");
+                        }
+                        if let Some(reason) = self.unsupported_body(callee, false) {
+                            return Some(reason);
+                        }
                     }
                 }
                 0xfd => return Some("the Wasm array reader does not interpret SIMD"),
@@ -109,7 +123,7 @@ fn operands(body: &mut Bytes<'_>, op: u8) -> Option<()> {
         0x02 | 0x0c | 0x0d | 0x20..=0x22 => {
             body.read_uleb128().ok()?;
         }
-        0x29 | 0x37 => {
+        0x29 | 0x31 | 0x33 | 0x35 | 0x37 => {
             body.read_uleb128().ok()?;
             body.read_uleb128().ok()?;
         }
@@ -264,7 +278,7 @@ pub(in super::super) fn carries_register(bytes: &[u8], symbol: &str) -> Option<b
                     return Some(true);
                 }
             }
-            0x28 | 0x31 | 0x36 => {
+            0x28 | 0x36 => {
                 body.read_uleb128().ok()?;
                 body.read_uleb128().ok()?;
             }
@@ -282,9 +296,9 @@ pub(super) fn emit(
     model: &ApplicationModel,
     bytes: &[u8],
     text: &mut String,
-) -> Vec<serde_json::Value> {
+) -> (Vec<serde_json::Value>, BTreeSet<usize>) {
     if functions.is_empty() {
-        return Vec::new();
+        return (Vec::new(), BTreeSet::new());
     }
     session::events(text);
     for lib in [
@@ -298,6 +312,7 @@ pub(super) fn emit(
             text.push_str(lib);
         }
     }
+    let mut linked = BTreeSet::new();
     let index = Bodies::read(bytes);
     let mut rows = Vec::new();
     for &id in functions {
@@ -333,7 +348,28 @@ theorem carries_{id} : HaleWasm.ArrayCarries source_{id} {regs} array_entry_{id}
       | fail \"the linked Wasm entry is not shown to carry out its ordered routine\") 128)"
         )
         .unwrap();
+        linked.insert(id);
         rows.push(buffer_reports::linked_wasm(id, name, &registers));
     }
-    rows
+    (rows, linked)
+}
+
+pub(in crate::verbs::check::lean::artifact::entry) fn emit_run(
+    id: usize,
+    _name: &str,
+    text: &mut String,
+) {
+    const ADAPTER: &str =
+        include_str!("../../../../../../../../../lean/Verification/WasmLinked.lean");
+    if !text.contains(ADAPTER) {
+        text.push_str(ADAPTER);
+    }
+    writeln!(
+        text,
+        "
+def linked_run_{id} :
+    HaleTrace.Quantized.LinkedRun shape_{id} assign_{id}.port source_{id} :=
+  HaleWasm.linkedRun carries_{id} (by decide +kernel) (by decide +kernel)"
+    )
+    .unwrap();
 }

@@ -6,7 +6,7 @@
 //!
 //! What the readers are known not to follow is listed as open with the
 //! reason. Anything else they do not follow is refused by Lean.
-mod wasm;
+pub(super) mod wasm;
 pub(super) use wasm::{calls_copier, carries_register, stream_signature, update_signature, word_signature};
 
 use super::*;
@@ -809,7 +809,7 @@ pub(super) fn emit(
     text: &mut String,
 ) -> Result<(Vec<serde_json::Value>, BTreeSet<usize>), String> {
     if target.arch == TargetArch::Wasm32 {
-        return Ok((wasm::emit(functions, model, bytes, text), BTreeSet::new()));
+        return Ok(wasm::emit(functions, model, bytes, text));
     }
     let Some((read, _, stack, registers)) = scratch_reader(target) else {
         return Ok((Vec::new(), BTreeSet::new()));
