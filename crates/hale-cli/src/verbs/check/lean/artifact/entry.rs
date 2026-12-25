@@ -1546,14 +1546,27 @@ theorem {label}_bytes : noHost linked_{f} ∧
     );
     wasm_keyed::emit(&keyed, &mut text, &mut entries, &mut bindings);
     let (buffers, linked_buffers) = buffer::emit(&arrays, model, target, &bytes, &mut text)?;
-    let (quantized_transfers, linked_mapped, linked_pipelines) = buffer::quantized::emit(
-        &linked_buffers,
-        model,
-        transfers,
-        mapped_weights,
-        buffer_pipelines,
-        &mut text,
-    )?;
+    let (quantized_transfers, linked_mapped, linked_pipelines) = if wasm {
+        buffer::quantized::emit_with_runs(
+            &linked_buffers,
+            model,
+            transfers,
+            mapped_weights,
+            buffer_pipelines,
+            true,
+            buffer::wasm::emit_run,
+            &mut text,
+        )?
+    } else {
+        buffer::quantized::emit(
+            &linked_buffers,
+            model,
+            transfers,
+            mapped_weights,
+            buffer_pipelines,
+            &mut text,
+        )?
+    };
     if recursive {
         command::program::spine::emit(
             checks, table, theorems, &bytes, &mut text, &mut entries, &mut bindings,
