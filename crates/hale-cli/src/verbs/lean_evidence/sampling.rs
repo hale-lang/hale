@@ -74,6 +74,21 @@ pub(in crate::verbs) fn describe(row: &mut Value) {
             }),
         );
     }
+    if let Some(crew) = out.get_mut("crew").filter(|c| c["status"] == "checked") {
+        fields(
+            crew,
+            json!({
+                "observations":["no_image_before_the_last_message","one_allowed_image",
+                    "each_job_used_once","answers_of_each_cell"],
+                "schedules":"every_order_of_draws_sends_and_deliveries",
+                "requires":["typed_crew_extraction","each_worker_runs_once",
+                    "successful_draws_below_the_bound","each_send_delivered_at_most_once_unchanged",
+                    "one_handler_at_a_time"],
+                "open":["every_send_is_delivered","linked_execution","runtime_implementation",
+                    "host_io"]
+            }),
+        );
+    }
     if let Some(ratio) = out.get_mut("variance").filter(|v| v["status"] == "checked") {
         fields(ratio, json!({"divide_by":"draws_times_positive_rounds"}));
     }

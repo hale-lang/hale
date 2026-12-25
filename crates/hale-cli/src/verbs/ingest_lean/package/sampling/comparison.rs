@@ -126,6 +126,20 @@ example : printed {sweep}_source.ranges = ({bindings}, some {printed}) := rfl"
         )
         .unwrap();
     }
+    if let Some(crew) = out.get("crew") {
+        let workers = nat(crew, "workers")?;
+        let messages = nat(crew, "messages")?;
+        let cells = nat(crew, "cells")?;
+        writeln!(
+            lean,
+            "
+example : Fleet.Reduced {sweep} (reference {name}) := {name}_sums
+example : Fleet.Renders ({sweep}_crew.crew {domain}) {sweep} (reference {name}) := {name}_crew
+example : ({sweep}_crew.tasks.length, {sweep}_crew.expect, {sweep}_crew.size) =
+    ({workers}, {messages}, {cells}) := rfl"
+        )
+        .unwrap();
+    }
     let ratio = &out["variance"];
     if ratio["status"] == "checked" {
         let num = nat(ratio, "numerator")?;

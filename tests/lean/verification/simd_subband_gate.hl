@@ -1,0 +1,103 @@
+// Unseen 4-lane SIMD time-of-flight lidar echo denoiser and gain gate.
+// Exercises 4-wide vector scatter transfers, round-to-nearest shifts,
+// [0, 127] output saturation, read-only memory-mapped calibration arrays,
+// and two-stage pipeline composition across native SIMD backends.
+
+fn clamp_u7(x: Int) -> Int {
+    return if x < 0 { 0 } else if x > 127 { 127 } else { x };
+}
+
+fn ref_echo(raw: Int, ped: Int) -> Int {
+    return ((raw & 511) + (ped & 127) + 8) >> 4;
+}
+
+fn quant_echo(raw: Int, ped: Int) -> Int {
+    return ((raw & 508) + (ped & 124) + 8) >> 4;
+}
+
+fn denoise_echo_quad(echoes: [Int; 4], pedestals: [Int; 4], denoised: [Int; 4]) -> Int {
+    let e0 = echoes[0];
+    let e1 = echoes[1];
+    let e2 = echoes[2];
+    let e3 = echoes[3];
+    let p0 = pedestals[0];
+    let p1 = pedestals[1];
+    let p2 = pedestals[2];
+    let p3 = pedestals[3];
+    let r0 = ref_echo(e0, p0);
+    let r1 = ref_echo(e1, p1);
+    let r2 = ref_echo(e2, p2);
+    let r3 = ref_echo(e3, p3);
+    denoised[0] = quant_echo(e0, p0);
+    denoised[1] = quant_echo(e1, p1);
+    denoised[2] = quant_echo(e2, p2);
+    denoised[3] = quant_echo(e3, p3);
+    return (r0 - denoised[0]) + (r1 - denoised[1]) + (r2 - denoised[2]) + (r3 - denoised[3]);
+}
+
+fn ref_gate(level: Int, gain: Int) -> Int {
+    return clamp_u7(((level & 63) * (gain & 31) + 2) >> 2);
+}
+
+fn quant_gate(level: Int, gain: Int) -> Int {
+    return clamp_u7(((level & 63) * (gain & 30) + 2) >> 2);
+}
+
+fn threshold_echo_quad(denoised: [Int; 4], gains: [Int; 4], gated: [Int; 4]) -> Int {
+    let d0 = denoised[0];
+    let d1 = denoised[1];
+    let d2 = denoised[2];
+    let d3 = denoised[3];
+    let g0 = gains[0];
+    let g1 = gains[1];
+    let g2 = gains[2];
+    let g3 = gains[3];
+    let r0 = ref_gate(d0, g0);
+    let r1 = ref_gate(d1, g1);
+    let r2 = ref_gate(d2, g2);
+    let r3 = ref_gate(d3, g3);
+    gated[0] = quant_gate(d0, g0);
+    gated[1] = quant_gate(d1, g1);
+    gated[2] = quant_gate(d2, g2);
+    gated[3] = quant_gate(d3, g3);
+    return (r0 - gated[0]) + (r1 - gated[1]) + (r2 - gated[2]) + (r3 - gated[3]);
+}
+
+fn run_lidar_quad(
+    echoes: [Int; 4],
+    pedestals: [Int; 4],
+    denoised: [Int; 4],
+    gains: [Int; 4],
+    gated: [Int; 4]
+) -> Int {
+    let r0 = ref_gate(ref_echo(echoes[0], pedestals[0]), gains[0]);
+    let r1 = ref_gate(ref_echo(echoes[1], pedestals[1]), gains[1]);
+    let r2 = ref_gate(ref_echo(echoes[2], pedestals[2]), gains[2]);
+    let r3 = ref_gate(ref_echo(echoes[3], pedestals[3]), gains[3]);
+    denoise_echo_quad(echoes, pedestals, denoised);
+    threshold_echo_quad(denoised, gains, gated);
+    return (r0 - gated[0]) + (r1 - gated[1]) + (r2 - gated[2]) + (r3 - gated[3]);
+}
+
+group denoise_stage = { denoise_echo_quad };
+group gate_stage = { threshold_echo_quad };
+
+claims {
+    denoise_bound: require ensures(all denoise_stage, result >= 0 && result <= 4);
+    gate_bound: require ensures(all gate_stage, result >= 0 && result <= 64);
+}
+
+fn main() {
+    let echoes = [511, 275, 19, 410];
+    let pedestals = [127, 63, 15, 91];
+    let gains = [31, 9, 17, 25];
+    let mut denoised = [-1, -1, -1, -1];
+    let mut gated = [999, 999, 999, 999];
+    let total_err = run_lidar_quad(echoes, pedestals, denoised, gains, gated);
+    std::test::assert(total_err >= -32 && total_err <= 96, "two-stage 4-lane drift");
+    for i in 0..4 {
+        std::test::assert(gated[i] >= 0 && gated[i] <= 127, "u7 output saturation");
+    }
+    std::test::assert(pedestals[0] == 127 && pedestals[3] == 91, "mapped pedestals intact");
+    std::test::assert(gains[0] == 31 && gains[3] == 25, "mapped gains intact");
+}
