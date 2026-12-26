@@ -109,6 +109,7 @@ crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#22	nineBits	requi
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#22	sevenBits	require refines(all atSeven, firstSpec)	Uncertified	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#23	retained	require refines(all routes, direct)	Uncertified	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#24	order	require refines(all routes, direct)	Uncertified	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#27	tickets	require refines(all handlers, explicitKey)	Uncertified	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#3	ringBound	require refines(all ringSlices, ringBytesSpec)	Invalid	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#3	sameReadings	require refines(all readings, expected)	Uncertified	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#4	headerLaw	require refines(all parsers, fields)	Invalid	None

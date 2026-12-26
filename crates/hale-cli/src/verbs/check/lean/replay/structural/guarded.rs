@@ -6,15 +6,29 @@ use hale_model::proof::Term;
 use hale_types::proof::structural::{Comparison, Guarded, Packing, Recovery, WordFact};
 use std::fmt::Write;
 
-fn packed(v: &Term) -> String {
+fn packed(v: &Term, needs_left: &mut bool) -> String {
     use super::super::render_expr;
     match v {
         Term::Lit(0) => "(show HaleIR.Structural.Packed 0#64 0#64 0#64 from ⟨rfl, rfl⟩)".into(),
-        Term::Add(x, y) => format!("(sum {} {} (by decide))", packed(x), packed(y)),
-        Term::Mul(x, k) => {
-            let Term::Lit(k) = **k else { unreachable!() };
-            format!("(scale {} {})", k.trailing_zeros(), packed(x))
-        }
+        Term::Add(x, y) => format!(
+            "(sum {} {} (by decide))",
+            packed(x, needs_left),
+            packed(y, needs_left)
+        ),
+        Term::Mul(x, y) => match (&**x, &**y) {
+            (x, Term::Lit(k)) => {
+                format!("(scale {} {})", k.trailing_zeros(), packed(x, needs_left))
+            }
+            (Term::Lit(k), x) => {
+                *needs_left = true;
+                format!(
+                    "(scaleLeft {} {})",
+                    k.trailing_zeros(),
+                    packed(x, needs_left)
+                )
+            }
+            _ => unreachable!("checked scale"),
+        },
         Term::BitAnd(x, y) => format!(
             "(low {} {})",
             render_expr(x, None, literal),
@@ -34,7 +48,17 @@ fn field_rules(out: &mut String, name: &str, steps: &[Packing]) -> Vec<(usize, u
             .join(" ");
         let lhs = super::super::render_expr(&p.sum, None, literal);
         let rhs = super::super::render_expr(&p.bits.right, None, literal);
-        let proof = packed(&p.sum);
+        let mut needs_left = false;
+        let proof = packed(&p.sum, &mut needs_left);
+        let helper = if needs_left {
+            "  have scaleLeft {x y m : BitVec 64} (k : Nat) (q : HaleIR.Structural.Packed x y m) :
+      HaleIR.Structural.Packed (BitVec.twoPow 64 k * x) (y <<< k) (m <<< k) := by
+    rw [BitVec.mul_comm]
+    exact scale k q
+"
+        } else {
+            ""
+        };
         super::route_rules(
             out,
             &rule,
@@ -45,7 +69,7 @@ fn field_rules(out: &mut String, name: &str, steps: &[Packing]) -> Vec<(usize, u
             out,
             "open HaleIR.Structural.Packed in
 theorem {rule} ({args} : BitVec 64) : {lhs} = {rhs} := by
-  have h := value {proof}
+{helper}  have h := value {proof}
   exact h.trans (route_{rule}_0 {args})"
         )
         .unwrap();

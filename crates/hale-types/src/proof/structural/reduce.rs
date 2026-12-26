@@ -60,6 +60,7 @@ enum Reduction<'a> {
     Induction,
     Conversion,
     KeepBuilders(Sort),
+    Retain(&'a BTreeSet<usize>, Sort, u8),
     Case {
         slot: usize,
         value: i64,
@@ -73,7 +74,10 @@ fn bind(term: &Value, args: &[Value], fuel: &mut usize) -> Checked<Value> {
 
 impl Reduction<'_> {
     fn conversion(self) -> bool {
-        matches!(self, Self::Conversion | Self::KeepBuilders(_))
+        matches!(
+            self,
+            Self::Conversion | Self::KeepBuilders(_) | Self::Retain(..)
+        )
     }
 
     fn decision(self, op: Compare, a: &Value, b: &Value) -> Option<bool> {
@@ -298,6 +302,11 @@ fn reduce_with(
             }
         }
     }
+    // Leave the common continuation intact. Every argument above
+    // still reduces, including the unconsumed suffix and caller state.
+    if matches!(mode, Reduction::Retain(ids, ..) if ids.contains(&index)) {
+        return Ok(Apply(index, args));
+    }
     let f = &ir.functions[index];
     // Keep a builder that consumes and returns the result family as
     // an application. Compare its identity and all operands before
@@ -310,6 +319,19 @@ fn reduce_with(
             return Ok(Apply(index, args));
         }
     }
+    // Keep each kernel conversion short. The next stage resumes at
+    // this actual call, with the same reduced arguments and case tag.
+    let mode = match mode {
+        Reduction::Retain(ids, output, n)
+            if f.result == output && matches!(f.equations, Ok(Equations::Cases(_))) =>
+        {
+            if n == 0 {
+                return Ok(Apply(index, args));
+            }
+            Reduction::Retain(ids, output, n - 1)
+        }
+        _ => mode,
+    };
     let body = match f.equations.as_ref().map_err(Clone::clone)? {
         Equations::Return(body) => bind_with(mode, body, &args, fuel)?,
         Equations::Cases(cases) => {

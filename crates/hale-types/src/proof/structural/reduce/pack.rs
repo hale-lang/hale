@@ -28,7 +28,13 @@ fn layout(
         if !nested && !matches!(&**x, Binary(Op::BitAnd, ..)) {
             return None;
         }
-        let Lit(n) = **y else { return None };
+        // Keep the original multiplication in Packing::sum. Only the
+        // disjointness and bit-routing calculation uses this orientation.
+        let (x, n) = match (&**x, &**y) {
+            (x, Lit(n)) => (x, *n),
+            (Lit(n), x) if nested => (x, *n),
+            _ => return None,
+        };
         if !(n as u64).is_power_of_two() || shift + n.trailing_zeros() >= 64 {
             return None;
         }
@@ -207,6 +213,23 @@ mod tests {
             assemble(&input, 2, &mut vec![], &mut fuel),
             Some(Apply(0, vec![sum(1), field(2, 3), sum(1)]))
         );
+    }
+
+    #[test]
+    fn a_left_scale_needs_a_disjoint_power_of_two_and_preserves_the_operand_order() {
+        let high = |n| bin(Op::Mul, Lit(n), field(2, 3));
+        let sum = |n| bin(Op::Add, field(1, 3), high(n));
+        let mut masks = BTreeMap::new();
+        assert_eq!(layout(&sum(4), true, 0, &mut masks).unwrap().1, 15);
+        for n in [0, 2, 5] {
+            assert!(layout(&sum(n), true, 0, &mut BTreeMap::new()).is_none());
+        }
+        let low = bin(Op::Add, field(1, 1), field(1, 2));
+        let (_, proof) = pack(&bin(Op::Add, low, high(4)), true, 1).unwrap();
+        let Term::Add(_, rhs) = proof.sum else {
+            panic!()
+        };
+        assert!(matches!(*rhs, Term::Mul(x, _) if *x == Term::Lit(4)));
     }
 
     #[test]

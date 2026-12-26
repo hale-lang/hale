@@ -3400,3 +3400,119 @@ fn resumed_blocks_reject_wrong_flags_inputs_and_suffixes_locally() {
     assert_eq!(m["not_emitted"][0]["verdict"], "violated");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn dynamic_header_preserves_the_plan_and_both_output_bounds() {
+    let dir = scratch("m3-dynamic-header");
+    copy_deflate(&dir);
+    let src = fs::read_to_string(repo().join("tests/lean/verification/dynamic_header.hl")).unwrap();
+    project(&dir, &src, false, 5, &[3]);
+    let m = project(&dir, &reverse_laws(&src), true, 5, &[0, 1, 2, 3, 4]);
+    for ordinal in [0, 1] {
+        assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+            b["ordinal"] == ordinal && b["argument"] == 1 && b["word_fit"].is_object()
+        }));
+    }
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem inspect_"));
+    assert!(proof.contains("have scaleLeft"));
+    audit_clean(&dir, "pkg", "audit", 5);
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn dynamic_header_checks_short_endings_fields_limit_tail_and_capacity_independently() {
+    let dir = scratch("m3-dynamic-header-negative");
+    copy_deflate(&dir);
+    let src = fs::read_to_string(repo().join("tests/lean/verification/dynamic_header.hl")).unwrap();
+    for (from, to, kept) in [
+        ("(x & 6) == 4", "(x & 6) == 2", &[3][..]),
+        ("Action::Short", "Action::Header", &[3]),
+        ("(z & 1) << 3", "(z & 1) << 2", &[3]),
+        ("z >> 1", "z >> 2", &[3]),
+        ("fields(x, y, z), cap", "fields(y, x, z), cap", &[3]),
+        ("fields(x, y, z), cap", "fields(x, y, z), 32", &[1, 3, 4]),
+        (
+            "bufferedHeader(xs, 32)",
+            "bufferedHeader(xs, 30)",
+            &[0, 2, 3],
+        ),
+        (
+            "bufferedHeader(xs, 30)",
+            "bufferedHeader(xs, 32)",
+            &[0, 1, 3, 4],
+        ),
+        (
+            "fused(standard(xs), n)",
+            "fused(standard(xs), 0)",
+            &[0, 1, 2, 3],
+        ),
+    ] {
+        let m = project(&dir, &src.replacen(from, to, 1), true, 5, kept);
+        for row in m["not_emitted"].as_array().unwrap() {
+            let refuted = from == "(x & 6) == 4" && row["name"] == "countHeader";
+            assert_eq!(
+                row["verdict"],
+                if refuted { "violated" } else { "uncertified" }
+            );
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_two_part_ticket_keeps_the_old_queue_distinct_from_the_unread_tail() {
+    let dir = scratch("m3-ticket-parts");
+    let src = r#"type Queue { row: Job = Job::Empty; }
+type Job = enum { Empty, Ticket(Int, Queue) };
+
+fn add(x: Int, xs: Queue) -> Queue { return Queue { row: Job::Ticket(x, xs) }; }
+fn dispatch(xs: Queue, saved: Queue, mode: Int, key: Int) -> Queue {
+    return if mode < 0 { add(key, saved) } else { add(mode, add(key, xs)) };
+}
+
+fn lastPart(pending: Queue, saved: Queue, mode: Int, low: Int) -> Queue {
+    return match pending.row {
+        Job::Empty -> saved,
+        Job::Ticket(x, rest) -> dispatch(rest, saved, mode, low + 8 * (x & 31)),
+    };
+}
+fn joinParts(pending: Queue, saved: Queue, mode: Int) -> Queue {
+    return match pending.row {
+        Job::Empty -> saved,
+        Job::Ticket(x, rest) -> lastPart(rest, saved, mode, (x & 3) + 4 * ((x >> 2) & 1)),
+    };
+}
+fn complete(pending: Queue, saved: Queue, mode: Int, first: Int) -> Queue {
+    return match pending.row {
+        Job::Empty -> saved,
+        Job::Ticket(y, tail) -> dispatch(tail, saved, mode, (first & 7) | ((y & 31) << 3)),
+    };
+}
+fn explicitKey(pending: Queue, saved: Queue, mode: Int) -> Queue {
+    return match pending.row {
+        Job::Empty -> saved,
+        Job::Ticket(x, rest) -> complete(rest, saved, mode, x),
+    };
+}
+group handlers = { joinParts };
+claims { tickets: require refines(all handlers, explicitKey); }
+fn main() {}
+"#;
+    project(&dir, src, false, 1, &[]);
+    let proof = check(&dir, src);
+    assert!(proof.contains("theorem inspect_"));
+    audit_clean(&dir, "pkg", "audit", 1);
+    for (from, to) in [
+        ("rest, saved, mode, low", "saved, rest, mode, low"),
+        ("4 * ((x >> 2)", "2 * ((x >> 2)"),
+        ("8 * (x & 31)", "7 * (x & 31)"),
+        ("Job::Empty -> saved", "Job::Empty -> pending"),
+    ] {
+        let m = project(&dir, &src.replacen(from, to, 1), true, 1, &[]);
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

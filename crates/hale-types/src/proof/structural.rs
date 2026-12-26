@@ -226,6 +226,9 @@ pub enum Derivation {
     /// The last frontier used in this replayed equation.
     Closure { round: usize, steps: Vec<Rewrite> },
     Prefixes(Vec<Prefix>),
+    /// Exhaustive, nonrecursive prefix cases up to a shared continuation.
+    /// No induction hypothesis or facts about the continuation are used.
+    Inspect(Vec<Inspection>),
     /// A universal auxiliary equation applied before comparing the
     /// result of each sequence prefix.
     FoldPrefixes {
@@ -280,6 +283,7 @@ impl Derivation {
             | Self::Guard(_)
             | Self::Modular(_)
             | Self::Prefixes(_)
+            | Self::Inspect(_)
             | Self::Split { .. }
             | Self::Precompose { .. } => 0,
         }
@@ -294,6 +298,9 @@ impl Derivation {
         match self {
             Self::FoldPrefixes { helper, cases, .. } => uses(helper) || prefixes(cases),
             Self::Prefixes(cs) => prefixes(cs),
+            Self::Inspect(cs) => cs
+                .iter()
+                .any(|c| c.guard.as_ref().is_some_and(|g| !g.offsets.is_empty())),
             Self::Guard(g) => !g.offsets.is_empty(),
             Self::FoldResults(p) => p
                 .states
@@ -327,6 +334,7 @@ impl Derivation {
         match self {
             Self::Modular(m) => m.terminal.is_some(),
             Self::Transport(_) | Self::Supply(_) => false,
+            Self::Inspect(cs) => cs.iter().any(|c| c.guard.is_some()),
             Self::Guard(_) => true,
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
             Self::FoldSteps { steps, outer } => {
@@ -416,6 +424,24 @@ pub struct Stage {
     /// induction hypothesis. A terminal step does not need a suffix.
     pub actual: Option<[Value; 2]>,
     pub lemma: usize,
+}
+
+/// One exhaustive pattern for a comparison without recursive assumptions.
+/// The field slots follow the unchanged parameters of the caller.
+#[derive(Debug)]
+pub struct Inspection {
+    pub input: Value,
+    pub fields: Vec<Sort>,
+    pub paths: [Vec<Conversion>; 2],
+    pub guard: Option<Guarded>,
+}
+
+/// A short definitional equality, optionally generalized over an unread suffix.
+#[derive(Debug)]
+pub struct Conversion {
+    pub left: Value,
+    pub right: Value,
+    pub suffix: Option<(Sort, Value)>,
 }
 
 /// One constructor pattern in a complete recursive case split.
