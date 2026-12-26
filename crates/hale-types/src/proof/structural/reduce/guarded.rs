@@ -56,17 +56,37 @@ pub(super) fn entry(ir: &Program, target: usize, spec: usize) -> Option<Derivati
     }
     // Keep mask recovery first. A repeated multiply-and-add may
     // hide the entire input field, including in nested branch tests.
+    let (mut proof, steps) = assembled(&left, &right, &params, &[], &mut fuel)?;
+    proof.recovery = Some(Recovery::Fields(left, right, steps));
+    Some(Derivation::Guard(Box::new(proof)))
+}
+
+fn assembled(
+    left: &Value,
+    right: &Value,
+    params: &[(Sort, Value)],
+    fields: &[Sort],
+    fuel: &mut usize,
+) -> Option<(Guarded, Vec<Packing>)> {
     let mut steps = vec![];
-    let a = pack::assemble(&left, &mut steps, &mut fuel)?;
-    let b = pack::assemble(&right, &mut steps, &mut fuel)?;
+    // Entry compares whole inputs. In a constructor case only assemble
+    // words that use an actual field. Splitting an unrelated suffix to
+    // recover a parameter would preempt its existing entry proof.
+    let first = if fields.is_empty() {
+        1
+    } else {
+        params.len() + 1
+    };
+    let a = pack::assemble(left, first, &mut steps, fuel)?;
+    let b = pack::assemble(right, first, &mut steps, fuel)?;
     if steps.is_empty() {
         return None;
     }
-    let mut proof = compare_results(&a, &b, &params, &[], &mut fuel, true).or_else(|| {
+    let proof = compare_results(&a, &b, params, fields, fuel, true).or_else(|| {
         // Opposite branch orders can make the structural comparison
         // visit the full cross product. Try one shared field after its
         // packing proof, keeping the original order on each side.
-        let masks = masked::windows(&a, &b, &mut fuel)?;
+        let masks = masked::windows(&a, &b, fuel)?;
         let [Binary(Op::BitAnd, source, mask)] = masks.as_slice() else {
             return None;
         };
@@ -74,18 +94,9 @@ pub(super) fn entry(ir: &Program, target: usize, spec: usize) -> Option<Derivati
             return None;
         };
         let values = (0..=*top).collect::<Vec<_>>();
-        compare_using(
-            &a,
-            &b,
-            &params,
-            &[],
-            &mut fuel,
-            true,
-            Some((*slot, &values)),
-        )
+        compare_using(&a, &b, params, fields, fuel, true, Some((*slot, &values)))
     })?;
-    proof.recovery = Some(Recovery::Fields(left, right, steps));
-    Some(Derivation::Guard(Box::new(proof)))
+    Some((proof, steps))
 }
 
 fn compare(
@@ -305,6 +316,12 @@ pub(super) fn guarded(
                     evidence.recovery = Some(Recovery::Fields(left, right, steps));
                     return Some(evidence);
                 }
+            }
+        }
+        if fields.contains(&Sort::Word) {
+            if let Some((mut proof, steps)) = assembled(&left, &right, params, fields, fuel) {
+                proof.recovery = Some(Recovery::Fields(left, right, steps));
+                return Some(proof);
             }
         }
     }

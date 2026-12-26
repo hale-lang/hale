@@ -795,6 +795,7 @@ pub(super) struct Scope {
     consumer: Option<usize>,
     require_connected_calls: bool,
     primary: Option<BTreeSet<usize>>,
+    require_producer_sorts: bool,
     functions: BTreeSet<usize>,
     sorts: BTreeSet<Sort>,
 }
@@ -845,6 +846,19 @@ impl Scope {
                 // that starts with a different input can be relevant
                 // when one of its endpoints is a direct dependency.
                 if let Some(primary) = &self.primary {
+                    // A reference may also describe an adapter whose
+                    // intermediate data type never appears on the path
+                    // being proved. Keep actual dependencies, including
+                    // the requested entry itself, on every pass.
+                    if self.require_producer_sorts
+                        && !primary.contains(&entry)
+                        && args.iter().any(|x| {
+                            matches!(x, Value::Apply(h, _)
+                            if !self.sorts.contains(&ir.functions[*h].result))
+                        })
+                    {
+                        return false;
+                    }
                     if !primary.contains(&entry)
                         && !primary.contains(&reference)
                         && matches!(args.first(), Some(Value::Apply(..)))
@@ -1008,6 +1022,7 @@ impl<'a> Plan<'a> {
                 consumer: None,
                 require_connected_calls: false,
                 primary: None,
+                require_producer_sorts: false,
                 functions: BTreeSet::new(),
                 sorts: BTreeSet::from([Sort::Word]),
             };
@@ -1086,6 +1101,11 @@ impl<'a> Plan<'a> {
                 return primary;
             }
             scope.require_connected_calls = true;
+            let connected = select(&scope);
+            if connected.len() <= MAX_PAIRS {
+                return connected;
+            }
+            scope.require_producer_sorts = true;
             select(&scope)
         };
         let focused = narrow(None);

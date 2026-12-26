@@ -60,9 +60,12 @@ fn layout(
     Some((v.clone(), mask as u64))
 }
 
-fn pack(v: &Value, nested: bool) -> Option<(Value, Packing)> {
+fn pack(v: &Value, nested: bool, first: usize) -> Option<(Value, Packing)> {
     let mut masks = BTreeMap::new();
     let (joined, _) = layout(v, nested, 0, &mut masks)?;
+    if !masks.keys().any(|&(slot, _)| slot >= first) {
+        return None;
+    }
     let compact = masks
         .into_iter()
         .map(|((id, delta), mask)| {
@@ -110,11 +113,16 @@ fn pack(v: &Value, nested: bool) -> Option<(Value, Packing)> {
 }
 
 pub(super) fn project(v: &Value, steps: &mut Vec<Packing>, fuel: &mut usize) -> Option<Value> {
-    project_with(v, steps, fuel, false)
+    project_with(v, steps, fuel, false, 0)
 }
 
-pub(super) fn assemble(v: &Value, steps: &mut Vec<Packing>, fuel: &mut usize) -> Option<Value> {
-    project_with(v, steps, fuel, true)
+pub(super) fn assemble(
+    v: &Value,
+    first: usize,
+    steps: &mut Vec<Packing>,
+    fuel: &mut usize,
+) -> Option<Value> {
+    project_with(v, steps, fuel, true, first)
 }
 
 fn project_with(
@@ -122,16 +130,29 @@ fn project_with(
     steps: &mut Vec<Packing>,
     fuel: &mut usize,
     nested: bool,
+    first: usize,
 ) -> Option<Value> {
     spend(fuel, size(v)).ok()?;
     let mut result = v.clone();
+    // Multiple tests can read the same assembled word. Reuse only an
+    // identical expression within this one reduction, before abstracting
+    // its slot numbers. The initial walk and each replacement still count.
+    let mut packed: Vec<(Value, Value)> = Vec::new();
     let mut pending = vec![&mut result];
     while let Some(t) = pending.pop() {
         if matches!(t, Binary(Op::Add, _, _)) {
             let n = size(t);
             if n <= 512 {
+                if let Some((_, compact)) = packed.iter().find(|(original, _)| original == t) {
+                    spend(fuel, n).ok()?;
+                    *t = compact.clone();
+                    continue;
+                }
                 spend(fuel, 3 * n).ok()?;
-                if let Some((compact, step)) = pack(t, nested) {
+                if let Some((compact, step)) = pack(t, nested, first) {
+                    if nested && packed.len() < 8 {
+                        packed.push((t.clone(), compact.clone()));
+                    }
                     if !steps.contains(&step) {
                         if steps.len() >= 8 {
                             return None;
@@ -162,6 +183,30 @@ mod tests {
 
     fn field(slot: usize, bits: i64) -> Value {
         bin(Op::BitAnd, Slot(slot), Lit(bits))
+    }
+
+    #[test]
+    fn repeated_packs_share_work_but_never_borrow_another_slots_value() {
+        let sum = |i| bin(Op::Add, field(i, 1), field(i, 2));
+        let input = Apply(0, vec![sum(1), sum(2), sum(1)]);
+        // Two distinct recoveries at three walks each and one charged
+        // replacement. Their abstract packing theorem is identical.
+        let budget = size(&input) + 7 * size(&sum(1));
+        let mut steps = vec![];
+        let mut fuel = budget;
+        assert_eq!(
+            assemble(&input, 1, &mut steps, &mut fuel),
+            Some(Apply(0, vec![field(1, 3), field(2, 3), field(1, 3)]))
+        );
+        assert_eq!(steps.len(), 1);
+        assert_eq!(fuel, 0);
+        let mut short = budget - 1;
+        assert!(assemble(&input, 1, &mut vec![], &mut short).is_none());
+        let mut fuel = NORMALIZATION;
+        assert_eq!(
+            assemble(&input, 2, &mut vec![], &mut fuel),
+            Some(Apply(0, vec![sum(1), field(2, 3), sum(1)]))
+        );
     }
 
     #[test]

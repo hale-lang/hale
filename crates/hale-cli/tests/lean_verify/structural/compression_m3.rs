@@ -2906,10 +2906,7 @@ fn masked_lookahead_retains_the_terminal_flag_and_every_unread_bit() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn masked_queue_rules_prove_reordered_branches_and_reject_an_outside_read() {
-    let dir = scratch("m3-range-priority");
-    let src = r#"
+const PRIORITY_QUEUE: &str = r#"
 type Queue { item: Packet = Packet::Empty; }
 type Packet = enum { Empty, Held, Continue(Int, Queue), Fault, Split(Queue), Expired };
 fn channel(x: Int) -> Int {
@@ -2933,6 +2930,11 @@ group routes = { route };
 claims { order: require refines(all routes, direct); }
 fn main() {}
 "#;
+
+#[test]
+fn masked_queue_rules_prove_reordered_branches_and_reject_an_outside_read() {
+    let dir = scratch("m3-range-priority");
+    let src = PRIORITY_QUEUE;
     project(&dir, src, false, 1, &[]);
     check(&dir, src);
     audit_clean(&dir, "pkg", "audit", 1);
@@ -2959,14 +2961,11 @@ fn main() {}
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn fixed_reader_comparisons_coexist_with_both_complete_framed_paths() {
+fn fixed_reader_program() -> String {
     fn definitions(src: &str) -> &str {
         let (_, body) = src.split_once("};").unwrap();
         body.split_once("fn main()").unwrap().0
     }
-    let dir = scratch("m3-fixed-all-readers");
-    copy_deflate(&dir);
     let framed = supplied_trailer_source().replacen(
         "    Octets,",
         "    Octets, seven, eight, nine, lengthBase, extra, distanceBase, distanceExtra, copies, fused,",
@@ -2983,10 +2982,186 @@ fn fixed_reader_comparisons_coexist_with_both_complete_framed_paths() {
     let widths = definitions(FIXED_WIDTHS).replace("finalBit", "ninthBit");
     let (stages, rest) = widths.split_once("fn more(").unwrap();
     let (_, laws) = rest.split_once("group atSeven").unwrap();
-    let src = format!("{base}{distance}{symbols}{stages}group atSeven{laws}fn main(){main}");
+    format!("{base}{distance}{symbols}{stages}group atSeven{laws}fn main(){main}")
+}
+
+#[test]
+fn fixed_reader_comparisons_coexist_with_both_complete_framed_paths() {
+    let dir = scratch("m3-fixed-all-readers");
+    copy_deflate(&dir);
+    let src = fixed_reader_program();
     let all = (0..56).collect::<Vec<_>>();
     for (program, trailer) in [(&src, 48usize), (&reverse_laws(&src), 7)] {
         let m = project(&dir, program, true, 56, &all);
+        assert_eq!(m["theorems"][trailer]["name"], "arbitraryTrailer");
+        assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+            b["ordinal"] == trailer && b["argument"] == 1 && b["word_fit"].is_object()
+        }));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn fixed_prefixes(dir: &Path) -> String {
+    copy_deflate(dir);
+    let base = repo().join("tests/lean/verification");
+    fs::copy(
+        base.join("fixed_lookahead.hl"),
+        dir.join("fixed_lookahead.hl"),
+    )
+    .unwrap();
+    fs::read_to_string(base.join("fixed_prefixes.hl")).unwrap()
+}
+
+#[test]
+fn supplied_bit_counts_include_an_arbitrary_suffix_and_every_shorter_input() {
+    let dir = scratch("m3-supplied-bits");
+    let src = fixed_prefixes(&dir);
+    project(&dir, &src, false, 2, &[]);
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem c_0_projection"));
+    assert!(proof.contains("theorem c_1_projection"));
+    assert!(proof.contains("theorem induction_"));
+    audit_clean(&dir, "pkg", "audit", 2);
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn supplied_bit_counts_do_not_let_short_or_reserved_codes_consume_more_input() {
+    let dir = scratch("m3-supplied-bits-negative");
+    let src = fixed_prefixes(&dir);
+    for (from, to) in [
+        ("Six(x) -> six(x,", "Six(x) -> seven(x,"),
+        ("(x & 127) == 0", "(x & 63) == 0"),
+        ("Boundary(bit(x,", "Boundary(bit(x >> 1,"),
+        ("(x & 255) < 48", "(x & 255) < 49"),
+        (">> 1) == 99", ">> 1) == 98"),
+        ("classify(t, x, last)", "classify(t, x, 1)"),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        let m = project(&dir, &src.replace(from, to), true, 2, &[1]);
+        assert_eq!(m["not_emitted"][0]["name"], "available");
+        assert_eq!(m["theorems"][0]["name"], "symbols::prefix");
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        assert!(!proof.contains("theorem c_0 :"));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn masked_queue_jobs_keep_distinct_packed_fields_and_the_original_queue() {
+    let dir = scratch("m3-packed-queue-jobs");
+    let (routes, main) = PRIORITY_QUEUE.split_once("fn main()").unwrap();
+    let jobs = r#"
+type Job { task: Change = Change::None; }
+type Change = enum { None, Inbound(Int, Int, Queue), Pair(Int, Int, Queue) };
+fn update(j: Job) -> Queue {
+    return match j.task {
+        Change::None -> Queue { item: Packet::Empty },
+        Change::Inbound(x, c, q) -> route(q, x, c),
+        Change::Pair(x, y, q) -> Queue {
+            item: Packet::Continue(channel(x), Queue { item: Packet::Continue(channel(y), q) }),
+        },
+    };
+}
+fn expect(j: Job) -> Queue {
+    return match j.task {
+        Change::None -> Queue { item: Packet::Empty },
+        Change::Inbound(x, c, q) -> direct(q, x, c),
+        Change::Pair(x, y, q) -> Queue {
+            item: Packet::Continue(x & 255, Queue { item: Packet::Continue(y & 255, q) }),
+        },
+    };
+}
+group jobs = { update };
+claims { orderJobs: require refines(all jobs, expect); }
+"#;
+    let src = format!("{routes}{jobs}fn main(){main}");
+    project(&dir, &src, false, 2, &[]);
+    check(&dir, &src);
+    audit_clean(&dir, "pkg", "audit", 2);
+    for (from, to) in [
+        ("y & 255, q", "x & 255, q"),
+        ("channel(y), q", "channel(y), Queue { item: Packet::Empty }"),
+        ("direct(q, x, c)", "direct(q, x, 1)"),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        project(&dir, &src.replace(from, to), true, 2, &[0]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn fixed_octets(dir: &Path) -> String {
+    fs::write(dir.join("fixed_prefixes.hl"), fixed_prefixes(dir)).unwrap();
+    fs::read_to_string(repo().join("tests/lean/verification/fixed_octets.hl")).unwrap()
+}
+
+#[test]
+fn fixed_octets_recover_the_input_and_compare_both_readers_at_the_symbol_boundary() {
+    let dir = scratch("m3-fixed-octets");
+    let src = fixed_octets(&dir);
+    // Tape reconstruction already works without the opt-in comparison.
+    project(&dir, &src, false, 4, &[0]);
+    project(&dir, &reverse_laws(&src), true, 4, &[0, 1, 2, 3]);
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem c_0_projection"));
+    assert!(proof.contains("theorem c_1_projection"));
+    audit_clean(&dir, "pkg", "audit", 4);
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn fixed_octets_keep_the_ninth_bit_the_seven_remaining_bits_and_the_tail() {
+    let dir = scratch("m3-fixed-octets-negative");
+    let src = fixed_octets(&dir);
+    for (from, to, verdict) in [
+        ("((x & 1) << 7)", "((x & 1) << 6)", "violated"),
+        (" | (y & 1)", " | ((y >> 1) & 1)", "violated"),
+        ("reverseByte(x)) }", "reverseByte(x) + 1) }", "violated"),
+        ("bit(y >> 1,", "bit(y >> 2,", "uncertified"),
+        (
+            "bits(tail)",
+            "bits(Octets { node: Item::End })",
+            "uncertified",
+        ),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        let m = project(&dir, &src.replace(from, to), true, 4, &[2, 3]);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], verdict);
+        }
+    }
+    let wrong_flag = src.replace("dispatch(prepare(xs), last)", "dispatch(prepare(xs), 1)");
+    let m = project(&dir, &wrong_flag, true, 4, &[0, 2, 3]);
+    assert_eq!(m["not_emitted"][0]["name"], "boundary");
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_window_adapter_does_not_displace_the_full_frame_comparisons() {
+    let dir = scratch("m3-fixed-window-frames");
+    copy_deflate(&dir);
+    let base = repo().join("tests/lean/verification");
+    // Put both callers beside the actual decoder, sharing the very same
+    // bits, parser and continuation. Only rename colliding definitions.
+    let prefixes = fs::read_to_string(base.join("fixed_prefixes.hl")).unwrap();
+    let octets = fs::read_to_string(base.join("fixed_octets.hl")).unwrap();
+    let window =
+        &prefixes[prefixes.find("type Window").unwrap()..prefixes.find("fn outcome").unwrap()];
+    let caller = &octets[octets.find("fn reverseByte").unwrap()..octets.find("fn main()").unwrap()];
+    let extra = format!("{window}{caller}")
+        .replace("dispatch(", "dispatchWindow(")
+        .replace("windows, dispatch)", "windows, dispatchWindow)")
+        .replace("five(", "fiveBits(")
+        .replace("content:", "windowContent:");
+    let src = fixed_reader_program().replace("fn main()", &format!("{extra}fn main()"));
+    let all = (0..59).collect::<Vec<_>>();
+    for (program, trailer) in [(&src, 48usize), (&reverse_laws(&src), 10)] {
+        let m = project(&dir, program, true, 59, &all);
         assert_eq!(m["theorems"][trailer]["name"], "arbitraryTrailer");
         assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
             b["ordinal"] == trailer && b["argument"] == 1 && b["word_fit"].is_object()
