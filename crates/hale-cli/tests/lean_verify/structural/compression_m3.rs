@@ -3197,15 +3197,18 @@ fn fixed_block_dispatch_does_not_displace_independent_frame_comparisons() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn resumed_blocks_preserve_the_supplied_trailer_and_capacity_equations() {
-    let dir = scratch("m3-resumed-frames");
+fn resumed_readers() -> String {
     let resumed =
         fs::read_to_string(repo().join("tests/lean/verification/resumed_blocks.hl")).unwrap();
     let extra = resumed[resumed.find("fn resume(").unwrap()..resumed.find("fn main()").unwrap()]
         .replace("original(", "baselineBlock(");
-    let src = block_readers().replace("fn main()", &format!("{extra}fn main()"));
-    check_frame_comparisons(&dir, &src, 67);
+    block_readers().replace("fn main()", &format!("{extra}fn main()"))
+}
+
+#[test]
+fn resumed_blocks_preserve_the_supplied_trailer_and_capacity_equations() {
+    let dir = scratch("m3-resumed-frames");
+    check_frame_comparisons(&dir, &resumed_readers(), 67);
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -3514,5 +3517,141 @@ fn main() {}
         let m = project(&dir, &src.replacen(from, to, 1), true, 1, &[]);
         assert_eq!(m["not_emitted"][0]["verdict"], "violated");
     }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn mixed_blocks(dir: &Path) -> String {
+    fs::write(dir.join("fixed_blocks.hl"), fixed_blocks(dir)).unwrap();
+    let base = repo().join("tests/lean/verification");
+    for name in ["resumed_blocks.hl", "dynamic_header.hl"] {
+        fs::copy(base.join(name), dir.join(name)).unwrap();
+    }
+    fs::read_to_string(base.join("mixed_blocks.hl")).unwrap()
+}
+
+#[test]
+fn mixed_blocks_replay_both_guarded_arms_and_their_callers() {
+    let dir = scratch("m3-mixed-blocks");
+    let src = mixed_blocks(&dir);
+    project(&dir, &src, false, 21, &[6, 8, 11, 16, 18, 19]);
+    project(
+        &dir,
+        &reverse_laws(&src),
+        true,
+        21,
+        &(0..21).collect::<Vec<_>>(),
+    );
+    check(&dir, &src);
+    audit_clean(&dir, "pkg", "audit", 21);
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn mixed_blocks_keep_the_guard_each_argument_and_the_resumed_plan() {
+    let dir = scratch("m3-mixed-negative");
+    let src = mixed_blocks(&dir);
+    let arms = &[1, 2, 3][..];
+    for (from, to, open, verdict) in [
+        ("(code & 6) == 4", "(code & 6) == 2", arms, "uncertified"),
+        ("sizes(xs, 30)", "sizes(xs, 32)", arms, "uncertified"),
+        (
+            "sizes(xs, 30), code & 1",
+            "sizes(xs, 30), 1",
+            arms,
+            "uncertified",
+        ),
+        (
+            "sizes(xs, 30)",
+            "sizes(Octets { }, 30)",
+            arms,
+            "uncertified",
+        ),
+        ("buffered(xs, code)", "buffered(xs, 2)", arms, "violated"),
+        (
+            "afterKind(t, x, cap)",
+            "afterKind(t, x, 32)",
+            &[0, 1, 2, 3],
+            "uncertified",
+        ),
+        (
+            "mixed(xs, headerOf(xs))",
+            "mixed(xs, 0)",
+            &[2, 3],
+            "violated",
+        ),
+        ("begin(xs))", "begin(Octets { }))", &[3], "uncertified"),
+    ] {
+        let kept = (0..21).filter(|n| !open.contains(n)).collect::<Vec<_>>();
+        let m = project(&dir, &src.replacen(from, to, 1), true, 21, &kept);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], verdict, "{from} -> {to}");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn mixed_history_preserves_each_result_context_with_the_same_guard() {
+    let dir = scratch("m3-mixed-history");
+    let base =
+        fs::read_to_string(repo().join("tests/lean/verification/packet_formats.hl")).unwrap();
+    let src = base.replace(
+        "fn main()",
+        r#"fn rotated(xs: Feed, saved: Feed, mode: Int) -> Feed {
+    return if mode < 0 { join(small(xs), saved) } else { afterSmall(xs, saved) };
+}
+fn uncompressed(xs: Feed, saved: Feed, mode: Int) -> Feed {
+    return if mode < 0 { join(readings(xs), saved) } else { afterLarge(xs, saved) };
+}
+group rotations = { rotated };
+claims { historyOrder: require refines(all rotations, uncompressed); }
+fn main()"#,
+    );
+    project(&dir, &src, false, 5, &[2, 3]);
+    project(&dir, &reverse_laws(&src), true, 5, &[0, 1, 2, 3, 4]);
+    check(&dir, &src);
+    audit_clean(&dir, "pkg", "audit", 5);
+    for (from, to, verdict) in [
+        ("mode < 0", "mode <= 0", "uncertified"),
+        ("small(xs), saved", "small(saved), saved", "violated"),
+        ("small(xs), saved", "small(xs), xs", "violated"),
+        ("afterSmall(xs, saved)", "afterSmall(saved, xs)", "violated"),
+        ("afterSmall(xs, saved)", "join(xs, saved)", "violated"),
+    ] {
+        let m = project(&dir, &src.replacen(from, to, 1), true, 5, &[0, 1, 2, 3]);
+        assert_eq!(m["not_emitted"][0]["verdict"], verdict);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn mixed_frames() -> String {
+    let base = repo().join("tests/lean/verification");
+    let header = fs::read_to_string(base.join("dynamic_header.hl")).unwrap();
+    let mixed = fs::read_to_string(base.join("mixed_blocks.hl")).unwrap();
+    let counts = header[header.find("fn remain").unwrap()..header.find("fn main()").unwrap()]
+        .replace("fields(", "codeCounts(")
+        .replace("buffered(", "fromCounts(")
+        .replace("buffered }", "fromCounts }")
+        .replace("readers", "countReaders")
+        .replace("original:", "originalCounts:")
+        .replace("bounded:", "boundedCounts:")
+        .replace("baseline", "countBaseline");
+    let combined = mixed[mixed.find("fn sizes(").unwrap()..mixed.find("fn main()").unwrap()]
+        .replace("original)", "baselineBlock)");
+    resumed_readers()
+        .replacen(
+            "bits, highTag, one",
+            "bits, enter, dynBlock, strict, dynDecode, dynScalar, highTag, one",
+            1,
+        )
+        .replace("fn main()", &format!("{counts}{combined}fn main()"))
+}
+
+#[test]
+fn mixed_frames_preserve_all_independent_reader_and_trailer_equations() {
+    let dir = scratch("m3-mixed-frames");
+    check_frame_comparisons(&dir, &mixed_frames(), 76);
     fs::remove_dir_all(dir).unwrap();
 }

@@ -848,7 +848,12 @@ impl Scope {
             }
             // Replacing an entire recursive consumer by an unrelated
             // one can erase a pattern needed by a more specific rule.
-            Ok(Equations::Cases(_)) => return to,
+            Ok(Equations::Cases(_)) => {
+                // A reference wrapper may end at a shared parser
+                // while the two readers themselves are unrelated.
+                return to
+                    && (self.functions.contains(&entry) || self.functions.contains(&reference));
+            }
             Ok(Equations::Return(Value::Apply(left, args))) => {
                 // Prefer specializations whose input follows the same
                 // first argument through the producer chain. An adapter
@@ -920,12 +925,14 @@ impl Scope {
                     {
                         return false;
                     }
-                    // A terminal operation in a forwarding chain does
-                    // not connect otherwise unrelated producers.
+                    // A terminal operation or a common right-hand
+                    // callee does not connect a separate specialization
+                    // at literal arguments to the active producer.
                     if outside
                         && !known
                         && !self.functions.contains(left)
-                        && !self.functions.contains(right)
+                        && (!self.functions.contains(right)
+                            || args.iter().any(|a| matches!(a, Value::Lit(_))))
                     {
                         return false;
                     }
@@ -1110,9 +1117,21 @@ impl<'a> Plan<'a> {
                     break;
                 }
             }
-            // Keep any fitting selection. The extra filter only
-            // removes suggestions before the same bounded search.
-            let focused = select(&scope);
+            // A matching guarded peer can expose an operand that
+            // never occurs in the public specification. Retain its
+            // dependencies before selecting connected applications.
+            let mut focused = select(&scope);
+            let before = scope.functions.len();
+            for &(a, b) in &focused {
+                if focused.iter().any(|&(f, g)| {
+                    b == g && scope.functions.contains(&f) && peer::guarded_pair(ir, f, a)
+                }) {
+                    scope.include(ir, a);
+                }
+            }
+            if scope.functions.len() != before {
+                focused = select(&scope);
+            }
             if focused.len() <= MAX_PAIRS {
                 // An exact peer of the caller may be outside the initial
                 // prefix. Its differing operand names the inner comparison.
@@ -1203,7 +1222,7 @@ impl<'a> Plan<'a> {
     ) -> Result<Option<Derivation>, ProofBudget> {
         match self.known(target, spec, order)? {
             Some(d) => Ok(Some(d)),
-            None => self.via_peer(target, spec, order, peer::Layer::Argument),
+            None => self.via_peer(target, spec, order, peer::Layer::Argument, &mut 0),
         }
     }
 
