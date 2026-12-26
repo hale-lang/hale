@@ -857,8 +857,13 @@ impl Scope {
         let f = &ir.functions[entry];
         let goal = &ir.functions[target];
         if let Focus::Forwarded(spec) = focus {
-            // At the goal signature prefer comparisons sharing an endpoint.
-            if f.result == goal.result && f.inputs == goal.inputs {
+            // Only a wrapper exposes a callee to distinguish from the
+            // requested producer. Keep direct definitions in the same
+            // typed selection, even when neither endpoint is the goal.
+            if f.result == goal.result
+                && f.inputs == goal.inputs
+                && matches!(&f.equations, Ok(Equations::Return(Value::Apply(..))))
+            {
                 return entry == target
                     || reference == spec
                     || entry == spec
