@@ -678,7 +678,7 @@ fn collect_derivation_seeds(derivation: &Derivation, seeds: &mut BTreeSet<usize>
             collect_lemma_fns(helper, seeds);
             collect_lemma_fns(outer, seeds);
         }
-        Derivation::Aligned(step) => collect_step_fns(std::slice::from_ref(step.as_ref()), seeds),
+        Derivation::Aligned(steps) => collect_step_fns(steps, seeds),
         Derivation::FoldSteps { steps, outer } => {
             collect_lemma_fns(outer, seeds);
             collect_step_fns(steps, seeds);
@@ -1187,9 +1187,16 @@ end {ns}"
                 let args = induction(out, &i.to_string(), family, outer, stage, &rules, guards);
                 format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
             }
-            Derivation::Aligned(step) => {
-                let ns = format!("Aligned_{i}_{depth}");
-                self.emit_step(out, ns_path, &ns, step, defs, depth);
+            Derivation::Aligned(steps) => {
+                let mut rules = String::new();
+                for (j, step) in steps.iter().enumerate() {
+                    let mut ns = format!("Aligned_{i}_{depth}");
+                    if j != 0 {
+                        write!(ns, "_{j}").unwrap();
+                    }
+                    self.emit_step(out, ns_path, &ns, step, defs, depth);
+                    write!(rules, ", {ns}.step_rule").unwrap();
+                }
                 // Expose the fully applied entries before induction. The
                 // public theorem can package its arguments in a tuple.
                 // Only unfold these two definitions. The nested equality
@@ -1207,7 +1214,7 @@ end {ns}"
                     }
                     start.push_str(" <;> ");
                 }
-                format!("{start}simp only [f{i}, f{reference}, {ns}.step_rule, *]")
+                format!("{start}simp only [f{i}, f{reference}{rules}, *]")
             }
             Derivation::FoldSteps { steps, outer } => {
                 let rules = self.fold_rules(out, ns_path, i, steps, defs, depth);
@@ -1255,8 +1262,22 @@ end {ns}"
                 } else {
                     ""
                 };
-                let check =
-                    format!("simpa{config} only [{defs}{extra}] using induction_{i} x0{args}");
+                // Specializing a replacement accumulator at its original
+                // value recovers the unchanged result on both branches.
+                let restore = if matches!(&lemma.right,
+                    Value::Branch(hale_model::proof::Compare::Eq, test, yes, no)
+                        if test[0] == **no && **yes == Value::Slot(arity)
+                            && matches!(**no, Value::Apply(f, _) if f == reference)
+                            && lemma.params.last().is_some_and(|(_, seed)| *seed == test[1]))
+                    && lemma.params.len() == arity
+                {
+                    ", show ∀ x k : BitVec 64, (if x = k then k else x) = x from by intro x k; split <;> simp_all"
+                } else {
+                    ""
+                };
+                let check = format!(
+                    "simpa{config} only [{defs}{extra}{restore}] using induction_{i} x0{args}"
+                );
                 // At the public equation a data producer may still be
                 // hidden behind a constructor helper. Unfolding a lookup
                 // in its guard first can prevent branch_i from matching.

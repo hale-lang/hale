@@ -289,9 +289,9 @@ impl<'a> Plan<'a> {
     }
 }
 
-// Compare the complete projected definitions, up to exactly one callee
-// equation and recursive calls on the identical constructor child.
-fn changed_callee(ir: &Program, f: usize, g: usize) -> Option<(usize, usize)> {
+// Compare all calls (including tests and siblings) before unfolding
+// helpers. Only recursive calls on the same field may use the IH.
+fn changed_callees(ir: &Program, f: usize, g: usize) -> Option<BTreeMap<usize, usize>> {
     use Value::{Binary, Construct, Lit};
     let (left, right) = (&ir.functions[f], &ir.functions[g]);
     if left.inputs != right.inputs || left.result != right.result {
@@ -300,7 +300,7 @@ fn changed_callee(ir: &Program, f: usize, g: usize) -> Option<(usize, usize)> {
     let Sort::Data(family) = *left.inputs.first()? else {
         return None;
     };
-    let mut replacement = None;
+    let mut replacements = BTreeMap::new();
     let mut check = |x: &Value, y: &Value, fields: &[Sort]| {
         let mut pending = vec![(x, y)];
         while let Some((x, y)) = pending.pop() {
@@ -336,8 +336,14 @@ fn changed_callee(ir: &Program, f: usize, g: usize) -> Option<(usize, usize)> {
                     } else if [*i, *j].iter().any(|&a| a == f || a == g) {
                         return None;
                     } else if i != j {
-                        let pair = (*i, *j);
-                        if replacement.replace(pair).is_some_and(|p| p != pair) {
+                        // Replay uses these equations simultaneously. A
+                        // head cannot change to two targets or rewrite
+                        // the result of another rule in the same case.
+                        if (!replacements.contains_key(i) && replacements.len() == MAX_PAIRS)
+                            || replacements.contains_key(j)
+                            || replacements.values().any(|v| v == i)
+                            || replacements.insert(*i, *j).is_some_and(|k| k != *j)
+                        {
                             return None;
                         }
                     }
@@ -364,65 +370,81 @@ fn changed_callee(ir: &Program, f: usize, g: usize) -> Option<(usize, usize)> {
         }
         _ => return None,
     }
-    replacement
+    (!replacements.is_empty()).then_some(replacements)
 }
 
 impl Plan<'_> {
-    // Every edge must be selected. Walk toward a separately proved
-    // equation, then rebuild in reverse order. No pending comparison
-    // becomes a hypothesis for its own proof or a fact in the worklist.
     pub(super) fn aligned(
         &self,
         target: usize,
         spec: usize,
         order: &mut Vec<usize>,
     ) -> Result<Option<Derivation>, ProofBudget> {
-        use super::super::FoldStep;
-        let ir = self.selection.ir;
-        let mut deps = order.clone();
-        let mut pending = Vec::new();
-        let mut pair = (target, spec);
-        if !self.selection.candidates.contains(&pair) {
+        if !self.selection.candidates.contains(&(target, spec)) {
             return Ok(None);
         }
-        let mut proof = loop {
-            pending.push(pair);
-            let Some((entry, reference)) = changed_callee(ir, pair.0, pair.1) else {
-                return Ok(None);
-            };
-            pair = (entry, reference);
+        let mut deps = order.clone();
+        let mut used = 1;
+        let proof =
+            self.aligned_calls((target, spec), &mut deps, &mut BTreeSet::new(), &mut used)?;
+        if proof.is_some() {
+            *order = deps;
+        }
+        Ok(proof)
+    }
+
+    // Every branch must end at an independently proved equation. Keep
+    // the same replay allowance across siblings and count repeated uses.
+    fn aligned_calls(
+        &self,
+        pair: (usize, usize),
+        order: &mut Vec<usize>,
+        pending: &mut BTreeSet<(usize, usize)>,
+        used: &mut usize,
+    ) -> Result<Option<Derivation>, ProofBudget> {
+        let ir = self.selection.ir;
+        let Some(heads) = changed_callees(ir, pair.0, pair.1) else {
+            return Ok(None);
+        };
+        pending.insert(pair);
+        let mut steps = Vec::new();
+        for (entry, reference) in heads {
             let a = &ir.functions[entry];
             let b = &ir.functions[reference];
+            let edge = (entry, reference);
             if a.inputs != b.inputs
                 || a.result != b.result
                 || !matches!(a.inputs.first(), Some(Sort::Data(_)))
-                || !self.selection.candidates.contains(&pair)
-                || pending.contains(&pair)
+                || !self.selection.candidates.contains(&edge)
+                || pending.contains(&edge)
             {
                 return Ok(None);
             }
-            if let Some(lemma) = self.known(entry, reference, &mut deps)? {
-                break lemma;
+            *used += 1;
+            if *used > MAX_USES {
+                return Err(limit("closure_replay_uses", MAX_USES, *used));
             }
-        };
-        let uses = 1 + pending.len() + proof.extra_inductions();
-        if uses > MAX_USES {
-            return Err(limit("closure_replay_uses", MAX_USES, uses));
-        }
-        while let Some(parent) = pending.pop() {
-            let (entry, reference) = pair;
-            let arity = ir.functions[entry].inputs.len();
-            let call = |k| Apply(k, (0..arity).map(Slot).collect());
-            proof = Derivation::Aligned(Box::new(FoldStep {
+            let proof = if let Some(lemma) = self.known(entry, reference, order)? {
+                *used += lemma.extra_inductions();
+                if *used > MAX_USES {
+                    return Err(limit("closure_replay_uses", MAX_USES, *used));
+                }
+                lemma
+            } else if let Some(sub) = self.aligned_calls(edge, order, pending, used)? {
+                sub
+            } else {
+                return Ok(None);
+            };
+            let call = |k| Apply(k, (0..a.inputs.len()).map(Slot).collect());
+            steps.push(super::super::FoldStep {
                 entry,
                 reference,
                 left: call(entry),
                 right: call(reference),
                 proof,
-            }));
-            pair = parent;
+            });
         }
-        *order = deps;
-        Ok(Some(proof))
+        pending.remove(&pair);
+        Ok(Some(Derivation::Aligned(steps)))
     }
 }

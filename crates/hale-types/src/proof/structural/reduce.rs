@@ -8,6 +8,7 @@ pub mod count;
 pub mod payload;
 pub mod reachable;
 mod guarded;
+mod fallback;
 mod masked;
 pub mod spine;
 mod offset;
@@ -58,6 +59,7 @@ enum Reduction<'a> {
         helpers: &'a [(usize, usize)],
     },
     Induction,
+    DefaultWord,
     Conversion,
     KeepBuilders(Sort),
     Retain(&'a BTreeSet<usize>, Sort, u8),
@@ -720,8 +722,12 @@ fn induct_case(
         let checkpoint = laws.len();
         if !equal(&left, &right, &mut laws) {
             laws.truncate(checkpoint);
-            let Some(check) = guarded::guarded(left, right, &lemma.params, fields, fuel, extended)
-            else {
+            let result = if mode == Reduction::DefaultWord {
+                fallback::compare(ir, left, right, &lemma.params, fields, fuel)
+            } else {
+                guarded::guarded(left, right, &lemma.params, fields, fuel, extended)
+            };
+            let Some(check) = result else {
                 return Ok(Some(tag));
             };
             branches.push(check);
@@ -850,7 +856,9 @@ pub(super) fn discover_with_search(
                     return None;
                 }
                 under_constructors(ir, target, spec, dependencies).or_else(|| {
-                    reachable::discover(ir, target, spec).map(|p| Derivation::FoldResults(Box::new(p)))
+                    reachable::discover(ir, target, spec)
+                        .map(|p| Derivation::FoldResults(Box::new(p)))
+                        .or_else(|| fallback::discover(ir, target, spec))
                 })
             })
             .ok_or(why),
