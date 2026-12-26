@@ -792,6 +792,7 @@ struct Use {
 // This only filters suggestions. Never reuse a checked goal as a premise.
 pub(super) struct Scope {
     target: Option<usize>,
+    consumer: Option<usize>,
     require_connected_calls: bool,
     functions: BTreeSet<usize>,
     sorts: BTreeSet<Sort>,
@@ -833,7 +834,6 @@ impl Scope {
         let Some(target) = self.target else {
             return to || self.reaches(ir, entry);
         };
-        let goal = &ir.functions[target];
         match &f.equations {
             // Replacing an entire recursive consumer by an unrelated
             // one can erase a pattern needed by a more specific rule.
@@ -847,8 +847,11 @@ impl Scope {
                 {
                     let known = self.functions.contains(&reference);
                     let outside = self.require_connected_calls && !self.functions.contains(&entry);
-                    if f.inputs == goal.inputs
-                        && f.result == goal.result
+                    let same = |i: usize| {
+                        let g = &ir.functions[i];
+                        f.inputs == g.inputs && f.result == g.result
+                    };
+                    if (same(target) || self.consumer.is_some_and(same))
                         && (!known
                             || (outside && args.iter().any(|x| matches!(x, Value::Apply(..)))))
                     {
@@ -982,6 +985,7 @@ impl<'a> Plan<'a> {
         let collect = |peers: &BTreeSet<usize>, narrow: bool| {
             let mut scope = Scope {
                 target: narrow.then_some(target),
+                consumer: None,
                 require_connected_calls: false,
                 functions: BTreeSet::new(),
                 sorts: BTreeSet::from([Sort::Word]),
@@ -1022,31 +1026,55 @@ impl<'a> Plan<'a> {
                 break;
             }
         }
-        let mut scope = collect(&peers, true);
-        // An intermediate equation can expose another producer. Close
-        // over the original bounded list only, keeping the input sorts
-        // fixed. This selects hints, never facts or additional premises.
-        for _ in 0..self.selection.candidates.len() {
-            let before = scope.functions.len();
-            for &(a, b) in &self.selection.candidates {
-                if scope.admits(ir, a, b) {
-                    scope.include(ir, a);
-                    scope.include(ir, b);
+        let narrow = |consumer: Option<usize>| {
+            let mut scope = collect(&peers, true);
+            scope.consumer = consumer;
+            // An intermediate equation can expose another producer. Close
+            // over the original bounded list only, keeping the input sorts
+            // fixed. This selects hints, never facts or additional premises.
+            for _ in 0..self.selection.candidates.len() {
+                let before = scope.functions.len();
+                for &(a, b) in &self.selection.candidates {
+                    if scope.admits(ir, a, b) {
+                        scope.include(ir, a);
+                        scope.include(ir, b);
+                    }
+                }
+                if scope.functions.len() == before {
+                    break;
                 }
             }
-            if scope.functions.len() == before {
-                break;
+            // Keep any fitting selection. The extra filter only
+            // removes suggestions before the same bounded search.
+            let focused = select(&scope);
+            if focused.len() <= MAX_PAIRS {
+                return focused;
+            }
+            scope.require_connected_calls = true;
+            select(&scope)
+        };
+        let focused = narrow(None);
+        // A wrapper can forward a producer result to a consumer with a
+        // different signature. Only if the canonical prefix excludes the
+        // goal, use that consumer's signature as well when pruning other
+        // pipelines. Keep the first selection if it already admits the
+        // goal or if the extra filter does not recover it.
+        let admitted =
+            |pairs: &[(usize, usize)]| pairs.iter().take(MAX_PAIRS).any(|p| *p == (target, spec));
+        if focused.len() > MAX_PAIRS && !admitted(&focused) {
+            if let Ok(Equations::Return(Value::Apply(h, args))) = &f.equations {
+                let callee = &ir.functions[*h];
+                if (f.inputs != callee.inputs || f.result != callee.result)
+                    && args.iter().any(|a| matches!(a, Value::Apply(..)))
+                {
+                    let alternate = narrow(Some(*h));
+                    if admitted(&alternate) {
+                        return Some(alternate);
+                    }
+                }
             }
         }
-        // If even the connected signature set overflows, omit
-        // disconnected forwarding calls before taking the canonical
-        // prefix. Never start an extra search or change a fitting set.
-        let focused = select(&scope);
-        if focused.len() <= MAX_PAIRS {
-            return Some(focused);
-        }
-        scope.require_connected_calls = true;
-        Some(select(&scope))
+        Some(focused)
     }
 
     pub(super) fn same_frontier(&self, pairs: &[(usize, usize)]) -> bool {

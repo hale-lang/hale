@@ -504,3 +504,60 @@ group wide = { large };
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_tagged_archive_can_use_the_signature_inside_the_wrapper_on_overflow() {
+    use std::fmt::Write;
+    let dir = scratch("tagged-archive");
+    let source = example();
+    let (library, _) = source.split_once("fn afterSmall").unwrap();
+    let mut src = library.to_owned();
+    src += "fn archive(xs: Feed, old: Feed) -> Feed { return join(old, join(xs, join(xs, join(xs, old)))); }\n";
+    // Same two inputs as the archive, but each forwards independently
+    // of the caller that takes an extra tag.
+    for i in 0..35 {
+        writeln!(
+            src,
+            "fn aaa{i}(xs: Feed, old: Feed) -> Feed {{ return archive(xs, old); }}"
+        )
+        .unwrap();
+    }
+    let copies = (0..34)
+        .map(|i| format!("aaa{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    writeln!(src, "group copies = {{ {copies} }};").unwrap();
+    src += r#"fn brief(xs: Feed, old: Feed, tag: Int) -> Feed { return archive(small(xs), add(tag, old)); }
+fn detailed(xs: Feed, old: Feed, tag: Int) -> Feed { return archive(large(xs), add(tag, old)); }
+fn recorded(xs: Feed, old: Feed, tag: Int) -> Feed {
+    return join(add(tag, old), join(large(xs), join(large(xs), join(large(xs), add(tag, old)))));
+}
+group formats = { brief, detailed };
+group compact = { small };
+group wide = { large };
+"#;
+    let copies = "copiesAgree: require refines(all copies, aaa34);";
+    let cases = "    report: require refines(all formats, recorded);\n    compact_readings: require refines(all compact, readings);\n    wide_readings: require refines(all wide, readings);";
+    let original = format!("{src}claims {{\n    {copies}\n{cases}\n}}\nfn main() {{}}\n");
+    let reversed = format!("{src}claims {{\n{cases}\n    {copies}\n}}\nfn main() {{}}\n");
+    check(&dir, &original);
+    let m = manifest(&dir);
+    assert_eq!(m["term_proofs"], json!([0, 1, 2, 3]));
+    let project = |input: &str, expected: i32| {
+        fs::write(dir.join("main.hl"), input).unwrap();
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean-derive", "--lean", "pkg"],
+            &dir,
+        );
+        assert_eq!(code, expected, "{out} {err}");
+        manifest(&dir)
+    };
+    assert_eq!(project(&reversed, 0)["term_proofs"], json!([0, 1, 2, 3]));
+    let wrong = original.replace("small(xs), add(tag, old)", "small(xs), add(tag + 1, old)");
+    assert_ne!(original, wrong);
+    let m = project(&wrong, 1);
+    assert_eq!(m["term_proofs"], json!([0, 2, 3]));
+    assert_eq!(m["not_emitted"][0]["name"], "report");
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    fs::remove_dir_all(dir).unwrap();
+}
