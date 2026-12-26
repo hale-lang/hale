@@ -20,6 +20,8 @@ const TRACE: &str =
     include_str!("../../../../../../../../../../lean/Verification/StructuralTrace.lean");
 const FIELDS: &str =
     include_str!("../../../../../../../../../../lean/Verification/StructuralFields.lean");
+const OCTETS: &str =
+    include_str!("../../../../../../../../../../lean/Verification/ReturnedBytes.lean");
 const REQUIRES: &str = "validated Wasm32 module, faithful private symbols, live parent arena, well-formed immutable constructor input, sufficient stack and memory, successful fresh aligned disjoint allocations and noninterfering arena operations";
 
 fn layout(p: &Program, family: usize) -> String {
@@ -528,7 +530,7 @@ pub(in super::super::super) fn emit(
             // Carry the already proved unsigned sequence bound onto
             // the very same returned image. No byte-store claim follows.
             let mut limit = String::new();
-            let mut establish = String::new();
+            let mut facts = String::new();
             if let Some(c) = proof
                 .capacity
                 .as_ref()
@@ -538,7 +540,7 @@ pub(in super::super::super) fn emit(
                 let suffix = ".2".repeat(proof.entries.len());
                 binding["capacity"] = json!(capacity);
                 limit = format!(" ∧\n    span (f{reference} x{args}) ≤ x{}.toNat", c.budget);
-                establish = format!("  refine ⟨?_, {capacity}{suffix} x{args}⟩\n");
+                facts = format!(", {capacity}{suffix} x{args}");
             }
             if let Some(w) = proof.expansion.as_ref().filter(|w| {
                 w.member == *i && unbound.is_empty() && matches!(plan, ProofPlan::Wrapped(_))
@@ -548,7 +550,7 @@ pub(in super::super::super) fn emit(
                 let size = format!("inputSpan x * {} + {}", w.stride, w.overhead());
                 binding["writer_size"] = json!(root);
                 limit = format!(" ∧\n    span (f{reference} x) = {size} ∧\n    HaleIR.Structural.Output.{contract} source (.r{i} x) stream (f{reference} x) ({size})");
-                establish = format!("  refine ⟨?_, {root} x⟩\n");
+                facts = format!(", {root} x");
             }
             if let Some(c) = proof.consumption.as_ref().filter(|c| {
                 c.member == *i && unbound.is_empty() && matches!(plan, ProofPlan::Initialized(_))
@@ -557,15 +559,47 @@ pub(in super::super::super) fn emit(
                 let size = format!("inputSpan x / {}", c.stride);
                 binding["reader_bound"] = json!(root);
                 limit = format!(" ∧\n    span (f{reference} x) ≤ {size} ∧\n    HaleIR.Structural.Output.Provides source (.r{i} x) stream (f{reference} x) ({size})");
-                establish = format!("  refine ⟨?_, {root} x⟩\n");
+                facts = format!(", {root} x");
             }
             if let Some(m) = &proof.map_size {
                 let root = format!("c_{n}_map_size");
                 binding["map_size"] = json!(root);
                 let count = replay::map_count(&m.count, "inputSpan x");
                 limit = format!(" ∧\n    span (f{reference} x{args}) = {count}");
-                establish = format!("  refine ⟨?_, ({root} x{args}).1⟩\n");
+                facts = format!(", ({root} x{args}).1");
             }
+            // Rebuild the same returned image from low bytes and its
+            // original terminal. The existing bound, if any, stays intact.
+            if let Some(range) = proof.bytes.as_ref().filter(|_| proof.capacity.is_none()) {
+                if !text.contains(OCTETS) {
+                    text.push_str(OCTETS);
+                }
+                let tag = range.cell.tag;
+                let tail = range.cell.tail;
+                let fit = format!("c_{n}_word_fit");
+                binding["returned_bytes"] = json!({"word_fit":fit, "tag":tag, "tail":tail});
+                let fields = if tail == 1 {
+                    ".word w, .ref t"
+                } else {
+                    ".ref t, .word w"
+                };
+                let cons = format!("(fun w t => HaleWasm.Heap.Image.node {tag} [{fields}])");
+                let result = format!("(f{reference} x{args})");
+                limit = format!(
+                    " ∧\n    ((words {result}).map (fun w => BitVec.ofNat 8 w.toNat)).foldr
+      (fun b t => {cons} (BitVec.ofNat 64 b.toNat) t)
+      (Output.image (terminal {result})) = Output.image {result}{limit}"
+                );
+                facts = format!(
+                    ", HaleIR.Structural.Output.imageFromBytes stream {result}
+      Output.image {cons} (fun _ _ => rfl) ({fit} x{args}).1{facts}"
+                );
+            }
+            let establish = if facts.is_empty() {
+                String::new()
+            } else {
+                format!("  refine ⟨?_{facts}⟩\n")
+            };
             let comparison = match (&plan, &proof.observed_reader) {
                 (ProofPlan::Initialized(m), Some(r)) if unbound.is_empty() => {
                     comparison::bind(&mut binding, &label, program, m, r, bytes)

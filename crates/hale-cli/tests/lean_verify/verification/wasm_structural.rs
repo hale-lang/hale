@@ -455,6 +455,12 @@ fn literal_run_keeps_capacity_universal() {
         assert_eq!(b["initial_words"], serde_json::json!([0, 0]));
         assert_eq!(a["entries"][ordinal]["arity"], arity);
     }
+    assert_eq!(a["bindings"][1]["map_size"], "c_1_map_size");
+    assert_eq!(
+        a["bindings"][1]["returned_bytes"],
+        serde_json::json!({"word_fit":"c_1_word_fit", "tag":5, "tail":1})
+    );
+    assert!(a["bindings"][2].get("returned_bytes").is_none());
     assert_eq!(a["bindings"][2]["forwarded_words"], 1);
     assert_eq!(a["bindings"][2]["capacity"], "c_2_capacity");
     let b = &a["bindings"][0];
@@ -1044,7 +1050,18 @@ fn unsigned_halfword_loads_preserve_the_exact_slot_and_width() {
         assert_eq!(row["observation"], "composed-recursive-image");
         assert_eq!(row["prior"]["symbol"], "encode");
     }
+    assert!(length.get("returned_bytes").is_none());
+    assert_eq!(accepted["returned_bytes"]["word_fit"], "c_2_word_fit");
     audit_results(&dir, "app.wasm", &m, "halfwords", None);
+    let mut moved = m.clone();
+    moved["artifact"]["bindings"][2]["returned_bytes"]["tail"] = serde_json::json!(0);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &moved,
+        "wrong_tail",
+        Some("recursive image evidence"),
+    );
 
     let bytes = fs::read(dir.join("app.wasm")).unwrap();
     // The command supplies two nonnegative, 16-bit values. Loading
@@ -2320,6 +2337,75 @@ fn overlapping_copies_preserve_the_previous_history_and_capacity() {
 }
 
 #[test]
+fn returned_bytes_follow_the_tail_first_log_and_preserve_the_alarm() {
+    if !available() {
+        return;
+    }
+    let dir = scratch("wasm-returned-log");
+    let src = r#"
+type Input { node: Raw = Raw::Done; }
+type Raw = enum { Done, Next(Int, Input) };
+type Log { node: Event = Event::Done; }
+type Event = enum { Done, Alarm(Int), Sample(Log, Int) };
+fn channel(xs: Input) -> Log {
+    return match xs.node {
+        Raw::Done -> Log { node: Event::Alarm(5000) },
+        Raw::Next(x, t) -> Log { node: Event::Sample(channel(t), x & 63) },
+    };
+}
+fn visible(value: Int) -> Int { return value & 63; }
+fn expected(xs: Input) -> Log {
+    return match xs.node {
+        Raw::Done -> Log { node: Event::Alarm(5000) },
+        Raw::Next(x, t) -> Log { node: Event::Sample(expected(t), visible(x)) },
+    };
+}
+fn total(xs: Log) -> Int {
+    return match xs.node {
+        Event::Done -> 0,
+        Event::Alarm(code) -> code,
+        Event::Sample(t, x) -> x + total(t),
+    };
+}
+group filters = { channel };
+claims { level: require refines(all filters, expected); }
+fn main() {
+    let xs = Input { node: Raw::Next(515, Input { node: Raw::Next(8, Input { }) }) };
+    println(total(channel(xs)));
+}
+"#;
+    // 515 has the same low six and low nine bits. Both commands
+    // include a terminal payload far outside the byte range.
+    for width in [63, 511] {
+        fs::write(
+            dir.join("main.hl"),
+            src.replace("& 63", &format!("& {width}")),
+        )
+        .unwrap();
+        build(&dir);
+        check_export(&dir, "5011\n0\n");
+        let (code, out, err) = verify(&dir);
+        assert_eq!(code, 0, "{out} {err}");
+        let m = manifest(&dir);
+        let b = &m["artifact"]["bindings"][0];
+        assert_eq!(b["map_size"], "c_0_map_size");
+        if width == 63 {
+            assert_eq!(
+                b["returned_bytes"],
+                serde_json::json!({
+                    "tag":2, "tail":0, "word_fit":"c_0_word_fit"
+                })
+            );
+        } else {
+            assert!(b.get("returned_bytes").is_none());
+            assert!(m["structural_projections"][0].get("word_fit").is_none());
+        }
+        audit_results(&dir, "app.wasm", &m, &format!("data_{width}"), None);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn wrong_state_update_fails_even_if_only_the_first_level_is_printed() {
     if !available() {
         return;
@@ -2336,6 +2422,34 @@ fn wrong_state_update_fails_even_if_only_the_first_level_is_printed() {
     assert_eq!(b["query"]["argument"], 2);
     assert_eq!(b["forwarded_words"], 1);
     audit_results(&dir, "app.wasm", &m, "accepted", None);
+
+    assert_eq!(b["returned_bytes"]["word_fit"], "c_0_word_fit");
+    // Nine bits would also suffice. Keep a valid proof and all its
+    // dependencies, but check the specific eight-bit observation.
+    let path = dir.join("pkg/Artifact.lean");
+    let original = fs::read_to_string(&path).unwrap();
+    let changed = original
+        .replace("BitVec.ofNat 8 w.toNat", "BitVec.ofNat 9 w.toNat")
+        .replace(
+            "Nat.mod_eq_of_lt (headExact h)",
+            "Nat.mod_eq_of_lt (Nat.lt_trans (headExact h) (by decide))",
+        );
+    assert_ne!(original, changed);
+    let mut wide = m.clone();
+    let digest: String = openssl::sha::sha256(changed.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    wide["files"]["Artifact.lean"] = digest.into();
+    fs::write(&path, changed).unwrap();
+    audit_results(
+        &dir,
+        "app.wasm",
+        &wide,
+        "wide",
+        Some("could not confirm linked reference or structural observations"),
+    );
+    fs::write(path, original).unwrap();
 
     // The next state changes, even though the first visible level
     // is computed from the old state and remains unchanged.
@@ -2638,7 +2752,13 @@ fn stored_compositions_keep_all_original_laws_and_capacity_slots() {
         assert_eq!(rows[n]["ordinal"], n);
         assert_eq!(rows[n]["symbol"], name);
         assert_eq!(a["entries"][n]["arity"], arity);
-        if n >= 2 {
+        if n < 2 {
+            assert_eq!(
+                rows[n]["returned_bytes"],
+                serde_json::json!({"word_fit":format!("c_{n}_word_fit"), "tag":1, "tail":1})
+            );
+        } else {
+            assert!(rows[n].get("returned_bytes").is_none());
             let t = &transfers[n - 2];
             assert_eq!(t["ordinal"], n);
             assert_eq!(t["binding"], rows[n]["theorem"]);

@@ -7894,6 +7894,30 @@ the observation is the complete returned image.
   evidence label binds each entry, its assumptions and the binding row.
   An absent member prevents group credit.
 
+If a projected word sequence has an unconditional
+`structural_projections[].word_fit` proof, a recursive image binding
+can carry `returned_bytes`. It records that range root, the nonterminal
+constructor tag and the zero-based position of its recursive child.
+The other field holds the word. This is an observation of the same
+image as the execution conjunct and can coexist with a count.
+
+The kernel checks that narrowing the emitted words to eight bits,
+widening them back to 64 bits and rebuilding the constructors around
+the unchanged terminal gives exactly the returned image. The general
+`imageFromBytes` lemma uses the reversible view and induction over
+the words. At each cell the range proof justifies the conversion.
+Ingestion reconstructs the equation from the member and its reference,
+checks the field order on arbitrary constructor arguments and requires
+the range and reconstruction dependencies. A proof using nine bits
+does not establish the requested observation.
+
+For example, `literal_run.hl` recovers normalized octets through the
+retained writer and reader. In `headers.hl` the consistency masks fit,
+while the lengths may exceed 255. A terminal can still carry a wide
+status or code. The field gives no evidence of a physical byte buffer,
+a capacity argument, allocation success or a store. A partial binding
+keeps its original member scope.
+
 A straight-line map with several input or output words can instead
 use bit comparison. The source projection reduces pure helpers by
 definitional conversion and preserves every slot index, including
