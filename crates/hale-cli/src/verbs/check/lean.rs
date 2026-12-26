@@ -2069,6 +2069,21 @@ pub(crate) fn render_inputs(
 ) -> Result<crate::verbs::lean_evidence::sampling::RenderInputs, String> {
     artifact::render_inputs(target, bytes)
 }
+
+/// The same for a sampled command with workers.
+pub(crate) fn crew_inputs(
+    target: hale_types::target::TargetSpec,
+    bytes: &[u8],
+    row: &serde_json::Value,
+) -> Result<
+    (
+        Vec<crate::verbs::lean_evidence::sampling::CrewInput>,
+        serde_json::Value,
+    ),
+    String,
+> {
+    artifact::crew_inputs(target, bytes, row)
+}
 mod expanded;
 mod delivery;
 mod idempotency;
