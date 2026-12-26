@@ -2373,10 +2373,57 @@ image as a function of the answers. Its assumptions about the runtime
 are that each worker runs once, successful draws are below the bound, a
 message reaches the handler unchanged and at most once, and the handler
 takes one message at a time. That every message is delivered, and hence
-that an image is printed at all, is not claimed. Linked code of a command
-with workers is not read. A `wasm32` module has one thread and refuses
-`pinned`; the same workers without the placement have the same theorem.
-This projection stops at 4,096 messages and three coordinates.
+that an image is printed at all, is not claimed. A `wasm32` module has one
+thread and refuses `pinned`; the same workers without the placement have
+the same theorem. This projection stops at 4,096 messages and three
+coordinates.
+
+With a linked file for macOS ARM64 or Linux x86-64, `command_rendered` is
+about the code of such a command, where every worker is `pinned`. Its type
+is `HaleRaster.Crew.Corresponds`, and `artifact.command.observation` is
+`any_schedule_sampled_image`. The compiler finds the threads' entries,
+the workers' `run` and the collector's handler by their symbols, and the
+kernel reads each from its bytes:
+
+* The entry of a thread stores the worker's fields and calls `run`. `run`
+  is read with those fields. A cell is read with the answers of its draws
+  as inputs, from each place where cells start: one for a loop, more where
+  the compiler unrolled it. The code after a send is read as tests on the
+  loop's words. This gives the messages of the thread, in order, each
+  word as an expression over the answers. Each send has the topic's name
+  and one subject number, by which the runtime finds the subscribers.
+* The handler is read as adding one word of a message to one cell,
+  counting the message, and printing the header and the cells at a count.
+* `crew_thread_i` compares a thread with its worker's task: the same
+  cells, each answer used once, and for every answer below the bound the
+  reference's summand. `crew_collector` compares the handler with the
+  source's. `HaleRaster.Crew.certified` concludes that every image these
+  threads and this handler can print, in any order of their steps, is one
+  the reference allows.
+
+`artifact.command.code` names the functions that were read, the places
+where cells start and the subject number. An audit with `--artifact`
+finds the code, the data and this row again in the file. `requires` lists
+what is assumed of the rest of the program:
+
+* `main` starts each of these threads once, on its own locus, and
+  registers this handler alone under that subject number, on a collector
+  that is zero.
+* The send service delivers a message at most once and unchanged, with
+  the queue, serializer and flags the code gives it. Those arguments are
+  not compared with anything. The handler takes one message at a time.
+* The runtime services around these steps, with the arguments they are
+  given, leave the words of a worker and of the handler alone.
+* The process is not asked to drain before the image is printed. A worker
+  tests the runtime's draining flag between draws. If it is set in the
+  middle of a cell, the worker sends the draws it has added so far and
+  stops, and when that was its last cell the printed image can be one the
+  reference does not allow.
+
+The code that starts the threads, what a thread does after its last
+message, and the delivery of every message are in `open`. Code the readers
+do not follow leaves the command open with a reason. That includes workers
+without a thread of their own, and `wasm32`.
 
 For each coordinate, a fixed population consists of the integers from
 zero up to the exclusive bound. The reference maps each integer and
@@ -2979,10 +3026,20 @@ Discovery proposes a common tuple for two equal, nonoverlapping runs
 of closed arguments. Other arguments keep their initial values. Lean
 checks the specialization and requires every recursive step to produce
 the same new tuple on both sides. Matching initial values alone cannot
-discharge this obligation. There are at most 16 closed arguments in
-this search. The separate enumeration of linear contexts uses at most
-four. A signed remainder requires a positive literal divisor and uses
-`BitVec.srem`. An equality guard can be proved false by exhibiting one
+discharge this obligation.
+
+For a constructor result, `--lean-derive` can also match the entire
+nonempty tuple of closed arguments on the reference side to a
+contiguous run in a longer implementation tuple. The sorts and initial
+values must agree in order. The induction quantifies the matched state
+and every public input. Other closed arguments keep their values at
+the point where the two computations are compared. A candidate has to
+prove the full result for each constructor and specialize to the original
+entry. This uses the existing equation reduction budget and proof format.
+
+There are at most 16 closed arguments in this search. The separate
+enumeration of linear contexts uses at most four. A signed remainder
+requires a positive literal divisor and uses `BitVec.srem`. An equality guard can be proved false by exhibiting one
 bit whose two symbolic circuits are complements for all inputs. Lean
 checks the bit position and both expressions. Syntactically different
 circuits alone do not imply a disequality.
@@ -3019,6 +3076,28 @@ be one when the room and actual output length are both three.
 Removing either optional byte report leaves the capacity check active.
 An unbounded reference may still admit a refinement proof without
 this additional theorem.
+
+With derived search, the limiting traversal can return a constructor
+through a nonrecursive helper whose fields are parameters. Discovery
+substitutes each actual argument at its declared field position. The
+capacity induction unfolds exactly those definitions. Public bounds
+and the internal length bounds for indexed reads use the same check.
+A helper constructing two cells cannot justify a one-slot charge.
+
+For a recursive worker initialized with empty history, a bound on
+the emitted result and a bound on retained history are independent.
+When all updates use a single zero-reset prepend, the compiler can
+also check the length of the history at every reachable worker call.
+It checks the guard on the current count and, for each emission by
+the trimming traversal, a second guard on the decremented count.
+Induction under a nonzero limit shows the trimmed length plus one
+fits the original unsigned limit. Thus prepending a head fits, and
+the zero branch resets to empty.
+The call invariant in `c_N_projection` measures the actual carried
+history against the original control argument. A missing spare slot or
+a nonzero reset marker leaves only this extra bound unavailable. This
+count concerns logical cells. It places no bound on cumulative arena
+allocation, copy cost, stack use or the range of the retained words.
 
 A bounded result with a single recursive constructor carrying one word
 and one tail also admits a lossless byte-buffer view. The payload and
@@ -7504,13 +7583,31 @@ arguments, state changes and result. A separate claim on the helper
 itself keeps its own entry and binding.
 
 The optional `artifact.state_updates` array records a retained history
-update reached from the same kind of structural worker. Its source
-arguments are a word, a history and a control word. The `update_execution`
+update reached from the same structural worker. The `update_execution`
 root pairs source execution with `HaleWasm.Heap.Spine.Updates` on the
-same arguments and complete result image. It quantifies over arbitrary
-well-formed histories, including nonempty histories at the reset value.
+same arguments and complete result image, for arbitrary well-formed
+histories. The source arity determines the required evidence.
 
-One path returns the empty constructor directly. On the other path,
+A direct prepend (arity 2) takes a word and a history. It computes a
+head from the word and links the original history as its tail. The
+checked action has no forwarded control word. The proof requires the
+linked copy of the entire new row and tail. The history entry names
+the prepend itself. Both `pass` and `pass_symbol` must be absent.
+Ingestion requires a binding for the enclosing worker and checks the
+member, worker and update calls in the same source projection.
+
+A worker can inline a direct prepend in a branch without a lookup
+and call the retained update elsewhere. Each transition must follow
+the action decoded from that branch. For an inline row, the proof uses
+`Calls.prepend` with the actual tag and head, the original history
+as tail and the checked copy of the complete row. The copied image
+must feed the recursive call. This step gets no credit for a helper
+invocation. A named call requires `Calls.update` and the execution
+theorem for its exact arguments. The binding still requires a retained
+update entry. A fully inlined update with no entry remains unsupported.
+
+A guarded prepend (arity 3) also takes a control word. Its reset path
+returns the empty constructor even on nonempty input. On the other path,
 the source branch excludes the reset value, discharging the input
 condition of a guarded recursive pass. The proof checks the actual
 pass arguments, each recursive transition, the new head, the link to
@@ -7525,8 +7622,11 @@ A Wasm32 `stateful-recursive-image` binding connects a whole
 structural law to a retained worker over a finite constructor input,
 a history and word registers. Its `state` record identifies the query
 (index, symbol and arity), the history family and empty tag, any
-additional child families, and the `update_execution` and
-`word_execution` roots of the same member and worker. The worker
+additional child families and the `update_execution` root. A guarded
+stream also identifies the `word_execution` root of the same member
+and worker. For a direct prepend the `word` key must be absent. The
+checked frame then has an empty helper name and zero helper arity.
+The worker
 receives the input, the first forwarded word, the history, the other
 forwarded words and the literal suffix in `initial_words`. The initial
 history is the indicated empty constructor. Entry arity excludes the
@@ -7539,7 +7639,9 @@ decoded plan against the supplied bytes, including the returned tag
 and every field. `Calls` checks the ordered calls on each taken path.
 Repeated queries use identical arguments on the same immutable
 history, even after the next history has been computed. Only that
-update result may feed the recursive call. Inlined word calculations
+update result may feed the recursive call. When a source guard selects
+a query result or a sentinel, the same selection must hold for the
+output and the operands of the corresponding update. Inlined word calculations
 are checked in the worker plan. A retained word call requires a proof
 of its result at the actual operands. The resulting output includes
 the complete copied tail and the terminal status. A terminal input
@@ -8474,7 +8576,12 @@ load results, so a copy can read what it just wrote. A malformed input
 return must preserve exactly the bytes that the source preserves.
 
 The reader lifts wrapping i32 addition, subtraction, exclusive or and
-left shifts up to an eight-byte access with zero memory offset.
+left shifts up to a memory access with zero offset. Loads can read a
+full word or zero-extend one, two or four bytes into an i64. Stores
+write a full word. The reader also follows one level of direct calls
+to defined helpers returning an i64. The typed operands initialize
+fresh locals. Each helper shares the caller's memory and event numbers.
+An imported function cannot serve as a helper.
 `WasmArrayProof.lean` uses the shared proof that every touched byte
 belongs to a declared array. Under
 `declared_bytes_inside_initial_wasm_memory`, truncating those addresses
@@ -8482,6 +8589,23 @@ to 32 bits preserves each load and store and all the bytes fit.
 The caller also supplies `live_layout`. The three named runtime calls
 above must return and preserve declared arrays. The proof assumes no
 separation between array parameters.
+
+For a supported quantized transfer, `WasmLinked.lean` instantiates
+`HaleTrace.Quantized.LinkedRun` from `carries_F`. The shared store
+checker restricts writes to the output port. The Wasm proof transports
+that restriction to the actual 32-bit addresses, including intermediate
+stores in a helper. With a mapped weight span disjoint from the output,
+no such store targets the weights. Quiet runtime calls still require
+their frame contract.
+
+`linked_run_F` uses `Placed` and `WasmFits` for the invocation and
+`MeetsRW` for execution on the truncated tree. Ingestion checks both
+definitions against the original bytes. Linked transfers read the
+reported signed component bounds from the resulting heap. A pipeline
+requires both linked stages and the declared placement and frame
+premises. Accelerator success still requires a device discrepancy
+contract for an end-to-end error bound. The physical mapping, device
+implementation and host behavior remain external.
 
 A linked row records the Wasm ABI, argument locals, runtime roles and
 premises. Ingestion checks `carries_F` against the symbol bytes and

@@ -10,6 +10,7 @@ pub(super) fn render_inputs(
 ) -> Result<crate::verbs::lean_evidence::sampling::RenderInputs, String> {
     entry::render_inputs(target, bytes)
 }
+pub(super) use entry::crew_inputs;
 use super::{lean_list, Destination, Projection, Theorem};
 use hale_frontend::snapshot::Snapshot;
 use hale_model::{ApplicationModel, FunctionKind};

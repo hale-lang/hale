@@ -253,6 +253,7 @@ private def fixed : Term → Bool
 private inductive InputFrame where
   | node (tag : Nat) (fields : List Bool)
   | update
+  | prepend
   | words
 
 private def InputFrame.isWords : InputFrame → Bool
@@ -276,6 +277,25 @@ private def updateStep (c : Code) (s : Frame) (e : Event) :
   | .store a k v => return (none,← put s a k v)
   | _ => none
 
+-- Prepend builds one fresh row whose link is the original immutable
+-- history. Only the actual copier may consume it. Neither an unlinked
+-- allocation nor a recursive result can stand in for the history.
+private def prependStep (c : Code) (s : Frame) : Event → Option (Option Cell × Frame)
+  | .store a k v => do
+    guard s.result.isNone
+    return (none,← put s a k v)
+  | .call f args [] => do
+    if (c.roles.lookup f).isSome then return ← call c s f args
+    let some g := c.copy | none
+    guard (f == g && s.result.isNone)
+    let [row,a] := args | none
+    let some .arena := s.get a | none
+    let r ← inspect c.output s (← s.get row)
+    let some .held := r.link | none
+    guard (s.writes.length == 2+r.fields.length)
+    return (some .copied,{s with result := some (.resume [] (some (r.tag,r.fields)))})
+  | _ => none
+
 -- A word helper has no pointer inputs, memory effects or recursive
 -- calls. Inlining can create a child of the current scratch arena.
 -- The child inherits the caller setting and must close first.
@@ -283,6 +303,7 @@ private def InputFrame.step (input : InputFrame) (c : Code) (s : Frame) (e : Eve
     Option (Option Cell × Frame) := do
   if let .node tag fs := input then return ← Spine.step c tag fs s e
   if let .update := input then return ← updateStep c s e
+  if let .prepend := input then return ← prependStep c s e
   let .call f args [] := e | none
   match ← c.roles.lookup f, args with
   | .alloc, _ => none
@@ -302,6 +323,7 @@ private def follow (c : Code) (input : InputFrame) : Tree → Frame → Plan
     else
       match input,c.copy,s.get v,s.result with
       | .node ..,some _,some .copied,some result => result
+      | .prepend,_,some .copied,some result@(.resume [] (some _)) => result
       | .update,_,some .copied,some result@(.resume _ (some _)) => result
       | .node ..,none,some a,none | .update,_,some a,none =>
         match finish c.output s a with
@@ -409,6 +431,20 @@ def readUpdate (b : Bytes) (name : List Nat) (worker : Entry) : Option Plan := d
   let args := [Cell.arena,.scalar (.arg 0),.held] ++
     (List.range n).map fun j => .scalar (.arg (j+1))
   readFrame b f ⟨g,some h,roles,worker.output⟩ 0 .update args
+
+-- A direct constructor takes exactly one word and the old history.
+-- There is no trimming worker, and the copy still runs with the
+-- reversed arena ABI on the freshly assembled image.
+def readPrepend (b : Bytes) (name : List Nat) (worker : Entry) : Option Plan := do
+  guard (worker.forwarded == 0 && worker.input == worker.output && name == worker.name)
+  let m ← openModule b
+  let f ← privateIndex b name
+  let g ← privateIndex b worker.copier
+  let roles ← Trace.roles b
+  guard (f != g && [f,g].all fun i => (roles.lookup (i : Int)).isNone)
+  let _ ← entryBody m f [96,3,127,126,127,1,127]
+  let _ ← entryBody m g [96,2,127,127,1,127]
+  readFrame b f ⟨f,some g,roles,worker.output⟩ 0 .prepend [.arena,.scalar (.arg 0),.held]
 
 -- The kernel already checks the copier on every constructor. Keep
 -- exactly the plans forwarding the same tag and each field in place.

@@ -133,3 +133,61 @@ fn carried_state_checks_the_member_and_every_recursive_update() {
     args[2] = Value::Construct(guard.family, 1, vec![Value::Lit(1), args[2].clone()]);
     assert!(state_guard(&p, member).is_none());
 }
+
+#[test]
+fn direct_history_follows_the_selected_read_and_the_old_tail() {
+    use hale_types::proof::structural::spine::Stream;
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/lean/verification/sliding_window.hl");
+    let snap = Snapshot::load(
+        &file,
+        LoadMode::WholeSeed,
+        &Disk,
+        Config::check(true, false),
+    )
+    .ok()
+    .unwrap();
+    let mut p = snap
+        .demand_model()
+        .unwrap()
+        .analyses
+        .proof_bodies
+        .structural
+        .clone();
+    let id = |name: &str| *p.symbols.iter().find(|(s, _)| s.ends_with(name)).unwrap().1;
+    let (member, worker, update, query) = (id("windowed"), id("stream"), id("put"), id("at"));
+    assert!(state_guard(&p, member).is_none());
+    let flow = Stream::direct(&p, member).unwrap();
+    assert_eq!(
+        (flow.worker, flow.update, flow.query.query),
+        (worker, update, query)
+    );
+    assert_eq!(flow.helper, None);
+    assert!(flow.initial.is_empty());
+    assert_eq!(flow.arms[7].update, Some(vec![Value::Slot(4)]));
+    assert_eq!(flow.arms[8].query, Some(vec![Value::Slot(4)]));
+    assert!(Stream::direct(&p, p.symbols["checkedWindowed"]).is_none());
+
+    let orig = p.functions[update].equations.clone();
+    let Ok(Equations::Return(Value::Construct(_, _, fields))) = &mut p.functions[update].equations
+    else {
+        panic!()
+    };
+    fields[1] = Value::Construct(flow.state, flow.empty, vec![]);
+    assert!(Stream::direct(&p, member).is_none());
+    p.functions[update].equations = orig;
+    let Ok(Equations::Cases(cases)) = &mut p.functions[worker].equations else {
+        panic!()
+    };
+    let Value::Branch(_, _, _, allowed) = &mut cases[8] else {
+        panic!()
+    };
+    let Value::Branch(_, operands, _, _) = allowed.as_mut() else {
+        panic!()
+    };
+    let Value::Apply(_, args) = &mut operands[0] else {
+        panic!()
+    };
+    args[1] = Value::Slot(3);
+    assert!(Stream::direct(&p, member).is_none());
+}

@@ -44,6 +44,8 @@ mod wasm_record;
 mod finite_entries;
 #[path = "verification/table_entries.rs"]
 mod table_entries;
+#[path = "verification/native_crew.rs"]
+mod native_crew;
 #[path = "verification/native_render.rs"]
 mod native_render;
 #[path = "verification/word_bits.rs"]
@@ -70,6 +72,8 @@ mod wasm_reference;
 mod wasm_structural;
 #[path = "verification/wasm_render.rs"]
 mod wasm_render;
+#[path = "verification/wasm_quantized.rs"]
+mod wasm_quantized;
 use super::{lake, repo, run, scratch};
 use std::{
     fs,

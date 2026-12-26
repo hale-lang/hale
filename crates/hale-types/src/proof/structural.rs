@@ -435,6 +435,8 @@ pub struct Capacity {
     pub input: usize,
     pub result: usize,
     pub tails: Vec<Option<usize>>,
+    /// Direct constructor helpers unfolded in the limiting traversal.
+    pub constructors: BTreeSet<usize>,
 }
 
 /// A reversible view of each emitted cell. The terminal itself is
@@ -556,25 +558,57 @@ impl Capacity {
             input,
             result,
             tails,
+            constructors: BTreeSet::new(),
         };
+        c.check_rows(ir, rows, with_state, &Value::Slot(1))
+    }
+
+    // Share the exact same constructor and budget checks for the
+    // public bound and the internal extents used in indexed lookups.
+    fn check_rows(
+        mut self,
+        ir: &Program,
+        rows: &[Value],
+        helpers: bool,
+        available: &Value,
+    ) -> Option<Self> {
         let mut spends = false;
         for v in rows {
-            if !c.bound(v, false, &mut spends) {
+            let expanded;
+            let row = if helpers {
+                expanded = expose(ir, self.limiter, v, &mut self.constructors)?;
+                &expanded
+            } else {
+                v
+            };
+            if !self.bound(row, available, false, &mut spends) {
                 return None;
             }
         }
-        spends.then_some(c)
+        spends.then_some(self)
+    }
+
+    // For a prepend, one slot is already charged. The caller proves
+    // n != 0. Each emission in the tail must additionally establish
+    // n - 1 != 0 before instantiating the induction hypothesis there.
+    fn reserve_one(self, ir: &Program) -> Option<Self> {
+        let Equations::Cases(rows) = ir.functions[self.limiter].equations.as_ref().ok()? else {
+            return None;
+        };
+        let rest = Value::Binary(Op::Sub, Value::Slot(1).into(), Value::Lit(1).into());
+        self.check_rows(ir, rows, true, &rest)
     }
 
     // A recursive emission needs an available slot and must pass one
     // less to a child. Traversing without emitting may reuse the budget.
-    fn bound(&self, v: &Value, positive: bool, spends: &mut bool) -> bool {
+    fn bound(&self, v: &Value, available: &Value, positive: bool, spends: &mut bool) -> bool {
         use Value::*;
         match v {
             Branch(op, test, yes, no) => {
-                let check =
-                    *op == Compare::Eq && matches!(**test, [Slot(1), Lit(0)] | [Lit(0), Slot(1)]);
-                self.bound(yes, positive, spends) && self.bound(no, positive || check, spends)
+                let check = *op == Compare::Eq
+                    && matches!(&**test, [a, Lit(0)] | [Lit(0), a] if a == available);
+                self.bound(yes, available, positive, spends)
+                    && self.bound(no, available, positive || check, spends)
             }
             Apply(i, args) => {
                 *i == self.limiter && matches!(args.as_slice(), [Slot(_), Slot(1), ..])
@@ -595,6 +629,38 @@ impl Capacity {
             }
             _ => false,
         }
+    }
+}
+
+// Expose only a direct constructor with positional fields. Replay
+// unfolds the corresponding definition in the capacity induction.
+fn expose(ir: &Program, i: usize, v: &Value, names: &mut BTreeSet<usize>) -> Option<Value> {
+    match v {
+        Value::Branch(op, test, x, y) => Some(Value::Branch(
+            *op,
+            test.clone(),
+            expose(ir, i, x, names)?.into(),
+            expose(ir, i, y, names)?.into(),
+        )),
+        Value::Apply(j, xs) if *j != i => {
+            let Equations::Return(Value::Construct(k, tag, fields)) =
+                ir.functions[*j].equations.as_ref().ok()?
+            else {
+                return None;
+            };
+            let actual = fields
+                .iter()
+                .map(|field| {
+                    let Value::Slot(pos) = field else {
+                        return None;
+                    };
+                    xs.get(*pos).cloned()
+                })
+                .collect::<Option<_>>()?;
+            names.insert(*j);
+            Some(Value::Construct(*k, *tag, actual))
+        }
+        _ => Some(v.clone()),
     }
 }
 
@@ -812,7 +878,7 @@ pub(super) fn try_refinement<'a>(
             }
             visit(ir, f, &mut proof.order, &mut active)?;
             let mut exhausted = None;
-            let lemma = reduce::discover(ir, f, spec, &mut proof.order)
+            let lemma = reduce::discover_with_search(ir, f, spec, &mut proof.order, batch.search)
                 .or_else(|why| {
                     let rows = batch.reuse.hints.get_or_init(|| hints(model, table, ir, false));
                     reduce::rewrite::search(ir, f, spec, &mut proof.order, rows)

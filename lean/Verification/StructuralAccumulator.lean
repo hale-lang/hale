@@ -15,24 +15,28 @@ private structure Accumulator where
   -- Only an updating worker can invoke a separate lookup.
   lookup : Option (Nat × Query)
 
--- A call that moves to the next input has to finish a fresh state
--- record first. Remove its blocks from the caller's writable sites.
--- An unused output allocation may have been hoisted above this call.
-private def advanceState (q : Query) (s : Frame) (args : List Term) :
-    Option (Option Cell × Frame) := do
-  guard (!s.child && s.result.isNone && args.length == s.args.length)
-  let arena::tail::head::words := args | none
-  let some .arena := s.get arena | none
-  let some .child := s.get tail | none
-  let r ← inspect q.layout s (← s.get head)
+-- Finish a fresh state record and retire its two writable blocks.
+-- Keep an unused output allocation hoisted above the update.
+private def takeHead (layout : Layout) (s : Frame) (head : Term) :
+    Option (Nat × Term × Frame) := do
+  let r ← inspect layout s (← s.get head)
   let some .held := r.link | none
   let [some w, none] := r.fields | none
   guard (s.writes.length == 4)
   let sites := s.sites.map fun v => match v with
     | some (.block i _) => if i == r.wrapper || i == r.payload then none else v
     | _ => v
+  return (r.tag,w,{s with sites, writes := []})
+
+private def advanceState (q : Query) (s : Frame) (args : List Term) :
+    Option (Option Cell × Frame) := do
+  guard (!s.child && s.result.isNone && args.length == s.args.length)
+  let arena::tail::head::words := args | none
+  let some .arena := s.get arena | none
+  let some .child := s.get tail | none
+  let (tag,w,next) ← takeHead q.layout s head
   let more ← words.mapM (scalar s)
-  return (some .result, {s with sites, child := true, writes := [], arguments := .lit r.tag :: w :: more})
+  return (some .result, {next with child := true, arguments := .lit tag :: w :: more})
 
 -- Query calls return the same scalar only at the very same immutable
 -- pointer and key. The new state is not visible until the recursive call.

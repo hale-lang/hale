@@ -87,6 +87,22 @@ pub(super) fn render_inputs(
     command::raster::inputs(target, bytes)
 }
 
+/// The same for a command with workers: the definitions of its package
+/// and the names of the functions they were read from.
+pub(in crate::verbs::check::lean) fn crew_inputs(
+    target: TargetSpec,
+    bytes: &[u8],
+    row: &serde_json::Value,
+) -> Result<
+    (
+        Vec<crate::verbs::lean_evidence::sampling::CrewInput>,
+        serde_json::Value,
+    ),
+    String,
+> {
+    command::crew::inputs(target, bytes, row)
+}
+
 fn window<'a>(
     target: TargetSpec,
     bytes: &'a [u8],
@@ -1546,14 +1562,27 @@ theorem {label}_bytes : noHost linked_{f} ∧
     );
     wasm_keyed::emit(&keyed, &mut text, &mut entries, &mut bindings);
     let (buffers, linked_buffers) = buffer::emit(&arrays, model, target, &bytes, &mut text)?;
-    let (quantized_transfers, linked_mapped, linked_pipelines) = buffer::quantized::emit(
-        &linked_buffers,
-        model,
-        transfers,
-        mapped_weights,
-        buffer_pipelines,
-        &mut text,
-    )?;
+    let (quantized_transfers, linked_mapped, linked_pipelines) = if wasm {
+        buffer::quantized::emit_with_runs(
+            &linked_buffers,
+            model,
+            transfers,
+            mapped_weights,
+            buffer_pipelines,
+            true,
+            buffer::wasm::emit_run,
+            &mut text,
+        )?
+    } else {
+        buffer::quantized::emit(
+            &linked_buffers,
+            model,
+            transfers,
+            mapped_weights,
+            buffer_pipelines,
+            &mut text,
+        )?
+    };
     let components = if recursive {
         command::program::spine::emit(
             checks, table, theorems, &bytes, &mut text, &mut entries, &mut bindings,

@@ -420,7 +420,7 @@ impl Selection<'_> {
         for i in [row.entry, row.reference] {
             visit(self.ir, i, order, &mut BTreeSet::new()).ok()?;
         }
-        reduce::discover(self.ir, row.entry, row.reference, order)
+        reduce::discover_with_search(self.ir, row.entry, row.reference, order, true)
             .ok()
             .or_else(|| {
                 reduce::rewrite::seed(self.ir, row.entry, row.reference, order, &self.candidates)

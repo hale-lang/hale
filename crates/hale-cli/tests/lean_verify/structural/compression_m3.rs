@@ -156,6 +156,11 @@ fn sliding_window_and_single_pass_decoder_preserve_bounds_and_malformed_preceden
     let proof = check(&dir, &src);
     assert!(proof.contains("namespace Cut_fold_"));
     assert!(proof.contains("theorem c_0_capacity_bytes"));
+    // The retained prefix is bounded even when its unmasked words
+    // cannot be stored as bytes without a separate premise.
+    assert!(proof.contains("theorem c_1_capacity :"));
+    assert!(proof.contains("theorem c_1_capacity_buffer :"));
+    assert!(!proof.contains("theorem c_1_capacity_bytes :"));
     assert!(proof.contains("theorem c_5_capacity_bytes"));
     // The one-pass member bounds the two-pass reference. Raw literal
     // operands are words, so this bound alone cannot justify byte stores.
@@ -168,6 +173,7 @@ fn sliding_window_and_single_pass_decoder_preserve_bounds_and_malformed_preceden
         let row = proof.lines().find(|l| l.starts_with(&format!("theorem c_{ordinal}_projection "))).unwrap();
         assert!(row.contains("Makes source (.call"));
         assert!(row.contains("y3 = x2 ∧ (x2 = (0#64) → y2 ="));
+        assert!(row.contains("historySpan_") && row.contains(" y2 ≤ x2.toNat"));
     }
     assert!(proof.contains("theorem c_18_capacity_bytes"));
     assert!(proof.contains("theorem c_19_capacity_bytes"));
@@ -545,6 +551,36 @@ fn history_invariants_follow_the_control_input_across_nested_calls() {
     let other = check(&dir, &by_sample);
     assert!(other.contains("theorem c_0_projection "));
     assert!(!other.contains("theorem invariant_"));
+}
+
+#[test]
+fn history_length_requires_room_for_the_new_head() {
+    let dir = scratch("journal-history-size");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/replay_journal.hl")).unwrap();
+    let bounded = src
+        .replace("== 17", "== 0")
+        .replace("phase + 1", "phase - 1");
+    let proof = check(&dir, &bounded);
+    let projection = proof
+        .lines()
+        .find(|l| l.starts_with("theorem c_1_projection "))
+        .unwrap();
+    assert!(projection.contains("historySpan_1 y2 ≤ x2.toNat"));
+    assert!(proof.contains("theorem c_1_capacity :"));
+    audit_clean(&dir, "pkg", "bounded", 2);
+
+    // A nonzero pause value has no unsigned capacity interpretation.
+    // With a late trim, the first two updates at limit one yield two
+    // entries. The reset and the independent output bound still hold.
+    let over = bounded.replace("phase - 1 == 0", "phase - 1 == 1");
+    assert_ne!(bounded, over);
+    for control in [src, over] {
+        let proof = check(&dir, &control);
+        assert!(proof.contains("theorem invariant_1 "));
+        assert!(proof.contains("theorem c_1_capacity :"));
+        assert!(!proof.contains("historySpan_"));
+    }
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

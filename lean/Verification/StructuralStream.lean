@@ -15,6 +15,7 @@ structure Stream where
 inductive StreamCall (α : Type) where
   | query (args : List α)
   | update (args : List α)
+  | prepend (tag : Nat) (head : α)
   | word (args : List α)
   deriving DecidableEq, Repr
 
@@ -28,6 +29,7 @@ inductive StreamPlan where
 def StreamCall.eval (xs : List W) : StreamCall Term → StreamCall W
   | .query args => .query (args.map (Term.eval 128 (fun _ => 8) (environment xs)))
   | .update args => .update (args.map (Term.eval 128 (fun _ => 8) (environment xs)))
+  | .prepend tag head => .prepend tag (head.eval 128 (fun _ => 8) (environment xs))
   | .word args => .word (args.map (Term.eval 128 (fun _ => 8) (environment xs)))
 
 def evalStream (xs : List W) : StreamPlan → Option (List (StreamCall W) × Action)
@@ -45,7 +47,11 @@ private structure StreamCode where
   code : Code
   query : Nat
   update : Nat
-  word : Nat
+  word : Option Nat
+  historyCopy : Option (Nat × Layout)
+
+private def StreamCode.isWord (c : StreamCode) (f : Int) : Bool :=
+  c.word.any fun i => f == i
 
 private structure StreamFrame where
   frame : Frame
@@ -70,7 +76,7 @@ private def helper (c : StreamCode) (s : StreamFrame) (f : Int) (args : List Ter
     guard (s.readArgs.all (· == xs))
     return (some (.scalar (.arg (t.args.length-2))),
       {s with readArgs := some xs, events := .query xs :: s.events})
-  if f == c.word then
+  if c.isWord f then
     guard (!s.hasWord)
     let xs ← rest.mapM (scalar t)
     return (some (.scalar (.arg (t.args.length-1))),
@@ -94,8 +100,20 @@ private def streamStep (c : StreamCode) (tag : Nat) (fs : List Bool) (s : Stream
     (e : Event) : Option (Option Cell × StreamFrame) := do
   let t := s.frame
   if let .call f args [] := e then
-    if f == c.query || f == c.update || f == c.word || f == c.code.self then
+    if f == c.query || f == c.update || c.isWord f || f == c.code.self then
       return ← helper c s f args
+    -- An inlined constructor calls the history copier itself. Check
+    -- the stored head and old link before retiring the writable blocks.
+    -- As for a named update, only this call site can supply the next
+    -- recursive history. No invocation of the update is inferred.
+    if let some (g,layout) := c.historyCopy then
+      if f == g then
+        guard (!t.child && t.result.isNone && s.updated.isNone)
+        let [head,a] := args | none
+        let some .arena := t.get a | none
+        let (j,w,next) ← takeHead layout t head
+        let events := StreamCall.prepend j w :: s.events
+        return (none,{s with frame := next, updated := some t.sites.length, events})
     -- An inlined expression may create and immediately release an
     -- unused scratch scope. Only the exact handle of the preceding
     -- event may close it without a set, under a live configured parent.
@@ -154,7 +172,7 @@ def readStream (b : Bytes) (s : Stream) (tag : Nat) : Option StreamPlan := do
   let e := s.worker
   let n := e.forwarded
   let k := s.history.forwarded
-  guard (0 < n && n ≤ 29 && 0 < k && k ≤ 29 && s.query.arity ≤ 30 && s.word.arity ≤ 31)
+  guard (0 < n && n ≤ 29 && k ≤ 29 && s.query.arity ≤ 30 && s.word.arity ≤ 31)
   let fields ← e.input[tag]?
   guard (fields.isEmpty || fields == [true] || fields == [false,true])
   let m ← openModule b
@@ -162,22 +180,37 @@ def readStream (b : Bytes) (s : Stream) (tag : Nat) : Option StreamPlan := do
   let g ← privateIndex b e.copier
   let q ← privateIndex b s.query.name
   let u ← privateIndex b s.update
-  let w ← privateIndex b s.word.name
+  -- An absent word helper has no target index. It cannot authorize a
+  -- call, even if the module happens to contain an unnamed function.
+  let w ← if s.word.name.isEmpty then do
+    guard (s.word.arity == 0)
+    pure none
+  else do
+    let i ← privateIndex b s.word.name
+    let _ ← entryBody m i ([96,1+s.word.arity,127] ++ List.replicate s.word.arity 126 ++ [1,126])
+    pure (some i)
   let rt ← Trace.roles b
-  let ids := [f,g,q,u,w]
+  let historyCopy ← if k == 0 then do
+    guard (s.update == s.history.name && s.history.input == s.history.output)
+    let i ← privateIndex b s.history.copier
+    -- A shared output copier cannot distinguish the two destinations.
+    if i == g then pure none else do
+      let _ ← entryBody m i [96,2,127,127,1,127]
+      pure (some (i,s.history.output))
+  else pure none
+  let ids := [f,g,q,u] ++ w.toList ++ (historyCopy.map Prod.fst).toList
   guard (ids.eraseDups.length == ids.length && ids.all fun i => (rt.lookup (i : Int)).isNone)
   let _ ← entryBody m f ([96,3+n,127,127,126,127] ++ List.replicate (n-1) 126 ++ [1,127])
   let _ ← entryBody m g [96,2,127,127,1,127]
   let _ ← entryBody m q ([96,2+s.query.arity,127,127] ++ List.replicate s.query.arity 126 ++ [1,126])
   let _ ← entryBody m u ([96,3+k,127,126,127] ++ List.replicate k 126 ++ [1,127])
-  let _ ← entryBody m w ([96,1+s.word.arity,127] ++ List.replicate s.word.arity 126 ++ [1,126])
   let create := rt.findSome? fun (i,r) => match r with
     | .create => some i.toNat
     | _ => none
   let tree ← Trace.structuralBody b f [0] create
   let args := [Cell.arena,.wrapper,.scalar (.arg 1),.held] ++
     (List.range (n-1)).map fun j => .scalar (.arg (j+2))
-  return streamWalk ⟨⟨f,some g,rt,e.output⟩,q,u,w⟩ tag fields tree {frame := {args}}
+  return streamWalk ⟨⟨f,some g,rt,e.output⟩,q,u,w,historyCopy⟩ tag fields tree {frame := {args}}
 
 def streamPlan (b : Bytes) (s : Stream) (tag : Nat) : StreamPlan :=
   (readStream b s tag).getD .reject
@@ -196,6 +229,10 @@ inductive Calls (b : Bytes) (s : Stream) (state : Image) (readValue wordValue : 
     Updates b s.update s.history args state next →
     Calls b s state readValue wordValue rest none →
     Calls b s state readValue wordValue (.update args :: rest) (some next)
+  | prepend {tag head rest next} :
+    Runs b s.history .copy ((Row.mk tag [some head,none]).image state) next →
+    Calls b s state readValue wordValue rest none →
+    Calls b s state readValue wordValue (.prepend tag head :: rest) (some next)
   | word {args rest next} :
     act args ((readWords b s.word.name s.word.arity).getD .reject) =
       some (.stop ⟨0,[some wordValue]⟩) →
