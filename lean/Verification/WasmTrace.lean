@@ -93,6 +93,11 @@ private def jumpTable (b : Bytes) (p : Nat) : Option (List Nat × Nat × Nat) :=
   let (last,next) ← read b at_
   return (arms.reverse,last,next)
 
+private def memoryOperand (b : Bytes) (p maxAlign : Nat) : Option (Nat × Nat) := do
+  let (align,q) ← read b p
+  guard (align ≤ maxAlign)
+  read b q
+
 private def immediate (b : Bytes) (op p : Nat) : Option (Nat × Nat) := do
   if op == 0x0e then return (0,(← jumpTable b p).2.2)
   if [0x02,0x0c,0x0d,0x10,0x20,0x21,0x22,0x23,0x24].contains op then return ← read b p
@@ -102,9 +107,8 @@ private def immediate (b : Bytes) (op p : Nat) : Option (Nat × Nat) := do
     let sign := if byte b (q-1) < 64 then 0 else (2^(7*(q-p))) % (2^bits)
     return ((v+2^bits-sign) % (2^bits),q)
   if [0x28,0x29,0x36,0x37,0x2d,0x3a].contains op then
-    let (align,q) ← read b p
-    guard (align ≤ (if op == 0x28 || op == 0x36 then 2 else if op == 0x2d || op == 0x3a then 0 else 3))
-    return ← read b q
+    let maxAlign := if op == 0x28 || op == 0x36 then 2 else if op == 0x2d || op == 0x3a then 0 else 3
+    return ← memoryOperand b p maxAlign
   guard ([0x00,0x0f,0x47,0x45,0x6a,0x6b,0x01,0x0b,0x1a,0x1b,0x50,0x51,0x52,0x53,0x55,0x57,0x59,0x7c,0x7d,0x7e,0x86].contains op)
   return (0,p)
 
@@ -115,8 +119,9 @@ private def operand (structural : Bool) (b : Bytes) (op p : Nat) : Option (Nat �
   match immediate b op p with
   | some args => some args
   | none =>
-    -- The two unsigned byte loads have identical memory operands.
-    if structural && op == 0x31 then immediate b 0x2d p
+    -- i64.load8_u and i64.load16_u use the same memory operand
+    -- format but admit different alignment exponents.
+    if structural && (op == 0x31 || op == 0x33) then memoryOperand b p (if op == 0x31 then 0 else 1)
     else if structural && [0x46,0x54,0x56,0x58,0x5a,0x81,0x82,0x83,0x84,0x85,0x88,0xa7,0xad].contains op then some (0,p)
     else none
 
@@ -309,11 +314,12 @@ private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Opti
   if op == 0x21 || op == 0x22 then
     guard (y.ty == (← s.locals[a]?).ty)
     return .go {t with locals := s.locals.set a y, stack := if op == 0x21 then ys else s.stack}
-  if op == 0x28 || op == 0x29 || op == 0x2d || op == 0x31 then
+  if op == 0x28 || op == 0x29 || op == 0x2d || op == 0x31 || op == 0x33 then
     let .ptr base := y | none
     if let .frame _ := base then none
-    if op == 0x31 then
-      return .emit (.load (base.offset a) 1) {t with site := s.site+1, stack := .word (.read s.site) :: ys}
+    if op == 0x31 || op == 0x33 then
+      let k := if op == 0x31 then 1 else 2
+      return .emit (.load (base.offset a) k) {t with site := s.site+1, stack := .word (.read s.site) :: ys}
     if op == 0x2d then
       return .emit (.load (base.offset a) 1) {t with
         site := s.site+1, bytes := s.site :: s.bytes, stack := .ptr (.read s.site) :: ys}
