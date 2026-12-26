@@ -87,6 +87,11 @@ pub(super) fn render_inputs(
     command::raster::inputs(target, bytes)
 }
 
+/// Whether a Wasm32 module's `main` keeps a binary64 local.
+pub(super) fn float_main(module: &[u8]) -> bool {
+    command::render::float_main(module)
+}
+
 /// The same for a command with workers: the definitions of its package
 /// and the names of the functions they were read from.
 pub(in crate::verbs::check::lean) fn crew_inputs(
@@ -1684,7 +1689,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
                 Some(row) => command::crew::emit(
                     model, row, &subjects, &mut checked, &mut proof, target, &bytes,
                 ),
-                None => command::render::emit(model, sampled, &subjects, &mut checked, &mut proof),
+                None => command::render::emit(
+                    model, sampled, &subjects, &mut checked, &mut proof, &bytes,
+                ),
             };
             match info {
                 Ok(info) => {

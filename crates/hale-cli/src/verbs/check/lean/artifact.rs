@@ -11,6 +11,11 @@ pub(super) fn render_inputs(
     entry::render_inputs(target, bytes)
 }
 pub(super) use entry::crew_inputs;
+
+/// Whether a Wasm32 module's `main` keeps a binary64 local.
+pub(super) fn float_main(module: &[u8]) -> bool {
+    entry::float_main(module)
+}
 use super::{lean_list, Destination, Projection, Theorem};
 use hale_frontend::snapshot::Snapshot;
 use hale_model::{ApplicationModel, FunctionKind};

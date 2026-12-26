@@ -7,7 +7,7 @@
 //! module. The readers in NativeCrew.lean and WasmCrew.lean say what the
 //! code sends, adds and prints, and one theorem for each worker and one
 //! for the handler compare it with the source.
-use super::raster::{libraries, numeric, shared, transfers};
+use super::raster::{binary64, libraries, numeric, shared, transfers};
 use super::*;
 use crate::verbs::lean_evidence::lean_list;
 use crate::verbs::lean_evidence::sampling::CrewInput;
@@ -211,6 +211,8 @@ pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
     let mut defs: Vec<CrewInput> = vec![];
     let mut code = vec![];
     let mut runs = BTreeMap::new();
+    // Whether a worker computes in binary64, which adds a premise to the row.
+    let mut float = false;
     let mut taken = BTreeMap::<String, usize>::new();
     let mut threads = vec![];
     let mut id = None;
@@ -238,6 +240,17 @@ pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
                 "List (Nat × Nat × Nat)",
                 program::constants(&symbols.file, &w, arm)?,
             ));
+            float |= binary64(w.bytes, arm);
+            // The binary64 constants an x86-64 `run` reads relative to its
+            // instruction pointer. ARM64 forms their addresses, which the
+            // data above covers.
+            if !arm {
+                defs.push((
+                    format!("crewFloats_{at}"),
+                    "List (Nat × Nat × Nat)",
+                    program::float_constants(&symbols.file, &w, arm)?,
+                ));
+            }
             runs.insert(locus.clone(), (at, cells));
         }
         let (at, cells) = runs[&locus].clone();
@@ -303,6 +316,11 @@ pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
     };
     let id = id.ok_or("a crew without workers")?;
     for (i, at, zero, starts, draws) in threads {
+        let arch = if arm {
+            arch.to_owned()
+        } else {
+            format!("(HaleRaster.Native.sys [] crewFloats_{at}).arch")
+        };
         defs.push((
             format!("crewThread_{i}"),
             "Option HaleRaster.Crew.Worked",
@@ -334,7 +352,11 @@ pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
     ));
     Ok((
         defs,
-        json!({"threads":code, "handler":handler, "subject":id}),
+        if float {
+            json!({"threads":code, "handler":handler, "subject":id, "arithmetic":"binary64"})
+        } else {
+            json!({"threads":code, "handler":handler, "subject":id})
+        },
     ))
 }
 
@@ -464,17 +486,27 @@ pub(in crate::verbs::check::lean::artifact::entry) fn emit(
         .ok_or("missing sample dimensions")?
         .len();
     let workers = out["crew"]["tasks"].as_array().map_or(0, Vec::len);
+    // A crew whose code is integer arithmetic proves, of each worker, that
+    // no cell of it computes in binary64; one in binary64 has that premise.
+    // The package's theorem then names its arithmetic on its own.
+    let float = code["arithmetic"] == "binary64";
+    let (works, staffed) = if float {
+        ("Works", "crew_thread_{i}")
+    } else {
+        ("WorksInteger", "crew_thread_{i}.works")
+    };
     let mut staff = String::from("trivial");
     for i in (0..workers).rev() {
-        staff = format!("⟨crew_thread_{i}, {staff}⟩");
+        let thread = staffed.replace("{i}", &i.to_string());
+        staff = format!("⟨{thread}, {staff}⟩");
     }
     for i in 0..workers {
         write!(
             text,
             "
 theorem crew_thread_{i} :
-    HaleRaster.Crew.Works {sweep} {proof}_output {axes} {entry}_{i} crewThread_{i} := by
-  unfold HaleRaster.Crew.Works
+    HaleRaster.Crew.{works} {sweep} {proof}_output {axes} {entry}_{i} crewThread_{i} := by
+  unfold HaleRaster.Crew.{works}
   first | decide +kernel | fail \"the linked code of worker {i} was not read as the source's task, or a summand differs from the source on a value of its draw\"
 "
         )

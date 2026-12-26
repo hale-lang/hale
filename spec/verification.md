@@ -2396,7 +2396,9 @@ kernel reads each from its bytes:
   counting the message, and printing the header and the cells at a count.
 * `crew_thread_i` compares a thread with its worker's task: the same
   cells, each answer used once, and for every answer below the bound the
-  reference's summand. `crew_collector` compares the handler with the
+  reference's summand. Of a crew whose code is integer arithmetic it is
+  `HaleRaster.Crew.WorksInteger`, which also has no cell compute in
+  binary64. `crew_collector` compares the handler with the
   source's. `HaleRaster.Crew.certified` concludes that every image these
   threads and this handler can print, in any order of their steps, is one
   the reference allows.
@@ -2699,18 +2701,107 @@ the draining flag among them, read zero, so no loop leaves early.
 distribution, the host's implementation of the output calls, and the
 runtime routines themselves.
 
-The native reader follows scalar integer instructions. A cell that
-uses floating-point arithmetic or a vector register, or that hands
-work to another thread, is not read. A command that is not read is
-left out of `artifact.command`, and `coverage.open_command` gives the
-reason. The standalone members keep their own refinements over every
-word input, which the command theorem does not replace.
+The native reader follows scalar integer instructions and, where the
+cells compute in binary64, the floating-point instructions below. A
+cell that hands work to another thread is read as a crew (below). A
+command that is not read is left out of `artifact.command`, and
+`coverage.open_command` gives the reason. The standalone members keep
+their own refinements over every word input, which the command theorem
+does not replace.
+
+**Cells that compute in binary64.** Where the loop that holds the
+cells has binary64 additions, subtractions, multiplications or
+divisions, the row's `arithmetic` is `binary64` and `command_rendered`
+is `HaleRaster.Float.Corresponds`: the statement the integer theorem
+makes, that on every valid tape the source command's events are the
+linked command's, which are the sweep's plan and output. Its reader is
+`HaleRaster.Native.readFloat`, applied to the same image, data and two
+numbers. The audit finds the arithmetic in the linked file again and
+holds the row to it.
+
+- The reader keeps the floating-point registers beside the integer
+  ones. On ARM64 it reads scalar FADD, FSUB, FMUL, FDIV, FMOV (an
+  immediate, a register, and between general and floating-point
+  registers), SCVTF, FCVTZS, and FCMP with FCSEL or a conditional
+  branch; the two-lane `.2D` forms of the arithmetic and SCVTF, DUP,
+  INS, FCMGE, FCMGT, BSL and FADDP; and loads and stores of 8 and 16
+  bytes in the frame. On x86-64 it reads the VEX scalar forms VADDSD,
+  VSUBSD, VMULSD, VDIVSD, VMOVSD, VMOVDDUP, VCVTSI2SD, VCVTTSD2SI,
+  VCMPSD and VBLENDVPD, VUCOMISD with a conditional jump, and VXORPS or
+  VXORPD of a register with itself. A constant read at a RIP
+  displacement is eight of the image's read-only bytes. Each lane of a
+  vector register is followed on its own, as a number, a word, or the
+  outcome of a comparison.
+- A cell is read once, with its draws as inputs, as an integer cell is.
+  The line it prints has to be a whole number made from a binary64
+  total: the draws' values added along a tree, each addition rounded,
+  scaled and offset with a rounding each, and the fraction dropped.
+  Each value added reads one draw. The tree is the code's own, a
+  running total or the sums of two lanes such as `(s0 + s1) + (s2 +
+  s3)`, and draws that compute the same function of their draw share
+  one shade.
+- A number stored to the frame is held to the integer reader's rules
+  for a slot: inside the frame, clear of the pushed registers, and on
+  exactly the bytes of any slot it meets. A slot an integer instruction
+  writes afterwards is the integer side's. Where the code runs on
+  numbers (the start, the code between cells, the teardown) such a
+  number is in the machine's memory as its bits. A zero has bits there
+  only where its sign is known, by IEEE 754's rules for the operation
+  that made it; one of unknown sign leaves its bytes unknown. After a
+  cell, only the slots it wrote are unknown. A cell whose frame address
+  could reach a call is not read in binary64.
+- The arithmetic is binary64's for finite results: each operation's
+  exact result rounded to the nearest value, a tie to the even one,
+  subnormal results included (`HaleRound.rndF`). An overflow has no
+  value, and neither has a conversion to a word outside the signed
+  range, where the machines differ. A cell that would make either has
+  no line, and the check fails.
+- The check, `HaleRaster.Float.agrees`, runs every cell at every value
+  of the draw. Each cell's own bounds are found by evaluation: `B`, the
+  largest size of a draw's value, and `η`, the largest distance of a
+  value, scaled, from the source's contribution. The print's offset has
+  to be a half, no sum or step of the print may overflow, the line has
+  to be in the signed range, and the error of the whole print has to be
+  below a half: `HaleRound.affineError` over the tree's `drift`, plus
+  `n * η`. Then the print is the source's whole sum exactly
+  (`HaleRaster.Float.cell_printed`).
+
+The row's `requires` adds one premise to the integer row's: binary64
+arithmetic rounds each result to the nearest value, a tie to the even
+one, in the default floating-point environment. The theorem is about
+the instructions of the linked file. It holds of a file built from
+another program that keeps the source's members, as
+`tests/lean/verification/rays-shaded.hl` keeps those of `rays.hl`: the
+source is verified against that program's file with `--lean-artifact`.
+Not read yet: the packed x86-64 forms a build for a host with them
+selects, Wasm32 SIMD, and a print whose scale or offset depends on a
+draw.
+
+On `wasm32` the same statement is made over
+`HaleWasm.RasterFloat.readCommand`, chosen where `main` keeps a binary64
+local: the integer reader refuses such a `main` outright. A local of
+type f64 holds the 64 bits of its number, as Wasm keeps it, so the
+locals at each cell are words, and a cell reads an f64 local as the
+binary64 value of its bits. The code between cells may make such a
+local from a constant (`f64.const`) or from a word
+(`f64.convert_i64_s`, positive zero for zero), both exact. In a cell the
+reader follows `f64.const`, `f64.add`, `f64.sub`, `f64.mul`, `f64.div`,
+`f64.convert_i64_s`, the four ordered comparisons, `select` on them, a
+`br_if` out of a block on them (each local the rest of the block wrote
+is the choice between its two values), and `i64.div_s` and `i64.shr_s`
+by a constant power of two. The line is the compiler's guarded
+conversion: the number kept in a local, its size tested against 2^63,
+`i64.trunc_f64_s` in range and the least word out of it. The reading
+has no line out of range, which the check rules out, so neither the
+trap nor the least word is ever printed by an accepted command. The
+audit finds the binary64 locals of `main` in the module again.
 
 **The numerical contract of a cell.** Where a package's visibility
 theorem is checked, a native package also carries `HaleRaster.Numeric`:
-what a cell that shades in floating point is held to. No reader
-supplies it from linked code yet, and `command_rendered` still refuses
-floating-point instructions. The contract is stated so that the
+what a cell that shades in floating point is held to. A linked
+binary64 cell (above) is held to the sweep's lines exactly, which is
+the stronger statement where it holds; no reader supplies `Errors`
+from linked code yet. The contract is stated so that the
 readers of each target, and a composition of cells, have one statement
 to meet.
 
@@ -2749,14 +2840,59 @@ The rounding is a model over the rationals. It leaves out a result
 that overflows, a result below the normal range, a NaN and the sign of
 a zero, and it takes the processor's default floating-point
 environment for granted. A proof that uses it has to keep its values
-in the normal range, or zero.
+in the normal range, or zero. The linked binary64 reading uses
+`HaleRound.rndF` instead, which rounds a result below the normal range
+to a multiple of the least subnormal value and gives an overflow no
+value, and it follows the sign of a zero where the code makes one.
+
+**Workers that compute in binary64.** On macOS ARM64 and Linux x86-64 a
+worker's `run` may compute each message's total in binary64, as
+`Int(total * 10.0 + 0.5)` over a `Float` total does. The integer source
+is then verified against the linked file of a program that keeps its
+members and its crew and only shades its workers in `Float`
+(`tests/lean/verification/ray_crew_shaded.hl`). The row's `arithmetic`
+and its `code` say `binary64`, and `requires` adds that binary64
+arithmetic rounds each result to the nearest value, a tie to the even
+one, in the default floating-point environment. The audit finds the
+code again in the file, so a package cannot leave the premise out. The
+package names its arithmetic without the file as well: in a crew whose
+`code` is integer arithmetic, `crew_thread_i` is
+`HaleRaster.Crew.WorksInteger`, which also shows that no cell of the
+worker computes in binary64. In a binary64 crew it is
+`HaleRaster.Crew.Works`, and an audit of the package alone holds each
+worker's theorem to the row's arithmetic.
+
+- The worker is read with the floating-point side of the cell reader.
+  `run` starts with the caller's numbers in the registers a call keeps,
+  which its prologue saves in its frame. A call keeps only those
+  registers' low 64 bits, so their upper lanes are not known at `run`'s
+  entry, after a call, or at a cell's start, and a two-lane read of one
+  is refused until the code writes it. A cell starts with the numbers
+  the loop gives it: a constant that is the same at every cell (checked
+  at each one), or an input of the cell in a register a call keeps or in
+  a slot of the frame, whose number the code between cells computes from
+  the words and numbers of the cell before. A cell reads no other number.
+  A call, and a quiet call on one side of a test only, leaves only the
+  registers a call keeps. On the two sides of a test, a word that
+  differs is unknown after them.
+- The total of a message is a number with its fraction dropped: the
+  cell's sum of its draws' values, scaled and offset. The comparison of
+  a cell that computes in binary64 (`HaleRaster.Float.cellFit`) holds at
+  the coordinates the cell sends, so the total is the source's integer
+  total of the draws' contributions on every answer (`cell_printed`).
+  `crew_thread_i` is `HaleRaster.Crew.Works`, the integer crew's
+  without its last part, and `crew_collector` and `command_rendered` are
+  the integer crew's, so every image the workers can print, in any order,
+  is one the reference allows.
+- Wasm32 workers in binary64 are not read yet.
 
 **Several workers that shade in floating point.** A crew's package
 whose sweep has a checked visibility theorem also carries
 `HaleIR.Sampling.Fleet.Crew.Near`, the numerical form of the crew
-theorem, on every target. As with the contract of one cell, no reader
-supplies a shaded worker from linked code yet. The integer crews are
-still held to the reference word for word.
+theorem, on every target. A binary64 worker as above is held to the
+reference word for word, because its rounding stays within half a level.
+`Crew.Near` is for a print whose rounding does not, and no reader
+supplies such a worker from linked code yet.
 
 - `Crew.Near` asks of each job that its word, as a signed integer, is
   within the job's tolerance of the exact contribution of its answers
@@ -8035,6 +8171,30 @@ the observation is the complete returned image.
   imported inductive types using arbitrary field variables. An
   evidence label binds each entry, its assumptions and the binding row.
   An absent member prevents group credit.
+
+If a projected word sequence has an unconditional
+`structural_projections[].word_fit` proof, a recursive image binding
+can carry `returned_bytes`. It records that range root, the nonterminal
+constructor tag and the zero-based position of its recursive child.
+The other field holds the word. This is an observation of the same
+image as the execution conjunct and can coexist with a count.
+
+The kernel checks that narrowing the emitted words to eight bits,
+widening them back to 64 bits and rebuilding the constructors around
+the unchanged terminal gives exactly the returned image. The general
+`imageFromBytes` lemma uses the reversible view and induction over
+the words. At each cell the range proof justifies the conversion.
+Ingestion reconstructs the equation from the member and its reference,
+checks the field order on arbitrary constructor arguments and requires
+the range and reconstruction dependencies. A proof using nine bits
+does not establish the requested observation.
+
+For example, `literal_run.hl` recovers normalized octets through the
+retained writer and reader. In `headers.hl` the consistency masks fit,
+while the lengths may exceed 255. A terminal can still carry a wide
+status or code. The field gives no evidence of a physical byte buffer,
+a capacity argument, allocation success or a store. A partial binding
+keeps its original member scope.
 
 A straight-line map with several input or output words can instead
 use bit comparison. The source projection reduces pure helpers by

@@ -51,6 +51,9 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         let streaming = row["observation"] == "stateful-recursive-image";
         let wrapped = row["observation"] == "wrapped-recursive-image";
         let initialized = row["observation"] == "initialized-recursive-image";
+        if row.get("returned_bytes").is_some() && (!structural || scalar || streaming) {
+            return Err(format!("unexpected returned bytes for {root}"));
+        }
         if row.get("map_size").is_some() && (scalar || streaming) {
             return Err(format!("unexpected map size for {root}"));
         }
@@ -668,6 +671,49 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
                 return Err(format!("map size mismatch for {root}"));
             }
             limit = format!(" ∧ {}", map.result(&source, "x", &format!("x{extra}")));
+        }
+        if let Some(observation) = row.get("returned_bytes") {
+            // This is a property of the returned constructor image,
+            // independent of any physical destination or caller budget.
+            let fit = super::byte_output::word_fit(&projection["word_fit"], id)?;
+            let tag = observation["tag"].as_u64().ok_or("missing byte cell tag")?;
+            let tail = observation["tail"]
+                .as_u64()
+                .filter(|v| *v <= 1)
+                .ok_or("missing byte cell tail")?;
+            if bound.is_some()
+                || !fit.members.contains(&i)
+                || fit.reference != r
+                || fit.arguments != arguments as u64 + 1
+                || *observation != serde_json::json!({"word_fit":fit.theorem,"tag":tag,"tail":tail})
+                || !uses.proof_uses.contains(fit.theorem)
+                || !uses
+                    .proof_uses
+                    .contains("HaleIR.Structural.Output.imageFromBytes")
+            {
+                return Err(format!("returned byte proof mismatch for {root}"));
+            }
+            let image = format!("{ns}.Output.image");
+            let fields = if tail == 1 {
+                ".word w, .ref t"
+            } else {
+                ".ref t, .word w"
+            };
+            let cell = format!("(fun w t => HaleWasm.Heap.Image.node {tag} [{fields}])");
+            let result = format!("({source}.f{r} x{extra})");
+            writeln!(
+                tests,
+                "
+example : {source}.stream.words = {source}.words := rfl
+example : {source}.stream.terminal = {source}.terminal := rfl
+example : ∀ w t, {image} ({source}.stream.cons w t) = {cell} w ({image} t) := fun _ _ => rfl"
+            )
+            .unwrap();
+            limit = format!(
+                " ∧ (({source}.words {result}).map (fun w => BitVec.ofNat 8 w.toNat)).foldr
+              (fun b t => {cell} (BitVec.ofNat 64 b.toNat) t)
+              ({image} ({source}.terminal {result})) = {image} {result}{limit}"
+            );
         }
         if let Some(peer) = row.get("reader_comparison") {
             if forwarded != 1 || limit.is_empty() {

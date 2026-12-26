@@ -159,6 +159,18 @@ pub(in crate::verbs) fn linked(index: usize, row: &Value) -> Value {
     })
 }
 
+/// The Wasm32 row of a command whose cells compute in binary64: the
+/// integer row, with the arithmetic named and the premise it adds.
+pub(in crate::verbs) fn linked_float(index: usize, row: &Value) -> Value {
+    let mut contract = linked(index, row);
+    contract["arithmetic"] = json!("binary64");
+    contract["requires"]
+        .as_array_mut()
+        .expect("the row's premises are a list")
+        .push(json!("binary64 arithmetic rounds each result to the nearest value, a tie to the even one"));
+    contract
+}
+
 /// The same for a native target. `draw` is the address of the draw
 /// routine and `cell` the offset in `main` of a cell's first
 /// instruction: the reader is given both and checks them by what the
@@ -176,6 +188,23 @@ pub(in crate::verbs) fn linked_native(index: usize, row: &Value, draw: u64, cell
             "successful puts and signed decimal printf with trailing newline and no other output"],
         "open":["generator_distribution","host_implementation","runtime_implementation"]
     })
+}
+
+/// The row of a native command whose cells shade in binary64: the
+/// integer row, with the arithmetic named and the premise it adds.
+pub(in crate::verbs) fn linked_native_float(
+    index: usize,
+    row: &Value,
+    draw: u64,
+    cell: u64,
+) -> Value {
+    let mut contract = linked_native(index, row, draw, cell);
+    contract["arithmetic"] = json!("binary64");
+    contract["requires"]
+        .as_array_mut()
+        .expect("the row's premises are a list")
+        .push(json!("binary64 arithmetic rounds each result to the nearest value, a tie to the even one, in the default floating-point environment"));
+    contract
 }
 
 /// The same for a command whose cells are computed by workers. `code`
@@ -202,7 +231,7 @@ pub(in crate::verbs) fn linked_crew(index: usize, row: &Value, code: &Value, was
                 "generator_distribution","host_implementation","runtime_implementation"]
         });
     }
-    json!({
+    let mut contract = json!({
         "function":index, "symbol":"main", "theorem":"command_rendered",
         "evidence":"instruction-semantics", "observation":"any_schedule_sampled_image",
         "sampling":row["theorem"], "member":row["output"]["member"],
@@ -219,7 +248,18 @@ pub(in crate::verbs) fn linked_crew(index: usize, row: &Value, code: &Value, was
         "open":["entry_that_starts_the_workers","thread_after_its_last_message",
             "every_message_is_delivered","generator_distribution","host_implementation",
             "runtime_implementation"]
-    })
+    });
+    // A worker that computes in binary64 sends the integer total exactly
+    // where its rounding stays within half a level; that the processor
+    // rounds as the model does is a premise.
+    if code["arithmetic"] == "binary64" {
+        contract["arithmetic"] = json!("binary64");
+        contract["requires"]
+            .as_array_mut()
+            .expect("the row's premises are a list")
+            .push(json!("binary64 arithmetic rounds each result to the nearest value, a tie to the even one, in the default floating-point environment"));
+    }
+    contract
 }
 
 /// One definition of a linked crew: its name, type and value.
@@ -228,15 +268,17 @@ pub(in crate::verbs) type CrewInput = (String, &'static str, String);
 /// What the native reader is applied to, as the compiler finds it in a
 /// linked file: the reader's target, the command image and the
 /// read-only data as Lean terms, the draw routine's address and the
-/// offset in `main` of a cell's first instruction. The emitter writes
-/// these into the package, and the audit finds them again in the file
-/// it is given and holds the package to them.
+/// offset in `main` of a cell's first instruction, and whether the
+/// cells shade in floating point. The emitter writes these into the
+/// package, and the audit finds them again in the file it is given and
+/// holds the package to them.
 pub(in crate::verbs) struct RenderInputs {
     pub target: String,
     pub image: String,
     pub data: String,
     pub draw: u64,
     pub cell: u64,
+    pub float: bool,
 }
 
 /// The native reader's application, from compiler-owned names and the
@@ -246,6 +288,24 @@ pub(in crate::verbs) fn native_reader(ordinal: u64, slot: u64, draw: u64, cell: 
     format!(
         "HaleRaster.Native.read renderTarget commandImage {draw} renderData\n    {sweep}.prefixLines {sweep}.axes {sweep}.domain {sweep}.draws {cell}"
     )
+}
+
+/// The floating-point reader applied to the same inputs.
+pub(in crate::verbs) fn native_float_reader(
+    ordinal: u64,
+    slot: u64,
+    draw: u64,
+    cell: u64,
+) -> String {
+    let sweep = format!("sweep_{ordinal}_{slot}");
+    format!(
+        "HaleRaster.Native.readFloat renderTarget commandImage {draw} renderData\n    {sweep}.prefixLines {sweep}.axes {sweep}.domain {sweep}.draws {cell}"
+    )
+}
+
+/// The Wasm32 binary64 reader applied to the same inputs.
+pub(in crate::verbs) fn wasm_float_reader(ordinal: u64, slot: u64) -> String {
+    reader(ordinal, slot).replacen("HaleWasm.Raster.readCommand", "HaleWasm.RasterFloat.readCommand", 1)
 }
 
 /// Build this term from compiler-owned names and numeric indices only.
