@@ -117,6 +117,7 @@ crates/hale-cli/tests/lean_verify/verification/projection.rs#1	reorders	require 
 crates/hale-cli/tests/lean_verify/verification/projection.rs#1	untouched	require ensures(all raw, (result == x))	Holds	None
 crates/hale-cli/tests/lean_verify/verification/wasm_structural.rs#1	expansion	require refines(all expansions, windowSpec)	Invalid	None
 crates/hale-cli/tests/lean_verify/verification/wasm_structural.rs#2	distance	require refines(all distances, copyOutcome)	Invalid	None
+crates/hale-cli/tests/lean_verify/verification/wasm_structural.rs#5	level	require refines(all filters, expected)	Holds	None
 crates/hale-cli/tests/lean_verify/verification/wasm_structural/comparison.rs#0	saved	require refines(all trimSteps, dropOldestSpec)	Invalid	None
 crates/hale-cli/tests/lean_verify/verification/wasm_structural/comparison.rs#2	saved	require refines(all trimSteps, dropOldestSpec)	Invalid	None
 crates/hale-cli/tests/lean_verify/verification/wasm_structural/writers.rs#2	complete	require refines(all bundles, expect)	Uncertified	None
