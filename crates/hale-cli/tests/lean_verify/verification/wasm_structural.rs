@@ -2752,7 +2752,13 @@ fn stored_compositions_keep_all_original_laws_and_capacity_slots() {
         assert_eq!(rows[n]["ordinal"], n);
         assert_eq!(rows[n]["symbol"], name);
         assert_eq!(a["entries"][n]["arity"], arity);
-        if n >= 2 {
+        if n < 2 {
+            assert_eq!(
+                rows[n]["returned_bytes"],
+                serde_json::json!({"word_fit":format!("c_{n}_word_fit"), "tag":1, "tail":1})
+            );
+        } else {
+            assert!(rows[n].get("returned_bytes").is_none());
             let t = &transfers[n - 2];
             assert_eq!(t["ordinal"], n);
             assert_eq!(t["binding"], rows[n]["theorem"]);
