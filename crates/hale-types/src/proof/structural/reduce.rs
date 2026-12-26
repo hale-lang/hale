@@ -7,6 +7,7 @@ mod balance;
 pub mod count;
 pub mod payload;
 pub mod reachable;
+mod phases;
 mod guarded;
 mod fallback;
 mod masked;
@@ -847,7 +848,7 @@ pub(super) fn discover_with_search(
         search,
     ) {
         Ok(l) => Ok(Derivation::Direct(l)),
-        Err(why) => chain::compose(ir, target, spec, dependencies)
+        Err(mut why) => chain::compose(ir, target, spec, dependencies)
             .map(|c| Derivation::Compose(Box::new(c)))
             .or_else(|| prefix::search(ir, target, spec).map(Derivation::Prefixes))
             .or_else(|| staged::discover(ir, target, spec).map(Derivation::Staged))
@@ -859,6 +860,7 @@ pub(super) fn discover_with_search(
                     reachable::discover(ir, target, spec)
                         .map(|p| Derivation::FoldResults(Box::new(p)))
                         .or_else(|| fallback::discover(ir, target, spec))
+                        .or_else(|| phases::discover(ir, target, spec, &mut why))
                 })
             })
             .ok_or(why),

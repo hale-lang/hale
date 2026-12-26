@@ -3325,6 +3325,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut not_emitted: Vec<NotEmitted> = Vec::new();
     let mut diagnostics = BTreeMap::new();
     let mut structural_definitions = String::new();
+    let phase_routes = replay::PhaseRoutes::default();
     let mut has_structural_command = false;
     let mut has_offsets = false;
     let mut sequence_bounds = Vec::new();
@@ -3547,7 +3548,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                         }
                     }
                     has_interval |= evidence.iter().any(replay::uses_interval);
-                    let (statement, proof, extra) = replay::statement(&evidence, row.ordinal, &mut structural_definitions, routine_sites);
+                    let (statement, proof, extra) = replay::statement(&evidence, row.ordinal, &mut structural_definitions, routine_sites, &phase_routes);
                     public_names.terms(row.ordinal, model, q, &evidence);
                     transfers.extend(extra);
                     theorems.push(Theorem { ordinal: row.ordinal, name: row.name.clone(),

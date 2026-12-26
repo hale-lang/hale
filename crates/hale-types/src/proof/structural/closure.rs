@@ -1377,9 +1377,17 @@ impl<'a> Plan<'a> {
         spec: usize,
         order: &mut Vec<usize>,
     ) -> Result<Option<Derivation>, ProofBudget> {
-        match self.known(target, spec, order)? {
-            Some(d) => Ok(Some(d)),
-            None => self.via_peer(target, spec, order, &mut 0, None),
+        // An exhausted saturation attempt must not obscure a direct
+        // comparison through a selected and independently checked call.
+        match self.known(target, spec, order) {
+            Ok(None) => self.via_peer(target, spec, order, &mut 0, None),
+            Err(previous) if previous.name == "closure_depth" => {
+                match self.via_peer(target, spec, order, &mut 0, None) {
+                    Ok(Some(proof)) => Ok(Some(proof)),
+                    _ => Err(previous),
+                }
+            }
+            result => result,
         }
     }
 

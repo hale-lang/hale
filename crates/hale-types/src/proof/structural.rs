@@ -27,7 +27,7 @@ use std::collections::BTreeSet;
 
 use hale_model::proof::{Compare, Condition, Term};
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BitLaw {
     pub inputs: usize,
     pub left: Term,
@@ -245,6 +245,8 @@ pub enum Derivation {
         split: Option<(usize, i64)>,
         cases: Vec<Prefix>,
     },
+    /// Simultaneous equations over the reachable values of a word register.
+    Phases(Vec<Lemma>),
     Staged(Staged),
     FoldResults(Box<FoldResults>),
     /// Prove equality on *every* intermediate input, then apply it to
@@ -275,6 +277,7 @@ impl Derivation {
             // The step summaries, extension and empty-cursor equation
             // precede the induction comparing the two allowances.
             Self::Supply(plan) => plan.summaries.len() + 2,
+            Self::Phases(lemmas) => lemmas.len(),
             Self::Staged(plan) => plan.lemmas.len(),
             Self::FoldResults(plan) => plan.states.len(),
             Self::Measure(plan) => plan.steps.len(),
@@ -375,6 +378,7 @@ impl Derivation {
             Self::Compose(c) => uses(&c.outer) || uses(&c.inner),
             Self::FoldPrefixes { helper, cases, .. } => uses(helper) || prefixes(cases),
             Self::Prefixes(cs) => prefixes(cs),
+            Self::Phases(lemmas) => lemmas.iter().any(uses),
             Self::Staged(p) => p.lemmas.iter().any(uses),
             Self::FoldResults(p) => p.states.iter().any(|s| s.equality.is_some()),
         }
