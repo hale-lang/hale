@@ -154,6 +154,10 @@ Claim [2331..2337] claim `result` uncertified (product): `priced`: induction did
 --- crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#13 ---
 Claim [1858..1864] claim `choice` violated (product): on Next(0, End()), -1 `choose` returns Closed(), `assign` returns Lane(0)
 Claim [1912..1918] claim `result` uncertified (product): `route`: no structural lemma within the discovery budget. First unresolved obligation `route refines printed (code(clip(choose(Line::Next(x1, x2), 2))) == label(assign(Line::Next(x1, x2), 2)))`. Assuming code(clip(choose(x2, 2))) == label(assign(x2, 2)).
+--- crates/hale-cli/tests/lean_verify/structural/fold.rs#0 ---
+Claim [1912..1918] claim `result` uncertified (product): `handle`: induction did not establish the complete returned value. First unresolved obligation `handle refines report (handle(Request::Edit(x1)) == report(Request::Edit(x1)))`. No local assumptions.
+--- crates/hale-cli/tests/lean_verify/structural/fold.rs#1 ---
+Claim [1652..1658] claim `result` uncertified (product): `handle`: induction did not establish the complete returned value. First unresolved obligation `handle refines report (handle(Request::Edit(x1)) == report(Request::Edit(x1)))`. No local assumptions.
 --- crates/hale-cli/tests/lean_verify/verification/diagnostics.rs#0 ---
 Claim [404..410] claim `within` uncertified (value): `count` loop exceeds the static unrolling limit. First unresolved obligation `evaluate count`. No local assumptions. Used 0 of 256 loop iterations (limit reached, needed 257).
 Claim [460..463] claim `low` uncertified (value): `offset` loop bounds need concrete integers. First unresolved obligation `evaluate offset`. No local assumptions. The unsupported step involves dynamic range bounds.
