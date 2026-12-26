@@ -486,17 +486,27 @@ pub(in crate::verbs::check::lean::artifact::entry) fn emit(
         .ok_or("missing sample dimensions")?
         .len();
     let workers = out["crew"]["tasks"].as_array().map_or(0, Vec::len);
+    // A crew whose code is integer arithmetic proves, of each worker, that
+    // no cell of it computes in binary64; one in binary64 has that premise.
+    // The package's theorem then names its arithmetic on its own.
+    let float = code["arithmetic"] == "binary64";
+    let (works, staffed) = if float {
+        ("Works", "crew_thread_{i}")
+    } else {
+        ("WorksInteger", "crew_thread_{i}.works")
+    };
     let mut staff = String::from("trivial");
     for i in (0..workers).rev() {
-        staff = format!("⟨crew_thread_{i}, {staff}⟩");
+        let thread = staffed.replace("{i}", &i.to_string());
+        staff = format!("⟨{thread}, {staff}⟩");
     }
     for i in 0..workers {
         write!(
             text,
             "
 theorem crew_thread_{i} :
-    HaleRaster.Crew.Works {sweep} {proof}_output {axes} {entry}_{i} crewThread_{i} := by
-  unfold HaleRaster.Crew.Works
+    HaleRaster.Crew.{works} {sweep} {proof}_output {axes} {entry}_{i} crewThread_{i} := by
+  unfold HaleRaster.Crew.{works}
   first | decide +kernel | fail \"the linked code of worker {i} was not read as the source's task, or a summand differs from the source on a value of its draw\"
 "
         )

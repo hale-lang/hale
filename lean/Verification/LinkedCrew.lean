@@ -251,6 +251,24 @@ def Handled.matches (h : Handled) (d : Sweep k) (word : Nat) (a : Source k n) : 
 def Works (d : Sweep k) {spec : HaleIR.Body k} (_ : Rendered d spec) (word : Nat) (t : Task k n)
     (w : Option Worked) : Prop := w.any (·.matches d spec word t) = true
 
+/-- Whether a worker computes a cell in binary64. -/
+def Worked.binary64 (w : Worked) : Bool := w.cells.any (·.float.isSome)
+
+/-- A worker is read as its task, and computes no cell in binary64: the
+    theorem of a worker of a crew whose code is integer arithmetic. -/
+def WorksInteger (d : Sweep k) {spec : HaleIR.Body k} (_ : Rendered d spec) (word : Nat)
+    (t : Task k n) (w : Option Worked) : Prop :=
+  w.any (fun x => x.matches d spec word t && !x.binary64) = true
+
+theorem WorksInteger.works {d : Sweep k} {spec : HaleIR.Body k} {r : Rendered d spec}
+    {word : Nat} {t : Task k n} {w : Option Worked} (h : WorksInteger d r word t w) :
+    Works d r word t w := by
+  cases w with
+  | none => simp [WorksInteger] at h
+  | some x =>
+    simp only [WorksInteger, Option.any_some, Bool.and_eq_true] at h
+    simpa [Works] using h.1
+
 /-- Each task of the source has its thread, in the same order. -/
 def Staffed (d : Sweep k) (spec : HaleIR.Body k) (word : Nat) : List (Task k n) → List (Option Worked) → Prop
   | [], [] => True

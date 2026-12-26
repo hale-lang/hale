@@ -502,6 +502,7 @@ fn binary64() {
     let (status, text) = audit(&dir, "graph");
     assert_eq!(status, 0, "{text}");
     assert!(text.contains(" 0 flagged"), "{text}");
+    package_arithmetic(&dir);
     shaded(&dir);
     // The joins the worker's reading needs, on states written by hand.
     check_examples(&dir, "native-raster-join");
@@ -677,4 +678,49 @@ pub(super) fn linked() {
     rows();
     draws();
     binary64();
+}
+
+/// The package alone names its arithmetic: audited without the linked
+/// file, a binary64 crew is accepted with its premise and refused as an
+/// integer one, whose workers' theorems would have to show that no cell
+/// computes in binary64.
+fn package_arithmetic(dir: &Path) {
+    let path = dir.join("pkg/MANIFEST.json");
+    let original = fs::read(&path).unwrap();
+    let bare = |name: &str| {
+        let args = [
+            "ingest-lean",
+            "--fold-imports",
+            "--package",
+            "pkg",
+            "-o",
+            name,
+        ];
+        let (code, out, err) = run(&args, dir);
+        (code, format!("{out} {err}"))
+    };
+    let (code, text) = bare("package-only");
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains(" 0 flagged"), "{text}");
+    let mut m = manifest(dir);
+    let command = &mut m["artifact"]["command"];
+    command.as_object_mut().unwrap().remove("arithmetic");
+    command["code"]
+        .as_object_mut()
+        .unwrap()
+        .remove("arithmetic");
+    let requires = command["requires"].as_array_mut().unwrap();
+    let before = requires.len();
+    requires.retain(|r| !r.to_string().contains("binary64 arithmetic rounds"));
+    assert_eq!(requires.len() + 1, before, "{command}");
+    fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
+    let (code, text) = bare("integer-package");
+    assert_ne!(code, 0, "{text}");
+    assert!(text.contains("linked crew dependency mismatch"), "{text}");
+    assert!(!dir.join("integer-package/coverage.json").exists());
+    // With the file, the code it was read from says binary64 as well.
+    let (code, text) = audit(dir, "integer-file");
+    assert_ne!(code, 0, "{text}");
+    assert!(text.contains("linked crew input mismatch"), "{text}");
+    fs::write(&path, original).unwrap();
 }

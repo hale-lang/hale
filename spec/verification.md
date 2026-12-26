@@ -2396,7 +2396,9 @@ kernel reads each from its bytes:
   counting the message, and printing the header and the cells at a count.
 * `crew_thread_i` compares a thread with its worker's task: the same
   cells, each answer used once, and for every answer below the bound the
-  reference's summand. `crew_collector` compares the handler with the
+  reference's summand. Of a crew whose code is integer arithmetic it is
+  `HaleRaster.Crew.WorksInteger`, which also has no cell compute in
+  binary64. `crew_collector` compares the handler with the
   source's. `HaleRaster.Crew.certified` concludes that every image these
   threads and this handler can print, in any order of their steps, is one
   the reference allows.
@@ -2833,11 +2835,20 @@ members and its crew and only shades its workers in `Float`
 and its `code` say `binary64`, and `requires` adds that binary64
 arithmetic rounds each result to the nearest value, a tie to the even
 one, in the default floating-point environment. The audit finds the
-code again in the file, so a package cannot leave the premise out.
+code again in the file, so a package cannot leave the premise out. The
+package names its arithmetic without the file as well: in a crew whose
+`code` is integer arithmetic, `crew_thread_i` is
+`HaleRaster.Crew.WorksInteger`, which also shows that no cell of the
+worker computes in binary64. In a binary64 crew it is
+`HaleRaster.Crew.Works`, and an audit of the package alone holds each
+worker's theorem to the row's arithmetic.
 
 - The worker is read with the floating-point side of the cell reader.
   `run` starts with the caller's numbers in the registers a call keeps,
-  which its prologue saves in its frame. A cell starts with the numbers
+  which its prologue saves in its frame. A call keeps only those
+  registers' low 64 bits, so their upper lanes are not known at `run`'s
+  entry, after a call, or at a cell's start, and a two-lane read of one
+  is refused until the code writes it. A cell starts with the numbers
   the loop gives it: a constant that is the same at every cell (checked
   at each one), or an input of the cell in a register a call keeps or in
   a slot of the frame, whose number the code between cells computes from
@@ -2850,8 +2861,9 @@ code again in the file, so a package cannot leave the premise out.
   a cell that computes in binary64 (`HaleRaster.Float.cellFit`) holds at
   the coordinates the cell sends, so the total is the source's integer
   total of the draws' contributions on every answer (`cell_printed`).
-  `crew_thread_i`, `crew_collector` and `command_rendered` are then the
-  integer crew's, and every image the workers can print, in any order,
+  `crew_thread_i` is `HaleRaster.Crew.Works`, the integer crew's
+  without its last part, and `crew_collector` and `command_rendered` are
+  the integer crew's, so every image the workers can print, in any order,
   is one the reference allows.
 - Wasm32 workers in binary64 are not read yet.
 

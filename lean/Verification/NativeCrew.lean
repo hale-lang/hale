@@ -574,9 +574,10 @@ def Loop.inputs (l next : Loop) (s : State) (f : Floats) :
     a place turns out to hold something else at a later cell, the cells
     are read again with that as an input. -/
 def worked (a : Arch) (f : Forms) (im : Image) (c : Calls) (fuel : Nat) : Option Worked := do
-  -- `run` starts with the caller's numbers in the registers a call keeps.
+  -- `run` starts with the caller's numbers in the registers a call keeps,
+  -- in their low lanes only: the caller's upper lanes are not known.
   let (p,s,fl) ← straight a c.enters 4096 0 (entry a f [self])
-    {open_ := false, regs := f.saved.map fun r => (r,.saved r)}
+    {open_ := false, regs := f.saved.map fun r => (r,.saved r), halves := f.saved}
   let read := fun e l =>
     match once a f im c l e with
     | some r => some r

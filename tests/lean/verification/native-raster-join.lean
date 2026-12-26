@@ -127,3 +127,8 @@ example : ((Floats.meet {regs := [(8, .lit 1)], halves := [8]} {regs := [(8, .li
 -- lane.
 example : ((Floats.meet {regs := [(3, .entry 3)]} {}).bind (·.vread 3)).isNone = true := by decide
 example : ((Floats.meet {regs := [(3, .entry 3)]} {}).bind (·.read 3)) = some (.entry 3) := by decide
+
+-- A worker's `run` starts with the caller's d8–d15 in their low lanes:
+-- `worked` enters it as `Target.entryFloats` enters `main`.
+example : (({regs := [(8, .saved 8)], halves := [8]} : Floats).vread 8).isNone = true := by decide
+example : (({regs := [(8, .saved 8)], halves := [8]} : Floats).read 8) = some (.saved 8) := by decide
