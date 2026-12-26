@@ -618,7 +618,11 @@ def Floats.meet (x y : Floats) : Option Floats := do
   let compared := if x.compared == y.compared then x.compared else none
   -- A register whose upper lane is not known on either side is not known
   -- after them.
-  let halves := (x.halves ++ y.halves).eraseDups
+  -- A register kept here has a zero upper lane only where both sides
+  -- hold it as a scalar: one either side has only as the number it was
+  -- entered with has an upper lane not known.
+  let halves := (x.halves ++ y.halves ++ regs.filterMap fun (r, _) =>
+    if (x.regs.lookup r).isSome && (y.regs.lookup r).isSome then none else some r).eraseDups
   return {x with regs := regs, frame := frame, lost := lost, masks := masks,
                  compared := compared, lanes := lanes, wrote := wrote, halves := halves}
 

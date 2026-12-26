@@ -122,3 +122,8 @@ example : ((loop a8 {sp := -64} []
 -- The meet keeps what either side does not know.
 example : ((Floats.meet {regs := [(8, .lit 1)], halves := [8]} {regs := [(8, .lit 1)]}).bind
     (·.vread 8)).isNone = true := by decide
+-- A register one side holds as a scalar and the other only as the
+-- number it was entered with: the meet keeps the number, not the upper
+-- lane.
+example : ((Floats.meet {regs := [(3, .entry 3)]} {}).bind (·.vread 3)).isNone = true := by decide
+example : ((Floats.meet {regs := [(3, .entry 3)]} {}).bind (·.read 3)) = some (.entry 3) := by decide
