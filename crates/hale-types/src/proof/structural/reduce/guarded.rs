@@ -65,7 +65,27 @@ fn compare(
         let mut ok = one();
         let mut proof = C::Same;
         for (x, y) in a.iter().zip(b) {
-            let (this, step) = compare(x, y, names, paired, extended, fuel)?;
+            // Keep a complete word argument intact when a computed field
+            // is compared with a table. Splitting the table into leaves
+            // loses the shared mask that justifies the lookup.
+            let whole = if paired
+                && extended
+                && x != y
+                && matches!((x, y), (Branch(..), _) | (_, Branch(..)))
+            {
+                spend(fuel, size(x) + size(y)).ok()?;
+                let mut inputs = names.clone();
+                word(x, &mut inputs)
+                    .zip(word(y, &mut inputs))
+                    .and_then(|(a, b)| {
+                        crate::proof::bits::window(&a, &b)?;
+                        *names = inputs;
+                        Some((one(), C::Routed(Box::new((a, b)))))
+                    })
+            } else {
+                None
+            };
+            let (this, step) = whole.or_else(|| compare(x, y, names, paired, extended, fuel))?;
             if matches!(&step, C::Impossible) {
                 return Some((zero(), C::Impossible));
             }

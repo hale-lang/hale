@@ -6,20 +6,19 @@ use super::*;
 // register but true on every call from these wrappers. Quantify the
 // invariant as a masked parameter. Every recursive step must still
 // match that parameter, and replay specializes it to the actual seed.
-pub(super) fn restricted(
+pub(super) fn hypothesis(
     ir: &Program,
     reset: &spine::Remainder<'_>,
     target: usize,
     spec: usize,
     args: &[Value],
-    fuel: &mut usize,
 ) -> Option<Lemma> {
     if target != reset.worker || args != reset.start {
         return None;
     }
     let f = &ir.functions[target];
     let g = &ir.functions[spec];
-    let [Sort::Data(family), ..] = f.inputs.as_slice() else {
+    let [Sort::Data(_), ..] = f.inputs.as_slice() else {
         return None;
     };
     if f.inputs != g.inputs || f.result != g.result {
@@ -35,7 +34,7 @@ pub(super) fn restricted(
     }
     let mut slots = (0..args.len()).map(Slot).collect::<Vec<_>>();
     slots[k] = Binary(Op::BitAnd, Slot(k).into(), Lit(mask).into());
-    let mut lemma = Lemma {
+    Some(Lemma {
         left: Apply(target, slots.clone()),
         right: Apply(spec, slots),
         params: f
@@ -48,8 +47,22 @@ pub(super) fn restricted(
             .collect(),
         guarded: vec![],
         bits: vec![],
+    })
+}
+
+pub(super) fn restricted(
+    ir: &Program,
+    reset: &spine::Remainder<'_>,
+    target: usize,
+    spec: usize,
+    args: &[Value],
+    fuel: &mut usize,
+) -> Option<Lemma> {
+    let mut lemma = hypothesis(ir, reset, target, spec, args)?;
+    let Sort::Data(family) = ir.functions[target].inputs[0] else {
+        return None;
     };
-    induct_using(ir, *family, &mut lemma, fuel, true, |_, _, _| Ok(None))
+    induct_using(ir, family, &mut lemma, fuel, true, |_, _, _| Ok(None))
         .ok()?
         .then_some(lemma)
 }

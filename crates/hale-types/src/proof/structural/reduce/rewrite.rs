@@ -14,6 +14,7 @@ enum Pass {
     Ordinary,
     PreserveShared,
     ThroughCases,
+    Initialized,
 }
 
 struct Rule {
@@ -196,6 +197,7 @@ pub(in crate::proof::structural) fn seed(
         .or_else(|| supply::derive(ir, target, spec))
         .or_else(|| fold::multi(ir, target, spec, order, hints))
         .or_else(|| masked::initialized(ir, target, spec))
+        .or_else(|| attempt(ir, target, spec, order, hints, Pass::Initialized))
 }
 
 pub(in crate::proof::structural) fn conditional(
@@ -226,7 +228,12 @@ fn attempt(
     pass: Pass,
 ) -> Option<Derivation> {
     let preserve = pass != Pass::Ordinary;
-    let words = pass == Pass::ThroughCases;
+    let words = matches!(pass, Pass::ThroughCases | Pass::Initialized);
+    let reset = std::cell::OnceCell::new();
+    let remainder = || reset.get_or_init(|| spine::remainder(ir, target)).as_ref();
+    if pass == Pass::Initialized {
+        remainder()?;
+    }
     let mut fuel = 131072;
     let mut rules = vec![];
     let call = |i: usize| Apply(i, (0..ir.functions[i].inputs.len()).map(Slot).collect());
@@ -263,12 +270,34 @@ fn attempt(
     let mut trials = 0;
     let mut current = expose_at(ir, call(target), &mut fuel, 64, words).ok()?;
     let expected = expose_at(ir, call(spec), &mut fuel, 64, words).ok()?;
+    // A producer can have a different, universally valid rewrite.
+    // On the last pass prefer the actual callee in the specification
+    // at the initialized site. Keep earlier proofs and rule order intact.
+    let mut destination = BTreeSet::new();
+    if pass == Pass::Initialized {
+        let worker = remainder()?.worker;
+        callees(&expected, &mut destination);
+        let wanted = |rule: &Rule| rule.entry == worker && destination.contains(&rule.spec);
+        if !rules.iter().any(wanted) {
+            return None;
+        }
+        rules.sort_by_key(|rule| !wanted(rule));
+    }
     let mut previous = Vec::new();
     // Try a case equation only after direct equations and conversion
     // have stalled. Rewriting a producer too early can destroy a shared
     // argument of a larger equation. The auxiliary induction has no
     // access to this worklist.
-    let reset = std::cell::OnceCell::new();
+    let helpers = std::cell::OnceCell::new();
+    let candidates = || {
+        helpers.get_or_init(|| {
+            hints
+                .iter()
+                .copied()
+                .filter(|&(a, b)| (a, b) != (target, spec) && (b, a) != (target, spec))
+                .collect::<Vec<_>>()
+        })
+    };
     let mut allow_fold = false;
     let mut reveals = 0;
     while steps.len() < MAX_STEPS {
@@ -314,13 +343,8 @@ fn attempt(
                 continue;
             }
             let proof = if allow_fold {
-                let sub_hints: Vec<(usize, usize)> = hints
-                    .iter()
-                    .copied()
-                    .filter(|&(a, b)| (a, b) != (target, spec) && (b, a) != (target, spec))
-                    .collect();
-                fold::search(ir, rule.entry, rule.spec, &mut next, &sub_hints)
-                    .or_else(|| fold::multi(ir, rule.entry, rule.spec, &mut next, &sub_hints))
+                fold::search(ir, rule.entry, rule.spec, &mut next, candidates())
+                    .or_else(|| fold::multi(ir, rule.entry, rule.spec, &mut next, candidates()))
             } else {
                 discover(ir, rule.entry, rule.spec, &mut next).ok()
             };
@@ -328,9 +352,27 @@ fn attempt(
                 if !preserve || allow_fold {
                     return None;
                 }
-                let reset = reset.get_or_init(|| spine::remainder(ir, target)).as_ref()?;
-                masked::restricted(ir, reset, rule.entry, rule.spec, &args, &mut fuel)
-                    .map(RewriteProof::Restricted)
+                let reset = remainder()?;
+                if let Some(lemma) =
+                    masked::restricted(ir, reset, rule.entry, rule.spec, &args, &mut fuel)
+                {
+                    return Some(RewriteProof::Restricted {
+                        lemma,
+                        steps: vec![],
+                    });
+                }
+                if !destination.contains(&rule.spec) {
+                    return None;
+                }
+                let hypothesis = masked::hypothesis(ir, reset, rule.entry, rule.spec, &args)?;
+                fold::restricted(
+                    ir,
+                    rule.entry,
+                    rule.spec,
+                    &mut next,
+                    candidates(),
+                    hypothesis,
+                )
             });
             let Some(proof) = proof else {
                 continue;

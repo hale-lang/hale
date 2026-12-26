@@ -3,7 +3,8 @@
 //! never an axiom, evaluator result or application-specific proof script.
 use hale_model::proof::structural::{Equations, Op, Sort, Value};
 use hale_types::proof::structural::{
-    BitLaw, Capacity, Comparison, Derivation, Guarded, Lemma, Prefix, Proof, Recovery, RewriteProof,
+    BitLaw, Capacity, Comparison, Derivation, FoldStep, Guarded, Lemma, Prefix, Proof, Recovery,
+    RewriteProof,
 };
 use std::{
     cell::RefCell,
@@ -541,6 +542,14 @@ fn collect_prefix_fns(p: &Prefix, out: &mut BTreeSet<usize>) {
     }
 }
 
+fn collect_step_fns(steps: &[FoldStep], seeds: &mut BTreeSet<usize>) {
+    for step in steps {
+        seeds.extend([step.entry, step.reference]);
+        collect_value_fns(&step.left, seeds);
+        collect_value_fns(&step.right, seeds);
+    }
+}
+
 fn collect_derivation_seeds(derivation: &Derivation, seeds: &mut BTreeSet<usize>) {
     match derivation {
         Derivation::Modular(m) => {
@@ -592,6 +601,10 @@ fn collect_derivation_seeds(derivation: &Derivation, seeds: &mut BTreeSet<usize>
             for step in steps {
                 seeds.extend([step.entry, step.reference]);
                 collect_value_fns(&step.context, seeds);
+                if let RewriteProof::Restricted { lemma, steps } = &step.proof {
+                    collect_lemma_fns(lemma, seeds);
+                    collect_step_fns(steps, seeds);
+                }
                 for arg in &step.args {
                     collect_value_fns(arg, seeds);
                 }
@@ -614,11 +627,7 @@ fn collect_derivation_seeds(derivation: &Derivation, seeds: &mut BTreeSet<usize>
         }
         Derivation::FoldSteps { steps, outer } => {
             collect_lemma_fns(outer, seeds);
-            for step in steps {
-                seeds.extend([step.entry, step.reference]);
-                collect_value_fns(&step.left, seeds);
-                collect_value_fns(&step.right, seeds);
-            }
+            collect_step_fns(steps, seeds);
         }
         Derivation::FoldResults(plan) => {
             for step in &plan.steps {
@@ -784,6 +793,62 @@ impl Replay<'_> {
         }
     }
 
+    fn fold_rules(
+        &self,
+        out: &mut String,
+        ns_path: &str,
+        i: usize,
+        steps: &[FoldStep],
+        defs: &str,
+        depth: usize,
+    ) -> String {
+        if steps.is_empty() {
+            return defs.to_owned();
+        }
+        let lift_name = format!("ite_lift_{i}_{depth}");
+        writeln!(
+            out,
+            "private theorem {lift_name} {{A : Type}} (p : Prop) [Decidable p] (a b c : BitVec 64) (x y : A) :
+    (if (if p then a else b) = c then x else y) = (if p then (if a = c then x else y) else (if b = c then x else y)) := by
+  split <;> rfl"
+        )
+        .unwrap();
+        let mut rules = format!("{defs}, ↓{lift_name}");
+        for (j, step) in steps.iter().enumerate() {
+            let ns = format!("Cut_fold_{i}_{j}_{depth}");
+            let child_ns = format!("{ns_path}.{ns}");
+            writeln!(out, "namespace {ns}").unwrap();
+            let (a, b) = (step.entry, step.reference);
+            let entry = &self.program.functions[a];
+            let binders = entry
+                .inputs
+                .iter()
+                .enumerate()
+                .map(|(n, t)| format!(" (x{n} : {})", sort(*t)))
+                .collect::<String>();
+            let args = (0..entry.inputs.len())
+                .map(|n| format!(" x{n}"))
+                .collect::<String>();
+            let evidence = self.cached_equality(a, b, &args).unwrap_or_else(|| {
+                self.evidence_in(out, &child_ns, a, b, &step.proof, "", depth + 1)
+            });
+            let lhs = term(&step.left);
+            let rhs = term(&step.right);
+            writeln!(
+                out,
+                "theorem equality{binders} : f{a}{args} = f{b}{args} := by
+  {evidence}
+theorem step_rule{binders} : {lhs} = {rhs} := by
+  first | exact equality{args} | simpa (config := {{ decide := true, failIfUnchanged := false }}) only [{defs}] using equality{args}
+end {ns}"
+            )
+            .unwrap();
+            self.record_equality(a, b, format!("{child_ns}.equality"));
+            write!(rules, ", {ns}.step_rule").unwrap();
+        }
+        rules
+    }
+
     fn evidence_in(
         &self,
         out: &mut String,
@@ -844,14 +909,15 @@ impl Replay<'_> {
                     let context = term(&step.context);
                     let ty = sort(entry.result);
                     let mut equality = match &step.proof {
-                        RewriteProof::Restricted(lemma) => {
+                        RewriteProof::Restricted { lemma, steps } => {
                             // This induction quantifies a projected register. Apply
                             // it at this site only. Conversion checks the arguments
                             // on both ends of the enclosing transitivity step.
                             let Sort::Data(k) = entry.inputs[0] else {
                                 unreachable!()
                             };
-                            prove(out, &a.to_string(), k, lemma);
+                            let rules = self.fold_rules(out, &child_ns, a, steps, defs, depth + 1);
+                            induction(out, &a.to_string(), k, lemma, stage, &rules, guards);
                             writeln!(out, "end {ns}").unwrap();
                             format!("({ns}.induction_{a}{actual})")
                         }
@@ -924,47 +990,7 @@ end {ns}"
                 format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
             }
             Derivation::FoldSteps { steps, outer } => {
-                let lift_name = format!("ite_lift_{i}_{depth}");
-                writeln!(
-                    out,
-                    "private theorem {lift_name} {{A : Type}} (p : Prop) [Decidable p] (a b c : BitVec 64) (x y : A) :
-    (if (if p then a else b) = c then x else y) = (if p then (if a = c then x else y) else (if b = c then x else y)) := by
-  split <;> rfl"
-                )
-                .unwrap();
-                let mut rules = format!("{defs}, ↓{lift_name}");
-                for (j, step) in steps.iter().enumerate() {
-                    let ns = format!("Cut_fold_{i}_{j}_{depth}");
-                    let child_ns = format!("{ns_path}.{ns}");
-                    writeln!(out, "namespace {ns}").unwrap();
-                    let (a, b) = (step.entry, step.reference);
-                    let entry = &self.program.functions[a];
-                    let binders = entry
-                        .inputs
-                        .iter()
-                        .enumerate()
-                        .map(|(n, t)| format!(" (x{n} : {})", sort(*t)))
-                        .collect::<String>();
-                    let args = (0..entry.inputs.len())
-                        .map(|n| format!(" x{n}"))
-                        .collect::<String>();
-                    let evidence = self.cached_equality(a, b, &args).unwrap_or_else(|| {
-                        self.evidence_in(out, &child_ns, a, b, &step.proof, "", depth + 1)
-                    });
-                    let lhs = term(&step.left);
-                    let rhs = term(&step.right);
-                    writeln!(
-                        out,
-                        "theorem equality{binders} : f{a}{args} = f{b}{args} := by
-  {evidence}
-theorem step_rule{binders} : {lhs} = {rhs} := by
-  first | exact equality{args} | simpa (config := {{ decide := true, failIfUnchanged := false }}) only [{defs}] using equality{args}
-end {ns}"
-                    )
-                    .unwrap();
-                    self.record_equality(a, b, format!("{child_ns}.equality"));
-                    write!(rules, ", {ns}.step_rule").unwrap();
-                }
+                let rules = self.fold_rules(out, ns_path, i, steps, defs, depth);
                 let args = induction(out, &i.to_string(), family, outer, stage, &rules, guards);
                 format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
             }

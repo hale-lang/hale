@@ -248,10 +248,50 @@ fn facts(
     let (premises, names) = batch
         .transport
         .as_ref()
-        .map(|t| transport::emit(out, p, t, tail))
+        .map(|t| transport::emit(out, p, t, tail, batch.output))
         .unwrap_or_default();
     writeln!(out, "end {ns}").unwrap();
     (premises, names)
+}
+
+/// Observe every emitted word, including the prefix of a failed run.
+/// No output quota, allocation or store is involved.
+pub(super) fn standalone(
+    out: &mut String,
+    p: &Proof<'_>,
+    ns: &str,
+    n: u32,
+    plan: &hale_types::proof::structural::range::Plan,
+) {
+    let (premises, _) = facts(out, p, ns, plan.cell.tail, plan);
+    debug_assert!(premises.is_empty());
+    let spec = p.spec.1;
+    let inputs = &p.program.functions[spec].inputs;
+    let bind = binders(inputs);
+    let vars = (0..inputs.len())
+        .map(|j| format!("x{j}"))
+        .collect::<Vec<_>>();
+    let args = vars.join(" ");
+    let tuple = vars.join(", ");
+    let mut goals = vec![format!("Exact (words (f{spec} {args}))")];
+    let mut terms = vec!["fit".to_owned()];
+    for (_, i, _) in &p.entries {
+        goals.push(format!(
+            "(∀ y, Runs source (.call (.r{i} {args})) y → Exact (words y))"
+        ));
+        terms.push(format!("(fun y run => ((run.unique (run_{i} {args})).trans (returns_{i} ({tuple}) trivial)).symm ▸ fit)"));
+    }
+    writeln!(
+        out,
+        "open {ns} HaleIR.Structural HaleIR.Structural.Output in
+theorem c_{n}_word_fit{bind} :
+    {} := by
+  have fit := octets_{spec} {args}
+  exact ⟨{}⟩",
+        goals.join(" ∧\n    "),
+        terms.join(",\n    ")
+    )
+    .unwrap();
 }
 
 pub(super) fn emit(out: &mut String, p: &Proof<'_>, ns: &str, tail: usize, parent: &str) {

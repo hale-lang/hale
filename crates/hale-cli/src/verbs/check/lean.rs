@@ -3501,6 +3501,15 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                                     "input_per_output": c.stride
                                 });
                             }
+                            if p.capacity.is_none() && p.bytes.is_some() {
+                                projection["word_fit"] = serde_json::json!({
+                                    "theorem": format!("c_{}_word_fit", row.ordinal),
+                                    "scope": "model", "proves": "each_word_fits_one_byte",
+                                    "reference": p.spec.1,
+                                    "members": p.entries.iter().map(|(_,i,_)| i).collect::<Vec<_>>(),
+                                    "arguments": p.program.functions[p.spec.1].inputs.len()
+                                });
+                            }
                             projections.push(projection);
                             if let Some(bound) = &p.capacity {
                                 let parent = bound.theorem(row.ordinal);
@@ -4178,7 +4187,9 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     // Artifact imports Proofs. A caller buffer and a linked heap
     // must refer to the same byte span and replacement operation.
     let stream_size = projections.iter().any(|p| {
-        p.get("writer_size").is_some() || p.get("reader_bound").is_some()
+        p.get("writer_size").is_some()
+            || p.get("reader_bound").is_some()
+            || p.get("word_fit").is_some()
     });
     if (stream_size || !sequence_bounds.is_empty() || opts.artifact.is_some()) && !replay::buffer::uses_memory(model) {
         pr.push_str(include_str!("../../../../../lean/Verification/Spans.lean"));
