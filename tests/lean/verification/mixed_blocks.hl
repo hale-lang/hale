@@ -1,0 +1,62 @@
+import "./deflate" as wire {
+    Octets, Item, Plan, Action, header, endBody, bits, framedBlock, put, status, fused, totalBytes
+};
+import "./fixed_blocks" as fixed {
+    buffered, decoded, original, payloadBits, headerOf
+};
+import "./dynamic_header" as counts { afterKind };
+import "./resumed_blocks" as loop { resume };
+
+// The dispatcher has consumed BFINAL and BTYPE. The count fields start
+// at bit three, even when the supplied tag differs from the input.
+fn sizes(xs: Octets, cap: Int) -> Plan {
+    return match xs.node {
+        Item::End -> Plan { node: Action::Short },
+        Item::More(x, t) -> afterKind(t, x, cap),
+    };
+}
+fn sizesFromBits(xs: Octets, cap: Int) -> Plan {
+    return header(payloadBits(xs), 3, 0, 8, cap);
+}
+// Both alternatives change. The dynamic reader includes the final-bit
+// handling and the fallback has its own fixed versus stored decision.
+fn mixed(xs: Octets, code: Int) -> Plan {
+    return if (code & 6) == 4 { endBody(sizes(xs, 30), code & 1) }
+    else { buffered(xs, code) };
+}
+fn mixedBits(xs: Octets, code: Int) -> Plan {
+    return if (code & 6) == 4 { endBody(sizesFromBits(xs, 30), code & 1) }
+    else { decoded(xs, code) };
+}
+fn begin(xs: Octets) -> Plan { return mixed(xs, headerOf(xs)); }
+fn whole(xs: Octets) -> Plan { return resume(bits(xs), begin(xs)); }
+group measures = { sizes };
+group dispatches = { mixed, mixedBits };
+group choices = { begin };
+group mixedInputs = { whole };
+claims {
+    dimensions: require refines(all measures, sizesFromBits);
+    branches: require refines(all dispatches, decoded);
+    first: require refines(all choices, original);
+    sequence: require refines(all mixedInputs, framedBlock);
+}
+fn main() {
+    let end = Octets { };
+    std::test::assert(status(fused(whole(end), 2)) == 1, "missing header");
+    std::test::assert(status(fused(whole(put(7, end)), 3)) == 2, "reserved type");
+    let short = put(5, put(192, end));
+    std::test::assert(status(fused(whole(short), 2)) == 1, "incomplete counts");
+    let stored = put(1, put(1, put(0, put(254, put(255, put(66, end))))));
+    std::test::assert(status(fused(whole(stored), 1)) == 0, "stored block");
+    std::test::assert(totalBytes(fused(whole(stored), 1)) == 66, "stored B");
+    let again = put(2, put(204, put(17, put(0, end))));
+    std::test::assert(status(fused(whole(again), 1)) == 0, "unaligned second block");
+    std::test::assert(totalBytes(fused(whole(again), 1)) == 65, "second block A");
+    let copy = put(13, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(219, put(248,
+            put(255, put(83, put(18, put(45, end)))))))))))))));
+    std::test::assert(status(fused(whole(copy), 4)) == 0, "dynamic block");
+    std::test::assert(totalBytes(fused(whole(copy), 4)) == 260, "overlap");
+    std::test::assert(status(fused(whole(copy), 3)) == 5, "output full");
+    std::test::assert(totalBytes(fused(whole(copy), 3)) == 195, "partial copy");
+}
