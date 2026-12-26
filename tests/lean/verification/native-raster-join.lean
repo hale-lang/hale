@@ -93,3 +93,32 @@ example : (loop a {sp := -6000} []
     {open_ := false, frame := [(-5000, .ofWord (.arg 3)), (-16, .ofWord (.arg 4))]}).slots = [-16] := by
   decide
 example : slotName (-16 - depth) ≠ slotName (-24 - depth) := by decide
+
+/-! The upper lane of a vector register a call or the loop carries is not
+known. -/
+
+-- A scalar written in the cell has an upper lane of zero.
+example : (({regs := [(8, .lit 1)]} : Floats).vread 8) = some (.num (.lit 1), .word (.lit 0)) := by
+  decide
+-- A call keeps its low lane only, and a scalar write gives it back.
+example : ((({regs := [(8, .lit 1)]} : Floats).called [8] 32).vread 8).isNone = true := by decide
+example : ((({regs := [(8, .lit 1)]} : Floats).called [8] 32).read 8) = some (.lit 1) := by decide
+example : (((({regs := [(8, .lit 1)]} : Floats).called [8] 32).set 8 (.lit 2)).vread 8).isSome = true := by
+  decide
+-- A cell of a worker starts with the number the loop gives a kept
+-- register, low lane only.
+private def a8 : Arch := {a with floatKeep := [8]}
+open HaleRaster.Crew in
+example : ((loop a8 {sp := -64} [] {open_ := false, regs := [(8, .lit 1)]}).numbers.vread 8).isNone = true := by
+  decide
+open HaleRaster.Crew in
+example : (loop a8 {sp := -64} [] {open_ := false, regs := [(8, .lit 1)]}).numbers.read 8 = some (.lit 1) := by
+  decide
+-- Two lanes written before the way back are not taken to the next cell.
+open HaleRaster.Crew in
+example : ((loop a8 {sp := -64} []
+    (({open_ := false} : Floats).vset 8 (.num (.lit 1), .num (.lit 2)))).numbers.vread 8).isNone = true := by
+  decide
+-- The meet keeps what either side does not know.
+example : ((Floats.meet {regs := [(8, .lit 1)], halves := [8]} {regs := [(8, .lit 1)]}).bind
+    (·.vread 8)).isNone = true := by decide

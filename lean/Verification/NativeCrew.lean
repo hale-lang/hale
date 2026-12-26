@@ -380,8 +380,11 @@ def loop (a : Arch) (s : State) (free : List Place) (f : Floats := {open_ := fal
   -- A slot below the reader's depth has no name of its own, and no
   -- number at a cell.
   let slots := (f.frame.filter fun e => !kept e.2 && e.1 ≥ depth).map (·.1)
+  -- Each register a cell starts with is carried over a call or the loop's
+  -- way back, which keep its low lane only: its upper lane is not known.
+  let regs := f.regs.filterMap fun (r,v) => given r v
   let numbers : Floats :=
-    {open_ := false, regs := f.regs.filterMap fun (r,v) => given r v,
+    {open_ := false, regs, halves := regs.map (·.1),
      frame := f.frame.filter (kept ·.2) ++ slots.map fun o => (o, Fv.slot (o - depth))}
   let state := tidy a
     { sp := s.sp, site := s.site

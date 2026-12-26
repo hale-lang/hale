@@ -616,8 +616,11 @@ def Floats.meet (x y : Floats) : Option Floats := do
   let lost := names.filter fun r => !special r && !regs.any (·.1 == r)
   let frame := x.frame.filter fun e => y.frame.contains e
   let compared := if x.compared == y.compared then x.compared else none
+  -- A register whose upper lane is not known on either side is not known
+  -- after them.
+  let halves := (x.halves ++ y.halves).eraseDups
   return {x with regs := regs, frame := frame, lost := lost, masks := masks,
-                 compared := compared, lanes := lanes, wrote := wrote}
+                 compared := compared, lanes := lanes, wrote := wrote, halves := halves}
 
 /-- How a comparison of two literal numbers comes out. -/
 def decided (closed : Bool) : Fv → Fv → Option Bool
