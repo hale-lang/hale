@@ -203,6 +203,18 @@ theorem disjointAdd (x y k power : W)
     (x &&& k) ||| (y * power) = y * power + (x &&& k) :=
   (addLow k power _ hp hl x y).symm
 
+-- Keep a masked, shifted field canonical even when the compiler has
+-- already cleared the low mask bits. The second premise makes this
+-- a terminating simp rule on constant masks.
+theorem clearShiftedMask (x power mask : W)
+    (hp : power = BitVec.twoPow 64 power.toNat.log2)
+    (_hm : mask ≠ (mask >>> power.toNat.log2) <<< power.toNat.log2) :
+    (x * power) &&& mask = (x * power) &&& ((mask >>> power.toNat.log2) <<< power.toNat.log2) := by
+  have shifted : x * power = x <<< power.toNat.log2 := by
+    rw [BitVec.shiftLeft_eq_mul_twoPow, ← hp]
+  rw [shifted, BitVec.shiftLeft_ushiftRight, BitVec.and_comm mask,
+    ← BitVec.and_assoc, ← BitVec.shiftLeft_and_distrib, BitVec.and_allOnes]
+
 theorem liftedMask (x power high : W)
     (hp : power = BitVec.twoPow 64 power.toNat.log2)
     (hh : high = (high >>> power.toNat.log2) <<< power.toNat.log2) :
