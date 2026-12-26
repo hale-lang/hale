@@ -4524,6 +4524,30 @@ Shared definitions occur once in dependency order. The entire replay
 tree must still fit the 64-use limit. No declaration or prior verdict
 is accepted as a premise.
 
+If selection still overflows, the compiler can narrow the proposed
+equations to pairs whose two endpoints occur in the call trees being
+compared. A reference comparison can also need equations returning the
+same result type or specializing a helper used on one side. The compiler
+only retries a selection that fits in full. Definitions and operands
+stay unchanged.
+
+A declared comparison with a third implementation can connect two
+readers that use different private helpers. To prove `f(xs, n) = g(xs, n)`
+through `h`, the compiler reconstructs both `f = h` and `h = g` for the
+entire input tuple. Neither proof can invoke this extra transitivity
+step. The two proofs share the 64-lookup allowance with the callee
+search, and every use still counts toward the replay limit. An isolated
+lookup that failed on this model may return the same failure again,
+with the original diagnostic. Each lookup still consumes budget.
+
+The combined symbol-reader test compares two ways of searching the
+dynamic tables through the rest of an unaligned block sequence. It
+retains all imported comparisons, including the separate checks against
+the scalar reader and the frame specification. The input bytes and room
+are arbitrary. Equality includes the exact output prefix and terminal
+on malformed input. Linked calls and physical memory need separate
+evidence.
+
 In `tests/lean/verification/mixed_decoder.hl`, the first block uses the
 mixed reader and the remaining blocks use the common continuation.
 The claims compare the complete output with the single-pass decoder,

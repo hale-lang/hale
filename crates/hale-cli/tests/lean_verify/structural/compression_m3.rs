@@ -4675,12 +4675,8 @@ fn route_prices_keep_independent_replacements_in_the_guard_and_the_body() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-// Compare with the grouped reader and also with its original scalar
-// specification. Preserve all the old claims in the imported modules.
-#[test]
-fn symbol_lookup_composes_through_unaligned_blocks_and_both_decoder_comparisons() {
-    let dir = scratch("m3-symbol-frames");
-    let driver = unaligned_widths(&dir);
+fn unaligned_symbol_reader(dir: &Path) -> String {
+    let driver = unaligned_widths(dir);
     let table = dir.join("width_groups.hl");
     let widths = fs::read_to_string(&table).unwrap();
     fs::rename(&table, dir.join("old_widths.hl")).unwrap();
@@ -4735,10 +4731,18 @@ group parsers{claims}"#
         "    result:",
         "    originalResult: require refines(all streams, original);\n    result:",
     );
-    let src = format!(
+    format!(
         "import \"./old_driver\" as prior {{ {}, original }};\n{src}",
         imports.join(", ")
-    );
+    )
+}
+
+// Compare with the grouped reader and also with its original scalar
+// specification. Preserve all the old claims in the imported modules.
+#[test]
+fn symbol_lookup_composes_through_unaligned_blocks_and_both_decoder_comparisons() {
+    let dir = scratch("m3-symbol-frames");
+    let src = unaligned_symbol_reader(&dir);
     let m = project(&dir, &src, true, 31, &(0..31).collect::<Vec<_>>());
     assert_eq!(m["theorems"][7]["name"], "originalResult");
     let bounds = m["sequence_bounds"].as_array().unwrap();
@@ -4746,6 +4750,115 @@ group parsers{claims}"#
         assert!(bounds
             .iter()
             .any(|b| b["ordinal"] == ordinal && b["argument"] == 1));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn full_symbol_readers_compare_both_implementations_and_the_scalar_specification() {
+    let dir = scratch("m3-symbol-envelopes");
+    mixed_decoder(&dir);
+    fs::write(dir.join("transitive.hl"), unaligned_symbol_reader(&dir)).unwrap();
+    let source =
+        fs::read_to_string(repo().join("tests/lean/verification/unaligned_decoder.hl")).unwrap();
+    fs::write(
+        dir.join("before.hl"),
+        source.replace("./unaligned_widths", "./old_driver"),
+    )
+    .unwrap();
+    let after = source.replace("./unaligned_widths", "./transitive").replace(
+        "    continuation:",
+        "    changedTail: require refines(all continuations, prior);\n    changedBlocks: require refines(all plans, priorPlan);\n    changedEnvelope: require refines(all deliveries, priorDelivery);\n    changedStream: require refines(all frames, priorDecoder);\n    continuation:",
+    );
+    let src = format!(
+        "import \"./before\" as grouped {{ continued as prior, complete as priorPlan, readEnvelope as priorDelivery, unaligned as priorDecoder }};\n{after}"
+    );
+    let m = project(&dir, &src, true, 90, &(0..90).collect::<Vec<_>>());
+    for (i, name) in [(3, "changedStream"), (8, "window"), (9, "scalarResult")] {
+        assert_eq!(m["theorems"][i]["name"], name);
+        assert!(m["sequence_bounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["ordinal"] == i && b["argument"] == 1));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+// Compare the invoice to an intermediate computation and then to
+// the ledger. There is deliberately no direct price-to-charge claim.
+// Other methods on the very same types fill the initial selection.
+fn monthly_billing() -> String {
+    use std::fmt::Write;
+    let mut src = String::new();
+    for i in 0..35 {
+        writeln!(src, "fn aaa{i}(x: Routes, n: Int) -> Int {{ return n; }}").unwrap();
+    }
+    let members = (0..34)
+        .map(|i| format!("aaa{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    writeln!(src, "group unrelated = {{ {members} }};").unwrap();
+    let old = route_prices();
+    let (definitions, _) = old.split_once("group providers").unwrap();
+    let (_, bill) = definitions.split_once("fn invoice(").unwrap();
+    let monthly = bill
+        .replace("invoice(", "month(")
+        .replace("price(", "estimate(");
+    format!(
+        r#"{src}{definitions}fn estimate(xs: Routes, key: Int) -> Int {{ return quote(xs, key) + 1; }}
+fn month({monthly}
+group reports = {{ month }};
+group providers = {{ cost }};
+group estimates = {{ estimate }};
+group charges = {{ price }};
+group totals = {{ invoice }};
+claims {{
+    other: require refines(all unrelated, aaa34);
+    months: require refines(all reports, ledger);
+    receipts: require refines(all totals, month);
+    batch: require refines(all totals, ledger);
+    surcharge: require refines(all charges, estimate);
+    matchPrice: require refines(all estimates, charge);
+    prices: require refines(all providers, quote);
+}}
+fn main() {{}}
+"#
+    )
+}
+
+#[test]
+fn invoices_reprove_both_links_in_either_order_without_circular_support() {
+    let dir = scratch("m3-invoice-links");
+    let src = monthly_billing();
+    check(&dir, &src);
+    audit_clean(&dir, "pkg", "audit", 7);
+    check(&dir, &reverse_laws(&src));
+    let missing = src.replace("    receipts: require refines(all totals, month);\n", "");
+    let m = project(&dir, &missing, true, 6, &[0, 1, 3, 4, 5]);
+    assert_eq!(m["not_emitted"][0]["name"], "batch");
+    // Declaring the converse of the first link creates a cycle but
+    // supplies no comparison to the ledger. Keep checking the ledger.
+    let cycle = src.replace(
+        "refines(all reports, ledger)",
+        "refines(all reports, invoice)",
+    );
+    let m = project(&dir, &cycle, true, 7, &[0, 2, 4, 5, 6]);
+    assert_eq!(m["not_emitted"][1]["name"], "batch");
+    assert_eq!(m["not_emitted"][1]["verdict"], "uncertified");
+    let extra = cycle.replace(
+        "charge(t, zone) + ledger(t, key)",
+        "charge(t, zone) + ledger(t, key) + 2",
+    );
+    let m = project(&dir, &extra, true, 7, &[0, 2, 4, 5, 6]);
+    assert_eq!(m["not_emitted"][1]["name"], "batch");
+    assert_eq!(m["not_emitted"][1]["verdict"], "violated");
+    let wrong = src.replace("invoice(t, zone)", "invoice(t, key)");
+    project(&dir, &wrong, true, 7, &[0, 1, 4, 5, 6]);
+    let fee = src.replace("return cost(xs, key) + 1;", "return cost(xs, key) + 2;");
+    let m = project(&dir, &fee, true, 7, &[0, 1, 5, 6]);
+    for row in m["not_emitted"].as_array().unwrap() {
+        assert_eq!(row["verdict"], "violated");
     }
     fs::remove_dir_all(dir).unwrap();
 }
