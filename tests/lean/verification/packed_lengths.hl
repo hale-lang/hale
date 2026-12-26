@@ -1,0 +1,83 @@
+import "./deflate" as wire {
+    Octets, Item, Plan, Action, available, enter, outer, put, bit, bits,
+    Output, fused, dynScalar, dynBlock, strict, status, totalBytes
+};
+import "./dynamic_header" as counts { remain, fields, wide, afterKind, bufferedHeader };
+
+// Bits 17 through 22 (counting from zero) hold the first two code lengths in transmission order.
+// The last bit of the third octet starts the next width.
+fn readPair(t: Octets, z: Int, s: Int, cap: Int) -> Plan {
+    return if available(s, cap) == 0 { Plan { node: Action::Header } }
+    else { outer(bit(z >> 7, bits(t)), 257 + (s & 31), 1 + ((s >> 5) & 31),
+        2 + (s >> 10), put((z >> 4) & 7, put((z >> 1) & 7, Octets { node: Item::End })), 0, 0) };
+}
+fn bulk(t: Octets, x: Int, y: Int, z: Int, cap: Int) -> Plan {
+    return readPair(t, z, fields(x, y, z), cap);
+}
+fn single(t: Octets, x: Int, y: Int, z: Int, cap: Int) -> Plan {
+    return enter(remain(z, t), fields(x, y, z), cap);
+}
+group alphabet = { bulk };
+claims { widths: require refines(all alphabet, single); }
+
+fn third(xs: Octets, x: Int, y: Int, cap: Int) -> Plan {
+    return match xs.node {
+        Item::End -> Plan { node: Action::Short },
+        Item::More(z, t) -> bulk(t, x, y, z, cap),
+    };
+}
+fn second(xs: Octets, x: Int, cap: Int) -> Plan {
+    return match xs.node {
+        Item::End -> Plan { node: Action::Short },
+        Item::More(y, t) -> third(t, x, y, cap),
+    };
+}
+fn paired(xs: Octets, cap: Int) -> Plan {
+    return match xs.node {
+        Item::End -> Plan { node: Action::Short },
+        Item::More(x, t) -> if (x & 6) == 4 { second(t, x, cap) }
+        else { Plan { node: Action::Header } },
+    };
+}
+fn broad(xs: Octets) -> Plan { return paired(xs, 32); }
+fn narrow(xs: Octets) -> Plan { return paired(xs, 30); }
+fn fast(xs: Octets, n: Int) -> Output { return fused(broad(xs), n); }
+group thirds = { third };
+group seconds = { second };
+group readers = { paired };
+group wideFrames = { broad };
+group limitedFrames = { narrow };
+group expanders = { fast };
+claims {
+    rest: require refines(all thirds, wide);
+    after: require refines(all seconds, afterKind);
+    dispatch: require refines(all readers, bufferedHeader);
+    complete: require refines(all wideFrames, dynBlock);
+    limitedPlan: require refines(all limitedFrames, strict);
+    checked: require refines(all expanders, dynScalar);
+}
+
+fn main() {
+    let end = Octets { };
+    std::test::assert(status(fast(end, 0)) == 1, "empty");
+    std::test::assert(status(fast(put(3, end), 0)) == 2, "wrong block type");
+    std::test::assert(status(fast(put(5, end), 0)) == 1, "missing second byte");
+    std::test::assert(status(fast(put(5, put(192, end)), 0)) == 1, "missing third byte");
+    std::test::assert(
+        status(fast(put(253, put(0, put(0, end))), 0)) == 2,
+        "reserved literal count",
+    );
+    std::test::assert(status(fast(put(5, put(0, put(0, end))), 0)) == 1, "incomplete third width");
+    let copy = put(13, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(219, put(248,
+            put(255, put(83, put(18, put(45, end)))))))))))))));
+    std::test::assert(status(fast(copy, 4)) == 0, "overlap");
+    std::test::assert(totalBytes(fast(copy, 4)) == 260, "AAAA");
+    std::test::assert(status(fast(copy, 3)) == 5, "stopped inside copy");
+    std::test::assert(totalBytes(fast(copy, 3)) == 195, "AAA");
+    let odd = put(5, put(223, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(191,
+            put(230, put(43, put(0, end))))))))))))));
+    std::test::assert(status(fast(odd, 4)) == 0, "32 distance codes");
+    std::test::assert(status(fused(narrow(odd), 4)) == 2, "30 distance code limit");
+}

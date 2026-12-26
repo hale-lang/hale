@@ -3275,13 +3275,21 @@ fn fixed_block_dispatch_preserves_the_test_fallback_and_forwarded_header() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+// Insert complete declarations without making the fragment responsible
+// for the entry point or replacing any part of its signature.
+fn before_main(mut program: String, declarations: &str) -> String {
+    let index = program.find("fn main()").unwrap();
+    program.insert_str(index, declarations);
+    program
+}
+
 #[test]
 fn guarded_history_uses_a_composed_fact_in_the_else_branch_and_through_a_caller() {
     let dir = scratch("m3-guarded-history");
     let base =
         fs::read_to_string(repo().join("tests/lean/verification/packet_formats.hl")).unwrap();
-    let src = base.replace(
-        "fn main()",
+    let src = before_main(
+        base,
         r#"fn appendTiny(xs: Feed, oldLog: Feed, enabled: Int) -> Feed {
     return if enabled == 0 { oldLog } else { afterSmall(xs, oldLog) };
 }
@@ -3304,7 +3312,7 @@ fn reportSmall(xs: Feed, oldLog: Feed) -> Feed { return join(xs, guarded(xs, old
 fn reportWide(xs: Feed, oldLog: Feed) -> Feed { return join(xs, reference(xs, oldLog)); }
 group reports = { reportSmall };
 claims { checkedHistory: require refines(all reports, reportWide); }
-fn main()"#,
+"#,
     );
     project(&dir, &src, false, 7, &[2, 3]);
     project(&dir, &reverse_laws(&src), true, 7, &[0, 1, 2, 3, 4, 5, 6]);
@@ -3592,13 +3600,11 @@ fn mixed_blocks_keep_the_guard_each_argument_and_the_resumed_plan() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn mixed_history_preserves_each_result_context_with_the_same_guard() {
-    let dir = scratch("m3-mixed-history");
+fn mixed_history() -> String {
     let base =
         fs::read_to_string(repo().join("tests/lean/verification/packet_formats.hl")).unwrap();
-    let src = base.replace(
-        "fn main()",
+    before_main(
+        base,
         r#"fn rotated(xs: Feed, saved: Feed, mode: Int) -> Feed {
     return if mode < 0 { join(small(xs), saved) } else { afterSmall(xs, saved) };
 }
@@ -3607,8 +3613,14 @@ fn uncompressed(xs: Feed, saved: Feed, mode: Int) -> Feed {
 }
 group rotations = { rotated };
 claims { historyOrder: require refines(all rotations, uncompressed); }
-fn main()"#,
-    );
+"#,
+    )
+}
+
+#[test]
+fn mixed_history_preserves_each_result_context_with_the_same_guard() {
+    let dir = scratch("m3-mixed-history");
+    let src = mixed_history();
     project(&dir, &src, false, 5, &[2, 3]);
     project(&dir, &reverse_laws(&src), true, 5, &[0, 1, 2, 3, 4]);
     check(&dir, &src);
@@ -3653,5 +3665,305 @@ fn mixed_frames() -> String {
 fn mixed_frames_preserve_all_independent_reader_and_trailer_equations() {
     let dir = scratch("m3-mixed-frames");
     check_frame_comparisons(&dir, &mixed_frames(), 76);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn nested_packet_calls_preserve_the_actual_siblings_and_arguments() {
+    let dir = scratch("m3-nested-history");
+    let src = before_main(
+        mixed_history(),
+        r#"fn prepend(xs: Feed, saved: Feed, mode: Int) -> Feed {
+    return join(xs, join(saved, rotated(xs, saved, mode)));
+}
+fn prependReadings(xs: Feed, saved: Feed, mode: Int) -> Feed {
+    return join(xs, join(saved, uncompressed(xs, saved, mode)));
+}
+fn choose(xs: Feed, saved: Feed) -> Feed {
+    return prepend(xs, saved, digits(saved));
+}
+fn original(xs: Feed, saved: Feed) -> Feed {
+    return prependReadings(xs, saved, digits(saved));
+}
+group ready = { prepend };
+group chooseFormat = { choose };
+claims {
+    order: require refines(all ready, prependReadings);
+    forwarded: require refines(all chooseFormat, original);
+}
+"#,
+    );
+    project(&dir, &src, false, 7, &[2, 3]);
+    project(&dir, &reverse_laws(&src), true, 7, &[0, 1, 2, 3, 4, 5, 6]);
+    check(&dir, &src);
+    audit_clean(&dir, "pkg", "audit", 7);
+    for (from, to, kept) in [
+        ("saved, rotated(", "xs, rotated(", 5),
+        ("rotated(xs, saved, mode)", "rotated(saved, xs, mode)", 5),
+        ("mode < 0", "mode == 0", 4),
+        (
+            "prepend(xs, saved, digits(saved))",
+            "prepend(xs, saved, digits(xs))",
+            6,
+        ),
+        (
+            "join(xs, join(saved, rotated",
+            "join(saved, join(saved, rotated",
+            5,
+        ),
+        ("rotated(xs, saved, mode)", "rotated(xs, saved, 0)", 5),
+    ] {
+        let changed = src.replacen(from, to, 1);
+        assert_ne!(src, changed);
+        let m = project(&dir, &changed, true, 7, &(0..kept).collect::<Vec<_>>());
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], "violated");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn mixed_decoder(dir: &Path) -> String {
+    fs::write(dir.join("mixed_blocks.hl"), mixed_blocks(dir)).unwrap();
+    let base = repo().join("tests/lean/verification");
+    fs::copy(
+        base.join("sliding_window.hl"),
+        dir.join("sliding_window.hl"),
+    )
+    .unwrap();
+    fs::read_to_string(base.join("mixed_decoder.hl")).unwrap()
+}
+
+#[test]
+fn nested_mixed_decoder_keeps_every_import_and_terminal_observation() {
+    let dir = scratch("m3-nested-decoder");
+    let src = mixed_decoder(&dir);
+    project(
+        &dir,
+        &src,
+        false,
+        46,
+        &[
+            7, 9, 12, 17, 19, 20, 26, 27, 28, 29, 34, 36, 37, 38, 39, 41, 42,
+        ],
+    );
+    let m = project(&dir, &src, true, 46, &(0..46).collect::<Vec<_>>());
+    let bounds = m["sequence_bounds"].as_array().unwrap();
+    assert_eq!(bounds.len(), 24);
+    for ordinal in 1..=4 {
+        assert!(bounds
+            .iter()
+            .any(|b| b["ordinal"] == ordinal && b["argument"] == 1 && b["word_fit"].is_object()));
+    }
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn nested_mixed_decoder_leaves_only_dependent_comparisons_open() {
+    let dir = scratch("m3-nested-invalid");
+    let src = mixed_decoder(&dir);
+    for (from, to, first) in [
+        ("allowance(p), trailer(p)", "trailer(p), allowance(p)", 1),
+        ("whole(compressed(p))", "whole(Octets { })", 1),
+        ("prefix(xs, 0, 0), n", "prefix(xs, 0, 0), n + 1", 2),
+        ("n, allowance(p), trailer(p)", "n, allowance(p), 0", 1),
+        (
+            "return deliver(\n        p,",
+            "return deliver(\n        prefix(Octets { }, 0, 0),",
+            1,
+        ),
+    ] {
+        let changed = src.replacen(from, to, 1);
+        assert_ne!(src, changed);
+        let kept = (0..first).chain(5..46).collect::<Vec<_>>();
+        let m = project(&dir, &changed, true, 46, &kept);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], "uncertified");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+// As in mixed_decoder.hl, keep the exact delivery and frame claims.
+// Here the program also contains the literal writer and an independent
+// checksum specification. Its final law exercises both together.
+fn mixed_output(reverse: bool) {
+    let dir = scratch(if reverse {
+        "m3-output-reverse"
+    } else {
+        "m3-output"
+    });
+    copy_deflate(&dir);
+    let decoder =
+        fs::read_to_string(repo().join("tests/lean/verification/mixed_decoder.hl")).unwrap();
+    let calls = decoder
+        [decoder.find("fn deliverMixed(").unwrap()..decoder.find("// Compare whole").unwrap()]
+        .trim_end();
+    let delivery = &decoder
+        [decoder.find("    deliveryResult:").unwrap()..decoder.find("\n}\n\nfn main()").unwrap()];
+    let body = format!(
+        r#"{calls}
+fn readMixed(xs: Octets, n: Int, w: Int) -> Output {{
+    return decodeMixed(supplied(xs, w), n);
+}}
+group newDelivery = {{ deliverMixed }};
+group newFrames = {{ decodeMixed }};
+group newReaders = {{ readMixed }};
+claims {{
+{delivery}
+    suppliedResult: require refines(all newReaders, expectedRead);
+}}
+"#
+    );
+    let src = before_main(mixed_frames(), &body);
+    let program = if reverse { reverse_laws(&src) } else { src };
+    let m = project(&dir, &program, true, 81, &(0..81).collect::<Vec<_>>());
+    let bounds = m["sequence_bounds"].as_array().unwrap();
+    assert_eq!(bounds.len(), 32);
+    for i in [48, 76, 77, 78, 79, 80] {
+        let ordinal = if reverse { 80 - i } else { i };
+        assert!(bounds.iter().any(|b| b["ordinal"] == ordinal
+            && b["argument"] == 1
+            && b["word_fit"].is_object()
+            && b["byte_output"]["conditional"] == true));
+    }
+    assert_eq!(
+        m["theorems"][if reverse { 0 } else { 80 }]["name"],
+        "suppliedResult"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn mixed_output_covers_arbitrary_trailers_and_capacity() {
+    mixed_output(false);
+}
+
+#[test]
+fn mixed_output_preserves_every_bound_with_callers_first() {
+    mixed_output(true);
+}
+
+fn packed_lengths(dir: &Path) -> String {
+    copy_deflate(dir);
+    let base = repo().join("tests/lean/verification");
+    fs::copy(
+        base.join("dynamic_header.hl"),
+        dir.join("dynamic_header.hl"),
+    )
+    .unwrap();
+    fs::read_to_string(base.join("packed_lengths.hl")).unwrap()
+}
+
+#[test]
+fn packed_lengths_keep_the_header_and_bounded_decoder_equations() {
+    let dir = scratch("m3-packed-lengths");
+    let src = packed_lengths(&dir);
+    project(&dir, &src, false, 12, &[10]);
+    let m = project(
+        &dir,
+        &reverse_laws(&src),
+        true,
+        12,
+        &(0..12).collect::<Vec<_>>(),
+    );
+    let bounds = m["sequence_bounds"].as_array().unwrap();
+    assert_eq!(bounds.len(), 3);
+    for ordinal in [0, 10, 11] {
+        assert!(bounds
+            .iter()
+            .any(|b| b["ordinal"] == ordinal && b["argument"] == 1 && b["word_fit"].is_object()));
+    }
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn packed_lengths_check_both_fields_the_shared_tail_and_all_terminal_paths() {
+    let dir = scratch("m3-packed-lengths-invalid");
+    let src = packed_lengths(&dir);
+    for (from, to, open) in [
+        ("z >> 7", "z >> 6", 0..7),
+        ("(z >> 1) & 7", "(z >> 4) & 7", 0..7),
+        ("(z >> 4) & 7", "(z >> 4) & 3", 0..7),
+        ("2 + (s >> 10)", "3 + (s >> 10)", 0..7),
+        ("Action::Header", "Action::Short", 0..7),
+        ("broad(xs), n", "broad(xs), n + 1", 6..7),
+        ("paired(xs, 30)", "paired(xs, 32)", 5..6),
+    ] {
+        let changed = src.replacen(from, to, 1);
+        assert_ne!(src, changed);
+        let kept = (0..12).filter(|i| !open.contains(i)).collect::<Vec<_>>();
+        let m = project(&dir, &changed, true, 12, &kept);
+        for row in m["not_emitted"].as_array().unwrap() {
+            let refuted = from == "Action::Header"
+                && matches!(row["name"].as_str(), Some("widths" | "rest" | "after"));
+            assert_eq!(
+                row["verdict"],
+                if refuted { "violated" } else { "uncertified" }
+            );
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn packed_lengths_also_align_a_sample_counter_with_a_wrapping_sum() {
+    let dir = scratch("m3-packed-measurements");
+    let src = r#"type Feed { node: Sample = Sample::End; }
+type Sample = enum { End, Next(Int, Feed) };
+type Report { reading: Result = Result::Short; }
+type Result = enum { Short, Total(Int) };
+fn add(v: Int, tail: Feed) -> Feed {
+    return Feed { node: Sample::Next(v, tail) };
+}
+fn measure(xs: Feed, remaining: Int, sum: Int) -> Report {
+    return match xs.node {
+        Sample::End -> Report { reading: Result::Short },
+        Sample::Next(w, t) -> if remaining == 1 { Report { reading: Result::Total(sum + w) } }
+        else { measure(t, remaining - 1, sum + w) },
+    };
+}
+fn count(x: Int, y: Int) -> Int {
+    return ((x & 63) | ((y & 7) << 6)) >> 6;
+}
+fn accelerated(xs: Feed, x: Int, y: Int, seed: Int) -> Report {
+    return measure(xs, 2 + count(x, y), seed + x + y);
+}
+fn slow(xs: Feed, x: Int, y: Int, seed: Int) -> Report {
+    return measure(add(x, add(y, xs)), 4 + count(x, y), seed);
+}
+group measurements = { accelerated };
+claims { total: require refines(all measurements, slow); }
+
+fn main() {}
+"#;
+    project(&dir, src, false, 1, &[]);
+    let proof = check(&dir, src);
+    assert!(proof.contains("Bits.checked inside"));
+    assert!(proof.contains("Bits.masked source"));
+    audit_clean(&dir, "pkg", "audit", 1);
+    // The same argument works in the opposite direction.
+    let reverse = src
+        .replace("{ accelerated }", "{ slow }")
+        .replace("measurements, slow", "measurements, accelerated");
+    project(&dir, &reverse, true, 1, &[0]);
+    for (from, to, expected) in [
+        ("2 + count", "1 + count", "violated"),
+        ("seed + x + y", "seed + x + x", "uncertified"),
+        ("4 + count", "3 + count", "violated"),
+        ("4 + count(x, y)", "4 + count(y, x)", "uncertified"),
+        // The original relation still holds for this wider field,
+        // but the exhaustive guard table would exceed its budget.
+        ("y & 7", "y & 32767", "uncertified"),
+    ] {
+        let changed = src.replace(from, to);
+        assert_ne!(src, changed);
+        let m = project(&dir, &changed, true, 1, &[]);
+        assert_eq!(m["not_emitted"][0]["verdict"], expected);
+    }
     fs::remove_dir_all(dir).unwrap();
 }

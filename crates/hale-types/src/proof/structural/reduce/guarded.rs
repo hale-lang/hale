@@ -94,7 +94,15 @@ fn assembled(
             return None;
         };
         let values = (0..=*top).collect::<Vec<_>>();
-        compare_using(&a, &b, params, fields, fuel, true, Some((*slot, &values)))
+        compare_using(
+            &a,
+            &b,
+            params,
+            fields,
+            fuel,
+            true,
+            Domain::Partition(*slot, &values),
+        )
     })?;
     Some((proof, steps))
 }
@@ -389,7 +397,7 @@ fn compare_results(
     fuel: &mut usize,
     extended: bool,
 ) -> Option<Guarded> {
-    compare_using(left, right, params, fields, fuel, extended, None)
+    compare_using(left, right, params, fields, fuel, extended, Domain::Full)
 }
 
 // Partition only to propose a proof tree. An empty bucket earns
@@ -448,6 +456,13 @@ fn partition(
     compare(x, y, names, true, true, fuel)
 }
 
+#[derive(Clone, Copy)]
+enum Domain<'a> {
+    Full,
+    Partition(usize, &'a [i64]),
+    Aligned,
+}
+
 fn compare_using(
     left: &Value,
     right: &Value,
@@ -455,7 +470,7 @@ fn compare_using(
     fields: &[Sort],
     fuel: &mut usize,
     extended: bool,
-    restricted: Option<(usize, &[i64])>,
+    domain: Domain<'_>,
 ) -> Option<Guarded> {
     let sort = |i: usize| {
         let pos = i.checked_sub(1)?;
@@ -467,15 +482,16 @@ fn compare_using(
     };
     // Try the original rule first. A standalone branch may be invalid
     // when its enclosing condition excludes all the bad inputs.
-    let attempts: &[bool] = if restricted.is_some() {
+    let attempts: &[bool] = if matches!(domain, Domain::Partition(..)) {
         &[true]
     } else {
         &[false, true]
     };
+    let mut range = None;
     let (indicator, structure, names, offsets) = attempts.iter().find_map(|&paired| {
         let mut names = vec![];
         let mut room = crate::proof::diagnostic::NODES.min(*fuel);
-        let (indicator, structure) = if let Some((slot, values)) = restricted {
+        let (indicator, structure) = if let Domain::Partition(slot, values) = domain {
             let mut work = NORMALIZATION;
             partition(left, right, &mut names, slot, values, &mut room, &mut work)?
         } else {
@@ -491,7 +507,7 @@ fn compare_using(
         // A full-width equality can discharge a constructor comparison
         // without a finite mask. Reuse the word checker on the complete
         // indicator, with no assumptions outside this equation.
-        if restricted.is_some() {
+        if matches!(domain, Domain::Partition(..)) {
             // Check coverage over all original inputs independently
             // of the trial values, including reads outside this mask.
             crate::proof::bits::window(&indicator, &Term::Lit(1))?;
@@ -501,6 +517,9 @@ fn compare_using(
         let used = if crate::proof::bits::certifies(&indicator, &Term::Lit(1))
             || crate::proof::decide::follows(&goal, &[], names.len())
         {
+            vec![]
+        } else if matches!(domain, Domain::Aligned) && paired {
+            range = Some(crate::proof::bits::inferred(&indicator)?);
             vec![]
         } else if extended {
             offset::prove(&indicator, names.len(), fuel)?
@@ -524,6 +543,23 @@ fn compare_using(
         offsets,
         names,
         indicator,
+        range,
         structure,
     })
+}
+
+pub(super) fn aligned(
+    left: Value,
+    right: Value,
+    types: &[Sort],
+    fuel: &mut usize,
+) -> Option<Guarded> {
+    let mut steps = vec![];
+    let a = pack::assemble(&left, 1, &mut steps, fuel)?;
+    let b = pack::assemble(&right, 1, &mut steps, fuel)?;
+    let mut proof = compare_using(&a, &b, &[], types, fuel, true, Domain::Aligned)?;
+    if !steps.is_empty() {
+        proof.recovery = Some(Recovery::Fields(left, right, steps));
+    }
+    Some(proof)
 }
