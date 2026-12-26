@@ -1,0 +1,57 @@
+// Two sensor words supply the low channels and a full-width change mask.
+// The last channel duplicates the low byte in a second position.
+// The observer counts reports, so it cannot detect a changed channel.
+type Samples { node: Sample = Sample::End; }
+type Sample = enum { End, Pair(Int, Int, Samples) };
+type Reports { node: Record = Record::End; }
+type Record = enum { End, Reading(Int, Int, Int, Reports) };
+
+fn combine(a: Int, b: Int) -> Int {
+    return (a & 255) | ((b & 255) << 8);
+}
+
+fn collect(xs: Samples) -> Reports {
+    return match xs.node {
+        Sample::End -> Reports { node: Record::End },
+        Sample::Pair(a, b, rest) -> Reports {
+            node: Record::Reading(
+                combine(a, b),
+                a ^ b,
+                (b & 255) | ((b & 255) << 8),
+                collect(rest),
+            ),
+        },
+    };
+}
+
+fn specification(xs: Samples) -> Reports {
+    return match xs.node {
+        Sample::End -> Reports { node: Record::End },
+        Sample::Pair(a, b, rest) -> Reports {
+            node: Record::Reading(
+                (255 & a) | ((255 & b) << 8),
+                a ^ b,
+                (255 & b) | ((255 & b) << 8),
+                specification(rest),
+            ),
+        },
+    };
+}
+
+group channels = { collect };
+claims {
+    samples: require refines(all channels, specification);
+}
+
+fn count(xs: Reports) -> Int {
+    return match xs.node {
+        Record::End -> 0,
+        Record::Reading(low, changed, duplicated, rest) -> 1 + count(rest),
+    };
+}
+
+fn main() {
+    let tail = Samples { node: Sample::Pair(8, 503, Samples { node: Sample::End }) };
+    let input = Samples { node: Sample::Pair(-512, 274, tail) };
+    println(count(collect(input)));
+}

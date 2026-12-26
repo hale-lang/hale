@@ -3,7 +3,7 @@
 //! never an axiom, evaluator result or application-specific proof script.
 use hale_model::proof::structural::{Equations, Op, Sort, Value};
 use hale_types::proof::structural::{
-    BitLaw, Comparison, Derivation, Guarded, Lemma, Prefix, Proof, Recovery,
+    BitLaw, Capacity, Comparison, Derivation, Guarded, Lemma, Prefix, Proof, Recovery,
 };
 use std::{
     cell::RefCell,
@@ -84,22 +84,39 @@ pub(in crate::verbs::check::lean) fn term(v: &Value) -> String {
     }
 }
 
-// Size counts nonterminal constructors, irrespective of payload.
-// The helper is selected in discovery, independently of this replay.
-fn capacity(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
-    let Some(c) = &p.capacity else { return };
+fn limiting_definitions(c: &Capacity) -> String {
+    let mut unfold = format!("f{}", c.limiter);
+    for constructor in &c.constructors {
+        write!(unfold, ", f{constructor}").unwrap();
+    }
+    unfold
+}
+
+fn span(out: &mut String, p: &Proof<'_>, c: &Capacity, name: &str) {
     let k = c.result;
-    let f = c.limiter;
-    let reference = p.spec.1;
-    let t = c.input;
-    writeln!(out, "namespace {ns}\ndef span : D{k} → Nat").unwrap();
+    writeln!(out, "def {name} : D{k} → Nat").unwrap();
     for (tag, tail) in c.tails.iter().enumerate() {
         let args = (0..p.program.families[k].variants[tag].1.len())
             .map(|j| if *tail == Some(j) { " rest" } else { " _" })
             .collect::<String>();
-        let rhs = if tail.is_some() { "span rest + 1" } else { "0" };
+        let rhs = if tail.is_some() {
+            format!("{name} rest + 1")
+        } else {
+            "0".to_owned()
+        };
         writeln!(out, "  | .c{tag}{args} => {rhs}").unwrap();
     }
+}
+
+// Size counts nonterminal constructors, irrespective of payload.
+// The helper is selected in discovery, independently of this replay.
+fn capacity(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
+    let Some(c) = &p.capacity else { return };
+    let f = c.limiter;
+    let reference = p.spec.1;
+    let t = c.input;
+    writeln!(out, "namespace {ns}").unwrap();
+    span(out, p, c, "span");
     let inputs = &p.program.functions[reference].inputs;
     let vars = (0..inputs.len())
         .map(|i| format!("x{i}"))
@@ -113,18 +130,33 @@ fn capacity(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
     let tuple = vars.join(", ");
     let args = vars.join(" ");
     let n = c.budget;
+    let subject = c.subject;
+    let mut state = String::new();
+    let mut registers = String::new();
+    let mut inferred = String::new();
+    for (i, &s) in p.program.functions[f].inputs.iter().enumerate().skip(2) {
+        write!(state, " (s{i} : {})", sort(s)).unwrap();
+        write!(registers, " s{i}").unwrap();
+        inferred.push_str(" _");
+    }
+    let unfold = limiting_definitions(c);
+    let transfer = if subject == reference {
+        String::new()
+    } else {
+        format!("  rw [← returns_{subject} ({tuple}) trivial]\n")
+    };
     writeln!(
         out,
-        "theorem consumes (xs : D{t}) (n : BitVec 64) :
-    span (f{f} xs n) ≤ n.toNat := by
-  induction xs generalizing n <;> simp only [f{f}]
+        "theorem consumes (xs : D{t}) (n : BitVec 64){state} :
+    span (f{f} xs n{registers}) ≤ n.toNat := by
+  induction xs generalizing n{registers} <;> simp only [{unfold}]
   all_goals repeat' split
   all_goals try simp only [span]
   all_goals solve_by_elim [HaleIR.boundStep, Nat.zero_le, Ne.symm]
 theorem referenceBound {binders} :
     span (entry{reference} ({tuple})) ≤ x{n}.toNat := by
-  unfold entry{reference}
-  exact consumes _ x{n}
+{transfer}  unfold entry{subject}
+  exact consumes _ x{n}{inferred}
 end {ns}"
     )
     .unwrap();
