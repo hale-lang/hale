@@ -353,6 +353,15 @@ fn inventory_with_origins<'a>(
             {
                 return Err(format!("invalid structural projection for claim {id}"));
             }
+            if let Some(map) = row.get("map_size") {
+                let size = byte_output::map_size(map, id)?;
+                if !indices.contains(&size.reference)
+                    || !size.members.iter().all(|i| indices.contains(i))
+                    || !roots.insert(size.theorem)
+                    || row.get("writer_size").is_some() || row.get("reader_bound").is_some() {
+                    return Err(format!("invalid map size for claim {id}"));
+                }
+            }
             if let Some(root) = byte_output::size(row, id)? {
                 if !indices.contains(&root.member) || !indices.contains(&root.reference)
                     || !roots.insert(root.theorem) {

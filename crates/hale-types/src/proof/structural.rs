@@ -4,7 +4,7 @@ pub mod range;
 mod consumption;
 pub use consumption::Consumption;
 mod expansion;
-pub use expansion::{Expansion, Segment};
+pub use expansion::{Expansion, MapSize, Segment};
 pub use observation::Observation;
 mod project;
 pub(super) use project::project;
@@ -465,6 +465,8 @@ pub struct Proof<'a> {
     pub expansion: Option<Expansion>,
     /// Output bound inferred from the reader's input consumption.
     pub consumption: Option<Consumption>,
+    /// Exact nonterminal count for a fixed number of records per input.
+    pub map_size: Option<MapSize>,
 }
 
 /// A position in the result type contributing one element to its
@@ -912,6 +914,7 @@ pub(super) fn try_refinement<'a>(
         observed_reader: None,
         expansion: None,
         consumption: None,
+        map_size: None,
     };
     Some((|| {
         use Refusal::{Invalid, Missing};
@@ -985,6 +988,9 @@ pub(super) fn try_refinement<'a>(
                 if proof.expansion.is_none() && proof.capacity.is_none() {
                     proof.consumption = proof.entries.iter().find_map(|&(_, i, _)| Consumption::discover(ir, i));
                 }
+            }
+            if proof.capacity.is_none() && proof.expansion.is_none() && proof.consumption.is_none() {
+                proof.map_size = MapSize::discover(ir, spec);
             }
             for &(_, member, _) in &proof.entries {
                 if let Some(guard) = spine::remainder(ir, member) {

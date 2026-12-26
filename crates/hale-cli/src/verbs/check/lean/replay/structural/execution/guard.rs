@@ -39,7 +39,7 @@ set_option maxRecDepth 4096"
             let pass = c.limiter;
             let size = format!("historySpan_{member}");
             let unfold = super::super::limiting_definitions(&c);
-            super::super::span(&mut out, p, &c, &size);
+            super::super::span(&mut out, p, c.result, &c.tails, &size);
             writeln!(
                 out,
                 "theorem reserve_{member} (xs : D{k}) (n : BitVec 64) (nz : n ≠ 0#64) :

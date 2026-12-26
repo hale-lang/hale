@@ -22,6 +22,100 @@ pub(super) fn validate<'a>(row: &'a Value, capacity: &str, id: u64) -> Result<&'
     theorem(row, "theorem")
 }
 
+pub(super) struct MapSize<'a> {
+    pub theorem: &'a str,
+    pub reference: u64,
+    pub members: Vec<u64>,
+    pub arguments: u64,
+    stride: u64,
+    suffix: u64,
+}
+
+pub(super) fn map_size(row: &Value, id: u64) -> Result<MapSize<'_>, String> {
+    let name = theorem(row, "theorem")?;
+    let number = |key: &str| {
+        row[key]
+            .as_u64()
+            .ok_or_else(|| format!("missing map {key}"))
+    };
+    let reference = number("reference")?;
+    let members = super::rows(row, "members")?
+        .iter()
+        .map(|m| m.as_u64().ok_or("invalid map member"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let arguments = number("arguments")?;
+    let stride = number("per_element")?;
+    let suffix = number("overhead")?;
+    if members.is_empty()
+        || members.iter().collect::<BTreeSet<_>>().len() != members.len()
+        || !(1..=8).contains(&arguments)
+        || stride == 0
+        || row
+            != &json!({"theorem":format!("c_{id}_map_size"),"scope":"model",
+                "unit":"nonterminal_constructor","members":members,"reference":reference,
+                "arguments":arguments,"per_element":stride,"overhead":suffix})
+    {
+        return Err(format!("invalid map size for claim {id}"));
+    }
+    Ok(MapSize {
+        theorem: name,
+        reference,
+        members,
+        arguments,
+        stride,
+        suffix,
+    })
+}
+
+impl MapSize<'_> {
+    pub(super) fn result(&self, ns: &str, input: &str, args: &str) -> String {
+        format!(
+            "{ns}.span ({ns}.f{} {args}) = {ns}.inputSpan {input} * {} + {}",
+            self.reference, self.stride, self.suffix
+        )
+    }
+
+    fn check(
+        &self,
+        checks: &mut String,
+        ns: &str,
+        claim: &Decl,
+        size: &Decl,
+    ) -> Result<(), String> {
+        let members = self.members.iter().copied().collect::<BTreeSet<_>>();
+        let uses = |d: &Decl, key: &str| indices(d.proof_uses.iter(), &format!("{ns}.{key}"));
+        if uses(claim, "returns_") != members
+            || uses(size, "returns_") != members
+            || uses(size, "run_") != members
+            || !size.proof_uses.contains(&format!("{ns}.mapSpan"))
+            || indices(size.type_uses.iter(), &format!("{ns}.Request.r")) != members
+            || indices(size.type_uses.iter(), &format!("{ns}.f"))
+                != BTreeSet::from([self.reference])
+        {
+            return Err(format!("map size dependency mismatch for {}", self.theorem));
+        }
+        let args = (0..self.arguments)
+            .map(|i| format!("x{i}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut goal = self.result(ns, "x0", &args);
+        for member in &self.members {
+            write!(goal," ∧ (∀ y, HaleIR.Structural.Runs {ns}.source (.call (.r{member} {args})) y → {ns}.span y = {ns}.inputSpan x0 * {} + {})",self.stride,self.suffix).unwrap();
+        }
+        writeln!(
+            checks,
+            "
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkWriterSpan `{ns}.inputSpan none false
+  checkWriterSpan `{ns}.span none false
+example : ∀ {args}, {goal} := @{}",
+            self.theorem
+        )
+        .unwrap();
+        Ok(())
+    }
+}
+
 enum Measure {
     Writer {
         stride: u64,
@@ -199,6 +293,11 @@ pub(super) fn dependencies(
     };
     for projection in m["structural_projections"].as_array().into_iter().flatten() {
         let id = ordinal(projection)?;
+        if let Some(row) = projection.get("map_size") {
+            let m = map_size(row, id)?;
+            let ns = format!("HaleIR.Equations{id}");
+            m.check(&mut checks, &ns, get(&format!("c_{id}"))?, get(m.theorem)?)?;
+        }
         let Some(w) = size(projection, id)? else {
             continue;
         };
@@ -419,6 +518,48 @@ example : ∀ x, {} := @{}",
 mod tests {
     use super::super::inventory;
     use serde_json::json;
+
+    #[test]
+    fn map_sizes_preserve_members_and_count_elements_only() {
+        let row = json!({
+            "theorem":"c_7_map_size", "scope":"model", "unit":"nonterminal_constructor",
+            "reference":8, "members":[2,3], "arguments":1, "per_element":2, "overhead":1
+        });
+        let m = json!({
+            "theorems": [{"ordinal": 7, "theorem": "c_7"}], "not_emitted": [],
+            "structural_projections": [{"ordinal": 7, "theorem": "c_7_projection",
+                "functions": [{"index": 2, "name": "direct"}, {"index": 3, "name": "fused"},
+                              {"index": 8, "name": "reference"}], "map_size": row}]
+        });
+        let (roots, coverage) = inventory(&m).unwrap();
+        assert!(roots.contains("c_7_map_size"));
+        assert_eq!(coverage["linked_claims"], 0);
+        assert_eq!(
+            coverage["claim_rows"][0]["structural_projection"]["map_size"],
+            row
+        );
+        for (key, value) in [
+            ("theorem", json!("c_6_map_size")),
+            ("scope", json!("linked")),
+            ("unit", json!("byte")),
+            ("byte_fit", json!(true)),
+            ("arguments", json!(9)),
+            ("per_element", json!(0)),
+            ("members", json!([])),
+            ("members", json!([2, 2])),
+            ("members", json!([2, 4])),
+            ("reference", json!(4)),
+        ] {
+            let mut bad = m.clone();
+            bad["structural_projections"][0]["map_size"][key] = value;
+            assert!(inventory(&bad).is_err(), "{key}");
+        }
+        for key in ["writer_size", "reader_bound"] {
+            let mut bad = m.clone();
+            bad["structural_projections"][0][key] = row.clone();
+            assert!(inventory(&bad).is_err());
+        }
+    }
 
     #[test]
     fn reader_bounds_cannot_be_relabelled_as_byte_fit_or_linked_evidence() {

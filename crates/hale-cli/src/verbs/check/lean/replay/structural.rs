@@ -93,10 +93,9 @@ fn limiting_definitions(c: &Capacity) -> String {
     unfold
 }
 
-fn span(out: &mut String, p: &Proof<'_>, c: &Capacity, name: &str) {
-    let k = c.result;
+fn span(out: &mut String, p: &Proof<'_>, k: usize, tails: &[Option<usize>], name: &str) {
     writeln!(out, "def {name} : D{k} → Nat").unwrap();
-    for (tag, tail) in c.tails.iter().enumerate() {
+    for (tag, tail) in tails.iter().enumerate() {
         let args = (0..p.program.families[k].variants[tag].1.len())
             .map(|j| if *tail == Some(j) { " rest" } else { " _" })
             .collect::<String>();
@@ -117,7 +116,7 @@ fn capacity(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
     let reference = p.spec.1;
     let t = c.input;
     writeln!(out, "namespace {ns}").unwrap();
-    span(out, p, c, "span");
+    span(out, p, c.result, &c.tails, "span");
     let inputs = &p.program.functions[reference].inputs;
     let vars = (0..inputs.len())
         .map(|i| format!("x{i}"))

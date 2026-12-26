@@ -928,6 +928,24 @@ fn main() {{
             // signature. Neither round-trip wrapper has a linked entry.
             observed_command(&dir, 24, 1, &[1], &[0]);
             retained_round_trip(&dir, "optimized");
+            let mut m = manifest(&dir);
+            let a = &m["artifact"];
+            assert_eq!(a["bindings"][0]["map_size"], "c_0_map_size");
+            let optimized = &a["partial_groups"][0]["members"][0];
+            assert_eq!(optimized["map_size"], "c_1_map_size");
+            let projections = &m["structural_projections"];
+            assert_eq!(projections[0]["map_size"]["overhead"], 0);
+            assert_eq!(projections[1]["map_size"]["overhead"], 1);
+            // Dropping the final end-of-block token leaves the same
+            // decoder, input, and command. Recheck the actual bound.
+            m["structural_projections"][1]["map_size"]["overhead"] = serde_json::json!(0);
+            audit_results(
+                &dir,
+                "app.wasm",
+                &m,
+                "dropped_marker",
+                Some("could not confirm linked reference or structural observations"),
+            );
             reject_swapped_image(&dir);
             let path = dir.join("app.wasm");
             let mut module = fs::read(&path).unwrap();

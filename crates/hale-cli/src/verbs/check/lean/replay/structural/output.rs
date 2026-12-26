@@ -44,6 +44,9 @@ end {ns}"
 }
 
 pub(super) fn emit(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
+    if let Some(m) = &p.map_size {
+        expansion::mapped(out, ordinal, p, ns, m);
+    }
     if let Some(r) = &p.consumption {
         consumption::emit(out, ordinal, p, ns, r);
     }

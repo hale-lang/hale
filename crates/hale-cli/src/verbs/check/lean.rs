@@ -3430,6 +3430,16 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                                     "byte_fit": w.bytes
                                 });
                             }
+                            if let Some(m) = &p.map_size {
+                                projection["map_size"] = serde_json::json!({
+                                    "theorem": format!("c_{}_map_size",row.ordinal),
+                                    "reference": p.spec.1,
+                                    "members": p.entries.iter().map(|(_,i,_)| i).collect::<Vec<_>>(),
+                                    "arguments": p.program.functions[p.spec.1].inputs.len(),
+                                    "unit": "nonterminal_constructor", "scope": "model",
+                                    "per_element": m.stride, "overhead": m.suffix
+                                });
+                            }
                             if let Some(c) = &p.consumption {
                                 projection["reader_bound"] = serde_json::json!({
                                     "theorem": format!("c_{}_consumption", row.ordinal),

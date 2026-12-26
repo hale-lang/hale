@@ -559,6 +559,12 @@ pub(in super::super::super) fn emit(
                 limit = format!(" ∧\n    span (f{reference} x) ≤ {size} ∧\n    HaleIR.Structural.Output.Provides source (.r{i} x) stream (f{reference} x) ({size})");
                 establish = format!("  refine ⟨?_, {root} x⟩\n");
             }
+            if let Some(m) = &proof.map_size {
+                let root = format!("c_{n}_map_size");
+                binding["map_size"] = json!(root);
+                limit = format!(" ∧\n    span (f{reference} x{args}) = inputSpan x * {} + {}", m.stride, m.suffix);
+                establish = format!("  refine ⟨?_, ({root} x{args}).1⟩\n");
+            }
             let comparison = match (&plan, &proof.observed_reader) {
                 (ProofPlan::Initialized(m), Some(r)) if unbound.is_empty() => {
                     comparison::bind(&mut binding, &label, program, m, r, bytes)

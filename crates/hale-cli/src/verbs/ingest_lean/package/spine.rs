@@ -51,6 +51,9 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         let streaming = row["observation"] == "stateful-recursive-image";
         let wrapped = row["observation"] == "wrapped-recursive-image";
         let initialized = row["observation"] == "initialized-recursive-image";
+        if row.get("map_size").is_some() && (scalar || streaming) {
+            return Err(format!("unexpected map size for {root}"));
+        }
         if row.get("writer_size").is_some() && (subset || !wrapped) {
             return Err(format!("unexpected writer size for {root}"));
         }
@@ -655,6 +658,16 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
                 return Err(format!("{} mismatch for {root}", w.key()));
             }
             limit = format!(" ∧ {}", w.result(&source));
+        }
+        if row.get("map_size").is_some() {
+            let map = super::byte_output::map_size(&projection["map_size"], id)?;
+            if !map.members.contains(&i) || map.reference != r
+                || map.arguments != arguments as u64 + 1 || !limit.is_empty()
+                || row["map_size"] != map.theorem || !uses.proof_uses.contains(map.theorem)
+            {
+                return Err(format!("map size mismatch for {root}"));
+            }
+            limit = format!(" ∧ {}", map.result(&source, "x", &format!("x{extra}")));
         }
         if let Some(peer) = row.get("reader_comparison") {
             if forwarded != 1 || limit.is_empty() {
