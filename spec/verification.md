@@ -4371,6 +4371,15 @@ The compiler keeps that alternative only if the requested pair now
 fits. This is a choice of inputs to the existing search. It adds
 no proof rounds or premises.
 
+If the last selection still overflows and fails to prove the goal,
+the compiler can retry with the original dependencies of the caller,
+before adding any suggested comparisons. It retains comparisons at
+the goal result type. At other result types it keeps only entries
+that occur in the dependency set or directly apply a function from
+that set. This preserves specializations such as a bounded lookup
+on a truncated history. The entire selection must now fit and contain
+the requested pair. No successful plan is displaced.
+
 These filters select suggestions. The retry keeps model order and the
 32-pair limit. A plan is shared only for the same selection. Each
 caller reconstructs its own proofs. A missing equation can leave the
