@@ -3147,8 +3147,8 @@ fn structural_command<'a>(
         && command.equalities.len() <= 64).then_some(command)
 }
 
-/// The most functions one structural projection defines, as the proof's
-/// own dependency list allows.
+/// The limit for adding closed-command observers. Independent comparisons
+/// can contribute more definitions to the source projection alone.
 const STRUCTURAL_FUNCTIONS: usize = 192;
 
 // Report existing auxiliary implications only if the complete vector of
