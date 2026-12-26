@@ -1815,7 +1815,11 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
         let primary = match wasm_input(&summary["target"], &data)? {
             Some(check) => Some((
                 "WasmInput.lean",
-                check,
+                // Both start with the package's import.
+                match sampling::native_input(&manifest, &data)? {
+                    Some(crew) => check + crew.trim_start_matches("import Main\n"),
+                    None => check,
+                },
                 "could not match the supplied Wasm file to imported artifactBytes",
             )),
             None => sampling::native_input(&manifest, &data)?.map(|check| {
@@ -1827,6 +1831,21 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
             }),
         };
         (primary, native_buffer_input(&manifest["artifact"], &data)?)
+    } else if summary["target"]
+        .as_str()
+        .is_some_and(|t| t.starts_with("wasm32"))
+    {
+        // A Wasm32 crew's reader inputs come from its row alone, and its
+        // module is in the package: they are held to the row without the
+        // file.
+        let crew = sampling::native_input(&manifest, &[])?.map(|check| {
+            (
+                "CrewInput.lean",
+                check,
+                "could not match the Wasm crew's definitions to its row",
+            )
+        });
+        (crew, None)
     } else {
         (None, None)
     };

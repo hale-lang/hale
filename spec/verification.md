@@ -2422,8 +2422,53 @@ what is assumed of the rest of the program:
 
 The code that starts the threads, what a thread does after its last
 message, and the delivery of every message are in `open`. Code the readers
-do not follow leaves the command open with a reason. That includes workers
-without a thread of their own, and `wasm32`.
+do not follow leaves the command open with a reason. On these targets
+that includes workers without a thread of their own.
+
+On `wasm32` the workers have no thread. `main` makes each one's locus and
+runs it to its end before the next. `command_rendered` has the same type
+and the same `observation` there, and says the same of every order of
+steps, of which this module takes one. `HaleRaster.Crew.Linear` reads a
+function of the module as code over registers: its locals, the slots of
+the operand stack, and the arguments and the result of a call. The same
+readers then give a worker's messages and the handler's sum and print.
+The compiler supplies names and the layout of the loci. The functions, the
+branches, the texts and the places where cells start are found in the
+module by the kernel. `crewMain` is what `main` does up to the first time
+it drains the bus, and these are read from its code, not assumed:
+
+* It starts exactly the source's workers, once each and in order, with the
+  words it stored in their loci. That code is in no loop, so it runs
+  once, and the code of `main` after it calls no worker's `run` directly
+  and nothing through the table. What `main` does after its first drain
+  is open all the same.
+* It registers one handler, which is this one, under the number the
+  workers send to, and the code of `main` after it calls the registration
+  no more.
+* The collector's cells and its counter are zero when the first worker
+  starts, and `main` writes nothing to the collector after that. It
+  stores nothing over the module's data.
+* Every address it forms is one the machine has: a 32-bit sum wraps, so
+  an address of the image stays below 2^32 and a distance from a block or
+  the frame below 2^24, in a memory of at most 2^31 bytes. The shadow
+  stack starts at `global 0`'s initial value, at or above the end of the
+  static data, and the heap at `__heap_base`, at or above the stack and
+  within the memory.
+* Each write it makes lies in its own region. A write to a block lies
+  within the size its allocation asked for, a literal below 2^31. A
+  `memset` or `memcpy` to its frame lies between its stack pointer and
+  the frame's top, as a store does. A store to an address of the image
+  lies below where the shadow stack starts, so below the heap, and clear
+  of the module's data. A copy reads zeros only from its source block.
+
+`requires` names what is left: that there is one thread, in no
+cooperative pool, that the arena gives each block of the size asked
+for to one owner, in the heap apart from the static data and the shadow
+stack, that the shadow stack stays above the static memory, the data and
+the zero-initialized globals `main` stores to, the send service, the handler
+taking one message at a time, and the services leaving these words
+alone. The rest of `main` after it first drains the
+bus and the delivery of every message are in `open`.
 
 For each coordinate, a fixed population consists of the integers from
 zero up to the exclusive bound. The reference maps each integer and
@@ -7057,11 +7102,12 @@ fixture across a list of target CPUs.
   that slot as the runtime's caller arena still depends on the linker
   name and runtime layout.
 * Wasm packages include the entire validated v1 module up to 32 KiB.
-  Two cases admit modules up to 64 KiB. A keyed session claim
+  Three cases admit modules up to 64 KiB. A sampled command with
+  several workers includes the bus runtime. A keyed session claim
   can include the bus runtime, even when the reply layout leaves
   that claim at the model level. A closed command observed through
   a returned constructor value can include all the linked helper
-  functions. Both use the complete module in the proof and digest.
+  functions. All use the complete module in the proof and digest.
   The separate host-call profile keeps its original limit.
   Function imports used elsewhere, such as `printf` in `main`, count
   towards the function indices. The checked entry and its initializer

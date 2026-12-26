@@ -1,11 +1,13 @@
-//! A sampled command whose cells are computed by pinned workers, on a
-//! native target. The source proof has a crew: tasks, a collector and
-//! the reference. Here each task's thread and the collector's handler
-//! are found in the linked file by their symbols. The readers in
-//! NativeCrew.lean say what that code sends, adds and prints, and one
-//! theorem for each thread and one for the handler compare it with the
-//! source. A wrong hint makes a reading fail.
-use super::raster::{libraries, transfers};
+//! A sampled command whose cells are computed by several workers. The
+//! source proof has a crew: tasks, a collector and the reference. On a
+//! native target each task's thread and the collector's handler are
+//! found in the linked file by their symbols, and a wrong hint makes a
+//! reading fail. A Wasm32 module has one thread and its `main` calls the
+//! workers. There the reader is given names, and finds the rest in the
+//! module. The readers in NativeCrew.lean and WasmCrew.lean say what the
+//! code sends, adds and prints, and one theorem for each worker and one
+//! for the handler compare it with the source.
+use super::raster::{libraries, shared, transfers};
 use super::*;
 use crate::verbs::lean_evidence::lean_list;
 use crate::verbs::lean_evidence::sampling::CrewInput;
@@ -14,6 +16,7 @@ use serde_json::Value;
 
 const LINKED: &str = include_str!("../../../../../../../../../lean/Verification/LinkedCrew.lean");
 const READER: &str = include_str!("../../../../../../../../../lean/Verification/NativeCrew.lean");
+const MODULE: &str = include_str!("../../../../../../../../../lean/Verification/WasmCrew.lean");
 const LIMIT: u64 = 64 * 1024;
 
 /// Services that a worker, its thread's entry or the handler calls and
@@ -160,6 +163,9 @@ pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
 ) -> Result<(Vec<CrewInput>, Value), String> {
     let out = &row["output"];
     let crew = &out["crew"];
+    if target.arch == TargetArch::Wasm32 {
+        return module(row);
+    }
     let arm = match (target.arch, target.os) {
         (TargetArch::Aarch64, TargetOs::MacOs) => true,
         (TargetArch::X86_64, TargetOs::Linux) => false,
@@ -329,7 +335,83 @@ pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
     ))
 }
 
-pub(super) fn emit(
+/// What the reader of a Wasm32 module is applied to.
+fn module(row: &Value) -> Result<(Vec<CrewInput>, Value), String> {
+    let crew = &row["output"]["crew"];
+    let text = |v: &Value| {
+        v.as_str()
+            .map(str::to_owned)
+            .ok_or("missing name in a crew")
+    };
+    let number = |v: &Value| v.as_u64().ok_or("missing number in a crew");
+    let tasks = crew["tasks"].as_array().ok_or("missing crew tasks")?;
+    if crew["threads"].as_u64() != Some(0) {
+        return Err("a Wasm32 module has no threads for the workers".into());
+    }
+    let sweep = format!(
+        "sweep_{}_{}",
+        number(&row["ordinal"])?,
+        number(&row["slot"])?
+    );
+    let topic = json!(text(&crew["topic"])?);
+    let mut runs = BTreeMap::new();
+    let mut defs: Vec<CrewInput> = vec![];
+    let mut workers = vec![];
+    for (i, t) in tasks.iter().enumerate() {
+        let run = format!("__coop_pool_run_{}", text(&t["locus"])?);
+        // The quarantine word and the word that asks a locus to drain.
+        let fields = number(&t["fields"])?;
+        runs.insert(run.clone(), [8 * (fields + 3), 8 * (fields + 5)]);
+        defs.push((
+            format!("crewThread_{i}"),
+            "Option HaleRaster.Crew.Worked",
+            format!(
+                "HaleRaster.Crew.Linear.threaded artifactBytes crewMain {} {i} {} {topic}
+    {sweep}.domain {} {} {}",
+                tasks.len(),
+                json!(run),
+                number(&t["draws"])?,
+                crew["payload"],
+                number(&crew["messages"])?
+            ),
+        ));
+        workers.push(run);
+    }
+    let runs = runs
+        .iter()
+        .map(|(run, zero)| format!("({}, {zero:?})", json!(run)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    defs.insert(
+        0,
+        (
+            "crewMain".into(),
+            "Option HaleRaster.Crew.Linear.Launch",
+            format!("HaleRaster.Crew.Linear.started artifactBytes [{runs}]"),
+        ),
+    );
+    let handler = format!(
+        "__hwrap_{}_{}",
+        text(&crew["collector"])?,
+        text(&crew["handler"])?
+    );
+    let cells = number(&crew["cells"])?;
+    defs.push((
+        "crewCollector".into(),
+        "Option HaleRaster.Crew.Handled",
+        format!(
+            "HaleRaster.Crew.Linear.collected artifactBytes crewMain {:?} {} {}
+    {} {sweep}.prefixLines",
+            [8 * (cells + 4), 8 * (cells + 6)],
+            8 * (number(&crew["counter"])? + 1),
+            json!(handler),
+            crew["payload"],
+        ),
+    ));
+    Ok((defs, json!({"workers":workers, "handler":handler})))
+}
+
+pub(in crate::verbs::check::lean::artifact::entry) fn emit(
     model: &ApplicationModel,
     row: &Value,
     subjects: &BTreeSet<usize>,
@@ -350,8 +432,16 @@ pub(super) fn emit(
         .position(|f| f.kind == FunctionKind::Free && f.name == "main")
         .ok_or("sampled command has no entry")?;
     let (defs, code) = inputs(target, bytes, row)?;
-    libraries(text, target, target.arch == TargetArch::Aarch64);
-    for lib in [LINKED, READER] {
+    let wasm = target.arch == TargetArch::Wasm32;
+    let own: &[&str] = if wasm {
+        super::render::machine(text);
+        shared(text);
+        &[LINKED, READER, MODULE]
+    } else {
+        libraries(text, target, target.arch == TargetArch::Aarch64);
+        &[LINKED, READER]
+    };
+    for &lib in own {
         if !text.contains(lib) {
             text.push_str(lib);
         }
@@ -403,6 +493,6 @@ theorem command_rendered :
     .unwrap();
     checked.insert(index, "command_rendered".into());
     Ok(crate::verbs::lean_evidence::sampling::linked_crew(
-        index, row, &code,
+        index, row, &code, wasm,
     ))
 }

@@ -44,6 +44,8 @@ mod wasm_record;
 mod finite_entries;
 #[path = "verification/table_entries.rs"]
 mod table_entries;
+#[path = "verification/wasm_crew.rs"]
+mod wasm_crew;
 #[path = "verification/native_crew.rs"]
 mod native_crew;
 #[path = "verification/native_render.rs"]
