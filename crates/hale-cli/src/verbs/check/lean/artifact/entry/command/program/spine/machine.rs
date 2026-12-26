@@ -352,7 +352,29 @@ impl Case<'_> {
         }
     }
 }
+
+// Reuse the closed reduction only for the same module, entry, layout
+// and complete phase list. Lean checks the equality again with this
+// binding's own entry. The source inductions remain independent.
+#[derive(Default)]
+pub(super) struct Stages(std::collections::BTreeMap<(String, Vec<String>), String>);
+
+impl Stages {
+    fn emit(&mut self, out: &mut String, entry: &str, ns: &str, plans: Vec<String>) {
+        let key = (entry.to_owned(), plans);
+        if let Some(prior) = self.0.get(&key) {
+            for (i, group) in key.1.chunks(STAGES_PER_PROOF).enumerate() {
+                writeln!(out,"set_option maxRecDepth 32768 in\nset_option linter.defProp false in\nprivate def knownStages{i} := show {} = _ from {prior}.knownStages{i}",lean_list(group)).unwrap();
+            }
+        } else {
+            known_stages(out, &key.1);
+            self.0.insert(key, ns.to_owned());
+        }
+    }
+}
+
 pub(super) fn worker(
+    reuse: (&mut Stages, &str, &str),
     label: &str,
     copy_label: &str,
     out: &mut String,
@@ -389,7 +411,7 @@ pub(super) fn worker(
             ));
         }
     }
-    known_stages(out, &stages);
+    reuse.0.emit(out, reuse.1, reuse.2, stages);
     for (pos, (state, steps)) in m.phases.iter().enumerate() {
         let phase = *state as u64;
         for (tag, step) in steps.iter().enumerate() {

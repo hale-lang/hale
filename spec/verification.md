@@ -7754,6 +7754,35 @@ stage signatures. A missing helper or an unverified operation supplies
 no universal binding. All intermediate images must stay live and
 immutable while used.
 
+A writer that carries words through recursion records a `prior.frame`.
+It identifies the projected worker and terminal helper, their retained
+symbols and the complete vector of initial words. The worker consumes
+the immediate child and supplies its full successor vector. Each leaf
+calls the terminal helper on the projected arguments. A register stays
+fixed at its initial value only if every recursive branch forwards
+that same position. Induction quantifies over the input and the
+remaining registers. In particular, specializing an initialized flag
+provides no theorem for arbitrary flags at a private entry.
+
+`Seeds` and `Folds` connect the emitted words, their order, the whole
+suffix and every intermediate and final copy to the decoded functions.
+`Wraps` checks a retained writer initializer. `ProcessWrapped` passes its
+exact output to `Processes` for the reader. This composition assumes
+that the caller selects those entries and preserves the intermediate
+image. If the source constructs a prefix directly in the caller,
+`prior.frame.reader_symbol` identifies the reader and the binding's
+symbol identifies the caller. `Pipes` checks the actual writer call,
+prefix operations, reader arguments and copies through the caller's
+return. No separate entry is attributed to the inlined prefix.
+
+The importer checks the worker and terminal against the original
+source dependency edges, retypes the initialization and both stage
+proofs, and checks the images, layouts, copy proofs and ordered words.
+A closed decoding equation may be reused within one module for
+identical entry data and identical stages. Lean checks the equality at
+each use. The inductions and reference comparisons remain specific to
+each projected law.
+
 The emitter proposes closed transition plans by reduction. The kernel
 checks up to 16 plans in one list equality so the transitions share
 the work of decoding the linked body. Each transition projects its
