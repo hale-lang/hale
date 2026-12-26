@@ -24,7 +24,7 @@ fn packed(v: &Term) -> String {
     }
 }
 
-fn field_rules(out: &mut String, name: &str, steps: &[Packing]) -> Vec<(usize, String)> {
+fn field_rules(out: &mut String, name: &str, steps: &[Packing]) -> Vec<(usize, usize, String)> {
     let mut rules = Vec::new();
     for (i, p) in steps.iter().enumerate() {
         let rule = format!("packed_{name}_{i}");
@@ -49,7 +49,7 @@ theorem {rule} ({args} : BitVec 64) : {lhs} = {rhs} := by
   exact h.trans (route_{rule}_0 {args})"
         )
         .unwrap();
-        rules.push((p.sum.nodes(), rule));
+        rules.push((p.sum.nodes(), p.bits.inputs, rule));
     }
     rules
 }
@@ -282,7 +282,7 @@ pub(super) fn emit_with(out: &mut String, name: &str, law: &Guarded, staged: boo
     )
     .unwrap();
     if let Some(recovery) = &law.recovery {
-        let (left, right, rules) = match recovery {
+        let (left, right, mut rules) = match recovery {
             Recovery::Fields(left, right, steps) => (left, right, field_rules(out, name, steps)),
             Recovery::Mask(left, right, laws) => (
                 left,
@@ -292,14 +292,19 @@ pub(super) fn emit_with(out: &mut String, name: &str, law: &Guarded, staged: boo
                     name,
                     laws,
                     "first | exact result | simpa [HaleIR.eval] using result",
-                ),
+                )
+                .into_iter()
+                .zip(laws)
+                .map(|((nodes, rule), law)| (nodes, law.inputs, rule))
+                .collect(),
             ),
         };
-        let rules = rules
-            .into_iter()
-            .map(|(_, n)| format!("↓{n}"))
-            .collect::<Vec<_>>()
-            .join(", ");
+        // A general rule can also match a shift or two occurrences of
+        // the same argument. Substituting a compound term adds nodes.
+        // At equal size, identifying inputs or fixing a literal reduces
+        // the number of distinct binders. Separate simp passes enforce
+        // this order independently of Lean's discrimination tree.
+        rules.sort_by_key(|&(nodes, inputs, _)| (std::cmp::Reverse(nodes), inputs));
         let values = law
             .slots
             .iter()
@@ -309,9 +314,24 @@ pub(super) fn emit_with(out: &mut String, name: &str, law: &Guarded, staged: boo
         writeln!(
             out,
             "theorem {name}{binders} : {x} = {y} := by
-  have h := {checked_name}{values}
-  simpa only [{rules}] using h"
+  have h := {checked_name}{values}"
         )
         .unwrap();
+        let mut passes = rules.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)).peekable();
+        let mut prefix = "";
+        while let Some(group) = passes.next() {
+            let names = group
+                .iter()
+                .map(|(_, _, n)| format!("↓{n}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            if passes.peek().is_some() {
+                // Mask recovery can rewrite the projected side as well.
+                writeln!(out, "  {prefix}try simp only [{names}] at h ⊢").unwrap();
+                prefix = "all_goals ";
+            } else {
+                writeln!(out, "  {prefix}simpa only [{names}] using h").unwrap();
+            }
+        }
     }
 }
