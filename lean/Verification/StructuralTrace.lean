@@ -209,13 +209,23 @@ private def call (c : Code) (s : Frame) (f : Int) (args : List Term) :
       -- An inlined helper can create another scratch arena. The
       -- parent is still the only allocation and copy destination.
       return (some .scratch,{s with scopes := (s.sites.length,false) :: s.scopes})
+    | .create,[.scratch] =>
+      -- An inlined call may create a child of the current scratch
+      -- arena. It inherits the active setting and must close first.
+      let [.result j] := args | none
+      let (k,true)::_ := s.scopes | none
+      guard (j == k)
+      return (some .scratch,{s with scopes := (s.sites.length,true) :: s.scopes})
     | .set,[.arena] =>
       let (j,false)::rest := s.scopes | none
       return (none,{s with scopes := (j,true)::rest})
     | .release,[.scratch] =>
       let [.result j] := args | none
-      let (k,true)::rest := s.scopes | none
+      let (k,active)::rest := s.scopes | none
       guard (j == k)
+      -- An inlined pure helper may leave just a create/release
+      -- pair inside the live worker. No event can use that arena.
+      guard (active || (k+1 == s.sites.length && rest.head?.any Prod.snd))
       return (none,{s with scopes := rest})
     | _,_ => none
   let some copier := c.copy | none
@@ -297,21 +307,16 @@ private def prependStep (c : Code) (s : Frame) : Event → Option (Option Cell �
   | _ => none
 
 -- A word helper has no pointer inputs, memory effects or recursive
--- calls. Inlining can create a child of the current scratch arena.
--- The child inherits the caller setting and must close first.
+-- calls. The same scratch lifetime checks apply as for workers.
 private def InputFrame.step (input : InputFrame) (c : Code) (s : Frame) (e : Event) :
     Option (Option Cell × Frame) := do
   if let .node tag fs := input then return ← Spine.step c tag fs s e
   if let .update := input then return ← updateStep c s e
   if let .prepend := input then return ← prependStep c s e
   let .call f args [] := e | none
-  match ← c.roles.lookup f, args with
-  | .alloc, _ => none
-  | .create, [.result j] =>
-    let (k,true)::_ := s.scopes | none
-    guard (j == k)
-    return (some .scratch,{s with scopes := (s.sites.length,true) :: s.scopes})
-  | _, _ => call c s f args
+  match ← c.roles.lookup f with
+  | .alloc => none
+  | _ => call c s f args
 
 private def follow (c : Code) (input : InputFrame) : Tree → Frame → Plan
   | .ret v,s =>
@@ -336,10 +341,14 @@ private def follow (c : Code) (input : InputFrame) : Tree → Frame → Plan
     match scalar s v with
     | some x =>
       if k > 0 && k < 2^64 && (input.isWords || (c.copy.isSome && s.args.length > 2)) then
-        -- A helper has only an arena before its words. A staged
-        -- worker drops the fixed control and keeps the input word.
+        -- Only a staged worker drops a fixed phase. Keep every
+        -- forwarded word and reserve slot zero for the node field.
         -- Each temporary extends the environment checked by act.
-        let i := s.args.length - (if input.isWords then 1 else 2) + s.temporaries
+        let words := s.args.countP fun
+          | .scalar (.arg _) => true
+          | _ => false
+        let base := match input with | .node .. => words + 1 | _ => words
+        let i := base + s.temporaries
         .srem i x k (follow c input rest {s with
           temporaries := s.temporaries + 1, sites := s.sites ++ [some (.scalar (.arg i))]})
       else .reject
