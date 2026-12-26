@@ -132,6 +132,9 @@ impl<'a> Plan<'a> {
             return Err(limit("closure_peer_expansions", MAX_USES, *expansions + 1));
         }
         *expansions += 1;
+        if let Some(miss) = self.misses.borrow().get(&(f, g)) {
+            return miss.clone().map_or(Ok(None), Err);
+        }
         // Reconstruct the complete comparison in isolation. Keep the
         // dependency limits on each lookup, including both endpoints.
         // Do not charge the producer for the caller's unrelated code.
@@ -148,6 +151,10 @@ impl<'a> Plan<'a> {
         }
         let mut exhausted = None;
         let Some(proof) = self.in_scope(batch, f, g, &mut own, &mut exhausted) else {
+            let mut misses = self.misses.borrow_mut();
+            if misses.len() < MAX_USES {
+                misses.insert((f, g), exhausted.clone());
+            }
             return exhausted.map_or(Ok(None), Err);
         };
         // Both lists are topologically sorted in the same immutable
@@ -158,6 +165,81 @@ impl<'a> Plan<'a> {
             }
         }
         Ok(Some(proof))
+    }
+
+    // A private helper can be absent from the reference altogether.
+    // Given two declared comparisons f = h and h = g, independently
+    // reconstruct both on the entire input tuple. The middle function is
+    // only a hint. Neither lookup calls this transitive fallback again.
+    pub(super) fn through_declared(
+        &self,
+        batch: &Evaluation<'a, '_>,
+        target: usize,
+        spec: usize,
+        order: &mut Vec<usize>,
+    ) -> Result<Option<Derivation>, ProofBudget> {
+        let mut expansions = 0;
+        let local = Some(batch);
+        let mut exhausted = match self.via_peer(target, spec, order, &mut expansions, local) {
+            Ok(Some(d)) => return Ok(Some(d)),
+            Ok(None) => None,
+            Err(limit) => Some(limit),
+        };
+        let choices = self.matching(batch, |a, b| a == target && b != target && b != spec);
+        let arity = self.selection.ir.functions[target].inputs.len();
+        let step = |entry, reference, proof| Rewrite {
+            entry,
+            reference,
+            reverse: false,
+            context: Slot(arity),
+            args: (0..arity).map(Slot).collect(),
+            proof: RewriteProof::Universal(proof),
+        };
+        for &(_, middle) in choices.iter().take(MAX_PAIRS) {
+            if self
+                .matching(batch, |a, b| (a, b) == (middle, spec))
+                .is_empty()
+            {
+                continue;
+            }
+            let mut deps = order.clone();
+            let mut checked = |result: Result<Option<Derivation>, ProofBudget>| {
+                result.unwrap_or_else(|budget| {
+                    exhausted.get_or_insert(budget);
+                    None
+                })
+            };
+            let Some(first) =
+                checked(self.lookup(local, target, middle, &mut deps, &mut expansions))
+            else {
+                continue;
+            };
+            let second = checked(self.lookup(local, middle, spec, &mut deps, &mut expansions))
+                .or_else(|| {
+                    if expansions >= MAX_USES {
+                        return checked(Err(limit(
+                            "closure_peer_expansions",
+                            MAX_USES,
+                            expansions + 1,
+                        )));
+                    }
+                    expansions += 1;
+                    checked(self.via_peer(middle, spec, &mut deps, &mut expansions, local))
+                });
+            let Some(second) = second else { continue };
+            let proof = Derivation::Rewrite {
+                steps: vec![step(target, middle, first), step(middle, spec, second)],
+                through_cases: false,
+            };
+            let used = 1 + proof.extra_inductions();
+            if used > MAX_USES {
+                exhausted.get_or_insert_with(|| limit("closure_replay_uses", MAX_USES, used));
+                continue;
+            }
+            *order = deps;
+            return Ok(Some(proof));
+        }
+        exhausted.map_or(Ok(None), Err)
     }
 
     pub(super) fn via_peer(
