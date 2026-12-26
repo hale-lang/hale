@@ -6435,9 +6435,9 @@ evaluating `check` on the stated rows.
                             shape_hash, law_digest, program, atoms[], theorems[],
                             not_emitted[], files{path: sha256}, and
                             toolchain{lean, compiler, inputs_digest}
-  Model.lean                def model : Model := { … }, rows sorted; each table a chain of
-                            definitions of at most 256 rows (a list literal of a DNA tree's
-                            sixteen thousand call edges reached the elaborator's recursion limit)
+  Model.lean                def model : Model := { … }, rows sorted. Each definition holds at
+                            most 256 rows. Long lists of group members and exclusions use the
+                            same limit within a row. Appending the parts preserves index order.
   Claims.lean               def claim_<ordinal> : Claim, one per certified law row,
                             and def claims : List Claim in law ordinal order
   Certs.lean                def cert_<ordinal> : Cert, and def certs : List Cert

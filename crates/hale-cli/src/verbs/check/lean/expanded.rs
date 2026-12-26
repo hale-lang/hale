@@ -103,9 +103,7 @@ pub(super) fn lower(
     }
 }
 
-type Chunk = fn(&mut String, &str, &str, &[String]) -> String;
-
-pub(super) fn emit(out: &mut String, n: u32, p: &Projection, graph: &ExpandedReach, chunk: Chunk) {
+pub(super) fn emit(out: &mut String, n: u32, p: &Projection, graph: &ExpandedReach) {
     let mut edges = Vec::new();
     for (kind, relation) in [("calls", &graph.calls), ("bus", &graph.deliveries)] {
         for (a, b) in relation {
@@ -117,7 +115,7 @@ pub(super) fn emit(out: &mut String, n: u32, p: &Projection, graph: &ExpandedRea
     }
     let mut groups = Vec::new();
     for (g, held) in &graph.groups {
-        let row = chunk(
+        let row = chunked(
             out,
             &format!("members_{n}_{g}"),
             "Fn",
@@ -128,7 +126,12 @@ pub(super) fn emit(out: &mut String, n: u32, p: &Projection, graph: &ExpandedRea
         );
         groups.push(format!(
             "⟨{g},{row},{}⟩, -- {}",
-            lean_list(p.group_loci(*g)),
+            group_members(
+                out,
+                &format!("expandedLoci_{n}_{g}"),
+                "Locus",
+                p.group_loci(*g)
+            ),
             p.group_display[*g]
         ));
     }
@@ -148,10 +151,10 @@ pub(super) fn emit(out: &mut String, n: u32, p: &Projection, graph: &ExpandedRea
             ));
         }
     }
-    let edges = chunk(out, &format!("expanded_{n}"), "Edge", &edges);
+    let edges = chunked(out, &format!("expanded_{n}"), "Edge", &edges);
     let replaced = lean_list(&graph.groups.keys().copied().collect::<Vec<_>>());
-    let groups = chunk(out, &format!("expanded_groups_{n}"), "GroupRow", &groups);
-    let effects = chunk(out, &format!("expanded_effects_{n}"), "LabelRow", &effects);
+    let groups = chunked(out, &format!("expanded_groups_{n}"), "GroupRow", &groups);
+    let effects = chunked(out, &format!("expanded_effects_{n}"), "LabelRow", &effects);
     out.push_str(&format!(
         "def model_{n} : Model := {{ model with\n  edges := {edges}\n  groups := {groups} ++ model.groups.filter (fun g => !({replaced} : List Nat).contains g.group)\n  directEffects := {effects} ++ model.directEffects }}\n\n"
     ));
