@@ -146,3 +146,19 @@ example :
     (((({regs := [(8, .lit 1)]} : Floats).called [8] 32).set 8 (.lit 2)).vread 8) =
       some (.num (.lit 2), .word (.lit 0)) := by
   decide +kernel
+
+/-! `main` is entered with the caller's numbers in the registers it has
+to keep, and their upper lanes are the caller's: there are no two lanes
+to read. A register that is a scalar on one side of a join and was not
+written on the other has no two lanes after it either; one that is a
+scalar on both sides keeps its upper lane of zero bits. -/
+
+example : arm.entryFloats.vread 8 = none := by decide +kernel
+example :
+    ((joinFloat (arm.arch (image fcmp)) true (.lit 0) (.lit 1) {} {regs := [(3, .lit 1)]} {} {}).map
+      fun (_, f) => f.vread 3) = some none := by
+  decide +kernel
+example :
+    ((joinFloat (arm.arch (image fcmp)) true (.lit 0) (.lit 1) {} {regs := [(3, .lit 1)]} {}
+        {regs := [(3, .lit 2)]}).map fun (_, f) => (f.vread 3).isSome) = some true := by
+  decide +kernel

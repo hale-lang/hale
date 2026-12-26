@@ -583,7 +583,10 @@ def joinFloat (a : Arch) (closed : Bool) (l r : Fv) (x : State) (fx : Floats) (y
   return ({x with flags := none, carry := none, lanes := []},
     {fx with regs, frame, masks,
              wrote := fy.wrote.foldl (fun w e => if w.contains e then w else e :: w) fx.wrote,
-             halves := (fx.halves ++ fy.halves).eraseDups,
+             -- A register that is a scalar on one side only has, on the
+             -- other, an upper lane nothing here knows.
+             halves := (fx.halves ++ fy.halves ++ (regs.filter fun (i, _) =>
+               !(fx.regs.any (·.1 == i) && fy.regs.any (·.1 == i))).map (·.1)).eraseDups,
              lost := (fx.lost ++ fy.lost ++ gone).eraseDups,
              compared := if fx.compared == fy.compared then fx.compared else none})
 
@@ -1485,7 +1488,8 @@ def cells (t : Target) (a : Arch) (im : Image) (c : Cell) (way : Way) (pins : Li
 /-- The floating-point side `main` is entered with: closed, with the
     caller's number in each register `main` has to leave as it found. -/
 def Target.entryFloats (t : Target) : Floats :=
-  {open_ := false, regs := t.floatSaved.map fun r => (r, .saved r)}
+  -- The caller's upper lanes of those registers are its own.
+  {open_ := false, regs := t.floatSaved.map fun r => (r, .saved r), halves := t.floatSaved}
 
 /-- From where the loops end to the return of `main`, on numbers. The
     floating-point instructions are run here, the rest by the command
