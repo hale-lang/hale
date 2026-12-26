@@ -3177,19 +3177,35 @@ fn a_window_adapter_does_not_displace_the_full_frame_comparisons() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn fixed_block_dispatch_does_not_displace_independent_frame_comparisons() {
-    let dir = scratch("m3-fixed-block-frames");
-    let blocks = fs::read_to_string(repo().join("tests/lean/verification/fixed_blocks.hl")).unwrap();
+fn block_readers() -> String {
+    let blocks =
+        fs::read_to_string(repo().join("tests/lean/verification/fixed_blocks.hl")).unwrap();
     let extra = blocks[blocks.find("fn restOfOctet").unwrap()..blocks.find("fn main()").unwrap()]
         .replace("dispatch(", "dispatchWindow(")
         .replace("readers", "blockReaders")
         .replace("original", "baselineBlock")
         .replace("contents:", "completeTape:");
-    let src = octet_readers()
+    octet_readers()
         .replacen("bits, one, finalBit", "bits, highTag, one, finalBit", 1)
-        .replace("fn main()", &format!("{extra}fn main()"));
-    check_frame_comparisons(&dir, &src, 64);
+        .replace("fn main()", &format!("{extra}fn main()"))
+}
+
+#[test]
+fn fixed_block_dispatch_does_not_displace_independent_frame_comparisons() {
+    let dir = scratch("m3-fixed-block-frames");
+    check_frame_comparisons(&dir, &block_readers(), 64);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn resumed_blocks_preserve_the_supplied_trailer_and_capacity_equations() {
+    let dir = scratch("m3-resumed-frames");
+    let resumed =
+        fs::read_to_string(repo().join("tests/lean/verification/resumed_blocks.hl")).unwrap();
+    let extra = resumed[resumed.find("fn resume(").unwrap()..resumed.find("fn main()").unwrap()]
+        .replace("original(", "baselineBlock(");
+    let src = block_readers().replace("fn main()", &format!("{extra}fn main()"));
+    check_frame_comparisons(&dir, &src, 67);
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -3281,12 +3297,16 @@ claims {
     historyIf: require refines(all stores, appendWide);
     conditional: require refines(all queries, reference);
 }
+fn reportSmall(xs: Feed, oldLog: Feed) -> Feed { return join(xs, guarded(xs, oldLog)); }
+fn reportWide(xs: Feed, oldLog: Feed) -> Feed { return join(xs, reference(xs, oldLog)); }
+group reports = { reportSmall };
+claims { checkedHistory: require refines(all reports, reportWide); }
 fn main()"#,
     );
-    project(&dir, &src, false, 6, &[2, 3]);
-    project(&dir, &reverse_laws(&src), true, 6, &[0, 1, 2, 3, 4, 5]);
+    project(&dir, &src, false, 7, &[2, 3]);
+    project(&dir, &reverse_laws(&src), true, 7, &[0, 1, 2, 3, 4, 5, 6]);
     check(&dir, &src);
-    audit_clean(&dir, "pkg", "audit", 6);
+    audit_clean(&dir, "pkg", "audit", 7);
 
     // Same input sorts as the actual guard. Only their resolved
     // dependencies distinguish the irrelevant conditional comparisons.
@@ -3303,9 +3323,9 @@ fn main()"#,
         "fn main()",
         &format!("{definitions}\ngroup choices = {{ {choices} }};\nclaims {{ entry: require refines(all choices, selectHistory); }}\nfn main()"),
     );
-    project(&dir, &many, true, 7, &[0, 1, 2, 3, 4, 5, 6]);
+    project(&dir, &many, true, 8, &[0, 1, 2, 3, 4, 5, 6, 7]);
     let changed = many.replacen("enabled < 0", "enabled <= 0", 1);
-    let m = project(&dir, &changed, true, 7, &[0, 1, 2, 3, 4, 5]);
+    let m = project(&dir, &changed, true, 8, &[0, 1, 2, 3, 4, 5, 6]);
     assert_eq!(m["not_emitted"][0]["verdict"], "violated");
 
     for (from, to, keep) in [
@@ -3317,12 +3337,66 @@ fn main()"#,
         ("enabled == 0", "enabled != 0", &[0, 1, 2, 3]),
         ("{ oldLog } else", "{ xs } else", &[0, 1, 2, 3]),
         ("digits(xs) & 2", "digits(xs) & 1", &[0, 1, 2, 3, 4]),
+        (
+            "join(xs, guarded(xs, oldLog))",
+            "join(oldLog, guarded(xs, oldLog))",
+            &[0, 1, 2, 3, 4, 5],
+        ),
+        (
+            "join(xs, guarded(xs, oldLog))",
+            "join(xs, guarded(oldLog, xs))",
+            &[0, 1, 2, 3, 4, 5],
+        ),
         ("join(oldLog, small(xs))", "join(xs, small(xs))", &[1, 2, 3]),
     ] {
-        let m = project(&dir, &src.replacen(from, to, 1), true, 6, keep);
+        let m = project(&dir, &src.replacen(from, to, 1), true, 7, keep);
         for row in m["not_emitted"].as_array().unwrap() {
             assert_eq!(row["verdict"], "violated");
         }
     }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn resumed_blocks_keep_the_unaligned_suffix_and_prior_plan() {
+    let dir = scratch("m3-resume-blocks");
+    fs::write(dir.join("fixed_blocks.hl"), fixed_blocks(&dir)).unwrap();
+    let src = fs::read_to_string(repo().join("tests/lean/verification/resumed_blocks.hl")).unwrap();
+    project(&dir, &src, false, 12, &[0, 1, 5, 7, 10]);
+    project(
+        &dir,
+        &reverse_laws(&src),
+        true,
+        12,
+        &(0..12).collect::<Vec<_>>(),
+    );
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem c_2_projection"));
+    audit_clean(&dir, "pkg", "audit", 12);
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn resumed_blocks_reject_wrong_flags_inputs_and_suffixes_locally() {
+    let dir = scratch("m3-resume-blocks-negative");
+    fs::write(dir.join("fixed_blocks.hl"), fixed_blocks(&dir)).unwrap();
+    let src = fs::read_to_string(repo().join("tests/lean/verification/resumed_blocks.hl")).unwrap();
+    for (from, to) in [
+        ("blocks(t, suffix(p))", "blocks(t, fuel)"),
+        ("blocks(t, suffix(p))", "blocks(fuel, suffix(p))"),
+        ("if x == 1 { p }", "if x == 0 { p }"),
+    ] {
+        let changed = src.replace(from, to);
+        let m = project(&dir, &changed, true, 12, &[3, 4, 5, 6, 7, 8, 9, 10, 11]);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], "uncertified");
+        }
+    }
+    let empty = src.replace("packed(xs)", "packed(Octets { node: Item::End })");
+    let m = project(&dir, &empty, true, 12, &[0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    assert_eq!(m["not_emitted"][0]["name"], "fullSequence");
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
     fs::remove_dir_all(dir).unwrap();
 }
