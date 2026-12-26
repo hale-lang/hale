@@ -145,3 +145,117 @@ fn signed_checksum_update_is_required_even_on_nonnegative_commands() {
         "composed-recursive-image"
     );
 }
+
+#[test]
+fn retained_stage_must_run_and_supply_the_delivered_result() {
+    if !available() {
+        return;
+    }
+    let dir = zlib_frame("wasm-retained-path");
+    // Keep the expansion and enclosing frame with its supporting laws.
+    let path = dir.join("main.hl");
+    let source = fs::read_to_string(&path).unwrap();
+    let (imports, _) = source.split_once("group octetReaders").unwrap();
+    let (_, claims) = source.split_once("group sums").unwrap();
+    let (laws, _) = claims.split_once("    transferred:").unwrap();
+    let (_, main) = source.split_once("fn main()").unwrap();
+    fs::write(
+        path,
+        format!("{imports}group sums{laws}}}\nfn main(){main}"),
+    )
+    .unwrap();
+    let (code, out, err) = run(
+        &[
+            "build",
+            "--lean-derive",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "-o",
+            "app.wasm",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "--lean-derive",
+            "--lean",
+            "pkg",
+            "--lean-artifact",
+            "app.wasm",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+
+    // Both rewrites are definitionally equal to the real caller. All
+    // the kernel proofs still check. Only the claimed path has changed.
+    let mut m = manifest(&dir);
+    let transfer = &mut m["artifact"]["byte_transfers"][0];
+    let ordinal = &transfer["ordinal"];
+    let path = dir.join("pkg/Proofs.lean");
+    let source = fs::read_to_string(&path).unwrap();
+    let ns = format!("namespace HaleIR.Equations{ordinal}\n");
+    let (before, source) = source.split_once(&ns).unwrap();
+    let sites = transfer["source_calls"].as_array_mut().unwrap();
+    let wrapper = sites[0]["path"][0].as_u64().unwrap();
+    let inner = sites[1]["path"][0].as_u64().unwrap();
+    assert_eq!(sites[0]["path"], serde_json::json!([wrapper, inner]));
+    let def = |i| {
+        let start = format!("def f{i} ");
+        source.lines().find(|l| l.starts_with(&start)).unwrap()
+    };
+    let (head, result) = def(inner).split_once(" := ").unwrap();
+    let (caller, call) = def(wrapper).split_once(" := ").unwrap();
+    let input = call
+        .strip_prefix(&format!("(f{inner} "))
+        .unwrap()
+        .strip_suffix(" x1)")
+        .unwrap();
+    let ty = head.rsplit_once(" : ").unwrap().1;
+    let worker = sites[1]["prepared"]["stage"]["worker"].as_u64().unwrap();
+    // Leave the reader explicit so the independent reader substitution
+    // still checks. Only the ignored operand calls the named consumer.
+    let alternate = result.replace(&format!("(f{worker} "), "(alternate ");
+    assert_ne!(alternate, result);
+    let direct = format!(
+        "def alternate := f{worker}\ndef ignoreFirst (_ y : {ty}) := y\n\
+         {head} := ignoreFirst {result} {alternate}"
+    );
+    // Inline the original inner call into the other caller, but only
+    // under a dead conditional. Record that shorter path in the manifest.
+    sites[0]["path"] = serde_json::json!([wrapper]);
+    let dead = format!(
+        "{caller} := if False then {} else {}",
+        result.replace("x0", input),
+        alternate.replace("x0", input)
+    );
+    let changed = source
+        .replacen(def(inner), &direct, 1)
+        .replacen(def(wrapper), &dead, 1);
+    let changed = format!("{before}{ns}{changed}");
+    fs::write(path, &changed).unwrap();
+    let rejected = |s: &serde_json::Value, reason: &str| {
+        let root = s["prepared"]["stage"]["theorem"].as_str().unwrap();
+        format!("{reason} for {root}")
+    };
+    let conditional = rejected(&sites[0], "non-strict retained path");
+    let discarded = rejected(&sites[1], "non-unique retained path");
+    let digest: String = openssl::sha::sha256(changed.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    m["files"]["Proofs.lean"] = digest.into();
+    let (code, out, err) = audit_methods(&dir, "app.wasm", &m, "refused");
+    assert_ne!(code, 0, "{out} {err}");
+    let log = format!("{out}{err}");
+    for reason in [conditional, discarded] {
+        assert!(log.contains(&reason), "missing {reason} in {log}");
+    }
+    assert!(!dir.join("refused/coverage.json").exists());
+}

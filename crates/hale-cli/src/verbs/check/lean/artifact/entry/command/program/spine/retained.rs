@@ -10,7 +10,7 @@ pub(super) fn emit(
     bytes: &[u8],
     proof: &Proof<'_>,
     n: u32,
-    f: usize,
+    (member, f): (usize, usize),
     site: &spine::ReaderUse,
     root: &str,
     emitted: &mut BTreeSet<usize>,
@@ -27,6 +27,7 @@ pub(super) fn emit(
     if step.input != 0 || *input != caller.inputs.len() || !candidate(bytes, &fun.name) {
         return None;
     }
+    let reach = replay::reaches(&site.consumer_steps(p, member, i)?);
     let pass = spine::register_pass(p, i)?;
     let k = proof.capacity.as_ref()?.result;
     let words = pass.machine.forwarded;
@@ -83,16 +84,43 @@ set_option maxRecDepth 32768",
         .join(" ");
     let regs = args.iter().map(term).collect::<Vec<_>>().join(" ");
     let (bind, inputs) = caller::arguments(&caller.inputs);
-    let next = format!("{worker}_map (f{reference} {values}) {regs}");
+    // Factor the strict call out of the delivery chain. Every remaining
+    // step has already proved prefix preservation for an arbitrary
+    // replacement, including the empty and error cases.
+    let hole = caller.inputs.len();
+    let mut context = Value::Slot(hole);
+    let mut chain = "(List.prefix_refl _)".to_string();
+    for (j, outer) in path[..path.len() - 1].iter().enumerate().rev() {
+        let mut operands = outer.args.to_vec();
+        operands[outer.input] = context;
+        let supplied = operands.iter().map(term).collect::<Vec<_>>().join(" ");
+        chain = format!("(List.IsPrefix.trans ({root}_step{j} {supplied}) {chain})");
+        context = Value::Apply(outer.function, operands);
+    }
+    let outer = term(&context);
+    let caller_id = site.path[0];
+    let result = format!("(f{caller_id}{inputs})");
+    let raw = format!("(f{reference} {values})");
+    let after = format!("(f{i} {raw} {regs})");
+    let next = format!("{worker}_map {raw} {regs}");
     writeln!(
         out,
         "
-open HaleIR.Equations{n} in
+open HaleIR.Structural HaleIR.Equations{n} in
 theorem {root}_through{bind} :
+    Makes source (.call (.r{caller_id}{inputs})) ⟨_, Request.r{i} (f{member} {values}) {regs}⟩ ∧
     (type_of% ({root}{inputs}).2.1.1) ∧
     (type_of% ({next})) ∧
-    (type_of% ({root}_delivered{inputs})) :=
-  ⟨({root}{inputs}).2.1.1, {next}, {root}_delivered{inputs}⟩"
+    (∀ x{hole} : D{k}, List.IsPrefix (words {outer}) (words x{hole})) ∧
+    {result} = (fun x{hole} : D{k} => {outer}) {after} ∧
+    List.IsPrefix (words {result}) (words {after}) ∧
+    (type_of% ({root}_delivered{inputs})) := by
+  have keep (x{hole} : D{k}) : List.IsPrefix (words {outer}) (words x{hole}) := {chain}
+  have observed : {result} = (fun x{hole} : D{k} => {outer}) {after} :=
+    (run_{caller_id}{inputs}).unique ({root}{inputs}).2.2
+  refine ⟨{reach}, ({root}{inputs}).2.1.1, {next}, keep, observed, ?_, {root}_delivered{inputs}⟩
+  rw [observed]
+  exact keep {after}"
     )
     .unwrap();
     let mut stage = stage;

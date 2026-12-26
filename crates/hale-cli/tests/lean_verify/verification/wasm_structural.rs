@@ -1356,12 +1356,8 @@ fn main() {
     rejects_returned(&dir);
 }
 
-#[test]
-fn wasm_frame_preserves_the_separate_window_law_and_module_limit() {
-    if !available() {
-        return;
-    }
-    let dir = window_modules("wasm-zlib");
+fn zlib_frame(tag: &str) -> PathBuf {
+    let dir = window_modules(tag);
     let source = fs::read_to_string(repo().join("tests/lean/verification/zlib.hl")).unwrap();
     let (definitions, _) = source.split_once("fn main()").unwrap();
     let definitions = definitions.replacen("    Octets,", "    Octets,\n    Item,", 1);
@@ -1377,6 +1373,15 @@ fn main() {{
         ),
     )
     .unwrap();
+    dir
+}
+
+#[test]
+fn wasm_frame_preserves_the_separate_window_law_and_module_limit() {
+    if !available() {
+        return;
+    }
+    let dir = zlib_frame("wasm-zlib");
     // The invalid header never reaches a copy. Expansion and the
     // window-size calculation have separate all-input bindings.
     observed_command(&dir, 2, 8, &[0, 1, 2, 3, 4, 5, 6, 8, 9, 11, 12], &[10, 7]);

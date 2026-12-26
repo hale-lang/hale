@@ -56,5 +56,7 @@ example : {entry}.entry.copier = {ns}.entry.copier := rfl
 example : {entry}.entry.forwarded = {count} := rfl
 example : ∀ x, HaleWasm.Heap.Spine.Runs artifactBytes {entry}.entry .copy ({ns}.Output.image x) ({ns}.Output.image x) := @{copy}
 example : ∀ x {vars}, HaleWasm.Heap.Spine.Processes artifactBytes {entry}.entry {regs} ({ns}.Output.image x) ({ns}.Output.image ({source} x {vars})) := @{induction}",lean_list(symbol.as_bytes())).unwrap();
-    Ok(format!("(some (`{root}, `{source}, `{induction}))"))
+    Ok(format!(
+        "(some (`{root}, `{source}, `HaleIR.Equations{id}.Request.r{i}, `{induction}))"
+    ))
 }

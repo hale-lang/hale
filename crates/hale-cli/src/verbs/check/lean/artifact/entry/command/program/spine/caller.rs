@@ -68,7 +68,7 @@ theorem {root}{bind} :
                 if let Some(delivered) = delivery::emit(out, p, n, &site, &root) {
                     observation["prepared"]["delivery"] = json!(delivered);
                     if let Some(stage) =
-                        retained::emit(out, bytes, p, n, id, &site, &root, &mut retained)
+                        retained::emit(out, bytes, p, n, (member, id), &site, &root, &mut retained)
                     {
                         observation["prepared"]["stage"] = stage;
                     }

@@ -3478,6 +3478,23 @@ proofs of the inner publication and execution. Ingestion checks the
 prefix and final publication against the enclosing call and the
 reader's actual arguments. These roots remain source evidence.
 
+When the immediate consumer also survives linking, `prepared.stage`
+adds a theorem about both workers at this source use. For all caller
+inputs, evaluation reaches the consumer request with the reader's
+result in its first argument and the original register values in order.
+The Wasm executions share that result under the assumption that it
+stays live and immutable. For every replacement of the consumer result,
+the surrounding source calls deliver a prefix of the replacement's
+words. The theorem also identifies the caller result with those calls
+applied to the actual consumer result and proves the corresponding
+prefix and final publication.
+
+Ingestion reconstructs the path and checks the theorem type. A
+conditional occurrence, repeated reader or discarded result cannot
+supply the required path and delivery evidence. The enclosing caller
+remains a source observation. The worker proofs do not establish a
+linked invocation by that caller or a physical destination write.
+
 In `plan_ranges.hl`, `expand` requires byte-valued `Literal` fields and
 passes unrestricted `Copy` distances to the window and lookup checks.
 An arbitrary public plan may contain a literal of 511. The producer
