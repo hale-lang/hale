@@ -3789,10 +3789,16 @@ compares joining with a recursive call on the extracted suffix to
 calling the loop on the tape at the actual successful boundary.
 The `flag` law checks selection on an arbitrary encoded bit and tail.
 
-These comparisons share the single-block decoder. Its format rules
-need independent evidence. The cursor observation is the complete
-returned plan. Eager evaluation of a later call can still occur when
-an earlier error discards its result.
+The sequence comparison above uses a shared single-block decoder.
+`block_opening.hl` independently reads the final flag and chooses the
+parser in low-then-high order. The implementation branches on the high
+type bit first. The proof includes every shorter tape, arbitrary stored
+words (including noncanonical bits), the returned plan and unread
+suffix. The selected stored, fixed and dynamic parsers remain shared.
+Replacing the implementation's opening call in the sequence comparison
+uses this prefix proof and the append equation in the same induction.
+The comparison still observes the complete plan. A later call can be
+evaluated even when an earlier error discards its result.
 
 `block_budget.hl` separately compares the framed entry with an entry
 that extends its iteration allowance by an arbitrary tape. The
@@ -3977,6 +3983,15 @@ for a producer inside a consumer, such as trimming the history before
 a window lookup. A rewrite must eliminate its head function or remove
 a wrapper that it cannot reintroduce.
 
+On recursive inputs a helper can also match a call at the result
+of a constructor case, including a branch result. Such a direct
+replacement must eliminate that head. Discovery can prove the helper
+by checking a finite prefix and each shorter input with the original
+branch conditions. It rechecks the exact call arguments wherever it
+uses that equation. `switch_jobs.hl` reads two switches per job,
+including either missing switch, and concatenates the resulting
+messages in queue order.
+
 When the input has no recursive fields, the cases need no induction
 hypothesis. A helper can also take the input of its own law directly.
 Its head must occur as a result in a case or be reachable through a
@@ -4011,10 +4026,12 @@ the shift. Removing a needed helper or changing its arguments can leave
 the containing comparison open while the helper itself still holds.
 
 An equation used in a nonrecursive case may itself require a substitution
-by a proved fold. Discovery can use the ordinary single-fold search at
-that site. The nested search cannot call the multiple-step search again.
-It excludes the enclosing comparison in both directions and charges all
-the resulting equations to the shared replay budget. In `journal_fold.hl`,
+by a proved fold. Discovery can use a single fold at that site. When
+the inner comparison is itself on a recursive input, it can use the
+same four-equation procedure. That recursive case cannot start another
+nested comparison. The compiler excludes the enclosing comparison in
+both directions and charges the resulting equations to the shared
+replay budget. In `journal_fold.hl`,
 the live request calls the bill calculation. The proof of that call must
 reconstruct the journal in insertion order before comparing charges.
 The cancellation case remains independent of the calculation.

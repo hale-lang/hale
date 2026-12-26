@@ -439,6 +439,15 @@ fn matches_slot0(ir: &Program, v: &Value) -> bool {
     }
 }
 
+pub(super) fn recursive(ir: &Program, entry: usize) -> bool {
+    inputs(ir, entry).is_some_and(|family| {
+        ir.families[family]
+            .variants
+            .iter()
+            .any(|(_, fs)| fs.contains(&Sort::Data(family)))
+    })
+}
+
 pub(super) fn multi(
     ir: &Program,
     target: usize,
@@ -463,22 +472,16 @@ pub(super) fn multi(
     let mut seen = reachable_callees(ir, &base_outer.left);
     seen.extend(reachable_callees(ir, &base_outer.right));
 
-    // A case split on a nonrecursive sum needs no induction hypothesis.
-    // It can compare a consumer with its result builder and then check
-    // a summary exposed inside that builder. Only match a direct call
-    // when it is an actual case result or exposed by an earlier step.
+    // A recursive case may use a helper directly at a case result.
+    // Only the nonrecursive search can also follow a new head exposed
+    // by a previous replacement and request one nested comparison.
+    let recursive = recursive(ir, target);
     let mut arms = BTreeSet::new();
-    if ir.families[family]
-        .variants
-        .iter()
-        .all(|(_, fs)| !fs.contains(&Sort::Data(family)))
-    {
-        for endpoint in [&base_outer.left, &base_outer.right] {
-            if let Apply(f, _) = endpoint {
-                if let Ok(Equations::Cases(rows)) = &ir.functions[*f].equations {
-                    for row in rows {
-                        results(row, &mut arms);
-                    }
+    for endpoint in [&base_outer.left, &base_outer.right] {
+        if let Apply(f, _) = endpoint {
+            if let Ok(Equations::Cases(rows)) = &ir.functions[*f].equations {
+                for row in rows {
+                    results(row, &mut arms);
                 }
             }
         }
@@ -506,7 +509,9 @@ pub(super) fn multi(
             continue;
         };
         let composed = matches!(lhs_args.first(), Some(Apply(..))) && seen.contains(head);
-        let direct = !arms.is_empty() && matches!(lhs_args.first(), Some(Slot(0)));
+        let direct = !arms.is_empty()
+            && (!recursive || arms.contains(head))
+            && matches!(lhs_args.first(), Some(Slot(0)));
         if (!composed && !direct) || helper.left == helper.right {
             continue;
         }
@@ -682,11 +687,12 @@ pub(super) fn multi(
                     modular::discover(ir, cand.entry, cand.reference, true).map(Derivation::Modular)
                 })
                 .or_else(|| offset::derive(ir, cand.entry, cand.reference))
+                .or_else(|| prefix::guarded_cases(ir, cand.entry, cand.reference))
                 .or_else(|| {
                     super::search(ir, cand.entry, cand.reference, &mut next_deps, &sub_hints)
                 })
                 .or_else(|| {
-                    if arms.is_empty() {
+                    if arms.is_empty() || recursive {
                         return None;
                     }
                     super::attempt(

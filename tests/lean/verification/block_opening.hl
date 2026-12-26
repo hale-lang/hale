@@ -1,0 +1,40 @@
+import "./deflate" as wire {
+    Tape, Bit, Plan, Action, one, parse, endBody, storedBlock, header,
+    offset, bit, seven, status, fused
+};
+
+// Read the two type flags in low-then-high order. The final flag
+// is the value seen before either one, even on an unaligned tape.
+fn dispatch(rest: Tape, kind: Int, last: Int) -> Plan {
+    return match rest.node {
+        Bit::End -> Plan { node: Action::Short },
+        Bit::Next(x, t) -> if kind != 0 {
+            if x != 0 { Plan { node: Action::Header } }
+            else { parse(t, 1, 0, 0, 0, 1, 1, last) }
+        } else { if x != 0 { endBody(header(t, 3, 0, 8, 30), last) }
+            else { endBody(storedBlock(t, offset(t), 0, 0, 1, 0), last) } },
+    };
+}
+fn readKind(rest: Tape, last: Int) -> Plan {
+    return match rest.node {
+        Bit::End -> Plan { node: Action::Short },
+        Bit::Next(x, t) -> dispatch(t, x, last),
+    };
+}
+fn opening(t: Tape) -> Plan {
+    return match t.node {
+        Bit::End -> Plan { node: Action::Short },
+        Bit::Next(x, rest) -> readKind(rest, x),
+    };
+}
+group single = { one };
+claims { openingLaw: require refines(all single, opening); }
+
+fn main() {
+    let end = Tape { };
+    let fixed = bit(1, bit(1, bit(0, seven(0, end))));
+    let reserved = bit(0, bit(1, bit(1, end)));
+    std::test::assert(status(fused(opening(fixed), 0)) == 0, "fixed end");
+    std::test::assert(status(fused(one(reserved), 0)) == 2, "reserved");
+    std::test::assert(status(fused(opening(bit(0, end)), 0)) == 1, "short");
+}

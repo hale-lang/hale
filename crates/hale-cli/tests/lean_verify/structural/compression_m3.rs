@@ -965,6 +965,32 @@ fn main(){main}"
         .unwrap()
         .iter()
         .any(|b| { b["ordinal"] == 34 && b["word_fit"]["theorem"] == "c_34_capacity_bytes" }));
+
+    // Also choose the parser without calling the implementation's
+    // three-bit dispatcher. The new law must reach both readers.
+    let opening = deflate_entry("block_opening");
+    let (opening, _) = opening.split_once("fn main()").unwrap();
+    let (prefix, body) = caller.split_once("fn sequence(").unwrap();
+    let prefix = prefix.replacen(
+        "blocks, joinBlocks, suffix,",
+        "blocks, joinBlocks, suffix, parse, endBody, storedBlock, header, offset,",
+        1,
+    );
+    let (body, rest) = body.split_once("fn packedSequence(").unwrap();
+    let sequence = body.replace("one(xs)", "opening(xs)");
+    assert_ne!(sequence, body);
+    let routed = format!("{prefix}{opening}fn sequence({sequence}fn packedSequence({rest}");
+    let m = project(&dir, &routed, true, 36, &(0..36).collect::<Vec<_>>());
+    assert_eq!(m["theorems"][27]["name"], "openingLaw");
+    assert!(m["sequence_bounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| { b["ordinal"] == 35 && b["word_fit"]["theorem"] == "c_35_capacity_bytes" }));
+    let bad = routed.replace("header(t, 3, 0, 8, 30)", "header(t, 3, 0, 8, 31)");
+    assert_ne!(bad, routed);
+    let keep: Vec<_> = (0..27).chain(30..34).collect();
+    project(&dir, &bad, true, 36, &keep);
     fs::remove_dir_all(&dir).unwrap();
 }
 

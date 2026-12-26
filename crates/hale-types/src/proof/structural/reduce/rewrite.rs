@@ -14,7 +14,8 @@ enum Pass {
     Ordinary,
     PreserveShared,
     // A helper of a case equation may itself substitute a fold.
-    // Never re-enter the enclosing multiple-step search here.
+    // Only recursive inputs can use multiple equations at this
+    // depth. Their proof cannot ask for another nested pass.
     Nested,
     ThroughCases,
     Initialized,
@@ -432,7 +433,7 @@ fn attempt(
             }
             let proof = if allow_fold {
                 fold::search(ir, rule.entry, rule.spec, &mut next, candidates()).or_else(|| {
-                    if pass == Pass::Nested {
+                    if pass == Pass::Nested && !fold::recursive(ir, rule.entry) {
                         return None;
                     }
                     fold::multi(ir, rule.entry, rule.spec, &mut next, candidates())

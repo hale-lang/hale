@@ -582,3 +582,31 @@ fn replay_counts_auxiliary_equations_even_inside_one_fold() {
     );
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn recursive_outputs_replay_both_the_prefix_and_the_join() {
+    let dir = scratch("switch-jobs");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/switch_jobs.hl")).unwrap();
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem step_rule"));
+    project(&dir, &reversed(&src), true, 3, &[0, 1, 2]);
+    // An inner case can change even if the first closed job is unaffected.
+    for (old, new, keep) in [
+        (
+            "mark(36) } else { mark(21)",
+            "mark(35) } else { mark(21)",
+            &[1][..],
+        ),
+        ("merge(a, b, 0)", "merge(a, b, 1)", &[2]),
+        (
+            "merge(read(j), spool(t), 0)",
+            "merge(read(j), spool(t), 1)",
+            &[1, 2],
+        ),
+    ] {
+        let changed = src.replace(old, new);
+        assert_ne!(src, changed);
+        project(&dir, &changed, true, 3, keep);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
