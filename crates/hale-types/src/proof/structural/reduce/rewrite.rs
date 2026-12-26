@@ -203,6 +203,7 @@ pub(in crate::proof::structural) fn seed(
         .or_else(|| fold::multi(ir, target, spec, order, hints))
         .or_else(|| masked::initialized(ir, target, spec))
         .or_else(|| attempt(ir, target, spec, order, hints, Pass::Initialized))
+        .or_else(|| prefix::inspect(ir, target, spec))
 }
 
 pub(in crate::proof::structural) fn directed(
