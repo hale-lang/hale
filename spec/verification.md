@@ -4409,9 +4409,11 @@ that occur in the dependency set or directly apply a function from
 that set. This preserves specializations such as a bounded lookup
 on a truncated history.
 
-If that selection also overflows, the final retry keeps comparisons
-at the goal signature only when they share an endpoint with the goal.
-It still retains other result producers on the dependency path.
+If that selection also overflows, the final retry can filter wrappers
+at the goal signature. A wrapper that returns another call must share
+an endpoint with the goal. Direct definitions of that signature still
+count toward the limit, since there is no separate callee to distinguish
+them by. Other result producers on the dependency path are retained.
 For a suggested specialization at an intermediate result type, the
 first argument must lead back through nested calls to the wrapper's
 first input. Either the specialized operation or the reference must
