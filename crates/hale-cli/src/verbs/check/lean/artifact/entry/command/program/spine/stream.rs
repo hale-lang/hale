@@ -328,7 +328,10 @@ fn transition(
     );
     let update = c.update["update_execution"].as_str().unwrap();
     let next = updated(a, arm);
-    if let Some(ws) = &arm.update {
+    // A direct row can be stored in place of a call. Keep the proof
+    // of an actual call local to the alternative that needs it.
+    let direct = a.helper.is_none() && arm.query.is_none();
+    if let Some(ws) = arm.update.as_ref().filter(|_| !direct) {
         writeln!(
             facts,
             "  have advanceState := ({update} {} x2{}).2
@@ -360,8 +363,12 @@ fn transition(
     if arm.query.is_some() {
         discharge.push_str(" | refine Calls.query (s := frame) lookup ?_");
     }
-    if arm.update.is_some() {
-        discharge.push_str(" | refine Calls.update (s := frame) advanceState ?_");
+    if let Some(ws) = &arm.update {
+        if direct {
+            write!(discharge, " | refine Calls.prepend (s := frame) ({update}_copy {next}) ?_ | refine Calls.update (s := frame) (by have h := ({update} {} x2).2; rw [stateImage] at h; exact h) ?_", term(&ws[0])).unwrap();
+        } else {
+            discharge.push_str(" | refine Calls.update (s := frame) advanceState ?_");
+        }
     }
     if arm.helper.is_some() {
         discharge.push_str(" | refine Calls.word (s := frame) score ?_");

@@ -219,6 +219,8 @@ For `expansion` in `zlib.hl`, the retained `stream` worker starts with empty his
 
 In `archive_flags.hl` the same direct update stores the low bit of each of 16 channels. The proof checks the packed word, the entire copied archive and each echo. Neither worker needs a trim pass or checksum helper. Each call path needs evidence for its own update.
 
+A worker can mix inlined updates and helper calls. For `unboundedReplay` in `ring_telemetry.hl`, when `Record` inlines the update, the proof checks the stored byte, its link to the old history and the copy passed to recursion. An `Echo` that calls the helper after a lookup uses the execution theorem for that call. Changing the byte mask can leave the sample digest unchanged while breaking the universal proof.
+
 ```sh
 # Check linked native and Wasm artifacts end to end
 src=tests/lean/verification/ordinary.hl

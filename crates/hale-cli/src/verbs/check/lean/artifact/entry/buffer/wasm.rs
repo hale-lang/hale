@@ -215,48 +215,6 @@ fn signature(
     None
 }
 
-// In a retained-call stream only the update can copy the history.
-// A direct call to its distinct copier means at least one arm needs
-// an inline construction proof. A missing or ambiguous scan never
-// supplies proof of either call layout.
-pub(in super::super) fn calls_copier(
-    bytes: &[u8],
-    worker: &str,
-    copier: &str,
-) -> Option<bool> {
-    let bodies = Bodies::read(bytes)?;
-    let index = |name: &str| {
-        let mut matches = bodies.names.iter().filter(|(_, s)| **s == name.as_bytes());
-        let id = *matches.next()?.0;
-        matches.next().is_none().then_some(id)
-    };
-    let mut body = *bodies.code.get(&index(worker)?)?;
-    let copy = index(copier)?;
-    locals(&mut body)?;
-    while !body.is_empty() {
-        match *body.read::<u8>().ok()? {
-            0x10 => {
-                if body.read_uleb128().ok()? == copy {
-                    return Some(true);
-                }
-            }
-            0x0e => {
-                // Branch table labels, including the default.
-                let n = body.read_uleb128().ok()?;
-                for _ in 0..=n {
-                    body.read_uleb128().ok()?;
-                }
-            }
-            0x28 | 0x31 | 0x36 => {
-                body.read_uleb128().ok()?;
-                body.read_uleb128().ok()?;
-            }
-            op => operands(&mut body, op)?,
-        }
-    }
-    Some(false)
-}
-
 // A private name can survive specialization even when all recursive
 // calls now pass a constant for the last word. Decline those candidates
 // so independent claims can still replay. Only readPlan and the kernel

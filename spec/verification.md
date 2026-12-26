@@ -7595,10 +7595,16 @@ linked copy of the entire new row and tail. The history entry names
 the prepend itself. Both `pass` and `pass_symbol` must be absent.
 Ingestion requires a binding for the enclosing worker and checks the
 member, worker and update calls in the same source projection.
-A retained update name does not establish that every branch calls
-it. When the worker directly calls the distinct history copier, this
-path declines the binding. An inlined construction requires separate
-evidence of its stores, link and copy.
+
+A worker can inline a direct prepend in a branch without a lookup
+and call the retained update elsewhere. Each transition must follow
+the action decoded from that branch. For an inline row, the proof uses
+`Calls.prepend` with the actual tag and head, the original history
+as tail and the checked copy of the complete row. The copied image
+must feed the recursive call. This step gets no credit for a helper
+invocation. A named call requires `Calls.update` and the execution
+theorem for its exact arguments. The binding still requires a retained
+update entry. A fully inlined update with no entry remains unsupported.
 
 A guarded prepend (arity 3) also takes a control word. Its reset path
 returns the empty constructor even on nonempty input. On the other path,

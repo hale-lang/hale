@@ -1656,6 +1656,30 @@ fn check_scalar_query(pkg: &Path) {
         check_export(&sensor, "430\n322\n0\n");
         fs::rename(&path, sensor.join(format!("{file}.wasm"))).unwrap();
     }
+    // For an inlined reading the stored row, its copier and release
+    // are all visible in the caller. Keep these corrupt frames under
+    // the reader only. Some contain invalid pointers at execution.
+    let link = [
+        0x20, 6, 0x41, 12, 0x6a, 0x20, 3, 0x36, 0, 0, 0x20, 10, 0x20, 0, 0x10,
+    ];
+    let resume = [0x20, 7, 0x20, 2, 0x42, 0x7f, 0x7c, 0x20, 6, 0x20, 4, 0x10];
+    let release = [0x21, 6, 0x20, 9, 0x10];
+    for (file, pattern, at, value) in [
+        ("oldLink", &link[..], 6, 7),
+        ("wrongSlot", &link[..], 3, 4),
+        ("skipRow", &link[..], 11, 3),
+        ("release", &release[..], 3, 5),
+        ("staleHistory", &resume[..], 8, 3),
+        ("badRegister", &resume[..], 10, 2),
+    ] {
+        mutate_word(&sensor, &original, pattern, at, value);
+        fs::rename(&path, sensor.join(format!("{file}.wasm"))).unwrap();
+    }
+    // Both observed readings are even, hiding the lost low bit.
+    let mask = [0x20, 8, 0x42, 0xff, 1, 0x83, 0x22, 8, 0x37, 0, 4];
+    mutate_word(&sensor, &original, &mask, 3, 0xfe);
+    check_export(&sensor, "430\n322\n0\n");
+    fs::rename(&path, sensor.join("mask.wasm")).unwrap();
     fs::write(&path, original).unwrap();
 
     // The stream reader uses the same private frame as the accumulator.
@@ -1679,8 +1703,8 @@ def expect (label : String) (ok : Bool) : IO Unit := do
 
 def main (args : List String) : IO Unit := do
   let [original, changed, badChild, unsignedRem, helper, copy, head, tail, skipped,
-       output, stale, newHistory, key, checksum, emitted, sensor, old, horizon] := args
-    | throw (IO.userError "expected fifteen modules and three names")
+       output, stale, newHistory, key, checksum, emitted, sensor] := args
+    | throw (IO.userError "expected twelve modules, three names and a directory")
   let b ← readBytes original
   let sym := helper.toList.map Char.toNat
   let some checksumPlan := readWords b sym 3 | throw (IO.userError "missing checksum step")
@@ -1764,16 +1788,27 @@ def main (args : List String) : IO Unit := do
      [[],[],[false,true],[false,true]], List.replicate 5 [] ++ [[false,true]], 2⟩
   let plain : HaleWasm.Heap.Spine.Stream :=
     ⟨replay, readings, ⟨symbol "readingAt",1⟩, update, ⟨[],0⟩⟩
-  let data ← readBytes sensor
+  let sensorBytes := fun (name : String) => readBytes (sensor ++ "/" ++ name ++ ".wasm")
+  let data ← sensorBytes "app"
+  let record := fun b => evalStream [517,4,9,0,0] (streamPlan b plain 2)
+  let action := fun (w h : BitVec 64) =>
+    some ([StreamCall.prepend 1 w],Action.resume [3,h] (some ⟨5,[some w,none]⟩))
+  expect "stored head and recursive registers" (record data == action 5 9)
+  expect "empty quota"
+    (evalStream [517,0,9,0,0] (streamPlan data plain 2) == some ([],.stop ⟨3,[]⟩))
+  expect "changed mask" (record (← sensorBytes "mask") == action 4 9)
+  expect "forwarded quota as horizon" (record (← sensorBytes "badRegister") == action 5 4)
+  for file in ["oldLink","wrongSlot","skipRow","release","staleHistory"] do
+    expect file (record (← sensorBytes file)).isNone
   let prepend := fun b => act [517] ((readPrepend b update readings).getD .reject)
   expect "new reading" (prepend data == some (.resume [] (some ⟨1,[some 517,none]⟩)))
-  expect "copy of the previous history" (prepend (← readBytes old)).isNone
+  expect "copy of the previous history" (prepend (← sensorBytes "old")).isNone
   expect "absent word helper" (readStream data {plain with word := ⟨[],1⟩} 3).isNone
   let echo := fun b => evalStream [2,4,9,17,0] (streamPlan b plain 3)
   expect "ordered echo"
     (echo data == some ([.query [2],.query [2],.query [2],.update [17]],
       .resume [3,9] (some ⟨5,[some 17,none]⟩)))
-  expect "inconsistent lag" (echo (← readBytes horizon)).isNone
+  expect "inconsistent lag" (echo (← sensorBytes "horizon")).isNone
   expect "stale before full"
     (evalStream [2,0,1,17,0] (streamPlan data plain 3) == some ([],.stop ⟨2,[]⟩))
 "#;
@@ -1801,9 +1836,7 @@ def main (args : List String) : IO Unit := do
         .arg(dir.join("key.wasm"))
         .arg(dir.join("checksum.wasm"))
         .arg(dir.join("emitted.wasm"))
-        .arg(sensor.join("app.wasm"))
-        .arg(sensor.join("old.wasm"))
-        .arg(sensor.join("horizon.wasm"))
+        .arg(sensor)
         .output()
         .unwrap();
     assert!(
@@ -1902,7 +1935,7 @@ fn retained_stream_binds_the_exact_query_update_and_word_helper() {
 }
 
 #[test]
-fn partially_inlined_updates_keep_the_independent_command() {
+fn partially_inlined_updates_keep_the_copy_and_named_call_separate() {
     if !available() {
         return;
     }
@@ -1920,7 +1953,48 @@ fn partially_inlined_updates_keep_the_independent_command() {
     .unwrap();
     // Echo retains the update call, but Record copies a newly
     // constructed row inline. A named helper proof cannot cover both.
-    observed_command(&dir, 752, 4, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], &[]);
+    observed_command(&dir, 752, 4, &[0, 1, 2, 3, 6, 7, 8, 9, 10], &[4, 5]);
+    let m = manifest(&dir);
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("graph/coverage.json")).unwrap()).unwrap();
+    for b in m["artifact"]["bindings"].as_array().unwrap() {
+        let update = b["state"]["update"].as_str().unwrap();
+        let uses = |tag| {
+            let arm = format!("LinkedMap{}_{}.branch{tag}", b["ordinal"], b["function"]);
+            report["declarations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|d| d["name"] == arm)
+                .unwrap()["proof_uses"]
+                .as_array()
+                .unwrap()
+        };
+        let inline = uses(2);
+        let named = uses(3);
+        assert!(inline
+            .iter()
+            .any(|n| n == "HaleWasm.Heap.Spine.Calls.prepend"));
+        assert!(inline.iter().any(|n| n == &format!("{update}_copy")));
+        assert!(!inline.iter().any(|n| n == update));
+        assert!(named
+            .iter()
+            .any(|n| n == "HaleWasm.Heap.Spine.Calls.update"));
+        assert!(named.iter().any(|n| n == update));
+    }
+
+    // The two recorded samples have bit six clear. Dropping that bit
+    // still prints the same digest, but changes the stored and emitted
+    // word for other tapes.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x42, 0xff, 1, 0x83, 0x22], 1, 0xbf);
+    execute(&dir, 752, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("Artifact.lean"),
+        "{out} {err}"
+    );
 }
 
 #[test]
