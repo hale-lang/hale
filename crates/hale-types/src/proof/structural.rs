@@ -747,24 +747,30 @@ fn expose(ir: &Program, i: usize, v: &Value, names: &mut BTreeSet<usize>) -> Opt
     }
 }
 
-fn callees(v: &Value, out: &mut BTreeSet<usize>) {
+fn visit_calls(v: &Value, visit: &mut impl FnMut(usize, &[Value])) {
     use Value::*;
-    if let Apply(f, _) = v {
-        out.insert(*f);
+    if let Apply(f, args) = v {
+        visit(*f, args);
     }
     match v {
-        Apply(_, xs) | Construct(_, _, xs) => xs.iter().for_each(|x| callees(x, out)),
+        Apply(_, xs) | Construct(_, _, xs) => xs.iter().for_each(|x| visit_calls(x, visit)),
         Branch(_, test, yes, no) => {
-            test.iter().for_each(|x| callees(x, out));
-            callees(yes, out);
-            callees(no, out);
+            test.iter().for_each(|x| visit_calls(x, visit));
+            visit_calls(yes, visit);
+            visit_calls(no, visit);
         }
         Binary(_, a, b) => {
-            callees(a, out);
-            callees(b, out);
+            visit_calls(a, visit);
+            visit_calls(b, visit);
         }
         _ => (),
     }
+}
+
+fn callees(v: &Value, out: &mut BTreeSet<usize>) {
+    visit_calls(v, &mut |f, _| {
+        out.insert(f);
+    });
 }
 
 #[cfg(test)]
