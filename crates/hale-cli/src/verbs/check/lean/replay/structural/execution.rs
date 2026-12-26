@@ -3,6 +3,7 @@
 mod calls;
 mod command;
 mod guard;
+mod remainder;
 use super::super::super::{structural_command, structural_functions, word_transfers};
 use super::{literal, sort, Equations, Op, Proof, Sort, Value};
 pub(in crate::verbs::check::lean) use calls::calls;
@@ -251,4 +252,28 @@ theorem {theorem} {{H O : Type}}{decoders}
         )
         .unwrap();
     }
+}
+
+/// A checked strict call path. Each completed operand must supply the
+/// value that the enclosing call actually uses in its continuation.
+pub(in crate::verbs::check::lean) fn reaches(
+    steps: &[hale_types::proof::structural::spine::Reach],
+) -> String {
+    use hale_types::proof::structural::spine::Reach;
+    let mut result = "(.call _)".to_owned();
+    for step in steps.iter().rev() {
+        result = match step {
+            Reach::Inside => format!("(.inside {result})"),
+            Reach::First => format!("(.first {result})"),
+            Reach::Next(value) => {
+                // Arguments are outside the recursive worker. Each call
+                // already has a closed execution theorem.
+                let run = Evaluation::with_calls(value, |i, xs| {
+                    format!("(run_{i}{})", " _".repeat(xs.len()))
+                });
+                format!("(.next {} {result})", run.evidence)
+            }
+        }
+    }
+    result
 }

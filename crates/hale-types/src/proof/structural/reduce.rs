@@ -4,6 +4,7 @@ use super::*;
 use Value::*;
 
 mod balance;
+pub mod count;
 mod guarded;
 mod masked;
 pub mod spine;
@@ -768,14 +769,112 @@ pub(super) fn discover_with_search(
     }
     let arity = ir.functions[target].inputs.len();
     let call = |f| Apply(f, (0..arity).map(Slot).collect());
-    match equation_with_search(ir, target, call(target), call(spec), dependencies, search) {
+    match equation_with_search(
+        ir,
+        &ir.functions[target].inputs,
+        call(target),
+        call(spec),
+        dependencies,
+        search,
+    ) {
         Ok(l) => Ok(Derivation::Direct(l)),
         Err(why) => chain::compose(ir, target, spec, dependencies)
             .map(|c| Derivation::Compose(Box::new(c)))
             .or_else(|| prefix::search(ir, target, spec).map(Derivation::Prefixes))
             .or_else(|| staged::discover(ir, target, spec).map(Derivation::Staged))
+            .or_else(|| {
+                search
+                    .then(|| under_constructors(ir, target, spec, dependencies))
+                    .flatten()
+            })
             .ok_or(why),
     }
+}
+
+// When identical constructors surround two traversals, an induction
+// on the whole expression does not match their recursive calls. Retain
+// the context and prove the sole differing field for all inputs. Every
+// other field must agree by conversion, including arbitrary parameters.
+fn under_constructors(
+    ir: &Program,
+    target: usize,
+    spec: usize,
+    dependencies: &[usize],
+) -> Option<Derivation> {
+    let arity = ir.functions[target].inputs.len();
+    let mut fuel = NORMALIZATION;
+    let mut side = |f| {
+        reduce_with(
+            Reduction::Conversion,
+            ir,
+            Apply(f, (0..arity).map(Slot).collect()),
+            None,
+            DEPTH,
+            &mut fuel,
+        )
+        .ok()
+    };
+    let mut context = side(target)?;
+    let reference = side(spec)?;
+    let mut left = &mut context;
+    let mut right = &reference;
+    let mut hole = None;
+    while matches!(left, Construct(..)) {
+        let (Construct(a, tag, xs), Construct(b, other, ys)) = (left, right) else {
+            return None;
+        };
+        if a != b || tag != other || xs.len() != ys.len() {
+            return None;
+        }
+        spend(&mut fuel, xs.len()).ok()?;
+        let mut different = xs.iter().zip(ys).enumerate().filter(|(_, (x, y))| x != y);
+        let (j, _) = different.next()?;
+        if different.next().is_some() {
+            return None;
+        }
+        hole = Some(ir.families[*a].variants[*tag].1[j]);
+        left = &mut xs[j];
+        right = &ys[j];
+    }
+    let hole = hole?;
+    let (Apply(f, _), Apply(g, _)) = (&*left, right) else {
+        return None;
+    };
+    if ir.functions[*f].result != hole || ir.functions[*g].result != hole {
+        return None;
+    }
+    let a = std::mem::replace(left, Slot(arity));
+    // An argument used only in a sibling field remains in the outer
+    // equality. A recursive call in the inner lemma cannot bind it.
+    // Keep the subject first and restore the original slots at the use.
+    let mut signature = Vec::new();
+    let mut external = Vec::new();
+    let mut local = (0..arity).map(Slot).collect::<Vec<_>>();
+    for (j, &ty) in ir.functions[target].inputs.iter().enumerate() {
+        if j == 0 || !transport::independent(&a, j) || !transport::independent(right, j) {
+            local[j] = Slot(signature.len());
+            signature.push(ty);
+            external.push(Slot(j));
+        }
+    }
+    let mut rename = |v| bind_with(Reduction::Conversion, v, &local, &mut fuel).ok();
+    let mut lemma = equation_with_search(
+        ir,
+        &signature,
+        rename(&a)?,
+        rename(right)?,
+        dependencies,
+        true,
+    )
+    .ok()?;
+    for (_, arg) in &mut lemma.params {
+        *arg = bind_with(Reduction::Conversion, arg, &external, &mut fuel).ok()?;
+    }
+    Some(Derivation::Congruence {
+        context,
+        hole,
+        lemma,
+    })
 }
 
 fn equation(
@@ -785,12 +884,19 @@ fn equation(
     reference: Value,
     dependencies: &[usize],
 ) -> Checked<Lemma> {
-    equation_with_search(ir, inputs, call, reference, dependencies, false)
+    equation_with_search(
+        ir,
+        &ir.functions[inputs].inputs,
+        call,
+        reference,
+        dependencies,
+        false,
+    )
 }
 
 fn equation_with_search(
     ir: &Program,
-    inputs: usize,
+    signature: &[Sort],
     call: Value,
     reference: Value,
     dependencies: &[usize],
@@ -799,7 +905,6 @@ fn equation_with_search(
     let mut fuel = NORMALIZATION;
     // Keep all user inputs arbitrary. Additional call arguments may
     // be generalized later but can never stand for a public input.
-    let signature = &ir.functions[inputs].inputs;
     let Some(Sort::Data(family)) = signature.first().copied() else {
         return Err("expected constructor input".into());
     };
@@ -1025,9 +1130,49 @@ fn equation_with_search(
     ))
 }
 
+// Small arbitrary words can miss a parser's interesting branch.
+// Use literals from the actual comparison guards as additional payloads.
+// They only propose inputs. Neither a guard nor a failed proof is evidence
+// of a counterexample.
+fn guard_samples(ir: &Program, functions: [usize; 2], fuel: &mut usize) -> Option<Vec<i64>> {
+    let mut samples = vec![];
+    for f in functions {
+        let Equations::Cases(rows) = ir.functions[f].equations.as_ref().ok()? else {
+            continue;
+        };
+        for row in rows {
+            let mut work = vec![row];
+            while let Some(term) = work.pop() {
+                spend(fuel, 1).ok()?;
+                let Branch(_, test, yes, no) = term else {
+                    continue;
+                };
+                for arg in test.iter() {
+                    if let Lit(x) = arg {
+                        if !matches!(*x, -1..=1) && !samples.contains(x) {
+                            samples.push(*x);
+                            if samples.len() == 8 {
+                                return Some(samples);
+                            }
+                        }
+                    }
+                }
+                work.extend([no.as_ref(), yes.as_ref()]);
+            }
+        }
+    }
+    Some(samples)
+}
+
 // A counterexample is two different closed executions. Exhausting
 // this search says nothing about the existence of other inputs.
-pub(super) fn witness(ir: &Program, family: usize, actual: usize, spec: usize) -> Option<String> {
+pub(super) fn witness(
+    ir: &Program,
+    family: usize,
+    actual: usize,
+    spec: usize,
+    search: bool,
+) -> Option<String> {
     let mut fuel = 65536;
     let variants = &ir.families[family].variants;
     let mut leaves = vec![];
@@ -1096,15 +1241,33 @@ pub(super) fn witness(ir: &Program, family: usize, actual: usize, spec: usize) -
         }
         Some(leaf)
     };
-    let mut run =
-        |f, args: &[Value]| reduce(ir, Apply(f, args.to_vec()), None, DEPTH, &mut fuel).ok();
+    let run = |f, args: &[Value], fuel: &mut usize| {
+        reduce(ir, Apply(f, args.to_vec()), None, DEPTH, fuel).ok()
+    };
     // Sample a second layer as well. A function dropping the tail of
     // a list can agree on every tree of depth one. Cap each frontier
     // and charge both closed executions against the same fuel budget.
-    let mut children = leaves;
-    for _ in 0..2 {
+    let mut children = vec![];
+    let rounds = if search { 3 } else { 2 };
+    for round in 0..rounds {
+        if round == 1 && children.is_empty() {
+            continue;
+        }
+        // Preserve both original frontiers and their budget. Only use
+        // the remaining fuel for shallow inputs drawn from the guards.
+        let probes = if round == 2 {
+            guard_samples(ir, [actual, spec], &mut fuel)?
+        } else {
+            vec![]
+        };
+        let tails = if round == 1 { &children } else { &leaves };
+        let seeds = if round == 2 {
+            probes.len()
+        } else {
+            tails.len().clamp(3, 12)
+        };
         let mut next = vec![];
-        for seed in 0..children.len().clamp(3, 12) {
+        for seed in 0..seeds {
             for (tag, (_, fields)) in variants.iter().enumerate() {
                 // An embedded family is an independent input. A value
                 // from the induction spine never witnesses its type.
@@ -1114,9 +1277,9 @@ pub(super) fn witness(ir: &Program, family: usize, actual: usize, spec: usize) -
                     .map(|(i, t)| {
                         let n = i + seed;
                         if *t == Sort::Data(family) {
-                            return children.get(n % children.len().max(1)).cloned();
+                            return tails.get(n % tails.len().max(1)).cloned();
                         }
-                        extra(*t, [0, 1, -1][n % 3])
+                        extra(*t, probes.get(seed).copied().unwrap_or([0, 1, -1][n % 3]))
                     })
                     .collect::<Option<Vec<_>>>()
                 else {
@@ -1135,7 +1298,7 @@ pub(super) fn witness(ir: &Program, family: usize, actual: usize, spec: usize) -
                     for &t in &inputs[1..] {
                         args.push(extra(t, n)?);
                     }
-                    let (a, b) = (run(actual, &args)?, run(spec, &args)?);
+                    let (a, b) = (run(actual, &args, &mut fuel)?, run(spec, &args, &mut fuel)?);
                     if a != b {
                         let tail = args[1..]
                             .iter()
@@ -1151,13 +1314,13 @@ pub(super) fn witness(ir: &Program, family: usize, actual: usize, spec: usize) -
                         ));
                     }
                 }
-                if fields.iter().any(|t| matches!(t, Sort::Data(_))) && next.len() < 32 {
+                if round == 0
+                    && fields.iter().any(|t| matches!(t, Sort::Data(_)))
+                    && next.len() < 32
+                {
                     next.push(input);
                 }
             }
-        }
-        if next.is_empty() {
-            break;
         }
         children = next;
     }

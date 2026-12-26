@@ -353,6 +353,21 @@ fn inventory_with_origins<'a>(
             {
                 return Err(format!("invalid structural projection for claim {id}"));
             }
+            if let Some(map) = row.get("map_size") {
+                let size = byte_output::map_size(map, id)?;
+                if !indices.contains(&size.reference)
+                    || !size.members.iter().all(|i| indices.contains(i))
+                    || !roots.insert(size.theorem)
+                    || row.get("writer_size").is_some() || row.get("reader_bound").is_some() {
+                    return Err(format!("invalid map size for claim {id}"));
+                }
+            }
+            if let Some(root) = byte_output::size(row, id)? {
+                if !indices.contains(&root.member) || !indices.contains(&root.reference)
+                    || !roots.insert(root.theorem) {
+                    return Err(format!("invalid {} for claim {id}", root.key()));
+                }
+            }
             if row.get("command").is_some() {
                 let command = theorem(row, "command")?;
                 if command != format!("c_{id}_command") || !roots.insert(command) {
@@ -423,6 +438,14 @@ fn inventory_with_origins<'a>(
                     || !roots.insert(proof)
                 {
                     return Err(format!("invalid word fit for claim {id}"));
+                }
+            }
+            if let Some(fit) = bound.get("conditional_word_fit") {
+                let (root, _) = byte_output::conditions(fit, id, name)?;
+                if bound.get("byte_output").is_none() || bound.get("word_fit").is_some()
+                    || !roots.insert(root)
+                {
+                    return Err(format!("invalid conditional word fit for claim {id}"));
                 }
             }
             claim["sequence_bound"] = bound.clone();
@@ -668,11 +691,44 @@ fn inventory_with_origins<'a>(
             if binding.get("cost_theorem").is_some() {
                 roots.insert(origins.read(binding, "cost_theorem")?);
             }
+            if let Some(peer) = binding.get("reader_comparison") {
+                let f = binding["function"].as_u64().ok_or("missing compared member")?;
+                let name = origins.comparison(peer, id, f)?;
+                if !roots.insert(name) {
+                    return Err(format!("invalid reader comparison for {id}"));
+                }
+            }
             linked.insert(id);
             row["bindings"]
                 .as_array_mut()
                 .unwrap()
                 .push(binding.clone());
+        }
+        if a.get("byte_transfers").is_some() {
+            for transfer in rows(a, "byte_transfers")? {
+                let id = ordinal(transfer)?;
+                let row = claims.get_mut(&id).ok_or("missing publication claim")?;
+                let bound = &row["sequence_bound"];
+                let conditional = bound.get("conditional_word_fit").is_some();
+                if !conditional && bound.get("word_fit").is_none() {
+                    return Err(format!("invalid publication evidence for claim {id}: missing byte guarantee"));
+                }
+                let name = origins.publication(transfer, conditional, &mut roots)?;
+                if !roots.insert(name)
+                    || !rows(row, "bindings")?
+                        .iter()
+                        .any(|b| b["theorem"] == transfer["binding"])
+                {
+                    return Err(format!("invalid publication evidence for {name}"));
+                }
+                row.as_object_mut()
+                    .unwrap()
+                    .entry("byte_transfers")
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut()
+                    .unwrap()
+                    .push(transfer.clone());
+            }
         }
         // Per-member theorems remain available for replay. Neither the
         // group's linked verdict nor its public binding follows from them.

@@ -1764,6 +1764,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
     let mut meta = json!({"profile":profile,"target":target.triple,"size":bytes.len(),"sha256":digest,"entries":entries,"bindings":bindings,"coverage":coverage});
     // A structural helper may also be a separately claimed public
     // entry. It does not select any caller or add a claim binding.
+    if !components.byte_transfers.is_empty() {
+        meta["byte_transfers"] = json!(components.byte_transfers);
+    }
     if !components.partial_groups.is_empty() {
         meta["partial_groups"] = json!(components.partial_groups);
     }

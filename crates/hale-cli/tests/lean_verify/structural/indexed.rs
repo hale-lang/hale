@@ -152,6 +152,13 @@ fn word_fit_ingestion_rejects_a_promoted_input_condition_or_one_weakened_conjunc
     let mut fit = inventory["sequence_bounds"][1]["word_fit"].clone();
     fit["theorem"] = "c_0_capacity_bytes".into();
     fit["adapter"] = "c_0_capacity_buffer".into();
+    // Replace the entire status so that this still tests the theorem's
+    // actual premise, independently of conflicting manifest statuses.
+    inventory["sequence_bounds"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("conditional_word_fit")
+        .unwrap();
     inventory["sequence_bounds"][0]["word_fit"] = fit;
     reject(promoted, inventory, "promoted");
     fs::remove_dir_all(dir).unwrap();

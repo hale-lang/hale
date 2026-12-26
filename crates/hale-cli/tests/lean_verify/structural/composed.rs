@@ -245,3 +245,44 @@ fn main() {{ }}
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn constructor_fields_keep_their_own_arguments_and_family() {
+    let dir = scratch("enclosed-journal");
+    let original =
+        fs::read_to_string(repo().join("tests/lean/verification/settled_journal.hl")).unwrap();
+    let (prefix, _) = original.split_once("group entries").unwrap();
+    let statement = r#"type Parcel { data: Status = Status::Empty; }
+type Status = enum { Empty, Ok(Int, Journal), Pending(Int, Journal) };
+fn publish(xs: Journal, day: Int, opening: Int) -> Parcel {
+    return Parcel { data: Status::Ok(day, writeLines(xs, opening, 0, 7)) };
+}
+fn expected(xs: Journal, day: Int, opening: Int) -> Parcel {
+    return Parcel { data: Status::Ok(day, ledger(xs, opening, 0)) };
+}
+group reports = { publish };
+claims {
+    allDays: require refines(all reports, expected);
+}
+fn main() {}"#;
+    let source = format!("{prefix}{statement}\n");
+    let proof = check(&dir, &source);
+    assert!(proof.contains("using congrArg (fun x3 :"));
+    for (before, after) in [
+        (
+            "Status::Ok(day, writeLines",
+            "Status::Pending(day, writeLines",
+        ),
+        (
+            "Status::Ok(day, writeLines",
+            "Status::Ok(opening, writeLines",
+        ),
+        ("writeLines(xs, opening", "writeLines(xs, day"),
+        ("opening, 0, 7", "opening, 0, 8"),
+    ] {
+        let changed = source.replacen(before, after, 1);
+        assert_ne!(source, changed);
+        super::loses_comparison(&dir, &changed, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

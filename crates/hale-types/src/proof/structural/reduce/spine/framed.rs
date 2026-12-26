@@ -173,7 +173,7 @@ impl Search<'_> {
     }
 }
 
-pub(super) fn writer(p: &Program, adapter: usize) -> Option<Framed> {
+pub fn writer(p: &Program, adapter: usize) -> Option<Framed> {
     let f = p.functions.get(adapter)?;
     let ([Sort::Data(input)], Sort::Data(middle), Ok(Equations::Return(source))) =
         (f.inputs.as_slice(), &f.result, &f.equations)

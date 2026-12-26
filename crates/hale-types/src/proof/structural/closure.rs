@@ -587,7 +587,9 @@ impl Selection<'_> {
                     context: composed_ctx,
                     args: actual_args,
                     reverse: composed_reverse,
-                    proof: self.derive(&link.id, extended, lemmas, facts, order, used)?,
+                    proof: super::RewriteProof::Universal(
+                        self.derive(&link.id, extended, lemmas, facts, order, used)?,
+                    ),
                 });
             } else if let Some(lemma_stmt) = lemmas.get(&link.id) {
                 *used += 1;

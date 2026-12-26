@@ -39,7 +39,7 @@ set_option maxRecDepth 4096"
             let pass = c.limiter;
             let size = format!("historySpan_{member}");
             let unfold = super::super::limiting_definitions(&c);
-            super::super::span(&mut out, p, &c, &size);
+            super::super::span(&mut out, p, c.result, &c.tails, &size);
             writeln!(
                 out,
                 "theorem reserve_{member} (xs : D{k}) (n : BitVec 64) (nz : n ≠ 0#64) :
@@ -136,6 +136,14 @@ theorem retained_{member} (x : BitVec 64) (xs : D{k}) (n : BitVec 64) :
             }
         }
         writeln!(out, "end {ns}").unwrap();
+    }
+    for guard in &p.remainders {
+        if out.is_empty() && !prior.contains(LIBRARY) {
+            out.push_str(LIBRARY);
+        }
+        let (goal, proof) = super::remainder::emit(&mut out, p, ns, guard);
+        goals = format!("({goal}) ∧ {goals}");
+        proofs = format!("And.intro {proof} ({proofs})");
     }
     (out, goals, proofs)
 }

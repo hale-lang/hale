@@ -1,6 +1,8 @@
 //! Check universal structural bindings against the imported group.
 //! A projection, copy theorem or closed command cannot occupy a member slot.
+mod comparison;
 mod framed;
+mod publication;
 mod stream;
 mod update;
 mod word;
@@ -21,6 +23,13 @@ fn initial_words(args: &[Value]) -> Result<Vec<String>, String> {
 pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, String> {
     let a = &m["artifact"];
     let mut groups = BTreeMap::new();
+    let mut transfers = BTreeMap::new();
+    for t in a["byte_transfers"].as_array().into_iter().flatten() {
+        let binding = theorem(t, "binding")?;
+        if transfers.insert(binding, t).is_some() {
+            return Err(format!("duplicate publication for {binding}"));
+        }
+    }
     let mut tests = word::checks(m, ds)?;
     let partial = a["partial_groups"].as_array().into_iter().flatten();
     let members = partial
@@ -40,9 +49,25 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             .is_some_and(|d| d.type_uses.contains("HaleIR.ReturnsLike"));
         let scalar = row["observation"] == "recursive-scalar";
         let streaming = row["observation"] == "stateful-recursive-image";
+        let wrapped = row["observation"] == "wrapped-recursive-image";
+        let initialized = row["observation"] == "initialized-recursive-image";
+        if row.get("map_size").is_some() && (scalar || streaming) {
+            return Err(format!("unexpected map size for {root}"));
+        }
+        if row.get("writer_size").is_some() && (subset || !wrapped) {
+            return Err(format!("unexpected writer size for {root}"));
+        }
+        if row.get("reader_bound").is_some() && (subset || !initialized) {
+            return Err(format!("unexpected reader bound for {root}"));
+        }
+        if row.get("reader_comparison").is_some() && (subset || !initialized) {
+            return Err(format!("unexpected reader comparison for {root}"));
+        }
         if !structural
             && !subset
             && !streaming
+            && !wrapped
+            && !uses.type_uses.contains("HaleWasm.Heap.Spine.Wraps")
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.Streams")
             && !scalar
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.ReadAfter")
@@ -103,13 +128,18 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
                 "missing or unexpected accumulator query for {root}"
             ));
         }
-        let initialized = row["observation"] == "initialized-recursive-image";
         let composed = row["observation"] == "composed-recursive-image";
         let adapter = row.get("structural_adapter");
         let writer = row["prior"].get("helpers").is_some();
         let shared = row["prior"].get("forwarded_words").is_some();
         let frame = row["prior"].get("frame");
         let inline = frame.is_some_and(|fr| fr.get("reader_symbol").is_some());
+        if wrapped != row.get("frame").is_some()
+            || (wrapped
+                && (row.get("structural_worker").is_some() || row.get("initial_words").is_some()))
+        {
+            return Err(format!("invalid wrapped writer for {root}"));
+        }
         if frame.is_some() && (!composed || writer || shared || adapter.is_none()) {
             return Err(format!("invalid framed composition for {root}"));
         }
@@ -340,7 +370,7 @@ example : ∀ h k, HaleWasm.Heap.Spine.Reads artifactBytes {ns}.entry {ns}.query
                 worker,
                 induction,
             )
-        } else if frame.is_some() {
+        } else if wrapped || frame.is_some() {
             framed::checks(&mut tests, ds, row, projected, &vars, control)?
         } else if composed {
             let prior = &row["prior"];
@@ -536,6 +566,8 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
             "HaleWasm.Heap.Spine.ProcessBoth"
         } else if inline {
             "HaleWasm.Heap.Spine.Pipes"
+        } else if wrapped {
+            "HaleWasm.Heap.Spine.Wraps"
         } else if frame.is_some() {
             "HaleWasm.Heap.Spine.ProcessWrapped"
         } else if writer {
@@ -614,6 +646,35 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
         } else if row.get("capacity").is_some() {
             return Err(format!("unexpected recursive capacity for {root}"));
         }
+        if row.get("writer_size").is_some() || row.get("reader_bound").is_some() {
+            let w = super::byte_output::size(projection, id)?
+                .ok_or_else(|| format!("missing sequence size for {root}"))?;
+            if w.member != i
+                || w.reference != r
+                || row[w.key()] != w.theorem
+                || !limit.is_empty()
+                || !uses.proof_uses.contains(w.theorem)
+            {
+                return Err(format!("{} mismatch for {root}", w.key()));
+            }
+            limit = format!(" ∧ {}", w.result(&source));
+        }
+        if row.get("map_size").is_some() {
+            let map = super::byte_output::map_size(&projection["map_size"], id)?;
+            if !map.members.contains(&i) || map.reference != r
+                || map.arguments != arguments as u64 + 1 || !limit.is_empty()
+                || row["map_size"] != map.theorem || !uses.proof_uses.contains(map.theorem)
+            {
+                return Err(format!("map size mismatch for {root}"));
+            }
+            limit = format!(" ∧ {}", map.result(&source, "x", &format!("x{extra}")));
+        }
+        if let Some(peer) = row.get("reader_comparison") {
+            if forwarded != 1 || limit.is_empty() {
+                return Err(format!("unexpected reader comparison for {root}"));
+            }
+            comparison::check(&mut tests, ds, projected, row, peer, &relation)?;
+        }
         let input = format!("{ns}.Input.image");
         let subject = if composed {
             format!("{ns}.Prior.Input.image")
@@ -621,7 +682,18 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
             input.clone()
         };
         let output = format!("{ns}.Output.image");
-        let entry_name = if inline {
+        if let Some(transfer) = transfers.remove(root) {
+            if subset || forwarded == 0 || limit.is_empty() {
+                return Err(format!("unexpected publication for {root}"));
+            }
+            publication::check(
+                &mut tests, ds, projected, bound.ok_or("missing publication bound")?, transfer,
+                row, &extra, &format!("HaleWasm.Heap.Spine.{relation} ({subject} x){state} ({output} ({source}.f{r} x{extra}))")
+            )?;
+        }
+        let entry_name = if wrapped {
+            format!("{ns}.wrapper")
+        } else if inline {
             format!("{ns}.Prior.wrapper")
         } else {
             format!("{ns}.entry.name")
@@ -662,6 +734,9 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{relation} ({subject} x){state} ({ou
                 return Err(format!("invalid unbound member for c_{id}"));
             }
         }
+    }
+    if !transfers.is_empty() {
+        return Err("publication needs a complete recursive binding".into());
     }
     let updates = update::checks(m, ds)?;
     if groups.is_empty() && updates.is_empty() {

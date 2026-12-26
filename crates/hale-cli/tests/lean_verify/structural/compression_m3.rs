@@ -619,3 +619,694 @@ fn history_and_scores_do_not_replace_the_charged_word() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn two_decoders_share_one_output_and_terminal_contract() {
+    let dir = scratch("m3-decoder-contract");
+    copy_deflate(&dir);
+    let src = fs::read_to_string(repo().join("tests/lean/verification/sliding_window.hl")).unwrap();
+    let (base, _) = src.split_once("fn main()").unwrap();
+    // Exercise both call paths and keep all existing claims. The direct
+    // refinement uses the actual results of both projected functions.
+    let base = base.replacen("    baseline,", "    baseline,\n    inflate,", 1);
+    let (functions, claims) = base.split_once("claims {").unwrap();
+    let (prior, last) = claims.split_once("    singlePassBaseline:").unwrap();
+    let last = last.trim_end().strip_suffix('}').unwrap();
+    let src = format!(
+        r#"{functions}group decoders = {{ inflate, inflateSinglePass }};
+group scalarDecoders = {{ inflate }};
+claims {{{prior}    boundedFrame: require refines(all scalarDecoders, baseline);
+    singlePassBaseline:{last}    sameFrame: require refines(all decoders, frameSpec);
+    sameDecoder: require refines(all singlePassDecoders, inflate);
+}}
+
+fn main() {{
+    let end = Octets {{ node: Item::End }};
+    let input = put(136, end);
+    println(status(inflate(input, 2)) + status(inflateSinglePass(input, 2)));
+}}
+"#
+    );
+    let manifest = project(&dir, &src, true, 23, &(0..23).collect::<Vec<_>>());
+    assert_eq!(manifest["theorems"][21]["name"], "sameFrame");
+    assert_eq!(manifest["theorems"][22]["name"], "sameDecoder");
+    let functions = manifest["structural_projections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["ordinal"] == 22)
+        .unwrap()["functions"]
+        .as_array()
+        .unwrap();
+    let entry = |name: &str| {
+        functions
+            .iter()
+            .find(|f| f["name"].as_str().unwrap().rsplit("__").next() == Some(name))
+            .unwrap()["index"]
+            .as_u64()
+            .unwrap()
+    };
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    let direct = proof
+        .lines()
+        .find(|l| l.starts_with("theorem c_22_projection "))
+        .unwrap();
+    let left = entry("inflateSinglePass");
+    let right = entry("inflate");
+    assert!(direct.contains(&format!(
+        "Runs source (.call (.r{left} x0 x1)) value ↔ Runs source (.call (.r{right} x0 x1)) value"
+    )));
+    // The direct comparison has no outer limiter. Its capacity follows
+    // through delivery and checksum inspection to the inner stream.
+    for ordinal in [21, 22] {
+        let bound = manifest["sequence_bounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["ordinal"] == ordinal)
+            .unwrap();
+        assert_eq!(bound["argument"], 1);
+        assert_eq!(
+            bound["word_fit"]["theorem"],
+            format!("c_{ordinal}_capacity_bytes")
+        );
+    }
+    // The closed command exercises an invalid header. Its status is
+    // insensitive to room. A shifted capacity still loses all four
+    // dependent open-input refinements and preserves the scalar result.
+    let changed = src.replace(
+        "return readBytesSinglePass(prefix(xs, 0, 0), n);",
+        "return readBytesSinglePass(prefix(xs, 0, 0), n + 1);",
+    );
+    assert_ne!(src, changed);
+    let mismatch = project(&dir, &changed, true, 23, &(0..19).collect::<Vec<_>>());
+    assert_eq!(mismatch["theorems"][18]["name"], "boundedFrame");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn prefix_transfer_follows_the_actual_quota_and_preserves_independent_agreement() {
+    let dir = scratch("m3-prefix-quota");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/ring_telemetry.hl")).unwrap();
+    let (base, _) = src.split_once("fn dropOldest(").unwrap();
+    let src = base.to_owned()
+        + r#"
+fn until(log: Readings, stop: Int) -> Readings {
+    return match log.node {
+        SampleCell::Empty -> Readings { node: SampleCell::Empty },
+        SampleCell::Push(x, rest) -> if x == stop {
+            Readings { node: SampleCell::Empty }
+        } else {
+            Readings { node: SampleCell::Push(x, until(rest, stop)) }
+        },
+    };
+}
+fn sendRecent(log: Readings, quota: Int, stop: Int) -> Readings {
+    return until(ringBytes(log, quota), stop);
+}
+fn flushed(log: Readings, stop: Int, n: Int) -> Readings {
+    return sendRecent(log, n, stop);
+}
+fn expected(log: Readings, stop: Int, n: Int) -> Readings {
+    return until(ringBytesSpec(log, n), stop);
+}
+group ringSlices = { ringBytes };
+group readings = { flushed };
+claims {
+    ringBound: require refines(all ringSlices, ringBytesSpec);
+    sameReadings: require refines(all readings, expected);
+}
+fn main() {}
+"#;
+    let rows = |s: &str, derive| {
+        let m = project(&dir, s, derive, 2, &[0, 1]);
+        let bounds = m["sequence_bounds"].as_array().unwrap();
+        assert_eq!(bounds[0]["ordinal"], 0);
+        bounds.iter().find(|b| b["ordinal"] == 1).cloned()
+    };
+    assert!(rows(&src, false).is_none());
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem c_1_capacity_arg2_bytes :"));
+    assert_eq!(rows(&src, true).unwrap()["argument"], 2);
+
+    // The public slot changes when both readers receive the other word.
+    let moved = src
+        .replace("log, n, stop", "log, stop, stop")
+        .replace("Spec(log, n)", "Spec(log, stop)");
+    let bound = rows(&moved, true).unwrap();
+    assert_eq!(bound["argument"], 1);
+    assert_eq!(bound["word_fit"]["theorem"], "c_1_capacity_bytes");
+
+    // Both pairs of implementations still agree, but neither of these
+    // contexts bounds the result by the public quota.
+    let shifted = src
+        .replace("log, n, stop", "log, n + 1, stop")
+        .replace("Spec(log, n)", "Spec(log, n + 1)");
+    let doubled = src.replace(
+        "SampleCell::Push(x, until(rest, stop))",
+        "SampleCell::Push(x, pushReading(x, until(rest, stop)))",
+    );
+    for bad in [shifted, doubled] {
+        assert!(rows(&bad, true).is_none());
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        assert!(!proof.contains("theorem c_1_capacity"));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn reachable_header_remainders_keep_the_initial_call_in_scope() {
+    let dir = scratch("m3-reachable-header");
+    copy_deflate(&dir);
+    let src = r#"import "./deflate" as wire { Octets, Envelope, prefix, fields };
+
+fn checked(xs: Octets) -> Envelope { return prefix(xs, 0, 0); }
+fn independent(xs: Octets) -> Envelope { return fields(xs, 0, 0); }
+
+group parsers = { prefix };
+group frames = { checked };
+claims {
+    headerLaw: require refines(all parsers, fields);
+    initialized: require refines(all frames, independent);
+}
+fn main() {}
+"#;
+    let proof = check(&dir, src);
+    let head = proof
+        .lines()
+        .find(|l| l.starts_with("theorem reached :"))
+        .unwrap();
+    assert!(head.contains("x2.toNat < 256"));
+    assert!(head.contains("BitVec.srem") && head.contains("BitVec.umod"));
+    assert_eq!(head.matches("Makes source").count(), 2);
+    assert!(head.contains("z0 (0#64) (0#64)"));
+    let projection = |i| {
+        proof
+            .lines()
+            .find(|l| l.starts_with(&format!("theorem c_{i}_projection :")))
+            .unwrap()
+    };
+    assert!(!projection(0).contains(".reached"));
+    assert!(projection(1).contains(".reached"));
+    audit_clean(&dir, "pkg", "graph", 2);
+
+    // Phase one with a negative carried word is possible at the private
+    // entry. The two source implementations still agree on that domain.
+    let no_range = |s: &str| {
+        project(&dir, s, true, 2, &[0, 1]);
+        assert!(!fs::read_to_string(dir.join("pkg/Proofs.lean"))
+            .unwrap()
+            .contains("theorem reached :"));
+    };
+    no_range(&src.replace("xs, 0, 0", "xs, 1, -1"));
+    let p = dir.join("deflate/envelope.hl");
+    let original = fs::read_to_string(&p).unwrap();
+    assert_eq!(original.matches("(t, 1, x & 255)").count(), 2);
+    fs::write(&p, original.replace("(t, 1, x & 255)", "(t, 1, x)")).unwrap();
+    no_range(src);
+
+    // The unrestricted law has no initialization premise. Even if the
+    // multiply or add wraps, a permutation gives the same signed dividend.
+    let (prefix, fields) = original.split_once("fn fields(").unwrap();
+    let swapped = fields.replace("cmf * 256 + (x & 255)", "(x & 255) + cmf * 256");
+    assert_ne!(swapped, fields);
+    let write = |body: &str| fs::write(&p, format!("{prefix}fn fields({body}")).unwrap();
+    write(&swapped);
+    project(&dir, src, false, 2, &[]);
+    let proof = check(&dir, src);
+    assert!(proof.contains(":= by ac_rfl"));
+    audit_clean(&dir, "pkg", "reordered", 2);
+
+    // At phase 1, cmf = 2^55 - 1 and x = 248, adding the divisor
+    // wraps the dividend. The signed remainder changes from 0 to -16.
+    let carried = src.replace("xs, 0, 0", "xs, 1, 36028797018963967");
+    write(&swapped.replace("+ cmf * 256)", "+ cmf * 256 + 31)"));
+    project(&dir, &carried, true, 2, &[]);
+    write(&swapped.replace(" % 31", " % 29"));
+    project(&dir, src, true, 2, &[]);
+
+    let packed = fields.replace("cmf * 256 + (x & 255)", "(cmf << 8) | (x & 255)");
+    write(&packed);
+    project(&dir, src, false, 2, &[]);
+    let proof = check(&dir, src);
+    assert!(proof.contains("BitVec.mul_twoPow_eq_shiftLeft"));
+    assert!(proof.contains("Certified.join"));
+    write(&packed.replace("cmf << 8", "(cmf & 255) << 8"));
+    // With a carried -1 and next byte 8 the original dividend is -248.
+    // Truncating the carry to one byte changes divisibility by 31.
+    project(&dir, &src.replace("xs, 0, 0", "xs, 1, -1"), true, 2, &[]);
+    let m = project(&dir, src, false, 2, &[]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    let m = project(&dir, src, true, 2, &[1]);
+    let row = &m["not_emitted"][0];
+    assert_eq!(row["verdict"], "violated");
+    let reason = row["reason"].as_str().unwrap();
+    assert!(reason.contains("More(8, End()), -1, -1"), "{reason}");
+    assert!(reason.contains("returns Missing()") && reason.contains("returns Invalid()"));
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert!(!proof.contains("theorem c_0 :"));
+    assert!(proof.contains("theorem c_1_projection :"));
+    // Discovery must also work without any declared private comparison.
+    let solo = src.replace("headerLaw: require refines(all parsers, fields);", "");
+    assert!(check(&dir, &solo).lines().any(|l| {
+        l.starts_with("theorem induction_") && l.matches("x2 &&& (255#64)").count() == 2
+    }));
+    let unsafe_seed = solo.replace("xs, 0, 0", "xs, 1, 256");
+    let m = project(&dir, &unsafe_seed, true, 1, &[]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn reached_ranges_check_every_reset_and_the_product_before_remainder() {
+    let dir = scratch("m3-reached-channel");
+    let src = r#"type Readings { node: Reading = Reading::Done; }
+type Reading = enum { Done, Step(Int, Readings), Recalibrate(Int, Readings) };
+
+fn selectChannel(xs: Readings, previous: Int) -> Int {
+    return match xs.node {
+        Reading::Done -> 0,
+        Reading::Step(x, rest) -> if x < 0 {
+            selectChannel(rest, x & 15)
+        } else { (previous * 37 + (x & 127)) % 11 },
+        Reading::Recalibrate(x, rest) -> selectChannel(rest, x & 63),
+    };
+}
+fn measured(xs: Readings) -> Int { return selectChannel(xs, 2); }
+fn reference(xs: Readings, previous: Int) -> Int {
+    return match xs.node {
+        Reading::Done -> 0,
+        Reading::Step(x, rest) -> if x < 0 {
+            reference(rest, x & 15)
+        } else { (previous * 37 + ((x & 127) & 127)) % 11 },
+        Reading::Recalibrate(x, rest) -> reference(rest, x & 63),
+    };
+}
+fn original(xs: Readings) -> Int { return reference(xs, 2); }
+
+group loops = { selectChannel };
+claims { recurrence: require refines(all loops, reference); }
+group sensors = { measured };
+claims { channel: require refines(all sensors, original); }
+fn main() {}
+"#;
+    let proof = check(&dir, src);
+    assert!(proof.contains("x1.toNat < 64"));
+    assert!(proof.contains("BitVec.umod"));
+    let extra = |s: &str, derive| {
+        project(&dir, s, derive, 2, &[0, 1]);
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        proof
+            .lines()
+            .find(|l| l.starts_with("theorem reached :"))
+            .map(str::to_owned)
+    };
+    assert!(extra(src, false).is_none());
+    assert!(extra(&src.replace("xs, 2", "xs, 128"), true)
+        .unwrap()
+        .contains("x1.toNat < 129"));
+    for (from, to) in [
+        ("xs, 2", "xs, -1"),
+        ("rest, x & 15", "rest, x"),
+        ("rest, x & 63", "rest, x"),
+        ("previous * 37", "previous * 2305843009213693952"),
+    ] {
+        assert_eq!(src.matches(from).count(), 2);
+        assert!(extra(&src.replace(from, to), true).is_none());
+    }
+
+    // Here the remainder is returned as data, rather than tested in a guard.
+    let swapped = src.replace(
+        "previous * 37 + ((x & 127) & 127)",
+        "(x & 127) + previous * 37",
+    );
+    project(&dir, &swapped, false, 2, &[]);
+    assert!(check(&dir, &swapped).contains(":= by ac_rfl"));
+    let twice = "(previous * 37 + previous * 37) + (x & 127)";
+    let repeated = swapped
+        .replace(
+            "previous * 37 + (x & 127)",
+            "previous * 37 + ((x & 127) + (previous * 37))",
+        )
+        .replace("(x & 127) + previous * 37", twice);
+    assert!(check(&dir, &repeated).contains(":= by ac_rfl"));
+    let packed = swapped
+        .replace("(x & 127) + previous * 37", "(x & 127) | (previous << 7)")
+        .replace("previous * 37", "previous * 128");
+    assert!(check(&dir, &packed).contains("Certified.join"));
+    // Both sides use the same scale. One overlapping bit suffices
+    // for addition and OR to disagree.
+    let overlap = packed.replace("* 128", "* 64").replace("<< 7", "<< 6");
+    project(&dir, &overlap, true, 2, &[]);
+    for bad in [
+        packed.replace("<< 7", "<< 6"),
+        swapped.replace("(x & 127) + previous * 37", "(x & 127) + previous * 38"),
+        repeated.replace(twice, "(x & 127) + previous * 37 + (x & 127)"),
+    ] {
+        let m = project(&dir, &bad, true, 2, &[]);
+        assert!(m["not_emitted"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["verdict"] == "violated"));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_refuted_recurrence_can_still_agree_inside_an_initialized_consumer() {
+    let dir = scratch("scoped-comparison");
+    let src = r#"type Readings { node: Reading = Reading::Done; }
+type Reading = enum { Done, Step(Int, Readings), Recalibrate(Int, Readings) };
+
+fn selectChannel(xs: Readings, previous: Int) -> Int {
+    return match xs.node {
+        Reading::Done -> 0,
+        Reading::Step(x, rest) -> if x < 0 {
+            selectChannel(rest, x & 63)
+        } else { (previous * 128 + (x & 127)) % 11 },
+        Reading::Recalibrate(x, rest) -> selectChannel(rest, x & 63),
+    };
+}
+fn reference(xs: Readings, previous: Int) -> Int {
+    return match xs.node {
+        Reading::Done -> 0,
+        Reading::Step(x, rest) -> if x < 0 {
+            reference(rest, x & 63)
+        } else { ((x & 127) | ((previous & 63) << 7)) % 11 },
+        Reading::Recalibrate(x, rest) -> reference(rest, x & 63),
+    };
+}
+
+fn post(y: Int) -> Int { return y + 1; }
+fn read(xs: Readings) -> Int { return post(selectChannel(xs, 2)); }
+fn expected(xs: Readings) -> Int { return post(reference(xs, 2)); }
+group loops = { selectChannel };
+group logs = { read };
+claims {
+    recurrence: require refines(all loops, reference);
+    outer: require refines(all logs, expected);
+}
+fn main() {}
+"#;
+    let first = "    recurrence: require refines(all loops, reference);";
+    let second = "    outer: require refines(all logs, expected);";
+    let reversed = src.replace(&format!("{first}\n{second}"), &format!("{second}\n{first}"));
+    assert_ne!(src, reversed);
+    for (s, proved) in [(src, 1usize), (reversed.as_str(), 0)] {
+        project(&dir, s, false, 2, &[]);
+        let m = project(&dir, s, true, 2, &[proved]);
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        assert!(proof.lines().any(|l| {
+            l.starts_with("theorem induction_") && l.matches("x1 &&& (63#64)").count() == 2
+        }));
+        assert!(!proof.contains("theorem equality "));
+        if lake().is_some() {
+            let (code, out, err) = run(
+                &[
+                    "ingest-lean",
+                    "--fold-imports",
+                    "--package",
+                    "pkg",
+                    "-o",
+                    "audit",
+                ],
+                &dir,
+            );
+            assert_eq!(code, 0, "{out} {err}");
+            let cov: Value =
+                serde_json::from_slice(&fs::read(dir.join("audit/coverage.json")).unwrap())
+                    .unwrap();
+            assert_eq!(cov["package"]["open_ordinals"], json!([1 - proved]));
+            assert_eq!(cov["package"]["model_theorems"], 1);
+            assert_eq!(cov["flagged"], json!([]));
+            fs::remove_dir_all(dir.join("audit")).unwrap();
+        }
+    }
+    project(&dir, &src.replace("xs, 2", "xs, 63"), true, 2, &[1]);
+    // The two resets are both bounded, but one would require a submask
+    // proof at the recursive call. A missing step cannot imply a violation.
+    let mixed = src.replace("rest, x & 63)\n", "rest, x & 15)\n");
+    assert_eq!(mixed.matches("rest, x & 15").count(), 2);
+    let m = project(&dir, &mixed, true, 2, &[]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    assert_eq!(m["not_emitted"][1]["verdict"], "uncertified");
+    for bad in [
+        src.replace("xs, 2", "xs, 64"),
+        src.replace("reference(xs, 2)", "reference(xs, 3)"),
+        src.replace("rest, x & 63", "rest, x"),
+        src.replace("post(reference(xs, 2))", "post(reference(xs, 2)) + 1"),
+        src.replace("fn read(xs: Readings)", "fn read(xs: Readings, n: Int)")
+            .replace(
+                "fn expected(xs: Readings)",
+                "fn expected(xs: Readings, n: Int)",
+            )
+            .replace("xs, 2));", "xs, n));"),
+    ] {
+        let m = project(&dir, &bad, true, 2, &[]);
+        assert!(m["not_emitted"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["verdict"] == "violated"));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn guard_literals_propose_inputs_but_do_not_decide_the_comparison() {
+    let dir = scratch("literal-guard");
+    let src = r#"type Trail { node: Step = Step::Done; }
+type Step = enum { Done, Record(Int, Trail) };
+fn value(xs: Trail) -> Int {
+    return match xs.node {
+        Step::Done -> 0,
+        Step::Record(x, tail) -> if x == 417 { 17 } else { value(tail) },
+    };
+}
+fn other(xs: Trail) -> Int {
+    return match xs.node {
+        Step::Done -> 0,
+        Step::Record(x, tail) -> if x == 417 { 18 } else { other(tail) },
+    };
+}
+group readers = { value };
+claims { reading: require refines(all readers, other); }
+fn main() {}
+"#;
+    let m = project(&dir, src, false, 1, &[]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    let m = project(&dir, src, true, 1, &[]);
+    let row = &m["not_emitted"][0];
+    assert_eq!(row["verdict"], "violated");
+    let reason = row["reason"].as_str().unwrap();
+    assert!(reason.contains("Record(417, Done())"), "{reason}");
+    assert!(reason.contains("returns 17") && reason.contains("returns 18"));
+    project(&dir, &src.replace("{ 18 }", "{ 17 }"), true, 1, &[0]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn input_count_covers_the_first_result_and_every_restart() {
+    let src = r#"type Samples { node: Input = Input::End; }
+type Input = enum { End, Sample(Int, Samples) };
+type Report { node: Result = Result::End; }
+type Result = enum { End, Short, Fault, Reading(Int, Report) };
+
+fn measure(xs: Samples, mode: Int, a: Int) -> Report {
+    return match xs.node {
+        Input::End -> if mode == 5 { Report { node: Result::End } } else { Report { node: Result::Short } },
+        Input::Sample(x, t) -> if mode == 5 { measure(t, 9, x) }
+            else { if mode == 9 { measure(t, 2, a + x) }
+            else { if x < 0 { Report { node: Result::Fault } }
+            else { Report { node: Result::Reading(a + x, measure(t, 5, 0)) } } } },
+    };
+}
+fn reduceReading(xs: Samples, mode: Int, a: Int) -> Report {
+    return match xs.node {
+        Input::End -> if mode != 5 { Report { node: Result::Short } } else { Report { node: Result::End } },
+        Input::Sample(x, t) -> if mode == 5 { reduceReading(t, 9, x) }
+            else { if mode == 9 { reduceReading(t, 2, a + x) }
+            else { if x >= 0 { Report { node: Result::Reading(a + x, reduceReading(t, 5, 0)) } }
+            else { Report { node: Result::Fault } } } },
+    };
+}
+fn scan(xs: Samples) -> Report { return measure(xs, 5, 0); }
+fn expected(xs: Samples) -> Report { return reduceReading(xs, 5, 0); }
+group meters = { scan };
+claims { total: require refines(all meters, expected); }
+fn main() {}
+"#;
+    let dir = scratch("reader-consumption");
+    let bound = |src: &str, derive: bool| {
+        let m = project(&dir, src, derive, 1, &[0]);
+        m["structural_projections"][0]["reader_bound"]["input_per_output"].as_u64()
+    };
+    assert_eq!(bound(src, false), None);
+    assert_eq!(bound(src, true), Some(3));
+    let proof = check(&dir, src);
+    assert!(proof.contains("theorem c_0_consumption "));
+    assert!(proof.contains("≤ inputSpan x / 3"));
+    audit_clean(&dir, "pkg", "meter", 1);
+    // Both implementations still agree if they start or restart in the
+    // middle of a group. Retaining the three-cell bound would be false.
+    for edge in ["xs", "t"] {
+        let alter =
+            |state| src.replace(&format!("({edge}, 5, 0)"), &format!("({edge}, {state}, 0)"));
+        let two = alter(9);
+        assert_eq!(bound(&two, true), Some(2));
+        assert!(check(&dir, &two).contains("≤ inputSpan x / 2"));
+        assert_eq!(bound(&alter(2), true), None);
+    }
+    // Changing only one restart loses the refinement and its bound.
+    let changed = src.replace("reduceReading(t, 5, 0)", "reduceReading(t, 9, 0)");
+    project(&dir, &changed, true, 1, &[]);
+    assert!(!fs::read_to_string(dir.join("pkg/Proofs.lean"))
+        .unwrap()
+        .contains("theorem c_0_consumption "));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn exact_sizes_count_multi_field_records_and_keep_nonuniform_agreement() {
+    let dir = scratch("m3-record-sizes");
+    let src = r#"type Log { node: Entry = Entry::Done; }
+type Entry = enum { Done, Event(Int, Log), Note(Int, Log) };
+type Trace { node: Row = Row::Stop; }
+type Row = enum { Stop, Data(Int, Int, Trace) };
+
+fn record(xs: Log) -> Trace {
+    return match xs.node {
+        Entry::Done -> Trace { node: Row::Data(0, 9, Trace { node: Row::Stop }) },
+        Entry::Event(x, t) -> Trace { node: Row::Data(x, 7, Trace { node: Row::Data(x & 127, 8, record(t)) }) },
+        Entry::Note(x, t) -> Trace { node: Row::Data(x, 5, Trace { node: Row::Data(x & 63, 6, record(t)) }) },
+    };
+}
+fn expected(xs: Log) -> Trace {
+    return match xs.node {
+        Entry::Done -> Trace { node: Row::Data(0, 9, Trace { node: Row::Stop }) },
+        Entry::Event(x, t) -> Trace { node: Row::Data(x, 7, Trace { node: Row::Data(127 & x, 8, expected(t)) }) },
+        Entry::Note(x, t) -> Trace { node: Row::Data(x, 5, Trace { node: Row::Data(63 & x, 6, expected(t)) }) },
+    };
+}
+group loggers = { record };
+claims { complete: require refines(all loggers, expected); }
+fn main() {}
+"#;
+    let ordinary = project(&dir, src, false, 1, &[0]);
+    assert!(ordinary["structural_projections"][0]
+        .get("map_size")
+        .is_none());
+    let m = project(&dir, src, true, 1, &[0]);
+    let projection = &m["structural_projections"][0];
+    let bound = &projection["map_size"];
+    assert_eq!(bound["per_element"], 2);
+    assert_eq!(bound["overhead"], 1);
+    assert_eq!(bound["unit"], "nonterminal_constructor");
+    assert!(bound.get("byte_fit").is_none());
+    assert!(projection.get("writer_size").is_none());
+    let proof = check(&dir, src);
+    assert!(proof.contains("theorem c_0_map_size"));
+    audit_clean(&dir, "pkg", "audit", 1);
+
+    let no_marker = src.replace(
+        "Trace { node: Row::Data(0, 9, Trace { node: Row::Stop }) }",
+        "Trace { node: Row::Stop }",
+    );
+    let shorter = project(&dir, &no_marker, true, 1, &[0]);
+    assert_eq!(
+        shorter["structural_projections"][0]["map_size"]["overhead"],
+        0
+    );
+
+    // Agreement survives when both implementations emit a single
+    // record for Note, but two per input no longer holds.
+    let mixed = src
+        .replace(
+            "Trace { node: Row::Data(x & 63, 6, record(t)) }",
+            "record(t)",
+        )
+        .replace(
+            "Trace { node: Row::Data(63 & x, 6, expected(t)) }",
+            "expected(t)",
+        );
+    let same = project(&dir, &mixed, true, 1, &[0]);
+    assert!(same["structural_projections"][0].get("map_size").is_none());
+    let wrong = src.replacen("0, 9, Trace", "0, 8, Trace", 1);
+    let rejected = project(&dir, &wrong, true, 1, &[]);
+    assert_eq!(rejected["not_emitted"][0]["verdict"], "violated");
+}
+
+#[test]
+fn aligned_counts_follow_the_initializer_and_every_terminal_phase() {
+    let dir = scratch("m3-jobs");
+    // The phase value is unrelated to the offset within the batch.
+    let src = r#"type Jobs { node: Item = Item::End; }
+type Item = enum { End, More(Int, Jobs) };
+fn blank(rest: Jobs) -> Jobs { return Jobs { node: Item::More(-1, rest) }; }
+fn fill(n: Int) -> Jobs {
+    return if n == 9 { Jobs { node: Item::End } } else {
+        if n == 10 { blank(blank(Jobs { node: Item::End })) }
+        else { blank(Jobs { node: Item::End }) }
+    };
+}
+fn batch(xs: Jobs, n: Int) -> Jobs {
+    return match xs.node {
+        Item::End -> fill(n),
+        Item::More(v, rest) -> Jobs { node: Item::More(v, batch(rest, if n == 11 { 9 } else { n + 1 })) },
+    };
+}
+fn dispatch(xs: Jobs) -> Jobs { return batch(xs, 9); }
+fn reference(xs: Jobs) -> Jobs { return batch(xs, 9); }
+group senders = { dispatch };
+claims { packets: require refines(all senders, reference); }
+fn main() {}
+"#;
+    let m = project(&dir, src, true, 1, &[0]);
+    let bound = &m["structural_projections"][0]["map_size"];
+    assert_eq!(bound["round_to"], 3);
+    assert!(bound.get("overhead").is_none());
+    check(&dir, src);
+    audit_clean(&dir, "pkg", "audit", 1);
+    if lake().is_some() {
+        // A different positive width is valid metadata in isolation.
+        // Change no declarations and require a fresh type comparison.
+        let mut wrong = m.clone();
+        wrong["structural_projections"][0]["map_size"]["round_to"] = json!(2);
+        fs::write(dir.join("pkg/MANIFEST.json"), wrong.to_string()).unwrap();
+        let (code, out, err) = run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "-o",
+                "wrong",
+            ],
+            &dir,
+        );
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(
+            format!("{out} {err}").contains("could not confirm capacity"),
+            "{out} {err}"
+        );
+        assert!(!dir.join("wrong/coverage.json").exists());
+    }
+    for changed in [
+        src.replace(
+            "blank(blank(Jobs { node: Item::End }))",
+            "blank(Jobs { node: Item::End })",
+        ),
+        src.replace("batch(xs, 9)", "batch(xs, 10)"),
+        src.replace("if n == 11 { 9 } else { n + 1 }", "n + 1"),
+    ] {
+        let unchanged = project(&dir, &changed, true, 1, &[0]);
+        assert!(unchanged["structural_projections"][0]
+            .get("map_size")
+            .is_none());
+    }
+    let wrong = src.replacen("batch(xs, 9)", "batch(xs, 10)", 1);
+    let rejected = project(&dir, &wrong, true, 1, &[]);
+    assert_eq!(rejected["not_emitted"][0]["verdict"], "violated");
+}

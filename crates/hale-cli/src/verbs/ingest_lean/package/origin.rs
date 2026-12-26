@@ -14,6 +14,96 @@ impl<'a> Roots<'a> {
         Ok(name)
     }
 
+    pub(super) fn publication(
+        &mut self,
+        row: &'a Value,
+        conditional: bool,
+        roots: &mut BTreeSet<&'a str>,
+    ) -> Result<&'a str, String> {
+        let id = super::ordinal(row)?;
+        let f = row["function"]
+            .as_u64()
+            .ok_or("missing publication entry")?;
+        let name = super::theorem(row, "theorem")?;
+        let requires = if conditional {
+            serde_json::json!(["conditional_word_fit", "address_and_room_fit"])
+        } else {
+            serde_json::json!(["address_and_room_fit"])
+        };
+        let mut expected = serde_json::json!({
+            "ordinal":id,"function":f,"theorem":format!("c_{id}_f{f}_publish"),
+            "binding":format!("c_{id}_f{f}_bytes"),"scope":"caller","bits":32,
+            "requires":requires
+        });
+        if let Some(calls) = row.get("source_calls") {
+            let sites = super::rows(row, "source_calls")?;
+            if sites.is_empty() {
+                return Err("empty reader use list".into());
+            }
+            for site in sites {
+                let path = super::rows(site, "path")?;
+                let caller = path
+                    .first()
+                    .and_then(Value::as_u64)
+                    .ok_or("missing reader caller")?;
+                let root = super::theorem(site, "theorem")?;
+                let mut source = serde_json::json!({"theorem":format!("c_{id}_f{f}_via_{caller}"),
+                        "scope":"source", "path":path});
+                if let Some(prepared) = site.get("prepared") {
+                    let proof = super::theorem(prepared, "theorem")?;
+                    let producer = prepared["producer"]
+                        .as_u64()
+                        .ok_or("missing reader producer")?;
+                    if !conditional || !roots.insert(proof) {
+                        return Err(format!("invalid prepared publication for {name}"));
+                    }
+                    source["prepared"] = serde_json::json!({
+                        "theorem":format!("{root}_prepared"),"producer":producer,
+                        "requires":["address_and_room_fit"]});
+                    self.0.insert(proof);
+                    if prepared.get("delivery").is_some() {
+                        let delivery = super::theorem(prepared, "delivery")?;
+                        if delivery != format!("{root}_delivered") || !roots.insert(delivery) {
+                            return Err(format!("invalid delivery for {root}"));
+                        }
+                        source["prepared"]["delivery"] = serde_json::json!(delivery);
+                        self.0.insert(delivery);
+                    }
+                }
+                if path.len() > 16
+                    || path.iter().any(|i| !i.is_u64())
+                    || site != &source
+                    || !roots.insert(root)
+                {
+                    return Err(format!("invalid source reader use for {name}"));
+                }
+                self.0.insert(root);
+            }
+            expected["source_calls"] = calls.clone();
+        }
+        if row != &expected {
+            return Err(format!("invalid publication contract for {name}"));
+        }
+        self.0.insert(name);
+        Ok(name)
+    }
+
+    // Additional evidence for an already linked claim. Reserve its name
+    // so a comparison cannot double as a standalone entry or command.
+    pub(super) fn comparison(
+        &mut self,
+        peer: &'a Value,
+        id: u64,
+        f: u64,
+    ) -> Result<&'a str, String> {
+        let name = super::theorem(peer, "theorem")?;
+        if name != format!("c_{id}_f{f}_observed") {
+            return Err(format!("invalid reader comparison for {id}"));
+        }
+        self.0.insert(name);
+        Ok(name)
+    }
+
     // A member of an incomplete group has its own root. It cannot
     // substitute for a group binding, command or unrelated entry proof.
     pub(super) fn member(&mut self, row: &'a Value, id: u64) -> Result<&'a str, String> {

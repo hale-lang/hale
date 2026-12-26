@@ -1,17 +1,18 @@
 //! Project a lossless word stream only when every nonterminal is a
 //! single word with a tail. Other families retain their length proof.
+mod consumption;
+mod count;
+mod expansion;
+mod prefix;
+pub(in crate::verbs::check::lean) use prefix::prefix_lemma;
 mod range;
 use super::Proof;
+use hale_types::proof::structural::ByteOutput;
 use std::fmt::Write;
 
 const OUTPUT: &str = include_str!("../../../../../../../../lean/Verification/Output.lean");
 
-pub(super) fn emit(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
-    let Some(c) = &p.capacity else { return };
-    let Some(cell) = c.byte_output(p.program) else {
-        return;
-    };
-    let k = c.result;
+pub(super) fn view(out: &mut String, ns: &str, k: usize, cell: &ByteOutput) {
     let tag = cell.tag;
     let (pair, rest) = if cell.tail == 1 {
         ("w rest", "_ rest")
@@ -41,7 +42,25 @@ def stream : HaleIR.Structural.Output.View D{k} where
 end {ns}"
     )
     .unwrap();
+}
 
+pub(super) fn emit(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
+    if let Some(m) = &p.map_size {
+        count::emit(out, ordinal, p, ns, m);
+    }
+    if let Some(r) = &p.consumption {
+        consumption::emit(out, ordinal, p, ns, r);
+    }
+    if let Some(w) = &p.expansion {
+        expansion::emit(out, ordinal, p, ns, w);
+    }
+    let Some(c) = &p.capacity else { return };
+    let Some(cell) = c.byte_output(p.program) else {
+        return;
+    };
+    if p.delivery.is_empty() {
+        view(out, ns, c.result, &cell);
+    }
     let reference = p.spec.1;
     let vars = (0..p.program.functions[reference].inputs.len())
         .map(|i| format!("x{i}"))

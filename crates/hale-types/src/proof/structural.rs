@@ -1,6 +1,11 @@
 //! Discovery of structural refinement lemmas for ordinary recursive data.
 mod observation;
 pub mod range;
+mod consumption;
+pub use consumption::Consumption;
+mod expansion;
+pub use expansion::{Expansion, Segment};
+pub use reduce::count::{MapCount, MapSize};
 pub use observation::Observation;
 mod project;
 pub(super) use project::project;
@@ -91,6 +96,8 @@ pub enum Comparison {
     Balanced(Vec<WordFact>, Box<Self>, Box<Self>),
     /// Result payloads that agree at all 64 bit positions.
     Routed(Box<(Term, Term)>),
+    /// Whole-word equality, including routed or permuted addends.
+    Sum(Vec<WordFact>),
     Apply(Box<Self>, Box<Self>),
 }
 
@@ -98,6 +105,9 @@ pub enum Comparison {
 #[derive(Debug)]
 pub enum WordFact {
     Equal(Term, Term),
+    Reordered(Term, Term),
+    /// A power-of-two scale is a left shift, including at wrap.
+    Scale(Term, u8),
     /// Disjoint bits and their union.
     Join(Term, Term, Term),
     /// A submask and its complement within the third operand.
@@ -114,7 +124,7 @@ pub struct ResidueLaw {
 impl Comparison {
     fn uses_alignment(&self) -> bool {
         match self {
-            Self::Aligned(..) | Self::Balanced(..) => true,
+            Self::Aligned(..) | Self::Balanced(..) | Self::Sum(..) => true,
             Self::Left(a, b) | Self::Right(a, b) | Self::Shared(a, b) | Self::Apply(a, b) => {
                 a.uses_alignment() || b.uses_alignment()
             }
@@ -142,7 +152,15 @@ pub struct Rewrite {
     pub context: Value,
     pub args: Vec<Value>,
     pub reverse: bool,
-    pub proof: Derivation,
+    pub proof: RewriteProof,
+}
+
+/// A local induction may quantify a masked argument. Such an equation
+/// may be instantiated here but never cached as an unrestricted fact.
+#[derive(Debug)]
+pub enum RewriteProof {
+    Universal(Derivation),
+    Restricted(Lemma),
 }
 
 /// One independently proved universal equation used while reducing
@@ -175,6 +193,13 @@ pub enum Derivation {
     Transport(Box<Transport>),
     Supply(Box<supply::Supply>),
     Direct(Lemma),
+    /// Equality of a single field proves equality of the enclosing
+    /// constructors. The slot after the public inputs denotes the field.
+    Congruence {
+        context: Value,
+        hole: Sort,
+        lemma: Lemma,
+    },
     /// A fresh, exhaustive split inside each constructor case. The
     /// induction hypothesis remains universal over the word parameter.
     Split { lemma: Lemma, slot: usize, value: i64 },
@@ -231,9 +256,13 @@ impl Derivation {
             Self::Measure(plan) => plan.steps.len(),
             Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => steps
                 .iter()
-                .map(|step| 1 + step.proof.extra_inductions())
+                .map(|step| match &step.proof {
+                    RewriteProof::Universal(p) => 1 + p.extra_inductions(),
+                    RewriteProof::Restricted(_) => 1,
+                })
                 .sum(),
             Self::Direct(_)
+            | Self::Congruence { .. }
             | Self::Guard(_)
             | Self::Modular(_)
             | Self::Prefixes(_)
@@ -252,13 +281,18 @@ impl Derivation {
             Self::FoldPrefixes { helper, cases, .. } => uses(helper) || prefixes(cases),
             Self::Prefixes(cs) => prefixes(cs),
             Self::Guard(g) => !g.offsets.is_empty(),
-            Self::Direct(l) | Self::Split { lemma: l, .. } => uses(l),
+            Self::Direct(l) | Self::Congruence { lemma: l, .. } | Self::Split { lemma: l, .. } => {
+                uses(l)
+            }
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
             Self::FoldSteps { steps, outer } => {
                 uses(outer) || steps.iter().any(|s| s.proof.uses_offsets())
             }
             Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => {
-                steps.iter().any(|s| s.proof.uses_offsets())
+                steps.iter().any(|s| match &s.proof {
+                    RewriteProof::Universal(p) => p.uses_offsets(),
+                    RewriteProof::Restricted(lemma) => uses(lemma),
+                })
             }
             _ => false,
         }
@@ -276,12 +310,16 @@ impl Derivation {
             Self::FoldSteps { steps, outer } => {
                 uses(outer) || steps.iter().any(|s| s.proof.uses_bits())
             }
-            Self::Direct(l) | Self::Split { lemma: l, .. } | Self::Precompose { outer: l, .. } => {
-                uses(l)
-            }
+            Self::Direct(l)
+            | Self::Congruence { lemma: l, .. }
+            | Self::Split { lemma: l, .. }
+            | Self::Precompose { outer: l, .. } => uses(l),
             Self::Measure(m) => !m.laws.is_empty(),
             Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => {
-                steps.iter().any(|s| s.proof.uses_bits())
+                steps.iter().any(|s| match &s.proof {
+                    RewriteProof::Universal(p) => p.uses_bits(),
+                    RewriteProof::Restricted(lemma) => uses(lemma),
+                })
             }
             Self::Compose(c) => uses(&c.outer) || uses(&c.inner),
             Self::FoldPrefixes { helper, cases, .. } => uses(helper) || prefixes(cases),
@@ -416,9 +454,20 @@ pub struct Proof<'a> {
     pub entries: Vec<(FunctionId, usize, Derivation)>,
     pub order: Vec<usize>,
     pub capacity: Option<Capacity>,
+    /// Outer to inner, each operation keeps a prefix of its selected input.
+    pub delivery: Vec<spine::PrefixStep<'a>>,
     pub bytes: Option<range::Plan>,
     /// Additional execution invariants discovered only by opted-in search.
     pub state_guards: Vec<(usize, spine::StateGuard)>,
+    pub remainders: Vec<spine::Remainder<'a>>,
+    /// The full reader under the declared capacity observation, if any.
+    pub observed_reader: Option<spine::ObservedReader>,
+    /// An exact size for a writer without an explicit room argument.
+    pub expansion: Option<Expansion>,
+    /// Output bound inferred from the reader's input consumption.
+    pub consumption: Option<Consumption>,
+    /// Exact nonterminal count for a fixed expansion or an aligned sequence.
+    pub map_size: Option<MapSize>,
 }
 
 /// A position in the result type contributing one element to its
@@ -456,19 +505,21 @@ impl Capacity {
     /// A second recursive constructor would lose its tag. Extra fields
     /// would disappear on readback. Keep those families length-only.
     pub fn byte_output(&self, ir: &Program) -> Option<ByteOutput> {
-        let mut cells = self
-            .tails
-            .iter()
+        Self::cell(ir, self.result, &self.tails)
+    }
+
+    fn cell(ir: &Program, result: usize, tails: &[Option<usize>]) -> Option<ByteOutput> {
+        let mut cells = tails.iter()
             .enumerate()
             .filter_map(|(i, t)| t.map(|j| (i, j)));
         let (tag, tail) = cells.next()?;
-        if cells.next().is_some() || self.tails.len() < 2 {
+        if cells.next().is_some() || tails.len() < 2 {
             return None;
         }
-        let fields = &ir.families.get(self.result)?.variants.get(tag)?.1;
+        let fields = &ir.families.get(result)?.variants.get(tag)?.1;
         match (tail, fields.as_slice()) {
             (0, [Sort::Data(t), Sort::Word]) | (1, [Sort::Word, Sort::Data(t)])
-                if *t == self.result =>
+                if *t == result =>
             {
                 Some(ByteOutput { tag, tail })
             }
@@ -539,6 +590,20 @@ impl Capacity {
         let Equations::Cases(rows) = g.equations.as_ref().ok()? else {
             return None;
         };
+        let tails = Self::tails(ir, result)?;
+        let c = Self {
+            subject,
+            limiter,
+            budget,
+            input,
+            result,
+            tails,
+            constructors: BTreeSet::new(),
+        };
+        c.check_rows(ir, rows, with_state, &Value::Slot(1))
+    }
+
+    fn tails(ir: &Program, result: usize) -> Option<Vec<Option<usize>>> {
         let mut tails = Vec::new();
         for (_, fields) in &ir.families[result].variants {
             let mut more = fields
@@ -551,16 +616,7 @@ impl Capacity {
                 return None;
             }
         }
-        let c = Self {
-            subject,
-            limiter,
-            budget,
-            input,
-            result,
-            tails,
-            constructors: BTreeSet::new(),
-        };
-        c.check_rows(ir, rows, with_state, &Value::Slot(1))
+        Some(tails)
     }
 
     // Share the exact same constructor and budget checks for the
@@ -852,8 +908,14 @@ pub(super) fn try_refinement<'a>(
         entries: vec![],
         order: vec![],
         capacity: None,
+        delivery: vec![],
         bytes: None,
         state_guards: vec![],
+        remainders: vec![],
+        observed_reader: None,
+        expansion: None,
+        consumption: None,
+        map_size: None,
     };
     Some((|| {
         use Refusal::{Invalid, Missing};
@@ -896,7 +958,7 @@ pub(super) fn try_refinement<'a>(
                         })
                         .ok_or(why)
                 })
-                .map_err(|why| match reduce::witness(ir, *family, f, spec) {
+                .map_err(|why| match reduce::witness(ir, *family, f, spec, batch.search) {
                     Some(example) => Refusal::Violated(example),
                     None => why.report(&imp.name, &decl.name, exhausted),
                 })?;
@@ -912,8 +974,29 @@ pub(super) fn try_refinement<'a>(
                     .iter()
                     .find_map(|&(_, member, _)| Capacity::discover(ir, member, true));
             }
+            if proof.capacity.is_none() {
+                let mut subjects = std::iter::once(spec)
+                    .chain(proof.entries.iter().map(|&(_, member, _)| member));
+                if let Some((bound, steps)) = subjects.find_map(|i| spine::delivered(ir, i)) {
+                    proof.capacity = Some(bound);
+                    proof.delivery = steps;
+                }
+            }
             proof.bytes = range::discover(&proof);
+            proof.observed_reader = spine::observed_reader(&proof);
+            if decl.inputs.len() == 1 {
+                proof.expansion = proof.entries.iter().find_map(|&(_, i, _)| Expansion::discover(ir, i));
+                if proof.expansion.is_none() && proof.capacity.is_none() {
+                    proof.consumption = proof.entries.iter().find_map(|&(_, i, _)| Consumption::discover(ir, i));
+                }
+            }
+            if proof.capacity.is_none() && proof.expansion.is_none() && proof.consumption.is_none() {
+                proof.map_size = MapSize::discover(ir, spec);
+            }
             for &(_, member, _) in &proof.entries {
+                if let Some(guard) = spine::remainder(ir, member) {
+                    proof.remainders.push(guard);
+                }
                 if let Some(guard) = spine::state_guard(ir, member) {
                     proof.state_guards.push((member, guard));
                 }

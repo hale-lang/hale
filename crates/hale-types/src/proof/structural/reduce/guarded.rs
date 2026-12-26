@@ -170,6 +170,11 @@ fn compare(
     }
     spend(fuel, size(x) + size(y)).ok()?;
     if let (Some(a), Some(b)) = (word(x, names), word(y, names)) {
+        if paired && extended {
+            if let Some(facts) = balance::sum(&a, &b, fuel) {
+                return Some((one(), C::Sum(facts)));
+            }
+        }
         if paired && extended && crate::proof::bits::agrees(&a, &b) {
             return Some((one(), C::Routed(Box::new((a, b)))));
         }

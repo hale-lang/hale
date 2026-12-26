@@ -1,0 +1,5 @@
+// refused at line 4: Response
+// The payload type is missing. Even when checking is skipped, the
+// declaration that cannot be laid out has a source location.
+type Response = enum { Empty, Found(MissingRecord) };
+fn main() { }

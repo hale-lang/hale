@@ -22,6 +22,271 @@ pub(super) fn validate<'a>(row: &'a Value, capacity: &str, id: u64) -> Result<&'
     theorem(row, "theorem")
 }
 
+pub(super) struct MapSize<'a> {
+    pub theorem: &'a str,
+    pub reference: u64,
+    pub members: Vec<u64>,
+    pub arguments: u64,
+    count: Count,
+}
+
+enum Count {
+    Fixed(u64, u64),
+    Aligned(u64),
+}
+
+pub(super) fn map_size(row: &Value, id: u64) -> Result<MapSize<'_>, String> {
+    let name = theorem(row, "theorem")?;
+    let number = |key: &str| {
+        row[key]
+            .as_u64()
+            .ok_or_else(|| format!("missing map {key}"))
+    };
+    let reference = number("reference")?;
+    let members = super::rows(row, "members")?
+        .iter()
+        .map(|m| m.as_u64().ok_or("invalid map member"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let arguments = number("arguments")?;
+    let mut expected = json!({"theorem":format!("c_{id}_map_size"),"scope":"model",
+        "unit":"nonterminal_constructor","members":members,"reference":reference,
+        "arguments":arguments});
+    let count = if row.get("round_to").is_some() {
+        let width = number("round_to")?;
+        if width < 2 {
+            return Err("invalid alignment".into());
+        }
+        expected["round_to"] = width.into();
+        Count::Aligned(width)
+    } else {
+        let stride = number("per_element")?;
+        let suffix = number("overhead")?;
+        if stride == 0 {
+            return Err("zero map stride".into());
+        }
+        expected["per_element"] = stride.into();
+        expected["overhead"] = suffix.into();
+        Count::Fixed(stride, suffix)
+    };
+    if members.is_empty()
+        || members.iter().collect::<BTreeSet<_>>().len() != members.len()
+        || !(1..=8).contains(&arguments)
+        || row != &expected
+    {
+        return Err(format!("invalid map size for claim {id}"));
+    }
+    Ok(MapSize {
+        theorem: name,
+        reference,
+        members,
+        arguments,
+        count,
+    })
+}
+
+impl MapSize<'_> {
+    fn cells(&self, ns: &str, input: &str) -> String {
+        match self.count {
+            Count::Fixed(stride, suffix) => format!("{ns}.inputSpan {input} * {stride} + {suffix}"),
+            Count::Aligned(width) => format!(
+                "({ns}.inputSpan {input} + {}) / {width} * {width}",
+                width - 1
+            ),
+        }
+    }
+
+    pub(super) fn result(&self, ns: &str, input: &str, args: &str) -> String {
+        format!(
+            "{ns}.span ({ns}.f{} {args}) = {}",
+            self.reference,
+            self.cells(ns, input)
+        )
+    }
+
+    fn check(
+        &self,
+        checks: &mut String,
+        ns: &str,
+        claim: &Decl,
+        size: &Decl,
+    ) -> Result<(), String> {
+        let members = self.members.iter().copied().collect::<BTreeSet<_>>();
+        let uses = |d: &Decl, key: &str| indices(d.proof_uses.iter(), &format!("{ns}.{key}"));
+        if uses(claim, "returns_") != members
+            || uses(size, "returns_") != members
+            || uses(size, "run_") != members
+            || !size.proof_uses.contains(&format!("{ns}.mapSpan"))
+            || indices(size.type_uses.iter(), &format!("{ns}.Request.r")) != members
+            || indices(size.type_uses.iter(), &format!("{ns}.f"))
+                != BTreeSet::from([self.reference])
+        {
+            return Err(format!("map size dependency mismatch for {}", self.theorem));
+        }
+        let args = (0..self.arguments)
+            .map(|i| format!("x{i}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut goal = self.result(ns, "x0", &args);
+        for member in &self.members {
+            write!(goal," ∧ (∀ y, HaleIR.Structural.Runs {ns}.source (.call (.r{member} {args})) y → {ns}.span y = {})",self.cells(ns,"x0")).unwrap();
+        }
+        writeln!(
+            checks,
+            "
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkWriterSpan `{ns}.inputSpan none false
+  checkWriterSpan `{ns}.span none false
+example : ∀ {args}, {goal} := @{}",
+            self.theorem
+        )
+        .unwrap();
+        Ok(())
+    }
+}
+
+enum Measure {
+    Writer {
+        stride: u64,
+        overhead: u64,
+        bytes: bool,
+    },
+    Reader {
+        stride: u64,
+    },
+}
+
+pub(super) struct Size<'a> {
+    pub theorem: &'a str,
+    pub member: u64,
+    pub reference: u64,
+    measure: Measure,
+}
+
+// Both observations use the same checked input and output spines. The
+// writer proves equality, the reader a bound on the complete prefix.
+pub(super) fn size(projection: &Value, id: u64) -> Result<Option<Size<'_>>, String> {
+    let (row, writer) = match (
+        projection.get("writer_size"),
+        projection.get("reader_bound"),
+    ) {
+        (None, None) => return Ok(None),
+        (Some(row), None) => (row, true),
+        (None, Some(row)) => (row, false),
+        _ => return Err(format!("ambiguous size observation for claim {id}")),
+    };
+    let term = theorem(row, "theorem")?;
+    let number = |key: &str| {
+        row[key]
+            .as_u64()
+            .ok_or_else(|| format!("invalid sequence {key}"))
+    };
+    let member = number("member")?;
+    let reference = number("reference")?;
+    if row["unit"] != "nonterminal_constructor" || row["scope"] != "model" {
+        return Err(format!("invalid sequence size for claim {id}"));
+    }
+    let measure = if writer {
+        if term != format!("c_{id}_size") {
+            return Err(format!("invalid writer size for claim {id}"));
+        }
+        Measure::Writer {
+            stride: number("per_element")?,
+            overhead: number("overhead")?,
+            bytes: row["byte_fit"].as_bool().ok_or("missing writer byte fit")?,
+        }
+    } else {
+        let stride = number("input_per_output")?;
+        if stride < 2
+            || row
+                != &json!({
+                    "theorem":format!("c_{id}_consumption"),"member":member,"reference":reference,
+                    "unit":"nonterminal_constructor","scope":"model","input_per_output":stride
+                })
+        {
+            return Err(format!("invalid reader bound for claim {id}"));
+        }
+        Measure::Reader { stride }
+    };
+    Ok(Some(Size {
+        theorem: term,
+        member,
+        reference,
+        measure,
+    }))
+}
+
+impl Size<'_> {
+    pub(super) fn key(&self) -> &'static str {
+        match self.measure {
+            Measure::Writer { .. } => "writer_size",
+            Measure::Reader { .. } => "reader_bound",
+        }
+    }
+
+    pub(super) fn result(&self, ns: &str) -> String {
+        let (size, relation, contract) = match self.measure {
+            Measure::Writer {
+                stride,
+                overhead,
+                bytes,
+            } => (
+                format!("{ns}.inputSpan x * {stride} + {overhead}"),
+                "=",
+                if bytes { "Ready" } else { "Provides" },
+            ),
+            Measure::Reader { stride } => (format!("{ns}.inputSpan x / {stride}"), "≤", "Provides"),
+        };
+        let output = format!("({ns}.f{} x)", self.reference);
+        format!("{ns}.span {output} {relation} {size} ∧ HaleIR.Structural.Output.{contract} {ns}.source (.r{} x) {ns}.stream {output} ({size})",self.member)
+    }
+}
+
+// The only qualified theorem admitted here is the existing implication
+// in this equation namespace. Reconstruct every Lean name from integers.
+pub(super) fn conditions<'a>(
+    fit: &'a Value,
+    id: u64,
+    parent: &str,
+) -> Result<(&'a str, String), String> {
+    let ns = format!("HaleIR.Equations{id}");
+    let root = fit["theorem"]
+        .as_str()
+        .ok_or("missing conditional byte proof")?;
+    let args = super::rows(fit, "requires")?;
+    if args.is_empty()
+        || root != format!("{ns}.conditionalReady")
+        || fit
+            != &json!({"theorem":root, "adapter":format!("{parent}_buffer"), "scope":"model",
+            "proves":"each_word_fits_one_byte", "requires":args})
+    {
+        return Err(format!("invalid conditional byte proof for claim {id}"));
+    }
+    let mut seen = BTreeSet::new();
+    let mut checks = Vec::new();
+    for arg in args {
+        let slot = arg["argument"]
+            .as_u64()
+            .ok_or("missing byte input argument")?;
+        let predicate = arg["predicate"].as_str().ok_or("missing byte predicate")?;
+        if !seen.insert(slot) || arg != &json!({"argument":slot, "predicate":predicate}) {
+            return Err(format!("invalid byte premise for claim {id}"));
+        }
+        if predicate == "byte" {
+            checks.push(format!("({slot}, .byte)"));
+        } else if predicate == "exact_words" {
+            checks.push(format!("({slot}, .words `{ns}.words)"));
+        } else {
+            let family = predicate
+                .strip_prefix("selected_")
+                .and_then(|k| k.parse::<u64>().ok())
+                .filter(|k| predicate == format!("selected_{k}"))
+                .ok_or("invalid byte predicate")?;
+            checks.push(format!("({slot}, .selected `{ns}.selected_{family})"));
+        }
+    }
+    Ok((root, format!("[{}]", checks.join(", "))))
+}
+
 const ADAPTER: &str = "HaleIR.Structural.Output.provides";
 
 fn slot(adapter: &Decl, name: &str) -> Result<usize, String> {
@@ -54,6 +319,51 @@ pub(super) fn dependencies(
             .filter(|d| d.theorem() && d.module == "Proofs" && d.body_present == Some(true))
             .ok_or_else(|| format!("missing byte output dependency {name}"))
     };
+    for projection in m["structural_projections"].as_array().into_iter().flatten() {
+        let id = ordinal(projection)?;
+        if let Some(row) = projection.get("map_size") {
+            let m = map_size(row, id)?;
+            let ns = format!("HaleIR.Equations{id}");
+            m.check(&mut checks, &ns, get(&format!("c_{id}"))?, get(m.theorem)?)?;
+        }
+        let Some(w) = size(projection, id)? else {
+            continue;
+        };
+        let lemma = match w.measure {
+            Measure::Writer { .. } => "emittedSpan",
+            Measure::Reader { .. } => "consumed",
+        };
+        let ns = format!("HaleIR.Equations{id}");
+        let size = get(w.theorem)?;
+        let claim = get(&format!("c_{id}"))?;
+        let member = w.member;
+        let runs = format!("{ns}.run_{member}");
+        let returns = format!("{ns}.returns_{member}");
+        if !claim.proof_uses.contains(&returns)
+            || !size.proof_uses.contains(&returns)
+            || !size.proof_uses.contains(&runs)
+            || !size.proof_uses.contains(&format!("{ns}.{lemma}"))
+            || !size.proof_uses.contains(ADAPTER)
+            || indices(size.type_uses.iter(), &format!("{ns}.Request.r"))
+                != BTreeSet::from([member])
+            || indices(size.type_uses.iter(), &format!("{ns}.f")) != BTreeSet::from([w.reference])
+        {
+            return Err(format!("{} dependency mismatch for claim {id}", w.key()));
+        }
+        writeln!(
+            checks,
+            "
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkWriterSpan `{ns}.inputSpan none
+  checkWriterSpan `{ns}.span (some `{ns}.words)
+example : {ns}.stream.span = {ns}.span := rfl
+example : {ns}.stream.words = {ns}.words := rfl
+example : ∀ x, {} := @{}",
+            w.result(&ns),
+            w.theorem
+        )
+        .unwrap();
+    }
     for bound in m["sequence_bounds"].as_array().into_iter().flatten() {
         let id = ordinal(bound)?;
         let parent = theorem(bound, "theorem")?;
@@ -158,13 +468,20 @@ pub(super) fn dependencies(
             .map(|i| format!("`{ns}.Request.r{i}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let mut observation = |kind: &str, root: &str| {
+        let mut observation = |kind: &str, root: &str, premises: &str| {
             writeln!(checks, "run_cmd Lean.Elab.Command.liftTermElabM do
-  checkOutput `HaleIR.Structural.Output.{kind} `{root} `{ns}.f{reference} `{ns}.source `{ns}.stream {budget} [{calls}]").unwrap();
+  checkOutput `HaleIR.Structural.Output.{kind} `{root} `{ns}.f{reference} `{ns}.source `{ns}.stream {budget} [{calls}] {premises}").unwrap();
         };
-        observation("Provides", name);
-        if let Some(fit) = bound.get("word_fit") {
-            let root = theorem(fit, "theorem")?;
+        observation("Provides", name, "[]");
+        let fit = if let Some(fit) = bound.get("word_fit") {
+            Some((theorem(fit, "theorem")?, "[]".to_owned()))
+        } else {
+            bound
+                .get("conditional_word_fit")
+                .map(|fit| conditions(fit, id, parent))
+                .transpose()?
+        };
+        if let Some((root, premises)) = fit {
             let ready = get(root)?;
             let references = indices(ready.type_uses.iter(), &format!("{ns}.f"));
             // Ready.mk is a constructor. Its argument positions do not
@@ -202,7 +519,7 @@ pub(super) fn dependencies(
                 return Err(format!("byte range dependency mismatch for {root}"));
             }
 
-            observation("Ready", root);
+            observation("Ready", root, &premises);
         }
     }
     if checks.is_empty() {
@@ -229,6 +546,86 @@ pub(super) fn dependencies(
 mod tests {
     use super::super::inventory;
     use serde_json::json;
+
+    #[test]
+    fn map_sizes_preserve_members_and_count_elements_only() {
+        let row = json!({
+            "theorem":"c_7_map_size", "scope":"model", "unit":"nonterminal_constructor",
+            "reference":8, "members":[2,3], "arguments":1, "per_element":2, "overhead":1
+        });
+        let m = json!({
+            "theorems": [{"ordinal": 7, "theorem": "c_7"}], "not_emitted": [],
+            "structural_projections": [{"ordinal": 7, "theorem": "c_7_projection",
+                "functions": [{"index": 2, "name": "direct"}, {"index": 3, "name": "fused"},
+                              {"index": 8, "name": "reference"}], "map_size": row}]
+        });
+        let (roots, coverage) = inventory(&m).unwrap();
+        assert!(roots.contains("c_7_map_size"));
+        assert_eq!(coverage["linked_claims"], 0);
+        assert_eq!(
+            coverage["claim_rows"][0]["structural_projection"]["map_size"],
+            row
+        );
+        for (key, value) in [
+            ("theorem", json!("c_6_map_size")),
+            ("scope", json!("linked")),
+            ("unit", json!("byte")),
+            ("byte_fit", json!(true)),
+            ("arguments", json!(9)),
+            ("per_element", json!(0)),
+            ("round_to", json!(3)),
+            ("members", json!([])),
+            ("members", json!([2, 2])),
+            ("members", json!([2, 4])),
+            ("reference", json!(4)),
+        ] {
+            let mut bad = m.clone();
+            bad["structural_projections"][0]["map_size"][key] = value;
+            assert!(inventory(&bad).is_err(), "{key}");
+        }
+        for key in ["writer_size", "reader_bound"] {
+            let mut bad = m.clone();
+            bad["structural_projections"][0][key] = row.clone();
+            assert!(inventory(&bad).is_err());
+        }
+    }
+
+    #[test]
+    fn reader_bounds_cannot_be_relabelled_as_byte_fit_or_linked_evidence() {
+        let row = json!({
+            "theorem": "c_7_consumption", "member": 3, "reference": 8, "scope": "model",
+            "unit": "nonterminal_constructor", "input_per_output": 4
+        });
+        let m = json!({
+            "theorems": [{"ordinal": 7, "theorem": "c_7"}], "not_emitted": [],
+            "structural_projections": [{"ordinal": 7, "theorem": "c_7_projection",
+                "functions": [{"index": 3, "name": "scan"}, {"index": 8, "name": "reference"}],
+                "reader_bound": row}]
+        });
+        let (roots, coverage) = inventory(&m).unwrap();
+        assert!(roots.contains("c_7_consumption"));
+        assert_eq!(coverage["linked_claims"], 0);
+        assert_eq!(
+            coverage["claim_rows"][0]["structural_projection"]["reader_bound"],
+            row
+        );
+        for (key, value) in [
+            ("theorem", json!("c_6_consumption")),
+            ("scope", json!("linked")),
+            ("unit", json!("byte")),
+            ("byte_fit", json!(true)),
+            ("input_per_output", json!(0)),
+            ("member", json!(2)),
+            ("reference", json!(9)),
+        ] {
+            let mut bad = m.clone();
+            bad["structural_projections"][0]["reader_bound"][key] = value;
+            assert!(inventory(&bad).is_err(), "{key}");
+        }
+        let mut ambiguous = m.clone();
+        ambiguous["structural_projections"][0]["writer_size"] = row;
+        assert!(inventory(&ambiguous).is_err());
+    }
 
     #[test]
     fn byte_output_requires_one_structural_bound_and_all_conditions() {

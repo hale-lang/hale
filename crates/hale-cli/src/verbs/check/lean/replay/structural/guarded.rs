@@ -69,6 +69,9 @@ struct Steps<'a> {
 
 impl Steps<'_> {
     fn check(&self, x: &Term, y: &Term) -> String {
+        if x == y {
+            return "rfl".into();
+        }
         let proof = super::super::refinement::bit_equality(self.names.len(), x, y)
             .expect("discovered routing identity");
         format!(
@@ -89,6 +92,19 @@ impl Steps<'_> {
     fn fact(&mut self, step: &WordFact) {
         use WordFact::*;
         match step {
+            Scale(x, k) => {
+                let i = self.facts.len();
+                let x = render(x, self.names);
+                let n = 1u64 << k;
+                self.facts.push(format!(
+                    "  have word_{i} : {x} * ({n}#64) = {x} <<< ({k} : Nat) := BitVec.mul_twoPow_eq_shiftLeft _ {k}"));
+            }
+            Reordered(x, y) => {
+                let i = self.facts.len();
+                let [a, b] = [x, y].map(|v| render(v, self.names));
+                self.facts
+                    .push(format!("  have word_{i} : {a} = {b} := by ac_rfl"));
+            }
             Equal(x, y) => {
                 self.equal(x, y);
             }
@@ -124,6 +140,12 @@ fn proof(c: &Comparison, steps: &mut Steps<'_>) -> String {
         Same => "(.same _)".into(),
         Impossible => "(.skip _ _)".into(),
         Words => "(.words _ _)".into(),
+        Sum(facts) => {
+            for fact in facts {
+                steps.fact(fact);
+            }
+            "(.proven (by grind))".into()
+        }
         Routed(pair) => format!("(.proven {})", steps.equal(&pair.0, &pair.1)),
         Balanced(facts, a, b) => {
             for fact in facts {

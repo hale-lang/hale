@@ -82,8 +82,9 @@ pub(super) fn named_condition(c: &Condition<usize>, arg: &dyn Fn(usize) -> Strin
 mod position;
 pub(super) mod quantity;
 mod structural;
+pub(super) use structural::{map_count, prefix_lemma};
 pub(super) use structural::{comparison as structural_comparison,term as structural_term};
-pub(in crate::verbs::check::lean) use structural::calls as structural_calls;
+pub(in crate::verbs::check::lean) use structural::{calls as structural_calls, reaches};
 mod invocation;
 mod interval;
 pub(super) mod buffer;

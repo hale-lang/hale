@@ -138,6 +138,23 @@ impl Scope<'_> {
     }
 }
 
+/// A reset invariant supplies a range independent of the eventual
+/// divisor. Check every intermediate using that bound as the input range.
+pub(super) fn fits(v: &Value, first_field: usize, upper: i64, fuel: &mut usize) -> bool {
+    let Some(modulus) = upper.checked_add(1) else {
+        return false;
+    };
+    Scope {
+        summaries: &[],
+        modulus,
+        first_field,
+        tail: None,
+        reduce_literals: false,
+    }
+    .polynomial(v, fuel)
+    .is_some()
+}
+
 /// A guard has no fold invariant to assume. Only literals and
 /// explicitly masked inputs can provide bounds. Recover the original
 /// words at replay, including every intervening signed operation.

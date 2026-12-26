@@ -41,6 +41,13 @@ fn copy_distances_and_error_arms_do_not_take_literal_obligations() {
         assert!(row.get("word_fit").is_none());
     }
     assert_eq!(rows[2]["word_fit"]["theorem"], "c_2_capacity_bytes");
+    for row in &rows[..2] {
+        assert_eq!(
+            row["conditional_word_fit"]["requires"],
+            serde_json::json!([{"argument": 0, "predicate":"selected_6"}])
+        );
+    }
+    assert!(rows[2].get("conditional_word_fit").is_none());
     // Both direct Plan callers must provide byte-valued literals.
     // Each implication includes the member and the reference.
     assert_eq!(proof.matches("theorem conditionalReady :").count(), 2);
@@ -140,5 +147,77 @@ fn interleaved_fields_follow_the_actual_producer_arguments() {
     let remaining = unchanged_bounds(&dir, &wide, 3);
     execute(&dir);
     assert_eq!(remaining.matches("theorem conditionalReady :").count(), 2);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+// The third law needs selected mail fields and a separate header byte.
+// Both word positions have the same Lean type. Only one is the header.
+#[test]
+fn conditional_byte_audit_preserves_every_premise_on_each_request() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = scratch("conditional-byte-audit");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/mail_ranges.hl")).unwrap();
+    check(&dir, &source);
+    let m = manifest(&dir);
+    let rows = &m["sequence_bounds"];
+    let fit = &rows[2]["conditional_word_fit"];
+    assert_eq!(fit["theorem"], "HaleIR.Equations2.conditionalReady");
+    assert_eq!(
+        fit["requires"],
+        serde_json::json!([
+            {"argument":0,"predicate":"selected_1"}, {"argument":2,"predicate":"byte"}
+        ])
+    );
+    assert!(rows[2].get("word_fit").is_none());
+    assert!(rows[1].get("conditional_word_fit").is_none());
+    let audit = |dst: &str, package: &Value| {
+        fs::write(dir.join("pkg/MANIFEST.json"), package.to_string()).unwrap();
+        run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "-o",
+                dst,
+            ],
+            &dir,
+        )
+    };
+    let (code, out, err) = audit("graph", &m);
+    assert_eq!(code, 0, "{out} {err}");
+    let graph: Value =
+        serde_json::from_slice(&fs::read(dir.join("graph/coverage.json")).unwrap()).unwrap();
+    assert!(graph["roots"].as_array().unwrap().contains(&fit["theorem"]));
+    assert_eq!(
+        graph["package"]["claim_rows"][2]["sequence_bound"]["conditional_word_fit"],
+        *fit
+    );
+    for (dst, idx) in [("omit_family", 0), ("omit_scalar", 1), ("wrong_word", 2)] {
+        let mut altered = m.clone();
+        let requires = &mut altered["sequence_bounds"][2]["conditional_word_fit"]["requires"];
+        if idx < 2 {
+            requires.as_array_mut().unwrap().remove(idx);
+        } else {
+            requires[1]["argument"] = 1.into();
+        }
+        let (code, out, err) = audit(dst, &altered);
+        assert_ne!(code, 0);
+        assert!(
+            format!("{out}{err}").contains("byte range type mismatch"),
+            "{out} {err}"
+        );
+        assert!(!dir.join(dst).join("coverage.json").exists());
+    }
+    let mut both = m.clone();
+    both["sequence_bounds"][2]["word_fit"] = serde_json::json!({
+        "theorem":"c_2_capacity_bytes","adapter":"c_2_capacity_buffer",
+        "proves":"each_word_fits_one_byte","scope":"model"
+    });
+    let (code, out, err) = audit("both", &both);
+    assert_ne!(code, 0);
+    assert!(err.contains("invalid conditional word fit"), "{out} {err}");
     fs::remove_dir_all(dir).unwrap();
 }
