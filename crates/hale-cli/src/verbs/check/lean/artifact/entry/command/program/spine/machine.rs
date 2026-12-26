@@ -176,17 +176,24 @@ theorem step{tag}{bind}{guard} :
         )
         .unwrap();
     }
+    // Check the transition with the module abstract. Otherwise conversion
+    // can decode the linked body again in each arm, despite knownStages.
+    // The auxiliary lemma takes the checked slot equation as a premise.
     let group = index / STAGES_PER_PROOF;
     let slot = index % STAGES_PER_PROOF;
     writeln!(
         out,
         "  have hs := congrArg (fun ps : List Plan => ps[{slot}]?.getD .reject) knownStages{group}
-  simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some] at hs
-  rw [hs]"
+  generalize hm : artifactBytes = b at hs ⊢
+  clear hm
+  as_aux_lemma =>
+    simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some] at hs
+    rw [hs]
+    clear hs"
     )
     .unwrap();
     if moves(step) {
-        writeln!(out, "  rfl").unwrap();
+        writeln!(out, "    rfl").unwrap();
     } else {
         // Expose the closed plan before reducing under free variables.
         // The word rewrites are derived from the source, including masks
@@ -247,7 +254,7 @@ theorem step{tag}{bind}{guard} :
         } else {
             ("", String::new())
         };
-        writeln!(out,"  simp (config := {{decide := true, ground := true}}) {discharge}only [{assumptions}act, Plan.eval, HaleTrace.Test.holds, HaleTrace.Rel.test,
+        let proof = format!("  simp (config := {{decide := true, ground := true}}) {discharge}only [{assumptions}act, Plan.eval, HaleTrace.Test.holds, HaleTrace.Rel.test,
     HaleTrace.Term.eval, environment, HaleTrace.mask, ite_true, List.getElem?_cons_zero,
     List.getElem?_cons_succ, Option.getD_some, BitVec.and_allOnes, beq_iff_eq,
     List.map_cons, List.map_nil, Option.map_some, Option.map_none, List.cons_append, List.nil_append, List.length_cons, List.length_nil,
@@ -255,7 +262,10 @@ theorem step{tag}{bind}{guard} :
   all_goals
     try simp only [show ∀ a : BitVec 64, a &&& (18446744073709551615#64) = a from fun _ => BitVec.and_allOnes, BitVec.toInt_eq_toNat_cond]
     repeat' first | (with_reducible rfl){search} | split{rules}
-  all_goals fail \"could not verify the linked transition and its output fields\"",arithmetic(m)).unwrap();
+  all_goals fail \"could not verify the linked transition and its output fields\"",arithmetic(m));
+        for line in proof.lines() {
+            writeln!(out, "  {line}").unwrap();
+        }
     }
 }
 
