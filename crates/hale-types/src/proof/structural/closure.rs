@@ -1303,6 +1303,12 @@ impl<'a> Plan<'a> {
                         None
                     })
             })
+            .or_else(|| {
+                self.aligned(target, spec, order).unwrap_or_else(|budget| {
+                    exhausted.get_or_insert(budget);
+                    None
+                })
+            })
     }
 
     fn in_scope(

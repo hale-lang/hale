@@ -1,0 +1,96 @@
+import "./deflate" as wire {
+    Octets, Item, Tape, Bit, Plan, Action, available, enter, header, sizes,
+    highTag, choose, one, blocks, framedBlock, finalBit, bits, storedBlock, offset, parse,
+    endBody, joinBlocks, suffix, Output, fused, status, put, totalBytes
+};
+import "./width_groups" as groups { direct };
+
+// Read the widths in groups even after a previous block leaves
+// the cursor between octets. Keep both count limits and the
+// unconsumed suffix visible to the next parser.
+fn fromCounts(xs: Tape, s: Int, cap: Int) -> Plan {
+    return if available(s, cap) == 0 { Plan { node: Action::Header } }
+    else { direct(xs, 257 + (s & 31), 1 + ((s >> 5) & 31), 4 + (s >> 10),
+        Octets { node: Item::End }) };
+}
+fn fromTape(xs: Tape, n: Int, p: Int, w: Int, cap: Int) -> Plan {
+    return match xs.node {
+        Bit::End -> Plan { node: Action::Short },
+        Bit::Next(x, t) -> if n < 16 {
+            if n == 2 { if ((p + w * x) & 6) == 4 {
+                fromTape(t, 3, p + w * x, 8, cap)
+            } else { Plan { node: Action::Header } } }
+            else { fromTape(t, n + 1, p + w * x, w * 2, cap) }
+        } else { fromCounts(t, sizes(p + x * 65536), cap) },
+    };
+}
+fn high(xs: Tape, lo: Int, last: Int) -> Plan {
+    return match xs.node {
+        Bit::End -> Plan { node: Action::Short },
+        Bit::Next(x, t) -> if x == 0 {
+            if lo == 0 { endBody(storedBlock(t, offset(t), 0, 0, 1, 0), last) }
+            else { parse(t, 1, 0, 0, 0, 1, 1, last) }
+        } else { if lo == 0 {
+            endBody(fromTape(t, 3, 0, 8, 30), last)
+        } else { Plan { node: Action::Header } } },
+    };
+}
+fn low(xs: Tape, last: Int) -> Plan {
+    return match xs.node {
+        Bit::End -> Plan { node: Action::Short },
+        Bit::Next(x, t) -> high(t, x, last),
+    };
+}
+fn block(xs: Tape) -> Plan {
+    return match xs.node {
+        Bit::End -> Plan { node: Action::Short },
+        Bit::Next(x, t) -> low(t, x),
+    };
+}
+// Consume one unit of fuel per block and continue from the suffix
+// of the actual plan, including when the first block has no output.
+fn rest(fuel: Tape, xs: Tape) -> Plan {
+    return match fuel.node {
+        Bit::End -> Plan { node: Action::Short },
+        Bit::Next(x, t) -> if finalBit(xs) == 1 { block(xs) }
+        else { joinBlocks(block(xs), rest(t, suffix(block(xs))), 0) },
+    };
+}
+fn readAll(xs: Octets) -> Plan { return rest(bits(xs), bits(xs)); }
+fn decode(xs: Octets, n: Int) -> Output { return fused(readAll(xs), n); }
+fn original(xs: Octets, n: Int) -> Output { return fused(framedBlock(xs), n); }
+
+group streams = { decode };
+group starts = { fromCounts };
+group headers = { fromTape };
+group flags = { high };
+group choices = { low };
+group readers = { block };
+group tails = { rest };
+group decoders = { readAll };
+claims {
+    lengths: require refines(all starts, enter);
+    dynamic: require refines(all headers, header);
+    dispatch: require refines(all flags, highTag);
+    kind: require refines(all choices, choose);
+    step: require refines(all readers, one);
+    continuation: require refines(all tails, blocks);
+    full: require refines(all decoders, framedBlock);
+    result: require refines(all streams, original);
+}
+
+fn main() {
+    let end = Octets { };
+    std::test::assert(status(decode(end, 4)) == 1, "missing block");
+    std::test::assert(status(decode(put(7, end), 4)) == 2, "reserved type");
+    std::test::assert(status(decode(put(2, put(20, end)), 1)) == 1, "short second header");
+    // A nonfinal empty fixed block consumes ten bits. The dynamic
+    // block starts two bits into the next byte and emits four As.
+    let input = put(2, put(52, put(0, put(223, put(54, put(0,
+        put(0, put(48, put(12, put(195, put(110, put(227,
+            put(255, put(79, put(73, put(180, put(0, end)))))))))))))))));
+    std::test::assert(status(decode(input, 4)) == 0, "second block");
+    std::test::assert(totalBytes(decode(input, 4)) == 260, "AAAA");
+    std::test::assert(status(decode(input, 3)) == 5, "short output");
+    std::test::assert(totalBytes(decode(input, 3)) == 195, "AAA");
+}

@@ -1,5 +1,5 @@
-//! Reuse an unconditional equation under one unchanged test or at a
-//! forwarding call. The peer must establish the same complete result.
+//! Reuse an unconditional equation under an unchanged test, at a
+//! forwarding call, or through matching structural definitions. The peer must establish the same complete result.
 //! No path assumptions or new equations enter the shared worklist.
 use super::super::{Refusal, RewriteProof};
 use super::*;
@@ -247,5 +247,143 @@ impl<'a> Plan<'a> {
             return Ok(Some(result));
         }
         exhausted.map_or(Ok(None), Err)
+    }
+}
+
+// Compare the complete projected definitions, up to exactly one callee
+// equation and recursive calls on the identical constructor child.
+fn changed_callee(ir: &Program, f: usize, g: usize) -> Option<(usize, usize)> {
+    use Value::{Binary, Construct, Lit};
+    let (left, right) = (&ir.functions[f], &ir.functions[g]);
+    if left.inputs != right.inputs || left.result != right.result {
+        return None;
+    }
+    let Sort::Data(family) = *left.inputs.first()? else {
+        return None;
+    };
+    let mut replacement = None;
+    let mut check = |x: &Value, y: &Value, fields: &[Sort]| {
+        let mut pending = vec![(x, y)];
+        while let Some((x, y)) = pending.pop() {
+            match (x, y) {
+                (Slot(a), Slot(b)) if a == b => {}
+                (Lit(a), Lit(b)) if a == b => {}
+                (Binary(p, a, b), Binary(q, c, d)) if p == q => {
+                    pending.push((a, c));
+                    pending.push((b, d));
+                }
+                (Branch(c, xs, a, b), Branch(d, ys, u, v)) if c == d => {
+                    pending.extend(xs.iter().zip(ys.iter()));
+                    pending.push((a, u));
+                    pending.push((b, v));
+                }
+                (Construct(t, k, xs), Construct(u, l, ys))
+                    if (t, k) == (u, l) && xs.len() == ys.len() =>
+                {
+                    pending.extend(xs.iter().zip(ys));
+                }
+                (Apply(i, xs), Apply(j, ys)) if xs.len() == ys.len() => {
+                    if (*i, *j) == (f, g) {
+                        // An induction hypothesis is available only for
+                        // the very same recursive field on both sides.
+                        // Other arguments can use the callee equation.
+                        let Slot(k) = xs.first()? else { return None };
+                        if xs.first() != ys.first()
+                            || fields.get(k.checked_sub(left.inputs.len())?)
+                                != Some(&Sort::Data(family))
+                        {
+                            return None;
+                        }
+                    } else if [*i, *j].iter().any(|&a| a == f || a == g) {
+                        return None;
+                    } else if i != j {
+                        let pair = (*i, *j);
+                        if replacement.replace(pair).is_some_and(|p| p != pair) {
+                            return None;
+                        }
+                    }
+                    pending.extend(xs.iter().zip(ys));
+                }
+                _ => return None,
+            }
+        }
+        Some(())
+    };
+    match (
+        left.equations.as_ref().ok()?,
+        right.equations.as_ref().ok()?,
+    ) {
+        (Equations::Return(x), Equations::Return(y)) => check(x, y, &[])?,
+        (Equations::Cases(xs), Equations::Cases(ys)) => {
+            let tags = &ir.families[family].variants;
+            if xs.len() != tags.len() || ys.len() != tags.len() {
+                return None;
+            }
+            for ((x, y), (_, fields)) in xs.iter().zip(ys).zip(tags) {
+                check(x, y, fields)?;
+            }
+        }
+        _ => return None,
+    }
+    replacement
+}
+
+impl Plan<'_> {
+    // Every edge must be selected. Walk toward a separately proved
+    // equation, then rebuild in reverse order. No pending comparison
+    // becomes a hypothesis for its own proof or a fact in the worklist.
+    pub(super) fn aligned(
+        &self,
+        target: usize,
+        spec: usize,
+        order: &mut Vec<usize>,
+    ) -> Result<Option<Derivation>, ProofBudget> {
+        use super::super::FoldStep;
+        let ir = self.selection.ir;
+        let mut deps = order.clone();
+        let mut pending = Vec::new();
+        let mut pair = (target, spec);
+        if !self.selection.candidates.contains(&pair) {
+            return Ok(None);
+        }
+        let mut proof = loop {
+            pending.push(pair);
+            let Some((entry, reference)) = changed_callee(ir, pair.0, pair.1) else {
+                return Ok(None);
+            };
+            pair = (entry, reference);
+            let a = &ir.functions[entry];
+            let b = &ir.functions[reference];
+            if a.inputs != b.inputs
+                || a.result != b.result
+                || !matches!(a.inputs.first(), Some(Sort::Data(_)))
+                || !self.selection.candidates.contains(&pair)
+                || pending.contains(&pair)
+            {
+                return Ok(None);
+            }
+            if let Some(lemma) = self.known(entry, reference, &mut deps)? {
+                break lemma;
+            }
+        };
+        let uses = 1 + pending.len() + proof.extra_inductions();
+        if uses > MAX_USES {
+            return Err(limit("closure_replay_uses", MAX_USES, uses));
+        }
+        while let Some(parent) = pending.pop() {
+            let (entry, reference) = pair;
+            let arity = ir.functions[entry].inputs.len();
+            let call = |k| Apply(k, (0..arity).map(Slot).collect());
+            proof = Derivation::Aligned(Box::new(FoldStep {
+                entry,
+                reference,
+                left: call(entry),
+                right: call(reference),
+                proof,
+            }));
+            pair = parent;
+        }
+        *order = deps;
+        Ok(Some(proof))
     }
 }
