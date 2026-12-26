@@ -86,6 +86,7 @@ crates/hale-cli/tests/lean_verify.rs#2	two	count publishers(topic Orders) == 1	H
 crates/hale-cli/tests/lean_verify.rs#3	apart	forbid reaches(alphas, parents)	Holds	None
 crates/hale-cli/tests/lean_verify.rs#4	heard	require subscribes(some listeners, topic Pings)	Holds	None
 crates/hale-cli/tests/lean_verify.rs#5	two	count subscribers(topic Pings) == 1	Holds	None
+crates/hale-cli/tests/lean_verify/structural/composed.rs#1	allDays	require refines(all reports, expected)	Uncertified	None
 crates/hale-cli/tests/lean_verify/verification.rs#0	growing	require preserves(all gauges, (probe.peak >= old(probe.peak)))	Holds	None
 crates/hale-cli/tests/lean_verify/verification.rs#0	ordered	require invariant(all gauges, (observed <= probe.peak))	Holds	None
 crates/hale-cli/tests/lean_verify/verification.rs#0	warm	require invariant(all gauges, observed >= 0)	Holds	None
