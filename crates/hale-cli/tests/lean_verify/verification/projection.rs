@@ -252,3 +252,118 @@ fn imported_calls_are_bound_by_scoped_alias_and_declared_function() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn imported_effect_restrictions_preserve_word_choices() {
+    let dir = super::scratch("checked-word-calls");
+    fs::create_dir_all(dir.join("sensor")).unwrap();
+    let library = dir.join("sensor/lib.hl");
+    let body = r#"@deterministic @no_syscall @no_block @no_ffi @no_publish @no_spawn @no_recursion
+fn direction(x: Int, cap: Int) -> Int {
+    let mut code = 4;
+    if x > cap { code = 7; }
+    return code;
+}
+
+@effects(none: {syscall, block})
+fn clamp(enabled: Int, x: Int, cap: Int) -> Int {
+    let code = direction(x, cap);
+    let mut reading = x;
+    if 7 == code { reading = cap; }
+    if enabled == 0 { reading = 0; }
+    return reading;
+}
+"#;
+    fs::write(&library, body).unwrap();
+    fs::write(
+        dir.join("main.hl"),
+        r#"import "./sensor" as sensor;
+
+fn limit(x: Int, cap: Int) -> Int { return sensor::clamp(1, x, cap); }
+fn echo(x: Int) -> Int { return x; }
+
+fn compare(x: Int, a: Int, b: Int, c: Int, d: Int) -> Int {
+    return limit(limit(limit(limit(x, a), b), c), d)
+        - limit(limit(limit(limit(x, d), c), b), a);
+}
+
+group passes = { compare };
+group readings = { limit };
+group raw = { echo };
+claims {
+    clipped: require ensures(all readings, result <= cap);
+    untouched: require ensures(all raw, result == x);
+    reorders: require ensures(all passes, result == 0);
+}
+
+fn main() {
+    std::test::assert(compare(17, 10, 11, 12, 13) == 0, "cap order");
+    std::test::assert(limit(17, 9) == 9 && echo(17) == 17, "sensor readings");
+}
+"#,
+    )
+    .unwrap();
+    let emit = |name| {
+        run(
+            &["verify", "main.hl", "--lean", name, "--lean-derive"],
+            &dir,
+        )
+    };
+    let (code, out, err) = emit("pkg");
+    assert_eq!(code, 0, "{out} {err}");
+    let lower = fs::read_to_string(dir.join("pkg/Lower.lean")).unwrap();
+    assert!(lower.lines().any(|edge| {
+        edge.contains("(sensor::clamp) calls") && edge.ends_with("(sensor::direction)")
+    }));
+    let main = fs::read_to_string(dir.join("pkg/Main.lean")).unwrap();
+    assert!(main.contains("HaleFunctions.limit"));
+    assert!(main.contains(".reorders :"));
+    assert!(main.contains("7 : BitVec 64") && main.contains("4 : BitVec 64"));
+    if lake().is_some() {
+        let (code, out, err) = run(
+            &[
+                "verify",
+                "main.hl",
+                "--lean-derive",
+                "--lean-check",
+                "pkg",
+                "--check-lean",
+                "pkg",
+            ],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+    }
+
+    for (name, source, reason) in [
+        (
+            "recursive",
+            body.replace("return code;", "return direction(code, cap);"),
+            "recursion",
+        ),
+        ("inverted", body.replace("x > cap", "x < cap"), "falsifies"),
+        (
+            "mixed",
+            body.replace("@no_spawn", "@no_spawn @unbounded"),
+            "uncertified",
+        ),
+        (
+            "unmodeled",
+            body.replace("reading = 0", "reading = x / 2"),
+            "uncertified",
+        ),
+    ] {
+        fs::write(&library, source).unwrap();
+        let (code, out, err) = emit(name);
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(format!("{out} {err}").contains(reason), "{out} {err}");
+        let proof = fs::read_to_string(dir.join(name).join("Proofs.lean")).unwrap();
+        assert!(!proof.contains("theorem c_0 :"));
+        assert!(proof.contains("theorem c_1 :"));
+        // Reversing the comparison still selects an extreme in
+        // either order. A missing body blocks both dependent laws.
+        assert_eq!(proof.contains("theorem c_2 :"), name == "inverted");
+    }
+
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -157,3 +157,91 @@ fn nested_proofs_preserve_word_operations_and_the_previous_input() {
         .all(|x| x["verdict"] == "uncertified"));
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn shared_state_inside_a_larger_context_keeps_the_public_argument() {
+    let dir = scratch("journal-state");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/fee_journal.hl")).unwrap();
+    let plain = verify(&dir, &source, false, 1);
+    assert_eq!(plain["not_emitted"][0]["verdict"], "uncertified");
+    assert!(plain.get("term_proofs").is_none());
+
+    let proof = check(&dir, &source);
+    assert_eq!(super::comparisons_generalizing(&proof, "x1 x2 x3"), 1);
+    assert!(proof.contains("theorem c_0_projection"));
+
+    // Swapping the increments preserves the printed sum. Neither the
+    // balance nor the count in the complete returned journal is correct.
+    for (before, after) in [
+        ("balance + x, count + 1", "balance + 1, count + x"),
+        ("fee, balance + x", "fee + 1, balance + x"),
+        ("7, 11, 0, tax", "7, 12, 0, tax"),
+        ("balance + fee + tax", "balance + fee + 1"),
+        ("readLines(rest, 1)", "readLines(rest, 0)"),
+    ] {
+        let changed = source.replacen(before, after, 1);
+        assert_ne!(source, changed);
+        super::loses_comparison(&dir, &changed, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn stored_writer_preserves_the_complete_big_endian_checksum_suffix() {
+    let dir = scratch("stored-trailer");
+    let stored = fs::read_to_string(repo().join("tests/lean/verification/stored.hl")).unwrap();
+    let (writer, _) = stored.split_once("fn after(").unwrap();
+    // Observe the wire bytes directly. The ordinary decoder shares the
+    // writer's checksum helpers and would miss a coordinated change.
+    let source = format!(
+        r#"{writer}// Extract the complete suffix of the stored writer. The two header bytes
+// precede a sequence of one-octet blocks, then an empty final block.
+fn tail(xs: Octets) -> Octets {{
+    return match xs.node {{
+        Cell::End -> Octets {{ node: Cell::End }},
+        Cell::Next(x, rest) -> rest,
+    }};
+}}
+fn suffix(xs: Octets, skip: Int) -> Octets {{
+    return match xs.node {{
+        Cell::End -> Octets {{ node: Cell::End }},
+        Cell::Next(x, rest) -> if skip == 0 {{
+            if x == 1 {{ tail(tail(tail(tail(rest)))) }} else {{ suffix(rest, 5) }}
+        }} else {{ suffix(rest, skip - 1) }},
+    }};
+}}
+fn wireTrailer(xs: Octets) -> Octets {{ return suffix(encode(xs), 2); }}
+fn checksumOctets(xs: Octets, s: Int, t: Int) -> Octets {{
+    return match xs.node {{
+        Cell::End -> put((t >> 8) & 255, put(t & 255,
+            put((s >> 8) & 255, put(s & 255, Octets {{ node: Cell::End }})))),
+        Cell::Next(x, rest) -> checksumOctets(rest, (s + (x & 255)) % 65521,
+            (t + ((s + (x & 255)) % 65521)) % 65521),
+    }};
+}}
+fn expected(xs: Octets) -> Octets {{ return checksumOctets(xs, 1, 0); }}
+group encoded = {{ wireTrailer }};
+claims {{
+    exactTrailer: require refines(all encoded, expected);
+}}
+fn main() {{ }}
+"#
+    );
+    let plain = verify(&dir, &source, false, 1);
+    assert_eq!(plain["not_emitted"][0]["verdict"], "uncertified");
+    let proof = check(&dir, &source);
+    assert_eq!(super::comparisons_generalizing(&proof, "x1 x2"), 1);
+    assert!(proof.contains("BitVec.srem"));
+    for (before, after) in [
+        ("blocks(xs, 1, 0, 0)", "blocks(xs, 1, 0, 1)"),
+        ("b + nextA(a, x)", "b + a"),
+        ("high(b)", "high(a)"),
+        ("65521", "65519"),
+        ("nextB(b, a, x), flip", "nextB(b, a, x), 1"),
+    ] {
+        let changed = source.replacen(before, after, 1);
+        assert_ne!(source, changed);
+        super::loses_comparison(&dir, &changed, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

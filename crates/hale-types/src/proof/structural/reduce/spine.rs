@@ -1,6 +1,6 @@
 //! A local observation of one row in an inductive map. Keep calls on
-//! children separate from the words. Each projected word must depend
-//! only on the same small input window, including its branch tests.
+//! children separate from the words. Branch tables need one common
+//! masked input. Straight-line fields may use several payload words.
 use super::*;
 
 pub struct Row {
@@ -12,6 +12,8 @@ pub struct Row {
     pub fields: Vec<Option<Value>>,
     /// Input slot one in the projected fields denotes the masked word.
     pub window: Option<(i64, Vec<Option<Value>>)>,
+    /// Typed output expressions indexed by the original payload slots.
+    pub routed: Option<Vec<Option<Term>>>,
 }
 
 fn abstract_word(value: &mut Value, mask: &Value) -> Option<()> {
@@ -84,12 +86,42 @@ fn following(
     matches!(v,Apply(i,args) if *i==member && *args==[Slot(child)]).then_some(result)
 }
 
-fn straight(x: &Value) -> bool {
+fn straight(x: &Value, input: usize) -> bool {
     match x {
-        Slot(1) | Lit(_) => true,
-        Binary(op, a, b) => *op != Op::Rem && straight(a) && straight(b),
+        Slot(i) => *i == input,
+        Lit(_) => true,
+        Binary(op, a, b) => *op != Op::Rem && straight(a, input) && straight(b, input),
         _ => false,
     }
+}
+
+// Keep the slot indices used by Row.words, including the position of
+// a recursive link. A pointer cannot supply a scalar expression.
+fn routes(
+    p: &Program,
+    slots: &[Sort],
+    fields: &[Option<Value>],
+    fuel: &mut usize,
+) -> Option<Vec<Option<Term>>> {
+    let mut names: Vec<_> = slots
+        .iter()
+        .enumerate()
+        .map(|(i, s)| if *s == Sort::Word { i + 1 } else { usize::MAX })
+        .collect();
+    let mut result = Vec::new();
+    for field in fields {
+        let Some(v) = field else {
+            result.push(None);
+            continue;
+        };
+        let v = reduce_with(Reduction::Conversion, p, v.clone(), None, DEPTH, fuel).ok()?;
+        let t = word(&v, &mut names)?;
+        if names.len() != slots.len() || t.nodes() > 256 || !crate::proof::bits::supported(&t) {
+            return None;
+        }
+        result.push(Some(t));
+    }
+    Some(result)
 }
 
 /// Infer a complete table, never a selected path from a closed command.
@@ -141,13 +173,14 @@ pub fn rows(program: &Program, member: usize) -> Option<Vec<Row>> {
                 return None;
             }
         }
+        let mut routed = None;
         let window = if !more.is_empty() {
             if !matches!(slots.as_slice(), [Sort::Word, Sort::Data(_)])
                 || !fields
                     .iter()
                     .chain(more.iter().flat_map(|(_, fs)| fs))
                     .flatten()
-                    .all(straight)
+                    .all(|x| straight(x, 1))
             {
                 return None;
             }
@@ -155,21 +188,31 @@ pub fn rows(program: &Program, member: usize) -> Option<Vec<Row>> {
         } else if slots.is_empty() {
             None
         } else {
-            if !matches!(slots.as_slice(), [Sort::Word] | [Sort::Word, Sort::Data(_)]) {
-                return None;
+            let window = (|| {
+                if !matches!(slots.as_slice(), [Sort::Word] | [Sort::Word, Sort::Data(_)]) {
+                    return None;
+                }
+                let mask = masked::windows(arm, &Lit(0), &mut fuel)?
+                    .into_iter()
+                    .next()?;
+                let Binary(_, a, b) = &mask else { return None };
+                let (Slot(1), Lit(bits)) = (&**a, &**b) else {
+                    return None;
+                };
+                let mut projected = fields.clone();
+                for value in projected.iter_mut().flatten() {
+                    abstract_word(value, &mask)?;
+                }
+                Some((*bits, projected))
+            })();
+            if window.is_none() {
+                let inputs = slots.iter().filter(|s| **s == Sort::Word).count();
+                if inputs < 2 && fields.iter().flatten().count() < 2 {
+                    return None;
+                }
+                routed = Some(routes(program, slots, &fields, &mut fuel)?);
             }
-            let mask = masked::windows(arm, &Lit(0), &mut fuel)?
-                .into_iter()
-                .next()?;
-            let Binary(_, a, b) = &mask else { return None };
-            let (Slot(1), Lit(bits)) = (&**a, &**b) else {
-                return None;
-            };
-            let mut projected = fields.clone();
-            for value in projected.iter_mut().flatten() {
-                abstract_word(value, &mask)?;
-            }
-            Some((*bits, projected))
+            window
         };
         rows.push(Row {
             tag: *tag,
@@ -177,13 +220,14 @@ pub fn rows(program: &Program, member: usize) -> Option<Vec<Row>> {
             suffix,
             fields,
             window,
+            routed,
         });
     }
     (rows.len() == arms.len()).then_some(rows)
 }
 
 mod accumulator;
-pub use accumulator::{accumulator, lookup, Accumulator, Lookup};
+pub use accumulator::{accumulator, lookup, Accumulator, Lookup, Scalar};
 mod builder;
 pub use builder::{Choice, Helper, Piece, Writer};
 mod machine;
@@ -202,6 +246,7 @@ pub struct Composition {
 pub enum Producer {
     Map(Vec<Row>),
     Writer(Writer),
+    Framed(Framed),
     Forwarded(Forward),
 }
 
@@ -252,7 +297,8 @@ pub fn composition(
         && ys[1..] == *words
     {
         let first = machine::forward(p, *inner, None)?;
-        let second = machine::forward(p, *outer, Some(&first))?;
+        let prior = (first.slot, first.value, first.empty);
+        let second = machine::forward(p, *outer, Some(prior))?;
         return Some(Composition {
             inner: *inner,
             outer: *outer,
@@ -262,7 +308,27 @@ pub fn composition(
         });
     }
     if ys != &[Slot(0)] || p.functions[*inner].inputs != f.inputs.get(..1)? {
-        return None;
+        // The caller may construct a prefix directly on the recursive
+        // result and pass it to a closed initializer. Do not invent
+        // a named producer for the intermediate value.
+        let [Sort::Data(input)] = f.inputs.as_slice() else {
+            return None;
+        };
+        let reader = machine(p, *outer)?;
+        if reader.forwarded != 0 || !retained(&f.name) {
+            return None;
+        }
+        let w = framed::project(p, *input, middle, &xs[0], true)?;
+        if !retained(&p.functions[w.worker].name) || !retained(&p.functions[w.terminal].name) {
+            return None;
+        }
+        return Some(Composition {
+            inner: member,
+            outer: *outer,
+            middle,
+            first: Producer::Framed(w),
+            second: Reader::Initialized(reader),
+        });
     }
     let second = if let Some(rs) = rows(p, *outer) {
         Reader::Map(rs)
@@ -272,7 +338,15 @@ pub fn composition(
     let first = if let Some(rs) = rows(p, *inner) {
         Producer::Map(rs)
     } else if matches!(second, Reader::Initialized(_)) {
-        Producer::Writer(builder::writer(p, *inner, &retained)?)
+        if let Some(writer) = builder::writer(p, *inner, &retained) {
+            Producer::Writer(writer)
+        } else {
+            let w = framed::writer(p, *inner)?;
+            if !retained(&p.functions[w.worker].name) || !retained(&p.functions[w.terminal].name) {
+                return None;
+            }
+            Producer::Framed(w)
+        }
     } else {
         return None;
     };
@@ -284,3 +358,12 @@ pub fn composition(
         second,
     })
 }
+
+mod history;
+pub use history::{state_guard, Prepend, StateGuard};
+
+mod stream;
+pub use stream::{Stream, StreamArm};
+
+mod framed;
+pub use framed::{Frame, Framed, Terminal};

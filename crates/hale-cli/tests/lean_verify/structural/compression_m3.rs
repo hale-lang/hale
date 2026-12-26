@@ -156,7 +156,25 @@ fn sliding_window_and_single_pass_decoder_preserve_bounds_and_malformed_preceden
     let proof = check(&dir, &src);
     assert!(proof.contains("namespace Cut_fold_"));
     assert!(proof.contains("theorem c_0_capacity_bytes"));
+    // The retained prefix is bounded even when its unmasked words
+    // cannot be stored as bytes without a separate premise.
+    assert!(proof.contains("theorem c_1_capacity :"));
+    assert!(proof.contains("theorem c_1_capacity_buffer :"));
+    assert!(!proof.contains("theorem c_1_capacity_bytes :"));
     assert!(proof.contains("theorem c_5_capacity_bytes"));
+    // The one-pass member bounds the two-pass reference. Raw literal
+    // operands are words, so this bound alone cannot justify byte stores.
+    assert!(proof.contains("theorem c_14_capacity :"));
+    assert!(proof.contains("theorem c_14_capacity_buffer :"));
+    assert!(!proof.contains("theorem c_14_capacity_bytes :"));
+    // Both ordinary stream and fused checksum decoder carry the same
+    // negotiated window into every reachable recursive call.
+    for ordinal in [9, 14] {
+        let row = proof.lines().find(|l| l.starts_with(&format!("theorem c_{ordinal}_projection "))).unwrap();
+        assert!(row.contains("Makes source (.call"));
+        assert!(row.contains("y3 = x2 ∧ (x2 = (0#64) → y2 ="));
+        assert!(row.contains("historySpan_") && row.contains(" y2 ≤ x2.toNat"));
+    }
     assert!(proof.contains("theorem c_18_capacity_bytes"));
     assert!(proof.contains("theorem c_19_capacity_bytes"));
     audit_clean(&dir, "pkg", "audit", 20);
@@ -485,5 +503,119 @@ fn unrelated_ring_telemetry_and_packet_bursts_check_new_rules_and_reject_forgeri
         "{m_lag}"
     );
 
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn history_invariants_follow_the_control_input_across_nested_calls() {
+    let dir = scratch("m3-journal-reset");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/paused_journal.hl")).unwrap();
+    project(&dir, &src, false, 1, &[0]);
+    let plain = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert!(!plain.contains("theorem invariant_"));
+
+    let proof = check(&dir, &src);
+    let projection = proof
+        .lines()
+        .find(|l| l.starts_with("theorem c_0_projection "))
+        .unwrap();
+    assert!(projection.contains("Makes source (.call"));
+    assert!(projection.contains("y1 = x1 ∧ (x1 = (17#64) → y2 ="));
+    audit_clean(&dir, "pkg", "audit", 1);
+
+    if let Some(lake) = lake() {
+        // Keep all the source equations and their execution proofs.
+        // Change the proposed reset value in the invariant and its use.
+        let split = proof.find("def valid_").unwrap();
+        let (source, rest) = proof.split_at(split);
+        let forged = format!("{source}{}", rest.replace("(17#64)", "(18#64)"));
+        assert_ne!(forged, proof);
+        fs::write(dir.join("FalseReset.lean"), forged).unwrap();
+        let result = Command::new(lake)
+            .current_dir(dir.join("pkg"))
+            .args(["env", "lean", "../FalseReset.lean"])
+            .output()
+            .unwrap();
+        assert!(!result.status.success(), "wrong reset value replayed");
+        assert!(
+            String::from_utf8_lossy(&result.stdout).contains("FalseReset.lean:"),
+            "{result:?}"
+        );
+    }
+
+    // Reset on the sample instead. The implementation still refines
+    // the matching reference, but mode 17 no longer forces empty state.
+    let by_sample = src
+        .replacen("mode == 17", "value == 17", 1)
+        .replace("mode == 17", "x == 17");
+    let other = check(&dir, &by_sample);
+    assert!(other.contains("theorem c_0_projection "));
+    assert!(!other.contains("theorem invariant_"));
+}
+
+#[test]
+fn history_length_requires_room_for_the_new_head() {
+    let dir = scratch("journal-history-size");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/replay_journal.hl")).unwrap();
+    let bounded = src
+        .replace("== 17", "== 0")
+        .replace("phase + 1", "phase - 1");
+    let proof = check(&dir, &bounded);
+    let projection = proof
+        .lines()
+        .find(|l| l.starts_with("theorem c_1_projection "))
+        .unwrap();
+    assert!(projection.contains("historySpan_1 y2 ≤ x2.toNat"));
+    assert!(proof.contains("theorem c_1_capacity :"));
+    audit_clean(&dir, "pkg", "bounded", 2);
+
+    // A nonzero pause value has no unsigned capacity interpretation.
+    // With a late trim, the first two updates at limit one yield two
+    // entries. The reset and the independent output bound still hold.
+    let over = bounded.replace("phase - 1 == 0", "phase - 1 == 1");
+    assert_ne!(bounded, over);
+    for control in [src, over] {
+        let proof = check(&dir, &control);
+        assert!(proof.contains("theorem invariant_1 "));
+        assert!(proof.contains("theorem c_1_capacity :"));
+        assert!(!proof.contains("historySpan_"));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn history_and_scores_do_not_replace_the_charged_word() {
+    let dir = scratch("charged-replay");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/replay_journal.hl")).unwrap();
+    // Move the public count past another word. The worker still consumes
+    // its first word, and can change all the other registers on each call.
+    let shifted = src.replace("clock: Int, phase: Int", "phase: Int, clock: Int");
+    assert_eq!(shifted.matches("phase: Int, clock: Int").count(), 2);
+    let proof = check(&dir, &shifted);
+    assert!(proof.contains("theorem c_1_capacity_arg2 :"));
+    assert!(proof.contains("theorem c_1_capacity_arg2_buffer :"));
+    assert!(!proof.contains("theorem c_1_capacity_arg2_bytes :"));
+    let m: Value =
+        serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
+    assert_eq!(m["sequence_bounds"][0]["ordinal"], 1);
+    assert_eq!(m["sequence_bounds"][0]["argument"], 2);
+    assert_eq!(m["sequence_bounds"][0]["byte_output"]["conditional"], true);
+    audit_clean(&dir, "pkg", "audit", 2);
+
+    // Agreement survives each shared error. A zero count must prevent
+    // emission before the subtraction, which otherwise wraps to 2^64 - 1.
+    for (from, to) in [
+        ("clock - 1", "clock"),
+        ("clock - 1", "phase - 1"),
+        ("clock == 0", "clock == 1"),
+    ] {
+        assert_eq!(shifted.matches(from).count(), 4);
+        let bad = shifted.replace(from, to);
+        let m = project(&dir, &bad, true, 2, &[0, 1]);
+        assert!(m.get("sequence_bounds").is_none(), "{from} -> {to}");
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        assert!(proof.contains("theorem c_1 :"));
+        assert!(!proof.contains("theorem c_1_capacity"));
+    }
     fs::remove_dir_all(dir).unwrap();
 }

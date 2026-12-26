@@ -34,18 +34,25 @@ fn transition(
         machine::action(step)
     )
     .unwrap();
-    simplify(out, &a.helpers, &a.masks);
+    simplify(out, &a.helpers, &a.masks, false);
 }
 
 pub(super) fn simplify(
     out: &mut String,
     helpers: &std::collections::BTreeSet<usize>,
     masks: &std::collections::BTreeSet<u64>,
+    temporaries: bool,
 ) {
     let mut rules = helpers
         .iter()
         .map(|i| format!(", f{i}"))
         .collect::<String>();
+    let operation = if temporaries {
+        rules.push_str(", List.cons_append, List.nil_append, List.length_cons, List.length_nil, BitVec.and_comm, BitVec.mul_comm");
+        "word helper"
+    } else {
+        "query or accumulator update"
+    };
     for &k in masks {
         write!(
             rules,
@@ -54,6 +61,10 @@ pub(super) fn simplify(
         )
         .unwrap();
     }
+    simplify_action(out, &rules, operation);
+}
+
+pub(super) fn simplify_action(out: &mut String, rules: &str, operation: &str) {
     writeln!(out,"  first
   | rfl
   | simp (config := {{decide := true, ground := true}}) only [act, Plan.eval, HaleTrace.Test.holds, HaleTrace.Rel.test,
@@ -63,7 +74,7 @@ pub(super) fn simplify(
       BitVec.add_comm, BitVec.sub_eq_add_neg, BitVec.slt_iff_toInt_lt, bias{rules}]
     try simp only [show ∀ a : BitVec 64, a &&& (18446744073709551615#64) = a from fun _ => BitVec.and_allOnes, bias]
     repeat' first | (with_reducible rfl) | (split <;> try simp only [eq_self, ite_true]) | (exfalso; omega)
-    all_goals fail \"could not verify the linked query or accumulator update\"").unwrap();
+    all_goals fail \"could not verify the linked {operation}\"").unwrap();
 }
 
 // At each decision specialize both the decoded action and the source

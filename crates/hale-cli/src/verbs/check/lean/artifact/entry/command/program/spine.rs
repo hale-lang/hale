@@ -2,14 +2,20 @@
 //! main nor a closed source request is required or used as a premise.
 mod accumulator;
 mod builder;
+mod component;
+mod framed;
 mod lookup;
 mod machine;
+mod stream;
+mod update;
 use super::*;
 use hale_model::proof::structural::{Program, Value};
 use hale_types::proof::structural::spine::{self, Row};
 
 const TRACE: &str =
     include_str!("../../../../../../../../../../lean/Verification/StructuralTrace.lean");
+const FIELDS: &str =
+    include_str!("../../../../../../../../../../lean/Verification/StructuralFields.lean");
 const REQUIRES: &str = "validated Wasm32 module, faithful private symbols, live parent arena, well-formed immutable constructor input, sufficient stack and memory, successful fresh aligned disjoint allocations and noninterfering arena operations";
 
 fn layout(p: &Program, family: usize) -> String {
@@ -75,6 +81,23 @@ fn inputs(tag: usize, fs: &[Sort]) -> (String, String, bool) {
     (args, row(tag, &fields), child)
 }
 
+fn libraries(text: &mut String, rows: &[Row]) {
+    if rows.iter().any(|r| r.routed.is_some()) {
+        machine::library(text);
+        if !text.contains(WORD_BITS) {
+            // The source equality may need no bit reasoning. As with
+            // trace definitions, emission drops an already imported copy.
+            text.push_str(crate::verbs::check::lean::BIT_ROUTES);
+            text.push_str(WORD_BITS);
+        }
+        if !text.contains(FIELDS) {
+            text.push_str(FIELDS);
+        }
+    } else if rows.iter().any(|r| !r.following.is_empty()) {
+        machine::library(text);
+    }
+}
+
 fn worker(label: &str, out: &mut String, p: &Program, k: usize, i: usize, rows: &[Row]) {
     worker_map(label, label, out, p, k, i, rows);
 }
@@ -88,7 +111,10 @@ fn worker_map(
     i: usize,
     rows: &[Row],
 ) {
-    if rows.iter().any(|r| !r.following.is_empty()) {
+    if rows
+        .iter()
+        .any(|r| !r.following.is_empty() || r.routed.is_some())
+    {
         writeln!(out, "set_option cbv.maxSteps 1000000").unwrap();
     }
     writeln!(out,"theorem _root_.{label}_map (x : D{k}) : Runs artifactBytes entry .worker (Input.image x) (Output.image (f{i} x)) := by\n  induction x with").unwrap();
@@ -121,7 +147,18 @@ fn worker_map(
         }
         writeln!(out,"    refine .{} (r := {input}) (s := {result}) rfl ?_ rfl rfl{} (by intro h; cases h) (fun _ => {copier}_copy (f{i} (.c{tag}{vars})))",
             if recursive {"next"} else {"leaf"},if recursive {" ih"} else {""}).unwrap();
-        if let Some((mask, projected)) = &r.window {
+        if let Some(fields) = &r.routed {
+            let exprs = fields
+                .iter()
+                .map(|f| match f {
+                    Some(t) => format!("some {}", replay::refinement::word(t)),
+                    None => "none".into(),
+                })
+                .collect::<Vec<_>>();
+            writeln!(out, "    refine HaleWasm.Heap.Spine.Fields.checked {} {} {} ({input} : Row).words (plan artifactBytes entry .worker {tag}) ?_
+    conv => lhs; arg 4; checkedPlan
+    decide +kernel", fs.len(), r.tag, lean_list(&exprs)).unwrap();
+        } else if let Some((mask, projected)) = &r.window {
             writeln!(out,"    exact checked (p := plan artifactBytes entry .worker {tag}) {mask}\n      (fun x1 => {}) (by decide +kernel) (by decide +kernel) x1 {}",
                 row(r.tag,projected),if recursive {"[0]"} else {"[]"}).unwrap();
         } else {
@@ -182,6 +219,11 @@ impl ProofPlan {
                     return None;
                 }
             }
+            if let spine::Producer::Framed(w) = &c.first {
+                if !framed::retained(p, &c, w, bytes) {
+                    return None;
+                }
+            }
             let copy = copier(p, c.middle);
             return (candidate(bytes, &p.functions[c.inner].name)
                 && candidate(bytes, &copy)
@@ -215,6 +257,19 @@ fn images(text: &mut String, p: &Program, k: usize, j: usize, prior: bool) {
     }
 }
 
+#[derive(Default)]
+pub(in super::super::super) struct Components {
+    pub partial_groups: Vec<serde_json::Value>,
+    pub words: Vec<serde_json::Value>,
+    pub updates: Vec<serde_json::Value>,
+}
+
+impl Components {
+    pub fn is_empty(&self) -> bool {
+        self.words.is_empty() && self.updates.is_empty() && self.partial_groups.is_empty()
+    }
+}
+
 pub(in super::super::super) fn emit(
     checks: &hale_types::proof::Evaluation<'_, '_>,
     table: &ClaimIrTable,
@@ -223,7 +278,9 @@ pub(in super::super::super) fn emit(
     text: &mut String,
     entries: &mut Vec<serde_json::Value>,
     bindings: &mut Vec<serde_json::Value>,
-) {
+) -> Components {
+    let mut helpers = Components::default();
+    let mut decoded = machine::Stages::default();
     for t in theorems {
         let n = t.ordinal;
         let Some(ClaimIr::Proof(q)) = table.rows.iter().find(|r| r.ordinal == n).map(|r| &r.law)
@@ -239,6 +296,8 @@ pub(in super::super::super) fn emit(
         let [Evidence::Structural(proof)] = evidence.as_slice() else {
             continue;
         };
+        component::emit(n, proof, bytes, text, &mut helpers.words);
+        update::emit(n, proof, bytes, text, &mut helpers.updates);
         let program = proof.program;
         let k = proof.family;
         let reference = proof.spec.1;
@@ -246,19 +305,26 @@ pub(in super::super::super) fn emit(
             lookup::emit(n, proof, bytes, text, entries, bindings);
             continue;
         };
+        if stream::emit(n, proof, bytes, text, &mut helpers, entries, bindings) {
+            continue;
+        }
         let copier = copier(program, j);
         if !candidate(bytes, &copier) {
             continue;
         }
-        let Some(plans) = proof
-            .entries
-            .iter()
-            .map(|(_, i, _)| ProofPlan::discover(program, *i, bytes))
-            .collect::<Option<Vec<_>>>()
-        else {
-            continue;
-        };
-        for (position, ((id, i, _), plan)) in proof.entries.iter().zip(plans).enumerate() {
+        // Keep the original positions in ReturnsLike, even when an earlier
+        // member was removed at link time. Only a complete group can bind.
+        let mut unbound = Vec::new();
+        let mut plans = Vec::new();
+        for (position, (id, i, _)) in proof.entries.iter().enumerate() {
+            if let Some(plan) = ProofPlan::discover(program, *i, bytes) {
+                plans.push((position, id, i, plan));
+            } else {
+                unbound.push(json!({"function":id.index(),"structural_member":i}));
+            }
+        }
+        let mut members = Vec::new();
+        for (position, id, i, plan) in plans {
             if !text.contains(TRACE) {
                 wasm::libraries(text, false);
                 text.push_str(TRACE);
@@ -291,9 +357,7 @@ pub(in super::super::super) fn emit(
                     (*i,arguments+1,format!("Accumulates artifactBytes LinkedMap{n}_{f}.entry LinkedMap{n}_{f}.query"))
                 }
                 ProofPlan::Direct(rows) => {
-                    if rows.iter().any(|r| !r.following.is_empty()) {
-                        machine::library(text);
-                    }
+                    libraries(text, rows);
                     (
                         *i,
                         1,
@@ -301,6 +365,9 @@ pub(in super::super::super) fn emit(
                     )
                 }
                 ProofPlan::Composed(c) => {
+                    if let spine::Producer::Map(first) = &c.first {
+                        libraries(text, first);
+                    }
                     let pair = format!(
                         "artifactBytes LinkedMap{n}_{f}.Prior.entry LinkedMap{n}_{f}.entry"
                     );
@@ -314,11 +381,7 @@ pub(in super::super::super) fn emit(
                             )
                         }
                         spine::Reader::Map(rows) => {
-                            if rows.iter().any(|r| !r.following.is_empty())
-                                || matches!(&c.first,spine::Producer::Map(rs) if rs.iter().any(|r| !r.following.is_empty()))
-                            {
-                                machine::library(text);
-                            }
+                            libraries(text, rows);
                             (c.outer, 1, format!("Composed {pair}"))
                         }
                         spine::Reader::Initialized(m) => {
@@ -326,6 +389,9 @@ pub(in super::super::super) fn emit(
                             let rel = if matches!(&c.first, spine::Producer::Writer(_)) {
                                 builder::library(text);
                                 format!("ProcessWrites artifactBytes LinkedMap{n}_{f}.Prior.entry LinkedMap{n}_{f}.Prior.names LinkedMap{n}_{f}.entry")
+                            } else if matches!(&c.first, spine::Producer::Framed(_)) {
+                                framed::library(text);
+                                framed::relation(&format!("LinkedMap{n}_{f}."))
                             } else {
                                 format!("ProcessAfter {pair}")
                             };
@@ -349,10 +415,27 @@ pub(in super::super::super) fn emit(
                     )
                 }
             };
-            let name = &program.functions[worker].name;
+            let reader_name = &program.functions[worker].name;
+            let inline = matches!(
+                &plan,
+                ProofPlan::Composed(c) if matches!(&c.first, spine::Producer::Framed(w) if w.inline)
+            );
+            let (name, arity, relation) = if inline {
+                (
+                    &program.functions[*i].name,
+                    1,
+                    framed::piped(&format!("LinkedMap{n}_{f}."), arity - 1),
+                )
+            } else {
+                (reader_name, arity, relation)
+            };
             let ns = format!("LinkedMap{n}_{f}");
             let label = format!("c_{n}_f{f}");
-            let root = format!("{label}_bytes");
+            let root = if unbound.is_empty() {
+                format!("{label}_bytes")
+            } else {
+                format!("{label}_member_bytes")
+            };
             let mut entry = json!({"function":f,"symbol":name,"abi":"hale-arena","arity":arity,"evidence":"instruction-semantics",
                 "requires":REQUIRES,"invocation":format!("{label}_map"),"refinement":format!("{label}_copy")});
             let mut binding = json!({"ordinal":n,"function":f,"symbol":name,"theorem":root,"observation":"recursive-image",
@@ -371,6 +454,16 @@ pub(in super::super::super) fn emit(
                     binding["initial_words"] = json!(m.initial);
                 }
                 binding["prior"] = json!({"structural_worker":c.inner,"symbol":program.functions[c.inner].name,"copier":self::copier(program,c.middle)});
+                if let spine::Producer::Framed(w) = &c.first {
+                    binding["prior"]["frame"] = json!({
+                        "worker":w.worker, "symbol":program.functions[w.worker].name,
+                        "terminal":w.terminal, "terminal_symbol":program.functions[w.terminal].name,
+                        "initial_words":w.initial
+                    });
+                    if w.inline {
+                        binding["prior"]["frame"]["reader_symbol"] = json!(reader_name);
+                    }
+                }
                 if matches!(&c.first, spine::Producer::Forwarded(_)) {
                     binding["prior"]["forwarded_words"] = json!(forwarded);
                 }
@@ -427,16 +520,16 @@ pub(in super::super::super) fn emit(
             let (start, subject) = if let ProofPlan::Composed(c) = &plan {
                 let before = format!("{label}_prior");
                 writeln!(text, "namespace Prior").unwrap();
-                let prior_words = if matches!(&c.first, spine::Producer::Forwarded(_)) {
-                    forwarded
-                } else {
-                    0
+                let (prior_worker, prior_words) = match &c.first {
+                    spine::Producer::Forwarded(_) => (c.inner, forwarded),
+                    spine::Producer::Framed(w) => (w.worker, w.initial.len()),
+                    _ => (c.inner, 0),
                 };
                 images(text, program, k, c.middle, false);
                 writeln!(
                     text,
                     "def entry : HaleWasm.Heap.Spine.Entry := ⟨{},{},{},{},{prior_words}⟩",
-                    lean_list(program.functions[c.inner].name.as_bytes()),
+                    lean_list(program.functions[prior_worker].name.as_bytes()),
                     lean_list(self::copier(program, c.middle).as_bytes()),
                     layout(program, k),
                     layout(program, c.middle)
@@ -451,6 +544,7 @@ pub(in super::super::super) fn emit(
                         self::worker(&before, text, program, k, c.inner, rs)
                     }
                     spine::Producer::Writer(w) => builder::emit(&before, text, program, k, c, w),
+                    spine::Producer::Framed(w) => framed::emit(&before, text, program, k, c, w),
                 }
                 writeln!(text, "end Prior").unwrap();
                 (c.middle, "Prior.")
@@ -458,15 +552,15 @@ pub(in super::super::super) fn emit(
                 (k, "")
             };
             images(text, program, start, j, !subject.is_empty());
-            writeln!(
-                text,
-                "def {evidence} : HaleWasm.Heap.Spine.Entry := ⟨{},{},{},{},{control}⟩\ndef entry := {evidence}",
-                lean_list(name.as_bytes()),
+            let target_entry = format!(
+                "⟨{},{},{},{},{control}⟩",
+                lean_list(reader_name.as_bytes()),
                 lean_list(copier.as_bytes()),
                 layout(program, start),
                 layout(program, j)
-            )
-            .unwrap();
+            );
+            writeln!(text,"def {evidence} : HaleWasm.Heap.Spine.Entry := {target_entry}\ndef entry := {evidence}").unwrap();
+            let reuse = (&mut decoded, target_entry.as_str(), ns.as_str());
             copy(&label, text, program, j);
             match &plan {
                 ProofPlan::Accumulating(a) => accumulator::emit(&label, text, program, k, *i, a),
@@ -500,26 +594,38 @@ pub(in super::super::super) fn emit(
                             .unwrap();
                         }
                         spine::Reader::Initialized(m) => {
-                            machine::worker(&after, &label, text, program, start, c.outer, m);
-                            let rel = if matches!(&c.first, spine::Producer::Writer(_)) {
-                                "ProcessWrites artifactBytes Prior.entry Prior.names entry"
-                            } else {
-                                "ProcessAfter artifactBytes Prior.entry entry"
-                            };
-                            writeln!(
-                                text,
-                                "theorem _root_.{label}_map (x : D{k}){bind} :
+                            machine::worker(
+                                reuse, &after, &label, text, program, start, c.outer, m,
+                            );
+                            if let spine::Producer::Framed(w) = &c.first {
+                                if w.inline {
+                                    framed::pipe(text, &label, k, c, w, m);
+                                }
+                            }
+                            if !inline {
+                                let rel = match &c.first {
+                                    spine::Producer::Writer(_) => {
+                                        "ProcessWrites artifactBytes Prior.entry Prior.names entry"
+                                            .to_owned()
+                                    }
+                                    spine::Producer::Framed(_) => framed::relation(""),
+                                    _ => "ProcessAfter artifactBytes Prior.entry entry".to_owned(),
+                                };
+                                writeln!(
+                                    text,
+                                    "theorem _root_.{label}_map (x : D{k}){bind} :
     {rel} {} (Prior.Input.image x) (Output.image (f{i} x{args})) :=
   ⟨_, {label}_prior_map x, {after}_map (f{} x){args}⟩",
-                                machine::words(m),
-                                c.inner
-                            )
-                            .unwrap();
+                                    machine::words(m),
+                                    c.inner
+                                )
+                                .unwrap();
+                            }
                         }
                     }
                 }
                 ProofPlan::Initialized(m) => {
-                    machine::worker(&label, &label, text, program, k, *i, m)
+                    machine::worker(reuse, &label, &label, text, program, k, *i, m)
                 }
             }
             let held = if state.is_some() {
@@ -539,7 +645,17 @@ theorem {root} (x : D{k}){bind} :
             )
             .unwrap();
             entries.push(entry);
-            bindings.push(binding);
+            if unbound.is_empty() {
+                bindings.push(binding);
+            } else {
+                members.push(binding);
+            }
+        }
+        if !members.is_empty() {
+            helpers.partial_groups.push(json!({
+                "ordinal":n, "members":members, "unbound":unbound
+            }));
         }
     }
+    helpers
 }

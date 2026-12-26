@@ -14,6 +14,18 @@ impl<'a> Roots<'a> {
         Ok(name)
     }
 
+    // A member of an incomplete group has its own root. It cannot
+    // substitute for a group binding, command or unrelated entry proof.
+    pub(super) fn member(&mut self, row: &'a Value, id: u64) -> Result<&'a str, String> {
+        let f = row["function"].as_u64().ok_or("missing member identity")?;
+        let root = super::theorem(row, "theorem")?;
+        if super::ordinal(row)? != id || root != format!("c_{id}_f{f}_member_bytes") {
+            return Err(format!("invalid partial group member {root}"));
+        }
+        self.0.insert(root);
+        Ok(root)
+    }
+
     pub(super) fn check(&self, declarations: &BTreeMap<String, Decl>) -> Result<(), String> {
         for &name in &self.0 {
             let d = declarations

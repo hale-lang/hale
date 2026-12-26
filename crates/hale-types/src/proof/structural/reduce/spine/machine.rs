@@ -342,7 +342,11 @@ fn preserved(step: &Step, slot: usize, value: i64, excluded: &mut Vec<Value>) ->
     }
 }
 
-pub(super) fn forward(p: &Program, i: usize, prior: Option<&Forward>) -> Option<Forward> {
+pub(super) fn forward(
+    p: &Program,
+    i: usize,
+    prior: Option<(usize, i64, usize)>,
+) -> Option<Forward> {
     let f = &p.functions[i];
     let ([Sort::Data(k), words @ ..], Sort::Data(j), Ok(Equations::Cases(arms))) =
         (f.inputs.as_slice(), f.result, &f.equations)
@@ -401,7 +405,7 @@ pub(super) fn forward(p: &Program, i: usize, prior: Option<&Forward>) -> Option<
     let (slot, value, empty) = guard?;
     let terminal = terminal?;
     if returns_tag(&steps[terminal]) != Some(empty)
-        || prior.is_some_and(|a| (a.slot, a.value, a.empty) != (slot, value, terminal))
+        || prior.is_some_and(|a| a != (slot, value, terminal))
     {
         return None;
     }

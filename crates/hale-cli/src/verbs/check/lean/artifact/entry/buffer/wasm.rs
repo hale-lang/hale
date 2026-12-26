@@ -11,6 +11,8 @@ fn part<'a>(b: &mut Bytes<'a>) -> Option<Bytes<'a>> {
 
 #[derive(Default)]
 struct Bodies<'a> {
+    types: Option<Bytes<'a>>,
+    functions: Option<Bytes<'a>>,
     names: BTreeMap<u64, &'a [u8]>,
     code: BTreeMap<u64, Bytes<'a>>,
 }
@@ -38,6 +40,8 @@ impl<'a> Bodies<'a> {
                         }
                     }
                 }
+                1 => out.types = Some(section),
+                3 => out.functions = Some(section),
                 2 => {
                     imported = section.read_uleb128().ok()?;
                     for _ in 0..imported {
@@ -72,16 +76,30 @@ impl<'a> Bodies<'a> {
         if entries.next().is_some() {
             return None; // Leave an ambiguous name to Lean.
         }
-        let mut body = *self.code.get(index)?;
+        self.unsupported_body(*index, true)
+    }
+
+    fn unsupported_body(&self, index: u64, allow_helper: bool) -> Option<&'static str> {
+        let Some(mut body) = self.code.get(&index).copied() else {
+            return Some("a linked call has no array runtime contract");
+        };
         locals(&mut body)?;
         while !body.is_empty() {
             let op = *body.read::<u8>().ok()?;
             match op {
                 0x10 => {
                     let callee = body.read_uleb128().ok()?;
-                    let name = self.names.get(&callee)?;
-                    if !RUNTIME.iter().any(|role| role.as_bytes() == *name) {
-                        return Some("a linked call has no array runtime contract");
+                    if !self
+                        .names
+                        .get(&callee)
+                        .is_some_and(|name| RUNTIME.iter().any(|role| role.as_bytes() == *name))
+                    {
+                        if !allow_helper || callee == index {
+                            return Some("nested array helpers are not supported");
+                        }
+                        if let Some(reason) = self.unsupported_body(callee, false) {
+                            return Some(reason);
+                        }
                     }
                 }
                 0xfd => return Some("the Wasm array reader does not interpret SIMD"),
@@ -105,7 +123,7 @@ fn operands(body: &mut Bytes<'_>, op: u8) -> Option<()> {
         0x02 | 0x0c | 0x0d | 0x20..=0x22 => {
             body.read_uleb128().ok()?;
         }
-        0x29 | 0x37 => {
+        0x29 | 0x31 | 0x33 | 0x35 | 0x37 => {
             body.read_uleb128().ok()?;
             body.read_uleb128().ok()?;
         }
@@ -125,6 +143,93 @@ fn operands(body: &mut Bytes<'_>, op: u8) -> Option<()> {
         _ => return None,
     }
     Some(())
+}
+
+// Omit an inlined, specialized or exported wrapper whose physical
+// inputs cannot be the requested arena and words. As for the array
+// filter, only the checked reader can establish an execution.
+pub(in super::super) fn word_signature(bytes: &[u8], symbol: &str, arity: usize) -> Option<bool> {
+    signature(bytes, symbol, |params, results| {
+        matches!(params, [0x7f, words @ ..] if words.len() == arity && words.iter().all(|b| *b == 0x7e))
+            && results == [0x7e]
+    })
+}
+
+// Arena, new word, history and any control words. Decline a specialized
+// signature without treating this filter as instruction evidence.
+pub(in super::super) fn update_signature(
+    bytes: &[u8],
+    symbol: &str,
+    controls: usize,
+) -> Option<bool> {
+    signature(bytes, symbol, |params, results| {
+        matches!(params, [0x7f, 0x7e, 0x7f, ws @ ..] if ws.len() == controls && ws.iter().all(|b| *b == 0x7e))
+            && results == [0x7f]
+    })
+}
+
+// A record writer takes an arena, optionally a record, and scalar
+// registers. Exclude erased parameters before asking Lean for a plan.
+pub(in super::super) fn record_signature(
+    bytes: &[u8],
+    symbol: &str,
+    input: bool,
+    words: usize,
+) -> Option<bool> {
+    signature(bytes, symbol, |params, results| {
+        let pointers = if input { 2 } else { 1 };
+        params.len() == pointers + words
+            && params[..pointers].iter().all(|b| *b == 0x7f)
+            && params[pointers..].iter().all(|b| *b == 0x7e)
+            && results == [0x7f]
+    })
+}
+
+// Worker arguments exclude the arena. The old history follows the
+// first word. A changed order must be checked by the target reader.
+pub(in super::super) fn stream_signature(bytes: &[u8], symbol: &str, arity: usize) -> Option<bool> {
+    signature(bytes, symbol, |params, results| {
+        matches!(params, [0x7f, 0x7f, 0x7e, 0x7f, words @ ..] if words.iter().all(|b| *b == 0x7e))
+            && params.len() == arity + 1 && results == [0x7f]
+    })
+}
+
+fn signature(
+    bytes: &[u8],
+    symbol: &str,
+    check: impl FnOnce(&[u8], &[u8]) -> bool,
+) -> Option<bool> {
+    let bodies = Bodies::read(bytes)?;
+    let mut names = bodies.names.iter().filter(|(_, name)| **name == symbol.as_bytes());
+    let (&index, _) = names.next()?;
+    if names.next().is_some() {
+        return None;
+    }
+    let offset = index.checked_sub(*bodies.code.keys().next()?)?;
+    let mut functions = bodies.functions?;
+    if offset >= functions.read_uleb128().ok()? {
+        return None;
+    }
+    for _ in 0..offset {
+        functions.read_uleb128().ok()?;
+    }
+    let signature = functions.read_uleb128().ok()?;
+    let mut types = bodies.types?;
+    if signature >= types.read_uleb128().ok()? {
+        return None;
+    }
+    for i in 0..=signature {
+        if *types.read::<u8>().ok()? != 0x60 {
+            return None;
+        }
+        // Hale emits scalar Wasm value types, each a single byte.
+        let params = part(&mut types)?.0;
+        let results = part(&mut types)?.0;
+        if i == signature {
+            return Some(check(params, results));
+        }
+    }
+    None
 }
 
 // A private name can survive specialization even when all recursive
@@ -148,7 +253,7 @@ pub(in super::super) fn carries_register(bytes: &[u8], symbol: &str) -> Option<b
                     return Some(true);
                 }
             }
-            0x28 | 0x31 | 0x36 => {
+            0x28 | 0x36 => {
                 body.read_uleb128().ok()?;
                 body.read_uleb128().ok()?;
             }
@@ -166,9 +271,9 @@ pub(super) fn emit(
     model: &ApplicationModel,
     bytes: &[u8],
     text: &mut String,
-) -> Vec<serde_json::Value> {
+) -> (Vec<serde_json::Value>, BTreeSet<usize>) {
     if functions.is_empty() {
-        return Vec::new();
+        return (Vec::new(), BTreeSet::new());
     }
     session::events(text);
     for lib in [
@@ -182,6 +287,7 @@ pub(super) fn emit(
             text.push_str(lib);
         }
     }
+    let mut linked = BTreeSet::new();
     let index = Bodies::read(bytes);
     let mut rows = Vec::new();
     for &id in functions {
@@ -217,7 +323,28 @@ theorem carries_{id} : HaleWasm.ArrayCarries source_{id} {regs} array_entry_{id}
       | fail \"the linked Wasm entry is not shown to carry out its ordered routine\") 128)"
         )
         .unwrap();
+        linked.insert(id);
         rows.push(buffer_reports::linked_wasm(id, name, &registers));
     }
-    rows
+    (rows, linked)
+}
+
+pub(in crate::verbs::check::lean::artifact::entry) fn emit_run(
+    id: usize,
+    _name: &str,
+    text: &mut String,
+) {
+    const ADAPTER: &str =
+        include_str!("../../../../../../../../../lean/Verification/WasmLinked.lean");
+    if !text.contains(ADAPTER) {
+        text.push_str(ADAPTER);
+    }
+    writeln!(
+        text,
+        "
+def linked_run_{id} :
+    HaleTrace.Quantized.LinkedRun shape_{id} assign_{id}.port source_{id} :=
+  HaleWasm.linkedRun carries_{id} (by decide +kernel) (by decide +kernel)"
+    )
+    .unwrap();
 }

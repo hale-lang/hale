@@ -10,6 +10,16 @@ use std::fmt::Write;
 // when that name has not been selected as a model root elsewhere.
 pub(super) fn artifact_root<'a>(row: &'a Value, key: &str) -> Result<&'a str, String> {
     let name = theorem(row, key)?;
+    if name.starts_with("structural_update_")
+        && (key != "update_execution" || row["profile"] != "structural-update")
+    {
+        return Err(format!("state update {name} cannot certify a caller"));
+    }
+    if name.starts_with("structural_words_")
+        && (key != "word_execution" || row["profile"] != "structural-word")
+    {
+        return Err(format!("word helper {name} cannot certify a caller"));
+    }
     let Some(claim) = name.strip_prefix("c_") else {
         return Ok(name);
     };
@@ -23,6 +33,11 @@ pub(super) fn artifact_root<'a>(row: &'a Value, key: &str) -> Result<&'a str, St
         .is_some_and(|(i, r)| i.parse::<u64>().is_ok() && r.parse::<u64>().is_ok());
     // Bytes and capacity describe the model even when the optional
     // projection inventory has been removed.
+    if role.ends_with("_member_bytes") {
+        return Err(format!(
+            "partial group proof {name} cannot certify another role"
+        ));
+    }
     if role.starts_with("capacity") {
         return Err(format!("model proof {name} is not an artifact binding"));
     }
