@@ -177,10 +177,10 @@ impl<'a> Plan<'a> {
         target: usize,
         spec: usize,
         order: &mut Vec<usize>,
+        expansions: &mut usize,
     ) -> Result<Option<Derivation>, ProofBudget> {
-        let mut expansions = 0;
         let local = Some(batch);
-        let mut exhausted = match self.via_peer(target, spec, order, &mut expansions, local) {
+        let mut exhausted = match self.via_peer(target, spec, order, expansions, local, true) {
             Ok(Some(d)) => return Ok(Some(d)),
             Ok(None) => None,
             Err(limit) => Some(limit),
@@ -209,22 +209,21 @@ impl<'a> Plan<'a> {
                     None
                 })
             };
-            let Some(first) =
-                checked(self.lookup(local, target, middle, &mut deps, &mut expansions))
+            let Some(first) = checked(self.lookup(local, target, middle, &mut deps, expansions))
             else {
                 continue;
             };
-            let second = checked(self.lookup(local, middle, spec, &mut deps, &mut expansions))
-                .or_else(|| {
-                    if expansions >= MAX_USES {
+            let second =
+                checked(self.lookup(local, middle, spec, &mut deps, expansions)).or_else(|| {
+                    if *expansions >= MAX_USES {
                         return checked(Err(limit(
                             "closure_peer_expansions",
                             MAX_USES,
-                            expansions + 1,
+                            *expansions + 1,
                         )));
                     }
-                    expansions += 1;
-                    checked(self.via_peer(middle, spec, &mut deps, &mut expansions, local))
+                    *expansions += 1;
+                    checked(self.via_peer(middle, spec, &mut deps, expansions, local, false))
                 });
             let Some(second) = second else { continue };
             let proof = Derivation::Rewrite {
@@ -249,6 +248,7 @@ impl<'a> Plan<'a> {
         order: &mut Vec<usize>,
         expansions: &mut usize,
         local: Option<&Evaluation<'a, '_>>,
+        allow_intermediate: bool,
     ) -> Result<Option<Derivation>, ProofBudget> {
         let ir = self.selection.ir;
         // For a saturated caller, select only the declared comparisons
@@ -322,13 +322,29 @@ impl<'a> Plan<'a> {
                                 )));
                             }
                             *expansions += 1;
-                            available(self.via_peer(
-                                s.entry,
-                                s.reference,
-                                &mut deps,
-                                expansions,
-                                local,
-                            ))
+                            // A comparison of the actual producer can
+                            // itself need a third implementation. Descend
+                            // only at this strict call site. Once a middle
+                            // function is selected neither leg can pick
+                            // another one, even under a further call.
+                            if let Some(batch) = local.filter(|_| allow_intermediate) {
+                                available(self.through_declared(
+                                    batch,
+                                    s.entry,
+                                    s.reference,
+                                    &mut deps,
+                                    expansions,
+                                ))
+                            } else {
+                                available(self.via_peer(
+                                    s.entry,
+                                    s.reference,
+                                    &mut deps,
+                                    expansions,
+                                    local,
+                                    false,
+                                ))
+                            }
                         });
                 let Some(proof) = proof else { continue 'peers };
                 steps.push(Rewrite {
@@ -361,6 +377,16 @@ impl<'a> Plan<'a> {
             };
             let used = 1 + result.extra_inductions();
             if used > MAX_USES {
+                // Only the bounded, opt-in fallback composes existing
+                // equality chains. Check the actual replacement proof.
+                let arity = ir.functions[target].inputs.len();
+                let shorter = local
+                    .and_then(|_| reduce::rewrite::compose_at(arity, result))
+                    .filter(|d| 1 + d.extra_inductions() <= MAX_USES);
+                if let Some(proof) = shorter {
+                    *order = deps;
+                    return Ok(Some(proof));
+                }
                 exhausted.get_or_insert_with(|| limit("closure_replay_uses", MAX_USES, used));
                 continue;
             }

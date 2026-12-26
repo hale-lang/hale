@@ -1306,7 +1306,7 @@ impl<'a> Plan<'a> {
                 // intermediate equations. Only revisit the boundary if the
                 // original worklist actually overflowed.
                 self.last_selected?;
-                self.through_declared(batch, target, spec, order)
+                self.through_declared(batch, target, spec, order, &mut 0)
                     .unwrap_or_else(|budget| {
                         exhausted.get_or_insert(budget);
                         None
@@ -1432,9 +1432,9 @@ impl<'a> Plan<'a> {
         // An exhausted saturation attempt must not obscure a direct
         // comparison through a selected and independently checked call.
         match self.known(target, spec, order) {
-            Ok(None) => self.via_peer(target, spec, order, &mut 0, None),
+            Ok(None) => self.via_peer(target, spec, order, &mut 0, None, false),
             Err(previous) if previous.name == "closure_depth" => {
-                match self.via_peer(target, spec, order, &mut 0, None) {
+                match self.via_peer(target, spec, order, &mut 0, None, false) {
                     Ok(Some(proof)) => Ok(Some(proof)),
                     _ => Err(previous),
                 }
