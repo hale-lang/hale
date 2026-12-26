@@ -2759,3 +2759,116 @@ fn main() {}
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+// Each transition quantifies over its input word and the remaining tape.
+// Later transitions also cover intermediate registers that an initialized
+// reader would not reach.
+const FIXED_WIDTHS: &str = r#"
+import "./deflate" as wire {
+    Plan, Action, Tape, bit, seven, parse, endBody, lengthBase, extra
+};
+
+// Compare complete plans, including all unread bits at a boundary.
+fn firstSeven(t: Tape, x: Int, last: Int) -> Plan {
+    return parse(seven(x, t), 1, 0, 0, 0, 1, 1, last);
+}
+fn firstSpec(t: Tape, x: Int, last: Int) -> Plan {
+    return if (x & 127) == 0 { endBody(Plan { node: Action::Boundary(t) }, last) }
+    else { if (x & 127) < 24 { more(t, 256 + (x & 127), last) }
+        else { parse(t, 1, 7, x & 127, 0, 1, 1, last) } };
+}
+fn second(t: Tape, x: Int, last: Int) -> Plan {
+    return parse(bit(x, t), 1, 7, (x & 255) >> 1, 0, 1, 1, last);
+}
+fn secondSpec(t: Tape, x: Int, last: Int) -> Plan {
+    return if (x & 255) < 192 {
+        Plan { node: Action::Literal((x & 255) - 48, parse(t, 1, 0, 0, 0, 1, 1, last)) }
+    } else { if (x & 255) < 198 { more(t, 88 + (x & 255), last) }
+        else { if (x & 255) < 200 { Plan { node: Action::Reserved } }
+            else { parse(t, 1, 8, x & 255, 0, 1, 1, last) } } };
+}
+fn finalBit(t: Tape, x: Int, last: Int) -> Plan {
+    return parse(bit(x, t), 1, 8, (x & 511) >> 1, 0, 1, 1, last);
+}
+fn finalSpec(t: Tape, x: Int, last: Int) -> Plan {
+    return Plan { node: Action::Literal((x & 511) - 256, parse(t, 1, 0, 0, 0, 1, 1, last)) };
+}
+fn more(t: Tape, c: Int, last: Int) -> Plan {
+    return if c < 265 { parse(t, 3, 0, 0, lengthBase(c), 1, 1, last) }
+    else { if c == 285 { parse(t, 3, 0, 0, lengthBase(c), 1, 1, last) }
+        else { parse(t, 2, extra(c), 0, lengthBase(c), 1, 1, last) } };
+}
+group atSeven = { firstSeven };
+group atEight = { second };
+group atNine = { finalBit };
+claims {
+    sevenBits: require refines(all atSeven, firstSpec);
+    eightBits: require refines(all atEight, secondSpec);
+    nineBits: require refines(all atNine, finalSpec);
+}
+fn main() {}
+"#;
+
+#[test]
+fn fixed_symbol_widths_replay_each_field_at_its_actual_parser_entry() {
+    let dir = scratch("m3-fixed-widths");
+    copy_deflate(&dir);
+    project(&dir, FIXED_WIDTHS, false, 3, &[]);
+    let proof = check(&dir, FIXED_WIDTHS);
+    assert!(proof.contains("theorem packed_guarded_entry_"));
+    audit_clean(&dir, "pkg", "audit", 3);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn fixed_symbol_widths_check_delimiters_widths_and_the_unconsumed_tape() {
+    let dir = scratch("m3-fixed-widths-negative");
+    copy_deflate(&dir);
+    for (from, to, remaining) in [
+        ("x & 127) < 24", "x & 127) < 23", [1, 2]),
+        ("Boundary(t)", "Boundary(Tape { })", [1, 2]),
+        ("x & 255) - 48", "x & 255) - 49", [0, 2]),
+        ("x & 255) < 198", "x & 255) < 199", [0, 2]),
+        ("x & 511) - 256", "x & 511) - 255", [0, 1]),
+        ("8, (x & 511) >> 1", "8, (x & 511) >> 2", [0, 1]),
+    ] {
+        assert_eq!(FIXED_WIDTHS.matches(from).count(), 1);
+        project(&dir, &FIXED_WIDTHS.replace(from, to), true, 3, &remaining);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn shifted_queue_fields_check_the_scale_starting_value_and_suffix() {
+    let dir = scratch("m3-queue-fields");
+    let src = r#"
+type Queue { item: Packet = Packet::Empty; }
+type Packet = enum { Empty, Held, Continue(Int, Queue) };
+fn channel(x: Int) -> Int { return (((0 + ((x >> 6) & 3)) * 4 + ((x >> 4) & 3)) * 4 + ((x >> 2) & 3)) * 4 + (x & 3); }
+fn route(q: Queue, x: Int, closed: Int) -> Queue {
+    return if channel(x) == 0 { if closed == 0 { q } else { Queue { item: Packet::Held } } }
+    else { Queue { item: Packet::Continue(channel(x), q) } };
+}
+fn direct(q: Queue, x: Int, closed: Int) -> Queue {
+    return if (x & 255) == 0 { if closed == 0 { q } else { Queue { item: Packet::Held } } }
+    else { Queue { item: Packet::Continue(x & 255, q) } };
+}
+group routes = { route };
+claims { retained: require refines(all routes, direct); }
+fn main() {}
+"#;
+    project(&dir, src, false, 1, &[]);
+    let proof = check(&dir, src);
+    assert!(proof.contains("theorem packed_guarded_entry_"));
+    audit_clean(&dir, "pkg", "audit", 1);
+    for (from, to) in [
+        ("x >> 6", "x >> 5"),
+        (" * 4 + (x & 3)", " * 2 + (x & 3)"),
+        ("Continue(channel(x), q)", "Continue(channel(x), Queue { })"),
+        ("0 + ((x", "1 + ((x"),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        project(&dir, &src.replace(from, to), true, 1, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

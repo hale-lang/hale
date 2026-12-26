@@ -882,6 +882,12 @@ end {ns}"
         let prove = |out: &mut String, name: &str, data: usize, l: &Lemma| {
             induction(out, name, data, l, stage, defs, guards)
         };
+        let literal = |j: usize| {
+            matches!(
+                &self.program.functions[j].equations,
+                Ok(Equations::Return(Value::Apply(_, xs))) if xs.iter().any(|x| matches!(x, Value::Lit(_)))
+            )
+        };
         match derivation {
             Derivation::Modular(m) => modular::emit(out, family, i, m),
             Derivation::Supply(plan) => supply::emit(out, self, i, plan),
@@ -899,13 +905,15 @@ end {ns}"
                         Ok(Equations::Return(_))
                     )
                 });
-                guarded::emit_with(out, &name, law, retained);
+                let staged =
+                    retained || law.recovery.is_some() && (literal(i) || literal(reference));
+                guarded::emit_with(out, &name, law, staged);
                 // Discovery reserved slot zero for the constructor subject.
                 // This equation still quantifies over the whole subject.
                 let args = law.slots.iter()
                     .map(|(n, _)| format!(" x{}", n - 1))
                     .collect::<String>();
-                if retained {
+                if staged {
                     format!("exact {name}{args}")
                 } else {
                     format!("simpa only [{defs}{extra}] using {name}{args}")
@@ -1053,12 +1061,6 @@ end {ns}"
                 // The induction discharges closed branch tests before
                 // unfolding both continuations. Use the same order at
                 // a guarded wrapper that supplies a literal argument.
-                let literal = |j: usize| {
-                    matches!(
-                        &self.program.functions[j].equations,
-                        Ok(Equations::Return(Value::Apply(_, xs))) if xs.iter().any(|x| matches!(x, Value::Lit(_)))
-                    )
-                };
                 let staged = !lemma.guarded.is_empty()
                     && (matches!(lemma.left, Value::Branch(..)) && literal(i)
                         || matches!(lemma.right, Value::Branch(..)) && literal(reference));

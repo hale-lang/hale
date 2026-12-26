@@ -29,11 +29,16 @@ pub(super) fn entry(ir: &Program, target: usize, spec: usize) -> Option<Derivati
         };
         endpoints(Reduction::KeepBuilders(output))
     })?;
-    if !matches!((&left, &right), (Branch(..), _) | (_, Branch(..))) {
-        return None;
-    }
-    if let Some(proof) = compare_results(&left, &right, &params, &[], &mut fuel, true) {
-        return Some(Derivation::Guard(Box::new(proof)));
+    // Compare before splitting the suffix. A completed field can also
+    // occur inside a plain constructor, with no remaining branch.
+    match (&left, &right) {
+        (Branch(..), _) | (_, Branch(..)) => {
+            if let Some(proof) = compare_results(&left, &right, &params, &[], &mut fuel, true) {
+                return Some(Derivation::Guard(Box::new(proof)));
+            }
+        }
+        (Construct(a, i, _), Construct(b, j, _)) if a == b && i == j => {}
+        _ => return None,
     }
     for mask in masked::windows(&left, &right, &mut fuel)? {
         let mut laws = vec![];
@@ -49,7 +54,17 @@ pub(super) fn entry(ir: &Program, target: usize, spec: usize) -> Option<Derivati
             return Some(Derivation::Guard(Box::new(proof)));
         }
     }
-    None
+    // Keep mask recovery first. A repeated multiply-and-add may
+    // hide the entire input field, including in nested branch tests.
+    let mut steps = vec![];
+    let a = pack::assemble(&left, &mut steps, &mut fuel)?;
+    let b = pack::assemble(&right, &mut steps, &mut fuel)?;
+    if steps.is_empty() {
+        return None;
+    }
+    let mut proof = compare_results(&a, &b, &params, &[], &mut fuel, true)?;
+    proof.recovery = Some(Recovery::Fields(left, right, steps));
+    Some(Derivation::Guard(Box::new(proof)))
 }
 
 fn compare(

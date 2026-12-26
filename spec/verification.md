@@ -4123,6 +4123,27 @@ remaining tape. Both sides reuse the distance helpers and the parser
 continuation. These entry equations leave the enclosing header and
 the rest of the symbol language to separate proofs.
 
+The fixed symbol comparisons also check the first seven bits, the
+eighth bit given the previous seven, and the ninth bit given the
+previous eight. These are three separate entry equations. The last
+two quantify over all registers of the stated width, even ones that a
+call starting at the first bit would never supply. The reference keeps
+the original suffix at a block boundary and reuses the length helpers
+and recursive parser. It does not combine the three entries into one
+lookahead theorem.
+
+For such comparisons, `--lean-derive` can recover a word assembled
+by multiplying a partial field by a power of two and adding another
+masked field. Each addition needs disjoint bit positions *at that
+addition*, even if a later shift discards the overlap. Lean checks
+the original expression tree with `Packed.sum`, `Packed.scale` and
+the word-routing theorem before rewriting the result. A zero seed
+contributes no positions. A shift of 64 or more across a path, a
+non-power-of-two scale or overlapping additions reject this proposed
+rewrite. The pass keeps the eight-packing limit and runs after the
+existing mask comparisons. At a matching pair of constructors, a
+masked comparison still checks every field and continuation.
+
 In `tests/lean/verification/distance_writer.hl` a pending suffix of
 zero to three equal input words becomes one literal and a length-three
 copy at distance one on the fourth identical word. A mismatch flushes

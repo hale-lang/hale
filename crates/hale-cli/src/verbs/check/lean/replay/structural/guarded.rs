@@ -9,6 +9,7 @@ use std::fmt::Write;
 fn packed(v: &Term) -> String {
     use super::super::render_expr;
     match v {
+        Term::Lit(0) => "(show HaleIR.Structural.Packed 0#64 0#64 0#64 from ⟨rfl, rfl⟩)".into(),
         Term::Add(x, y) => format!("(sum {} {} (by decide))", packed(x), packed(y)),
         Term::Mul(x, k) => {
             let Term::Lit(k) = **k else { unreachable!() };
@@ -191,7 +192,7 @@ pub(super) fn emit(out: &mut String, name: &str, law: &Guarded) {
     emit_with(out, name, law, false)
 }
 
-pub(super) fn emit_with(out: &mut String, name: &str, law: &Guarded, retained: bool) {
+pub(super) fn emit_with(out: &mut String, name: &str, law: &Guarded, staged: bool) {
     let binders = law
         .slots
         .iter()
@@ -239,10 +240,10 @@ pub(super) fn emit_with(out: &mut String, name: &str, law: &Guarded, retained: b
         writeln!(out, "{fact}").unwrap();
     }
     if let Some(verdict) = verdict {
-        // Retained calls can carry large computed word arguments. As
+        // Projected calls can carry large computed word arguments. As
         // in Steps::check, expose choices before reducing arithmetic
         // so conversion need not unfold the entire evaluator at once.
-        let rules = if retained {
+        let rules = if staged {
             CHOICES
         } else {
             "HaleIR.Bits.Choice.if_eq, HaleIR.Bits.Choice.if_ne, HaleIR.Bits.Choice.if_lt, HaleIR.Bits.Choice.if_le"
