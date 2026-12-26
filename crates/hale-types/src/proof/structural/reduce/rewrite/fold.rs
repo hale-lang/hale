@@ -428,6 +428,50 @@ struct MultiCandidate {
     rhs_reach: BTreeSet<usize>,
 }
 
+impl MultiCandidate {
+    fn retains_head(&self) -> bool {
+        self.rhs_reach.contains(&self.head)
+    }
+
+    // A reachable function need not be a reachable rewrite. A literal
+    // in the pattern can exclude *every* call site, including nested
+    // calls. The same formal on a self edge preserves this exclusion.
+    // Any other argument, including a slot in the outer rule, may match.
+    fn disjoint(&self, ir: &Program, later: &Self) -> bool {
+        let Apply(_, pattern) = &later.left else {
+            return false;
+        };
+        pattern.iter().enumerate().any(|(slot, arg)| {
+            let Lit(value) = arg else { return false };
+            let mut excluded = true;
+            let mut scan = |body: &Value, self_call: bool| {
+                visit_calls(body, &mut |f, args| {
+                    if f == later.head {
+                        excluded &= match args.get(slot) {
+                            Some(Lit(x)) => x != value,
+                            Some(Slot(i)) => self_call && *i == slot,
+                            _ => false,
+                        };
+                    }
+                })
+            };
+            scan(&self.right, false);
+            for &f in &self.rhs_reach {
+                match &ir.functions[f].equations {
+                    Ok(Equations::Return(v)) => scan(v, f == later.head),
+                    Ok(Equations::Cases(xs)) => {
+                        for v in xs {
+                            scan(v, f == later.head);
+                        }
+                    }
+                    Err(_) => return false,
+                }
+            }
+            excluded
+        })
+    }
+}
+
 fn matches_slot0(ir: &Program, v: &Value) -> bool {
     match v {
         Apply(f, args) => {
@@ -570,24 +614,36 @@ pub(super) fn multi(
             if chosen_indices.contains(&idx) {
                 continue;
             }
-            // A later equation in a case split may consume a call
-            // exposed by an earlier one. Reject every edge back to
-            // an earlier head so the resulting simp rules are acyclic.
+            // Discovery visits each rule once. Lean's simp repeats
+            // them. Only head-eliminating rules on nonrecursive cases
+            // may form a forward chain. Never return to an earlier
+            // head, or mix a peeling rule with a rewrite of its result.
+            let chaining = !recursive && !arms.is_empty();
             if chosen_indices.iter().any(|&prev| {
                 let p = &pool[prev];
-                (p.head != cand.head
-                    && (cand.rhs_reach.contains(&p.head)
-                        || (arms.is_empty() && p.rhs_reach.contains(&cand.head))))
-                    || p.left == cand.left
+                if p.head == cand.head {
+                    return p.left == cand.left
+                        || p.retains_head()
+                        || cand.retains_head()
+                        || chosen_indices
+                            .last()
+                            .is_some_and(|&last| pool[last].head != cand.head);
+                }
+                cand.rhs_reach.contains(&p.head)
+                    || (p.rhs_reach.contains(&cand.head)
+                        && (p.retains_head()
+                            || cand.retains_head()
+                            || (!chaining && !p.disjoint(ir, cand))))
             }) {
                 continue;
             }
             let direct = matches!(&cand.left, Apply(_, args) if args.first() == Some(&Slot(0)));
             if direct
                 && !arms.contains(&cand.head)
-                && !chosen_indices
-                    .iter()
-                    .any(|&i| pool[i].rhs_reach.contains(&cand.head))
+                && (!chaining
+                    || !chosen_indices
+                        .iter()
+                        .any(|&i| pool[i].rhs_reach.contains(&cand.head)))
             {
                 continue;
             }

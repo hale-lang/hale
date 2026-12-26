@@ -3985,20 +3985,39 @@ a wrapper that it cannot reintroduce.
 
 On recursive inputs a helper can also match a call at the result
 of a constructor case, including a branch result. Such a direct
-replacement must eliminate that head. Discovery can prove the helper
-by checking a finite prefix and each shorter input with the original
-branch conditions. It rechecks the exact call arguments wherever it
-uses that equation. `switch_jobs.hl` reads two switches per job,
-including either missing switch, and concatenates the resulting
-messages in queue order.
+replacement must eliminate that head. The rule must apply to an
+original case result without help from a previous replacement.
+Discovery can prove the helper by checking a finite prefix and each
+shorter input with the original branch conditions. It rechecks the
+exact call arguments wherever it uses that equation. `switch_jobs.hl`
+reads two switches per job, including either missing switch, and
+concatenates the resulting messages in queue order.
 
 When the input has no recursive fields, the cases need no induction
 hypothesis. A helper can also take the input of its own law directly.
 Its head must occur as a result in a case or be reachable through a
 previous replacement. These direct replacements must eliminate their
-head. A later step can use a function exposed by an earlier one, but
-its replacement cannot lead back to an earlier distinct head. Discovery
-still checks that each proposed equation matches the actual arguments.
+head. On these inputs a later step may use a function exposed by
+an earlier one only if both replacements eliminate their own heads.
+
+Discovery tries each selected rule once. Lean's `simp` repeats rules
+until none apply. To keep these consistent, a replacement cannot lead
+back to an earlier distinct head. Rules for one head must be adjacent,
+have different patterns and eliminate that head if there is more than
+one. A rule that keeps its head while peeling an argument cannot take
+part in a chain, since another rule could recreate the peeled argument.
+
+For recursive cases, two rules that eliminate their heads can still
+apply independently when the first mentions the second function at
+incompatible arguments. Discovery requires one literal in the second
+pattern to disagree with every call at that position in the first
+replacement and its reachable definitions. A self-call may forward
+that same parameter unchanged. For example, calls at mode 1 cannot
+enable a rule for mode 0 if all recursive calls preserve the mode.
+A computed mode or a reset to 0 prevents this argument. When discovery
+cannot separate the rules, it skips the combination. The individual
+helper proofs remain available.
+
 Every helper has an independent proof in a `Cut_fold_` namespace.
 Each use and its auxiliary inductions count toward the same 64-use
 limit. The case proof cannot assume the outer goal.
