@@ -1,18 +1,9 @@
 //! Reuse an unconditional equation under one unchanged test or at a
 //! forwarding call. The peer must establish the same complete result.
 //! No path assumptions or new equations enter the shared worklist.
-use super::super::RewriteProof;
+use super::super::{Refusal, RewriteProof};
 use super::*;
 use Value::{Apply, Branch, Slot};
-
-// After the consumer argument and forwarding call, only guarded
-// results may be decomposed. Each such step follows a direct callee.
-#[derive(Clone, Copy)]
-pub(super) enum Layer {
-    Argument,
-    Forward,
-    Guard,
-}
 
 // An exact call site. Leave the guard, its operands and the other
 // result in the context reconstructed by Lean's congrArg.
@@ -23,26 +14,29 @@ struct Site<'a> {
     context: Value,
 }
 
-// A call can differ directly, or in one argument of a shared consumer.
-// Its two producers must still be applied to the very same arguments.
-fn call<'a>(x: &'a Value, y: &'a Value, arity: usize) -> Option<Site<'a>> {
-    let (x, y, context) = match (x, y) {
-        (Apply(i, a), Apply(j, b)) if i == j => {
-            let slot = a.iter().zip(b).position(|(p, q)| p != q)?;
-            congruence_context(x, y, slot, arity)?
+// Follow the single differing argument through shared consumers. Keep
+// every sibling in the context and stop at the actual producer calls.
+// A fresh hole follows all source slots, just as in closure replay.
+fn call<'a>(mut x: &'a Value, mut y: &'a Value, arity: usize) -> Option<Site<'a>> {
+    let mut context = Slot(arity);
+    // Each step takes a strict subterm of both projected bodies.
+    loop {
+        let (Apply(entry, args), Apply(reference, others)) = (x, y) else {
+            return None;
+        };
+        if entry != reference {
+            return (args == others).then_some(Site {
+                entry: *entry,
+                reference: *reference,
+                args,
+                context,
+            });
         }
-        (Apply(..), Apply(..)) => (x, y, Slot(arity)),
-        _ => return None,
-    };
-    let (Apply(entry, args), Apply(reference, others)) = (x, y) else {
-        return None;
-    };
-    (entry != reference && args == others).then_some(Site {
-        entry: *entry,
-        reference: *reference,
-        args,
-        context,
-    })
+        let slot = args.iter().zip(others).position(|(p, q)| p != q)?;
+        let (l, r, next) = congruence_context(x, y, slot, arity)?;
+        context = substitute_hole(&context, arity, &next)?;
+        (x, y) = (l, r);
+    }
 }
 
 fn sites(ir: &Program, f: usize, g: usize) -> Option<Vec<Site<'_>>> {
@@ -81,17 +75,74 @@ pub(super) fn guarded_pair(ir: &Program, f: usize, g: usize) -> bool {
         && sites(ir, f, g).is_some()
 }
 
-impl Plan<'_> {
+impl<'a> Plan<'a> {
+    // Normal discovery consults only this plan. During the overflow
+    // fallback an exact callee gets its own ordinary discovery pass.
+    // That pass cannot request another independently focused lookup.
+    fn lookup(
+        &self,
+        local: Option<&Evaluation<'a, '_>>,
+        f: usize,
+        g: usize,
+        order: &mut Vec<usize>,
+        expansions: &mut usize,
+    ) -> Result<Option<Derivation>, ProofBudget> {
+        let Some(batch) = local else {
+            return self.known(f, g, order);
+        };
+        if *expansions >= MAX_USES {
+            return Err(limit("closure_peer_expansions", MAX_USES, *expansions + 1));
+        }
+        *expansions += 1;
+        // Reconstruct the complete comparison in isolation. Keep the
+        // dependency limits on each lookup, including both endpoints.
+        // Do not charge the producer for the caller's unrelated code.
+        let mut own = Vec::new();
+        for root in [g, f] {
+            if let Err(reason) = visit(self.selection.ir, root, &mut own, &mut BTreeSet::new()) {
+                if let Refusal::Open(diagnostic) = reason {
+                    if let Some(budget) = diagnostic.budgets.into_iter().next() {
+                        return Err(budget);
+                    }
+                }
+                return Ok(None);
+            }
+        }
+        let mut exhausted = None;
+        let Some(proof) = self.in_scope(batch, f, g, &mut own, &mut exhausted) else {
+            return exhausted.map_or(Ok(None), Err);
+        };
+        // Both lists are topologically sorted in the same immutable
+        // model. A shared definition and all its callees occur once.
+        for i in own {
+            if !order.contains(&i) {
+                order.push(i);
+            }
+        }
+        Ok(Some(proof))
+    }
+
     pub(super) fn via_peer(
         &self,
         target: usize,
         spec: usize,
         order: &mut Vec<usize>,
-        layer: Layer,
         expansions: &mut usize,
+        local: Option<&Evaluation<'a, '_>>,
     ) -> Result<Option<Derivation>, ProofBudget> {
-        let candidates = &self.selection.candidates;
         let ir = self.selection.ir;
+        // For a saturated caller, select only the declared comparisons
+        // with this result and an exact differing call. Each such call
+        // must still be proved from its own bounded selection.
+        let scoped;
+        let candidates = if let Some(batch) = local {
+            scoped = self.matching(batch, |a, b| {
+                b == spec && (a == target || sites(ir, target, a).is_some())
+            });
+            &scoped[..scoped.len().min(MAX_PAIRS)]
+        } else {
+            &self.selection.candidates[..]
+        };
         let selected = |a, b| candidates.contains(&(a, b));
         let mut exhausted = None;
         if !selected(target, spec) {
@@ -108,21 +159,23 @@ impl Plan<'_> {
             let Some(sites) = sites(ir, target, peer) else {
                 continue;
             };
-            let inner = match (&sites[0].context, layer) {
-                (Branch(..), _) => Layer::Guard,
-                (Slot(_), Layer::Forward | Layer::Argument) => Layer::Guard,
-                (Apply(..), Layer::Argument) => Layer::Forward,
-                _ => continue,
-            };
-            if !sites.iter().all(|s| selected(s.entry, s.reference)) {
+            if !sites.iter().all(|s| {
+                if let Some(batch) = local {
+                    !self
+                        .matching(batch, |a, b| (a, b) == (s.entry, s.reference))
+                        .is_empty()
+                } else {
+                    selected(s.entry, s.reference)
+                }
+            }) {
                 continue;
             }
             let mut deps = order.clone();
             if visit(ir, peer, &mut deps, &mut BTreeSet::new()).is_err() {
                 continue;
             }
-            // The ordinary searches cannot call this pass. A failed
-            // alternative must not consume another peer's replay budget.
+            // Keep a failed alternative's diagnostic, never its proof
+            // dependencies. Only a successful alternative commits them.
             let mut available = |result: Result<Option<Derivation>, ProofBudget>| {
                 result.unwrap_or_else(|budget| {
                     exhausted.get_or_insert(budget);
@@ -131,25 +184,31 @@ impl Plan<'_> {
             };
             let mut steps = vec![];
             for s in sites {
-                let proof = available(self.known(s.entry, s.reference, &mut deps)).or_else(|| {
-                    // A nested guard may itself dispatch to checked readers.
-                    // Bound these additional searches across both arms and
-                    // failed alternatives, independently of the replay tree.
-                    if matches!(s.context, Branch(..)) {
-                        if s.entry == target {
-                            return None;
-                        }
-                        if *expansions >= MAX_USES {
-                            return available(Err(limit(
-                                "closure_guard_expansions",
-                                MAX_USES,
-                                *expansions + 1,
-                            )));
-                        }
-                        *expansions += 1;
-                    }
-                    available(self.via_peer(s.entry, s.reference, &mut deps, inner, expansions))
-                });
+                let proof =
+                    available(self.lookup(local, s.entry, s.reference, &mut deps, expansions))
+                        .or_else(|| {
+                            // Only descend to a selected callee of the current
+                            // implementation. The work limit is shared between
+                            // alternatives and is distinct from the proof size.
+                            if s.entry == target {
+                                return None;
+                            }
+                            if *expansions >= MAX_USES {
+                                return available(Err(limit(
+                                    "closure_peer_expansions",
+                                    MAX_USES,
+                                    *expansions + 1,
+                                )));
+                            }
+                            *expansions += 1;
+                            available(self.via_peer(
+                                s.entry,
+                                s.reference,
+                                &mut deps,
+                                expansions,
+                                local,
+                            ))
+                        });
                 let Some(proof) = proof else { continue 'peers };
                 steps.push(Rewrite {
                     entry: s.entry,
@@ -161,7 +220,8 @@ impl Plan<'_> {
                 });
             }
             if peer != spec {
-                let Some(proof) = available(self.known(peer, spec, &mut deps)) else {
+                let Some(proof) = available(self.lookup(local, peer, spec, &mut deps, expansions))
+                else {
                     continue;
                 };
                 let arity = ir.functions[target].inputs.len();

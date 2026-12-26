@@ -1,0 +1,56 @@
+import "./deflate" as wire {
+    Octets, Envelope, Output, compressed, allowance, deliver, trailer,
+    prefix, inflate, wrap, encode, adler, status, put, totalBytes
+};
+import "./mixed_blocks" as mixed { whole };
+import "./sliding_window" as scalar {
+    checkedWindowed, readBytesSinglePass, inflateSinglePass, frameSpec
+};
+
+// Dispatch the first block through the mixed reader and feed the
+// complete resumed plan into the bounded, checksumming expansion.
+fn deliverMixed(p: Envelope, n: Int) -> Output {
+    return deliver(
+        p,
+        checkedWindowed(whole(compressed(p)), n, allowance(p), trailer(p)),
+    );
+}
+fn decodeMixed(xs: Octets, n: Int) -> Output {
+    return deliverMixed(prefix(xs, 0, 0), n);
+}
+
+// Compare whole Output values, including bytes before any terminal error.
+group streams = { inflateSinglePass };
+group newDelivery = { deliverMixed };
+group newFrames = { decodeMixed };
+claims {
+    underlying: require refines(all streams, inflate);
+    deliveryResult: require refines(all newDelivery, readBytesSinglePass);
+    streamingResult: require refines(all newFrames, inflateSinglePass);
+    frameResult: require refines(all newFrames, frameSpec);
+    scalarResult: require refines(all newFrames, inflate);
+}
+
+fn main() {
+    let end = Octets { };
+    let ab = put(65, put(66, end));
+    let frame = wrap(encode(ab), adler(ab, 1, 0));
+    std::test::assert(status(decodeMixed(frame, 2)) == 0, "two bytes");
+    std::test::assert(totalBytes(decodeMixed(frame, 2)) == 131, "both bytes");
+    std::test::assert(status(decodeMixed(frame, 1)) == 5, "full");
+    std::test::assert(totalBytes(decodeMixed(frame, 1)) == 65, "first byte");
+    let packed = put(13, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(219, put(248,
+            put(255, put(83, put(18, put(45, end)))))))))))))));
+    let repeated = put(65, put(65, put(65, put(65, end))));
+    let dynamic = wrap(packed, adler(repeated, 1, 0));
+    std::test::assert(status(decodeMixed(dynamic, 4)) == 0, "overlapping copy");
+    std::test::assert(totalBytes(decodeMixed(dynamic, 4)) == 260, "four copies");
+    std::test::assert(status(decodeMixed(dynamic, 3)) == 5, "short output buffer");
+    let damaged = wrap(encode(ab), 0);
+    std::test::assert(status(decodeMixed(damaged, 2)) == 6, "checksum");
+    std::test::assert(status(decodeMixed(damaged, 1)) == 5, "before checksum");
+    std::test::assert(status(decodeMixed(put(120, put(1, end)), 2)) == 1, "incomplete");
+    std::test::assert(status(decodeMixed(put(136, end), 2)) == 2, "window");
+    std::test::assert(status(decodeMixed(put(120, put(32, end)), 2)) == 7, "dictionary");
+}

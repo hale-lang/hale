@@ -4478,6 +4478,44 @@ caller reconstructs its own proofs. A missing equation can leave the
 dependent comparison open, and a remaining overflow still reports the
 selection limit.
 
+When an ordinary comparison differs at just one call inside several
+shared applications, the compiler can follow that argument to the two
+producers. It keeps every other operand, the input order and the full
+tuple passed to the producers. For example, comparing
+`deliver(p, read(a(xs), n, w))` with `deliver(p, read(b(xs), n, w))`
+requires a universal proof comparing `a` and `b`. A difference in
+`w` prevents this substitution. A common guard can enclose two such
+changes. Each changed arm needs a proof without the guard as a premise.
+Lean applies the equalities in the original contexts. If another
+implementation supplies an intermediate result, the compiler must
+also prove its comparison with the requested reference.
+
+With `--lean-derive`, an overflowing selection can miss the producer's
+own dependencies. On the final narrowing pass, an unrelated caller
+that uses the same consumer on a different input no longer displaces
+the producer. If the comparison still fails, the compiler considers
+declared peers with that exact call structure and reference. It can
+reconstruct each needed comparison from its own bounded selection.
+This search descends only to a callee and spends at most 64 additional
+lookups and expansions across alternatives. Each selection still holds
+at most 32 pairs. Each independently reconstructed comparison checks
+both endpoints under the structural depth and 192-function limits.
+The emitted union can contain more functions than a single traversal.
+Shared definitions occur once in dependency order. The entire replay
+tree must still fit the 64-use limit. No declaration or prior verdict
+is accepted as a premise.
+
+In `tests/lean/verification/mixed_decoder.hl`, the first block uses the
+mixed reader and the remaining blocks use the common continuation.
+The claims compare the complete output with the single-pass decoder,
+the scalar decoder and the frame specification on arbitrary input and
+room. They cover the bytes preceding an error as well as the terminal.
+The combined test also checks a literal writer with an arbitrary
+supplied trailer. The model proves the unsigned length bound and byte
+range. Publication requires a fitting address and capacity. Linking
+still requires a matching input image, owned writable space disjoint
+from live inputs, and evidence for the stores, count and terminal.
+
 In the combined compression test both decoders read the output of
 `compress(xs)` with the caller's room. The round trip compares their
 full results to `limit(normalized(xs), room)`, including the prefix
