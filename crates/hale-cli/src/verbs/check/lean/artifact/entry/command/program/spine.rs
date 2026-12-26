@@ -3,9 +3,9 @@
 mod accumulator;
 mod builder;
 mod caller;
-mod delivery;
 mod comparison;
 mod component;
+mod delivery;
 mod framed;
 mod lookup;
 mod machine;
@@ -395,6 +395,20 @@ pub(in super::super::super) fn emit(
                         "artifactBytes LinkedMap{n}_{f}.Prior.entry LinkedMap{n}_{f}.entry"
                     );
                     match &c.second {
+                        spine::Reader::Registers(pass) => {
+                            machine::library(text);
+                            let count = pass.machine.forwarded;
+                            let (left, right) = params.split_at(forwarded - count);
+                            (
+                                c.outer,
+                                1 + count,
+                                format!(
+                                    "ProcessPair {pair} {} {}",
+                                    lean_list(left),
+                                    lean_list(right)
+                                ),
+                            )
+                        }
                         spine::Reader::Guarded(_) => {
                             machine::library(text);
                             (
@@ -492,6 +506,10 @@ pub(in super::super::super) fn emit(
                     if w.inline {
                         binding["prior"]["frame"]["reader_symbol"] = json!(reader_name);
                     }
+                }
+                if let spine::Producer::Registers(pass) = &c.first {
+                    binding["prior"]["arguments"] =
+                        json!((1..=pass.machine.forwarded).collect::<Vec<_>>());
                 }
                 if matches!(&c.first, spine::Producer::Forwarded(_)) {
                     binding["prior"]["forwarded_words"] = json!(forwarded);
@@ -619,6 +637,7 @@ pub(in super::super::super) fn emit(
                 writeln!(text, "namespace Prior").unwrap();
                 let (prior_worker, prior_words) = match &c.first {
                     spine::Producer::Forwarded(_) => (c.inner, forwarded),
+                    spine::Producer::Registers(pass) => (c.inner, pass.machine.forwarded),
                     spine::Producer::Framed(w) => (w.worker, w.initial.len()),
                     _ => (c.inner, 0),
                 };
@@ -634,6 +653,16 @@ pub(in super::super::super) fn emit(
                 .unwrap();
                 copy(&before, text, program, c.middle);
                 match &c.first {
+                    spine::Producer::Registers(pass) => machine::registers(
+                        &before,
+                        &before,
+                        text,
+                        program,
+                        k,
+                        &pass.machine,
+                        &pass.steps,
+                        None,
+                    ),
                     spine::Producer::Forwarded(g) => {
                         machine::forwarded(&before, &before, text, program, k, g, None)
                     }
@@ -655,6 +684,10 @@ pub(in super::super::super) fn emit(
             // the recursive worker, with its own register vector.
             let (body, words) = match &plan {
                 ProofPlan::Wrapped(w) => (&program.functions[w.worker].name, w.initial.len()),
+                ProofPlan::Composed(spine::Composition {
+                    second: spine::Reader::Registers(pass),
+                    ..
+                }) => (reader_name, pass.machine.forwarded),
                 _ => (reader_name, control),
             };
             let target_entry = format!(
@@ -674,6 +707,24 @@ pub(in super::super::super) fn emit(
                 ProofPlan::Composed(c) => {
                     let after = format!("{label}_last");
                     match &c.second {
+                        spine::Reader::Registers(pass) => {
+                            machine::registers(
+                                &after,
+                                &label,
+                                text,
+                                program,
+                                start,
+                                &pass.machine,
+                                &pass.steps,
+                                None,
+                            );
+                            let (left, right) = params.split_at(forwarded - pass.machine.forwarded);
+                            let before = left.join(" ");
+                            let rest = right.join(" ");
+                            writeln!(text,"theorem _root_.{label}_map (x : D{k}){bind} :
+    ProcessPair artifactBytes Prior.entry entry {} {} (Prior.Input.image x) (Output.image (f{i} x{args})) :=
+  ⟨_, {label}_prior_map x {before}, {after}_map (f{} x {before}) {rest}⟩",lean_list(left),lean_list(right),c.inner).unwrap();
+                        }
                         spine::Reader::Guarded(g) => {
                             machine::forwarded(
                                 &after,
@@ -768,7 +819,13 @@ theorem {root} (x : D{k}){bind} :
             entries.push(entry);
             if unbound.is_empty() {
                 publication::emit(
-                    text, bytes, &mut helpers.byte_transfers, proof, n, position, &binding,
+                    text,
+                    bytes,
+                    &mut helpers.byte_transfers,
+                    proof,
+                    n,
+                    position,
+                    &binding,
                     &run,
                 );
                 bindings.push(binding);

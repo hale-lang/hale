@@ -110,7 +110,8 @@ pub(super) fn check(
                     return Err(format!("missing delivery dependency for {delivery}"));
                 }
                 if let Some(pass) = prepared.get("stage") {
-                    stage = super::retained::check(tests, ds, projected, row, term, delivery, pass)?;
+                    stage =
+                        super::retained::check(tests, ds, projected, row, term, delivery, pass)?;
                 }
                 format!("some (`{delivery}, `{ns}.words)")
             } else {

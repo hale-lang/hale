@@ -27,6 +27,7 @@ pub(super) fn emit(
     label: &str,
 ) -> Vec<serde_json::Value> {
     let mut uses = vec![];
+    let mut retained = BTreeSet::new();
     let reference = p.spec.1;
     let order = structural_functions(p);
     for site in spine::reader_uses(p, member, &order) {
@@ -66,7 +67,9 @@ theorem {root}{bind} :
                 observation["prepared"] = json!({"theorem":format!("{root}_prepared"),"producer":index,"requires":["address_and_room_fit"]});
                 if let Some(delivered) = delivery::emit(out, p, n, &site, &root) {
                     observation["prepared"]["delivery"] = json!(delivered);
-                    if let Some(stage) = retained::emit(out, bytes, p, n, id, &site, &root) {
+                    if let Some(stage) =
+                        retained::emit(out, bytes, p, n, id, &site, &root, &mut retained)
+                    {
                         observation["prepared"]["stage"] = stage;
                     }
                 }

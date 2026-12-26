@@ -82,7 +82,9 @@ fn checked_prefix_uses_four_distinct_words_and_every_output_tag() {
             Apply(symbol(&p, "bStep"), vec![Slot(3), Slot(2), Slot(4)])
         ]
     );
-    assert!(composition(&p, member, |_| true).is_none());
+    let c = composition(&p, member, |_| true).unwrap();
+    assert_eq!(c.inner, first.machine.worker);
+    assert_eq!(c.worker(), second.machine.worker);
 }
 
 #[test]
@@ -106,6 +108,7 @@ fn no_implicit_register_or_substitution_in_a_nested_call() {
             }
         }
         assert!(register_pair(&q, member).is_none());
+        assert!(composition(&q, member, |_| true).is_none());
     }
 }
 

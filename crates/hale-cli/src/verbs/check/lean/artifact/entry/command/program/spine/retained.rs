@@ -1,5 +1,5 @@
 //! A strictly applied pass can survive even when its enclosing caller
-//! does not. Reuse its induction at both source call sites, keeping the
+//! does not. Reuse its induction across source call sites, keeping the
 //! registers, input and outer observation specific to each use.
 use super::*;
 use crate::verbs::lean_evidence::label;
@@ -13,6 +13,7 @@ pub(super) fn emit(
     f: usize,
     site: &spine::ReaderUse,
     root: &str,
+    emitted: &mut BTreeSet<usize>,
 ) -> Option<serde_json::Value> {
     let p = proof.program;
     let path = spine::payload_prefix(proof, site)?;
@@ -37,7 +38,7 @@ pub(super) fn emit(
     let ns = format!("LinkedMap{n}_{f}");
     let worker = format!("c_{n}_f{f}_after_{i}");
     let key = label("retained", &stage);
-    if !out.contains(&format!("theorem _root_.{worker}_map ")) {
+    if emitted.insert(i) {
         machine::library(out);
         writeln!(
             out,

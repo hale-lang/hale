@@ -6,6 +6,8 @@ use super::*;
 mod writers;
 #[path = "wasm_structural/comparison.rs"]
 mod comparison;
+#[path = "wasm_structural/passes.rs"]
+mod passes;
 
 fn available() -> bool {
     // Match the compiler's lookup on distributions with only lld-18.
@@ -1399,6 +1401,11 @@ fn main() {{
         assert_eq!(site["prepared"]["requires"], serde_json::json!(["address_and_room_fit"]));
         assert_eq!(site["prepared"]["producer"], uses[0]["prepared"]["producer"]);
         assert!(site["prepared"]["delivery"].is_string());
+        let stage = &site["prepared"]["stage"];
+        assert!(stage["symbol"].as_str().unwrap().ends_with("__inspect"));
+        assert_eq!(stage["forwarded_words"], 3);
+        assert!(stage["theorem"].as_str().unwrap().ends_with("_through"));
+        assert_eq!(stage["requires"][0], "live_immutable_reader_result");
     }
     assert!(uses.iter().any(|s| s["path"].as_array().unwrap().len() == 2));
 
