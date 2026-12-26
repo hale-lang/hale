@@ -874,6 +874,33 @@ fn main(){main}"#
     // A shifted table index changes a genuinely reachable argument.
     let bad = scoped.replace("tabulatedWindow(cmf)", "tabulatedWindow(cmf + 16)");
     project(&dir, &bad, true, 26, &(0..24).collect::<Vec<_>>());
+
+    // Keep the two actual readers and every earlier comparison. In
+    // particular the two Frame references must not share inspection.
+    let independent = deflate_entry("inspection");
+    let (observations, _) = independent.split_once("fn payloadSpec(").unwrap();
+    let (base, main) = joined.split_once("fn main()").unwrap();
+    let combined = format!(
+        "{base}{observations}
+fn checkedDecode(xs: Octets, n: Int) -> Output {{
+    return limit(reportedPayload(inspectFrame(xs, 0, 0)), n);
+}}
+claims {{ delivered: require refines(all decoders, checkedDecode); }}
+fn main(){main}"
+    );
+    let m = project(&dir, &combined, true, 30, &(0..30).collect::<Vec<_>>());
+    assert_eq!(m["theorems"][29]["name"], "delivered");
+    assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+        b["ordinal"] == 29
+            && b["argument"] == 1
+            && b["word_fit"]["theorem"] == "c_29_capacity_bytes"
+    }));
+    // Break only the independent sum. The two readers still agree
+    // with each other and with the original frame reference.
+    let wrong = combined.replace("(1 + lengthResidue(t)) *", "(2 + lengthResidue(t)) *");
+    assert_ne!(wrong, combined);
+    let retained: Vec<_> = (0..26).chain([27]).collect();
+    project(&dir, &wrong, true, 30, &retained);
     fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -1858,4 +1885,74 @@ fn main() {}
         project(&dir, &bad, true, 3, &[0]);
     }
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn terminal_inspection_checks_weighted_sums_without_discarding_earlier_failures() {
+    let dir = scratch("m3-inspection");
+    copy_deflate(&dir);
+    let src = fs::read_to_string(repo().join("tests/lean/verification/inspection.hl")).unwrap();
+    project(&dir, &src, false, 3, &[0, 1]);
+    let proof = check(&dir, &src);
+    assert!(proof.contains("Cut_fold_") && proof.contains("Modular_"));
+    audit_clean(&dir, "pkg", "checked", 3);
+
+    for bad in [
+        src.replace(
+            "ResultCode::Distance -> Output { node: ResultCode::Distance }",
+            "ResultCode::Distance -> Output { node: ResultCode::Checksum }",
+        ),
+        src.replace(
+            "ResultCode::Byte(x, finish",
+            "ResultCode::Byte(x & 255, finish",
+        ),
+    ] {
+        assert_ne!(bad, src);
+        let m = project(&dir, &bad, true, 3, &[0]);
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    }
+    let moved = src.replacen("            w,\n", "            w + 1,\n", 1);
+    assert_ne!(moved, src);
+    project(&dir, &moved, true, 3, &[0, 1]);
+
+    // The two online implementations share the imported updates.
+    // Changing the divisor leaves that agreement and loses the
+    // independent weighted equation and its use inside the envelope.
+    let path = dir.join("deflate/envelope.hl");
+    let original = fs::read_to_string(&path).unwrap();
+    let changed = original.replacen("% 65521;", "% 65520;", 1);
+    assert_ne!(original, changed);
+    fs::write(path, changed).unwrap();
+    project(&dir, &src, true, 3, &[1]);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn meter_dispatch_replays_its_own_equations_in_either_order() {
+    let dir = scratch("meter-dispatch");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/meter_dispatch.hl")).unwrap();
+    project(&dir, &src, false, 3, &[1, 2]);
+    check(&dir, &src);
+    audit_clean(&dir, "pkg", "checked", 3);
+    let outer = "    dueAmount: require refines(all charges, due);";
+    let last = "    billedAmount: require refines(all settlements, billed);";
+    let reversed = src
+        .replace(outer, "")
+        .replace(last, &format!("{last}\n{outer}"));
+    assert_ne!(reversed, src);
+    project(&dir, &reversed, true, 3, &[0, 1, 2]);
+    for (from, to, rows) in [
+        ("settle(xs, 7, fee)", "settle(xs, 8, fee)", &[1, 2][..]),
+        (
+            "Reading::Fault(n) -> n,",
+            "Reading::Fault(n) -> n + 1,",
+            &[1],
+        ),
+        ("total(t) + (x & 15)", "total(t) + (x & 31)", &[2]),
+    ] {
+        let bad = src.replacen(from, to, 1);
+        assert_ne!(bad, src);
+        project(&dir, &bad, true, 3, rows);
+    }
+    fs::remove_dir_all(&dir).unwrap();
 }

@@ -3934,18 +3934,42 @@ Both layers count toward the 64-use limit on expanded proofs.
 `journal_fold.hl` batches adjacent records and recovers their order
 before computing a charge at an arbitrary rate.
 
-When a constructor case requires rewriting several independent subterms
-(such as bounded history trimming together with a guarded window lookup),
-the opt-in `FoldSteps` derivation composes up to four independently
-proved universal helper equations across both sides of the constructor
-cases, provided at least one outer endpoint pattern-matches the primary
-structural input, each helper's left-hand side is a composed
-producer-consumer application (`f(g(...), ...)`), and each helper
-strictly eliminates its head symbol or peels an un-recreated wrapper
-argument without cyclic rewrite heads. Each
-helper equation is re-proved without assuming the outer goal and emitted
-in its own `Cut_fold_` namespace, charging one plus its own auxiliary
-inductions toward the same 64-use ceiling. Similarly, `Staged` sequential
+With `--lean-derive`, a constructor case can use up to four universal
+equations on either side of the comparison. At least one endpoint must
+match on the structural input. For a recursive input, discovery looks
+for a producer inside a consumer, such as trimming the history before
+a window lookup. A rewrite must eliminate its head function or remove
+a wrapper that it cannot reintroduce.
+
+When the input has no recursive fields, the cases need no induction
+hypothesis. A helper can also take the input of its own law directly.
+Its head must occur as a result in a case or be reachable through a
+previous replacement. These direct replacements must eliminate their
+head. A later step can use a function exposed by an earlier one, but
+its replacement cannot lead back to an earlier distinct head. Discovery
+still checks that each proposed equation matches the actual arguments.
+Every helper has an independent proof in a `Cut_fold_` namespace.
+Each use and its auxiliary inductions count toward the same 64-use
+limit. The case proof cannot assume the outer goal.
+
+In `tests/lean/verification/inspection.hl`, the first equation replaces
+online inspection by a traversal that computes a checksum and a
+separate function that keeps the words and selects the terminal. It
+holds at arbitrary starting registers. The second equation replaces
+that checksum at the actual seeds 1 and 0 by weighted suffix sums.
+Only a successful end can become a checksum failure. All other failures
+keep their exact status and all preceding words, including high bits.
+This gives a comparison on every envelope. The expansion of the block
+plan, the parser and the packing of the checksum halves are still
+shared. The argument starts at the typed equations and supplies no
+machine-entry or physical buffer evidence.
+
+In `meter_dispatch.hl` the same case rule checks the billed amount
+at a particular initial meter value and preserves a caller-provided
+fault code. Removing a needed helper or changing its arguments can leave
+the containing comparison open while the helper itself still holds.
+
+Similarly, `Staged` sequential
 producer/consumer decomposition peels up to seven nested suffix cuts (up
 to eight sequential emission stages per constructor arm) under a bounded
 524,288-unit normalization allowance, replaying each quantified stage

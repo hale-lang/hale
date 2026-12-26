@@ -834,12 +834,20 @@ impl Replay<'_> {
             });
             let lhs = term(&step.left);
             let rhs = term(&step.right);
+            // A seeded modular summary eliminates identity factors in
+            // the normalized equation. Trying definitional equality
+            // first can expand the signed remainder on symbolic words.
+            let direct = if matches!(step.proof, Derivation::Modular(_)) {
+                String::new()
+            } else {
+                format!("first | exact equality{args} | ")
+            };
             writeln!(
                 out,
                 "theorem equality{binders} : f{a}{args} = f{b}{args} := by
   {evidence}
 theorem step_rule{binders} : {lhs} = {rhs} := by
-  first | exact equality{args} | simpa (config := {{ decide := true, failIfUnchanged := false }}) only [{defs}] using equality{args}
+  {direct}simpa (config := {{ decide := true, failIfUnchanged := false }}) only [{defs}] using equality{args}
 end {ns}"
             )
             .unwrap();

@@ -1,0 +1,66 @@
+// A dispatch with a computed closing meter or a cancellation.
+// The meter wraps at 97. A fault keeps its original code.
+type Tape { node: Reading = Reading::Done; }
+type Reading = enum { Done, Fault(Int), Tick(Int, Tape) };
+type Job { node: Ticket = Ticket::Void; }
+type Ticket = enum { Void, Book(Int, Tape) };
+
+fn walk(xs: Tape, m: Int) -> Int {
+    return match xs.node {
+        Reading::Tick(x, t) -> walk(t, (m + (x & 15)) % 97),
+        Reading::Done -> m,
+        Reading::Fault(n) -> m,
+    };
+}
+fn total(xs: Tape) -> Int {
+    return match xs.node {
+        Reading::Tick(x, t) -> (total(t) + (x & 15)) % 97,
+        Reading::Done -> 0,
+        Reading::Fault(n) -> 0,
+    };
+}
+fn advance(xs: Tape, m: Int) -> Int { return (m + total(xs)) % 97; }
+fn meter(xs: Tape) -> Int { return walk(xs, 7); }
+fn closing(xs: Tape) -> Int { return advance(xs, 7); }
+fn settle(xs: Tape, m: Int, fee: Int) -> Int {
+    return match xs.node {
+        Reading::Tick(x, t) -> settle(t, (m + (x & 15)) % 97, fee),
+        Reading::Done -> m + fee,
+        Reading::Fault(n) -> n,
+    };
+}
+fn report(xs: Tape, end: Int, fee: Int) -> Int {
+    return match xs.node {
+        Reading::Tick(x, t) -> report(t, end, fee),
+        Reading::Done -> end + fee,
+        Reading::Fault(n) -> n,
+    };
+}
+fn billed(xs: Tape, m: Int, fee: Int) -> Int { return report(xs, walk(xs, m), fee); }
+fn charge(j: Job) -> Int {
+    return match j.node {
+        Ticket::Void -> -1,
+        Ticket::Book(fee, xs) -> settle(xs, 7, fee),
+    };
+}
+fn due(j: Job) -> Int {
+    return match j.node {
+        Ticket::Void -> -1,
+        Ticket::Book(fee, xs) -> report(xs, closing(xs), fee),
+    };
+}
+group meters = { meter };
+group settlements = { settle };
+group charges = { charge };
+claims {
+    dueAmount: require refines(all charges, due);
+    reading: require refines(all meters, closing);
+    billedAmount: require refines(all settlements, billed);
+}
+fn main() {
+    let done = Tape { };
+    let xs = Tape { node: Reading::Tick(31, done) };
+    std::test::assert(charge(Job { node: Ticket::Book(3, xs) }) == 25, "balance");
+    let stop = Tape { node: Reading::Fault(510) };
+    std::test::assert(charge(Job { node: Ticket::Book(3, stop) }) == 510, "fault");
+}

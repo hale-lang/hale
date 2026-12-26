@@ -1,0 +1,147 @@
+import "./deflate" as wire {
+    Octets, Item, Output, ResultCode, Envelope, Field,
+    expand, framedBlock, inspect, aStep, bStep, digest, status, totalBytes
+};
+
+// Each byte contributes to the low sum once and to the high sum
+// once per byte of its inclusive suffix. Count only emitted words.
+fn lengthResidue(xs: Output) -> Int {
+    return match xs.node {
+        ResultCode::Byte(x, t) -> (1 + lengthResidue(t)) % 65521,
+        ResultCode::End -> 0,
+        ResultCode::Short -> 0,
+        ResultCode::Header -> 0,
+        ResultCode::Reserved -> 0,
+        ResultCode::Distance -> 0,
+        ResultCode::Full -> 0,
+        ResultCode::Checksum -> 0,
+        ResultCode::Dictionary -> 0,
+        ResultCode::Trailing -> 0,
+        ResultCode::Length -> 0,
+    };
+}
+fn octetSum(xs: Output) -> Int {
+    return match xs.node {
+        ResultCode::Byte(x, t) -> ((x & 255) + octetSum(t)) % 65521,
+        ResultCode::End -> 0,
+        ResultCode::Short -> 0,
+        ResultCode::Header -> 0,
+        ResultCode::Reserved -> 0,
+        ResultCode::Distance -> 0,
+        ResultCode::Full -> 0,
+        ResultCode::Checksum -> 0,
+        ResultCode::Dictionary -> 0,
+        ResultCode::Trailing -> 0,
+        ResultCode::Length -> 0,
+    };
+}
+fn weightedSum(xs: Output) -> Int {
+    return match xs.node {
+        ResultCode::Byte(x, t) -> (weightedSum(t) + (1 + lengthResidue(t)) * (x & 255)) % 65521,
+        ResultCode::End -> 0,
+        ResultCode::Short -> 0,
+        ResultCode::Header -> 0,
+        ResultCode::Reserved -> 0,
+        ResultCode::Distance -> 0,
+        ResultCode::Full -> 0,
+        ResultCode::Checksum -> 0,
+        ResultCode::Dictionary -> 0,
+        ResultCode::Trailing -> 0,
+        ResultCode::Length -> 0,
+    };
+}
+fn combined(xs: Output, a: Int, b: Int) -> Int {
+    return digest((a + octetSum(xs)) % 65521,
+        (b + a * lengthResidue(xs) + weightedSum(xs)) % 65521);
+}
+fn weightedTrailer(xs: Output) -> Int { return combined(xs, 1, 0); }
+
+// This traversal uses the same state updates as the imported reader.
+// Its seeded result must agree with the weighted formula above.
+fn running(xs: Output, a: Int, b: Int) -> Int {
+    return match xs.node {
+        ResultCode::Byte(x, t) -> running(t, aStep(a, x), bStep(b, a, x)),
+        ResultCode::End -> digest(a, b),
+        ResultCode::Short -> digest(a, b),
+        ResultCode::Header -> digest(a, b),
+        ResultCode::Reserved -> digest(a, b),
+        ResultCode::Distance -> digest(a, b),
+        ResultCode::Full -> digest(a, b),
+        ResultCode::Checksum -> digest(a, b),
+        ResultCode::Dictionary -> digest(a, b),
+        ResultCode::Trailing -> digest(a, b),
+        ResultCode::Length -> digest(a, b),
+    };
+}
+fn seeded(xs: Output) -> Int { return running(xs, 1, 0); }
+
+// A supplied trailer is relevant only after successful expansion.
+// Preserve every word, even before an earlier terminal failure.
+fn finish(xs: Output, sum: Int, w: Int) -> Output {
+    return match xs.node {
+        ResultCode::End -> if sum == w { Output { node: ResultCode::End } }
+        else { Output { node: ResultCode::Checksum } },
+        ResultCode::Byte(x, t) -> Output { node: ResultCode::Byte(x, finish(t, sum, w)) },
+        ResultCode::Short -> Output { node: ResultCode::Short },
+        ResultCode::Header -> Output { node: ResultCode::Header },
+        ResultCode::Reserved -> Output { node: ResultCode::Reserved },
+        ResultCode::Distance -> Output { node: ResultCode::Distance },
+        ResultCode::Full -> Output { node: ResultCode::Full },
+        ResultCode::Checksum -> Output { node: ResultCode::Checksum },
+        ResultCode::Dictionary -> Output { node: ResultCode::Dictionary },
+        ResultCode::Trailing -> Output { node: ResultCode::Trailing },
+        ResultCode::Length -> Output { node: ResultCode::Length },
+    };
+}
+fn reported(xs: Output, w: Int, a: Int, b: Int) -> Output {
+    return finish(xs, running(xs, a, b), w);
+}
+fn outcome(xs: Output, w: Int) -> Output { return finish(xs, weightedTrailer(xs), w); }
+group checkers = { inspect };
+group updates = { seeded };
+claims {
+    account: require refines(all updates, weightedTrailer);
+    statusLaw: require refines(all checkers, reported);
+}
+
+// Compare inspection inside the envelope, including every non-body case.
+fn reportedPayload(p: Envelope) -> Output {
+    return match p.node {
+        Field::Missing -> Output { node: ResultCode::Short },
+        Field::Pending(n, w) -> Output { node: ResultCode::Short },
+        Field::Invalid -> Output { node: ResultCode::Header },
+        Field::Preset -> Output { node: ResultCode::Dictionary },
+        Field::Body(body, w, window) -> outcome(
+            expand(framedBlock(body), Octets { node: Item::End }, window),
+            w,
+        ),
+    };
+}
+
+group unpacked = { payloadSpec };
+claims { inspected: require refines(all unpacked, reportedPayload); }
+
+fn payloadSpec(p: Envelope) -> Output {
+    return match p.node {
+        Field::Missing -> Output { node: ResultCode::Short },
+        Field::Pending(n, w) -> Output { node: ResultCode::Short },
+        Field::Invalid -> Output { node: ResultCode::Header },
+        Field::Preset -> Output { node: ResultCode::Dictionary },
+        Field::Body(body, w, window) -> inspect(
+            expand(framedBlock(body), Octets { node: Item::End }, window),
+            w,
+            1,
+            0,
+        ),
+    };
+}
+
+fn main() {
+    let empty = Output { node: ResultCode::End };
+    let failure = Output { node: ResultCode::Distance };
+    let partial = Output { node: ResultCode::Byte(511, failure) };
+    std::test::assert(status(outcome(empty, 1)) == 0, "empty");
+    std::test::assert(status(outcome(empty, 0)) == 6, "incorrect trailer");
+    std::test::assert(status(outcome(partial, 0)) == 4, "distance before checksum");
+    std::test::assert(totalBytes(outcome(partial, 0)) == 511, "original word");
+}

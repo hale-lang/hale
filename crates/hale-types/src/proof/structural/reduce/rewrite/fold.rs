@@ -463,6 +463,26 @@ pub(super) fn multi(
     let mut seen = reachable_callees(ir, &base_outer.left);
     seen.extend(reachable_callees(ir, &base_outer.right));
 
+    // A case split on a nonrecursive sum needs no induction hypothesis.
+    // It can compare a consumer with its result builder and then check
+    // a summary exposed inside that builder. Only match a direct call
+    // when it is an actual case result or exposed by an earlier step.
+    let mut arms = BTreeSet::new();
+    if ir.families[family]
+        .variants
+        .iter()
+        .all(|(_, fs)| !fs.contains(&Sort::Data(family)))
+    {
+        for endpoint in [&base_outer.left, &base_outer.right] {
+            if let Apply(f, _) = endpoint {
+                if let Ok(Equations::Cases(rows)) = &ir.functions[*f].equations {
+                    for row in rows {
+                        results(row, &mut arms);
+                    }
+                }
+            }
+        }
+    }
     let mut pool = Vec::new();
     for &(entry, reference) in hints {
         if entry == target
@@ -485,10 +505,9 @@ pub(super) fn multi(
         let Apply(head, lhs_args) = &helper.left else {
             continue;
         };
-        if !matches!(lhs_args.first(), Some(Apply(..)))
-            || !seen.contains(head)
-            || helper.left == helper.right
-        {
+        let composed = matches!(lhs_args.first(), Some(Apply(..))) && seen.contains(head);
+        let direct = !arms.is_empty() && matches!(lhs_args.first(), Some(Slot(0)));
+        if (!composed && !direct) || helper.left == helper.right {
             continue;
         }
         let Ok(Equations::Cases(rows)) = &ir.functions[*head].equations else {
@@ -506,7 +525,7 @@ pub(super) fn multi(
             && lhs_args
                 .iter()
                 .any(|arg| matches!(arg, Apply(inner, _) if !rhs_reach.contains(inner)));
-        if !eliminates_head && !peels_arg {
+        if !eliminates_head && !(composed && peels_arg) {
             continue;
         }
         if pool
@@ -546,13 +565,25 @@ pub(super) fn multi(
             if chosen_indices.contains(&idx) {
                 continue;
             }
-            // Keep step rewrite rules pairwise acyclic in Lean `simp`.
+            // A later equation in a case split may consume a call
+            // exposed by an earlier one. Reject every edge back to
+            // an earlier head so the resulting simp rules are acyclic.
             if chosen_indices.iter().any(|&prev| {
                 let p = &pool[prev];
                 (p.head != cand.head
-                    && (p.rhs_reach.contains(&cand.head) || cand.rhs_reach.contains(&p.head)))
+                    && (cand.rhs_reach.contains(&p.head)
+                        || (arms.is_empty() && p.rhs_reach.contains(&cand.head))))
                     || p.left == cand.left
             }) {
+                continue;
+            }
+            let direct = matches!(&cand.left, Apply(_, args) if args.first() == Some(&Slot(0)));
+            if direct
+                && !arms.contains(&cand.head)
+                && !chosen_indices
+                    .iter()
+                    .any(|&i| pool[i].rhs_reach.contains(&cand.head))
+            {
                 continue;
             }
             let mut trial_outer = fresh_outer();
