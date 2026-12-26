@@ -26,6 +26,20 @@ inductive Runs (body : Bodies Req) : {A : Type} → Code Req A → A → Prop wh
   | no {A} {p : Prop} {a b : Code Req A} {v}
       (test : ¬ p) (run : Runs body b v) : Runs body (.guard p a b) v
 
+/-- Evaluating the expression reaches this call. A later part of an
+    expression is reached only with the value the earlier part has. -/
+inductive Makes (body : Bodies Req) : {A : Type} → Code Req A → (Σ A : Type, Req A) → Prop where
+  | call {A} (r : Req A) : Makes body (.call r) ⟨A,r⟩
+  | inside {A} {r : Req A} {q} (m : Makes body (body A r) q) : Makes body (.call r) q
+  | first {A B} {c : Code Req A} {k : A → Code Req B} {q} (m : Makes body c q) :
+      Makes body (.bind c k) q
+  | next {A B} {c : Code Req A} {k : A → Code Req B} {x q}
+      (run : Runs body c x) (m : Makes body (k x) q) : Makes body (.bind c k) q
+  | yes {A} {p : Prop} {a b : Code Req A} {q} (test : p) (m : Makes body a q) :
+      Makes body (.guard p a b) q
+  | no {A} {p : Prop} {a b : Code Req A} {q} (test : ¬ p) (m : Makes body b q) :
+      Makes body (.guard p a b) q
+
 variable {body : Bodies Req} {A : Type}
 
 theorem Runs.select {p : Prop} [Decidable p] {a b : Code Req A} {v w : A}

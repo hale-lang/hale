@@ -1,0 +1,66 @@
+// A recorder advances a wrapping phase toward the pause mark.
+type Feed { next: Reading = Reading::End; }
+type Reading = enum { End, Tick(Int, Feed), Adjust(Int, Feed) };
+type Journal { lines: Line = Line::None; }
+type Line = enum { None, Note(Int, Journal) };
+
+fn note(value: Int, old: Journal) -> Journal {
+    return Journal { lines: Line::Note(value, old) };
+}
+fn retain(log: Journal, phase: Int) -> Journal {
+    return match log.lines {
+        Line::None -> Journal { lines: Line::None },
+        Line::Note(x, tail) -> if phase == 17 {
+            Journal { lines: Line::None }
+        } else {
+            if phase + 1 == 17 {
+                Journal { lines: Line::None }
+            } else {
+                note(x, retain(tail, phase + 1))
+            }
+        },
+    };
+}
+fn record(value: Int, old: Journal, mode: Int) -> Journal {
+    return if mode == 17 { Journal { lines: Line::None } } else {
+        note(value + 1, retain(old, mode))
+    };
+}
+fn scan(feed: Feed, mode: Int, old: Journal) -> Journal {
+    return match feed.next {
+        Reading::End -> old,
+        Reading::Tick(x, rest) -> scan(rest, mode, record(x, old, mode)),
+        Reading::Adjust(x, rest) -> scan(rest, mode, record(x & 127, old, mode)),
+    };
+}
+fn journal(feed: Feed, mode: Int) -> Journal {
+    return scan(feed, mode, Journal { lines: Line::None });
+}
+fn collect(feed: Feed, mode: Int, old: Journal) -> Journal {
+    return match feed.next {
+        Reading::End -> old,
+        Reading::Tick(x, rest) -> collect(rest, mode, if mode == 17 {
+            Journal { lines: Line::None }
+        } else {
+            Journal { lines: Line::Note(x + 1, retain(old, mode)) }
+        }),
+        Reading::Adjust(x, rest) -> collect(rest, mode, if mode == 17 {
+            Journal { lines: Line::None }
+        } else {
+            Journal { lines: Line::Note((x & 127) + 1, retain(old, mode)) }
+        }),
+    };
+}
+fn reference(feed: Feed, mode: Int) -> Journal {
+    return collect(feed, mode, Journal { lines: Line::None });
+}
+group scans = { journal };
+claims { readings: require refines(all scans, reference); }
+fn first(log: Journal) -> Int {
+    return match log.lines { Line::None -> 0, Line::Note(x, rest) -> x, };
+}
+fn main() {
+    let tail = Feed { next: Reading::Adjust(12, Feed { next: Reading::End }) };
+    let batch = Feed { next: Reading::Tick(44, tail) };
+    println(first(journal(batch, 13)) + first(journal(batch, 16)) + first(journal(batch, 17)));
+}

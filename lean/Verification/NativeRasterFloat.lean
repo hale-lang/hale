@@ -205,19 +205,22 @@ def sysFloat (base : Nat) (data : List (Nat × Nat × Nat)) (fetch : Nat → Opt
     (pc : Nat) (s : State) (f : Floats) : Option FStep := do
   let b0 ← fetch pc
   -- The prefix: the opcode map, the operand-size bit, the extensions of
-  -- the two register fields, the first source and the operand kind.
-  let (map, wide, extR, extB, first, pp, at_) ←
+  -- the two register fields, the first source, the vector length and the
+  -- operand kind.
+  let (map, wide, extR, extB, first, long, pp, at_) ←
     if b0 == 0xc5 then do
       let b1 ← fetch (pc+1)
-      pure (1, false, b1 / 128 == 0, false, 15 - b1 / 8 % 16, b1 % 4, pc+2)
+      pure (1, false, b1 / 128 == 0, false, 15 - b1 / 8 % 16, b1 / 4 % 2 == 1, b1 % 4, pc+2)
     else if b0 == 0xc4 then do
       let b1 ← fetch (pc+1)
       let b2 ← fetch (pc+2)
       -- An index register is not used by these forms.
       guard (b1 / 64 % 2 == 1)
       pure (b1 % 32, b2 / 128 == 1, b1 / 128 == 0, b1 / 32 % 2 == 0, 15 - b2 / 8 % 16,
-        b2 % 4, pc+3)
+        b2 / 4 % 2 == 1, b2 % 4, pc+3)
     else none
+  -- Every form read here is a 128-bit one: a 256-bit encoding is not.
+  guard (!long)
   let op ← fetch at_
   let m ← fetch (at_+1)
   let reg := m / 8 % 8 + (if extR then 8 else 0)
@@ -232,15 +235,19 @@ def sysFloat (base : Nat) (data : List (Nat × Nat × Nat)) (fetch : Nat → Opt
       pure (Operand.rip (HaleTrace.signed d 32), at_+6)
     else none
   -- The number at the operand. `extra` is how many immediate bytes
-  -- follow it, which a displacement from the instruction's end counts.
-  let value (extra : Nat) : Option Fv :=
+  -- follow it, which a displacement from the instruction's end counts,
+  -- and `width` how many bytes the instruction reads there: all of them
+  -- have to be read-only bytes of the image. A frame slot is eight.
+  let value (extra : Nat) (width : Nat := 8) : Option Fv :=
     match operand with
     | .reg r => f.read r
-    | .slot o => f.load s o
+    | .slot o => do
+      guard (width == 8)
+      f.load s o
     | .rip d => do
       let a := ((base + after + extra : Nat) : Int) + d
       guard (a ≥ 0)
-      let (b, _, v) ← data.find? fun e => e.1 ≤ a.toNat && a.toNat + 8 ≤ e.1 + e.2.1
+      let (b, _, v) ← data.find? fun e => e.1 ≤ a.toNat && a.toNat + width ≤ e.1 + e.2.1
       return .lit (← HaleRound.ofBits ((v >>> (8 * (a.toNat - b))) % 2^64))
   if map == 1 && pp == 3 then
     -- VADDSD, VMULSD, VSUBSD, VDIVSD.
@@ -299,9 +306,11 @@ def sysFloat (base : Nat) (data : List (Nat × Nat × Nat)) (fetch : Nat → Opt
     return .go after {s with flags := none, carry := none} {f with compared}
   if map == 3 && pp == 1 && op == 0x4b then
     -- VBLENDVPD: the operand where the outcome held, the first source
-    -- elsewhere.
+    -- elsewhere. W is 0 in its only encoding, and a memory operand is
+    -- sixteen bytes.
+    guard (!wide)
     let no ← f.read first
-    let yes ← value 1
+    let yes ← value 1 16
     let (closed, low, high) ← f.masks.lookup ((← fetch after) / 16)
     return .go (after+1) s (f.set reg (.pick closed low high yes no))
   none
@@ -477,10 +486,15 @@ def floatCell (a : Arch) (im : Image) (draw : Int) (bound count : Nat)
   -- What the cell writes above its stack pointer: the slots of its
   -- frame. A frame whose address a call could have is not read here.
   guard (!s.exposed)
-  let writes : List (Int × Nat) :=
-    (s.frame.filter fun e => !initial.frame.contains e).map (fun e => (e.1 - depth, e.2.1)) ++
-      f.frame.map fun e => (e.1 - depth, 8)
-  guard (writes.all fun w => decide (w.1 ≥ 0))
+  -- Every slot the cell held or stored on the way, kept where a later
+  -- store or a raise of the stack pointer took it out of the frame; a
+  -- slot it was given counts too. Of a slot that reaches below its stack
+  -- pointer, the part above it: below, the call it makes forgets all.
+  let held : List (Int × Nat) := (s.frame.map fun e => (e.1, e.2.1)) ++
+    f.frame.map (fun e => (e.1, 8)) ++ f.wrote
+  let writes : List (Int × Nat) := held.filterMap fun (o, n) =>
+    if o ≥ depth then some (o - depth, n)
+    else if o + n > depth then some (0, (o + n - depth).toNat) else none
   return ⟨shades, sum, scale, offset, reads, kept, span, format.toNat, leave, floats, slotReads,
     writes⟩
 

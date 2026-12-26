@@ -90,3 +90,87 @@ example :
         (tidy ((sys []).arch (image guarded)) {sp := depth}) {} 0).map
       fun (p, s, _, _) => (p, s.get 0)) = some (7, .lit 0) := by
   decide +kernel
+
+/-! The flags are one register for integer and floating-point
+instructions. After VUCOMISD and an instruction that writes the flags in
+a way the reader does not follow (SAR), the conditional jump reads
+neither: the reading of the cell refuses. Without the SAR it is a branch
+on the numbers compared. -/
+
+-- VUCOMISD XMM1,XMM0; SAR RDX,1; JAE +0; CALL
+private def shifted : List Nat :=
+  [0xc5, 0xf9, 0x2e, 0xc8, 0x48, 0xd1, 0xfa, 0x73, 0x00, 0xe8, 0, 0, 0, 0]
+-- VUCOMISD XMM1,XMM0; JAE +0; CALL
+private def compared : List Nat :=
+  [0xc5, 0xf9, 0x2e, 0xc8, 0x73, 0x00, 0xe8, 0, 0, 0, 0]
+
+example :
+    (reach ((sys []).arch (image shifted)) [] none 16 0
+      (tidy ((sys []).arch (image shifted)) {sp := depth}) {} 0).isNone = true := by
+  decide +kernel
+example :
+    ((reach ((sys []).arch (image compared)) [] none 16 0
+      (tidy ((sys []).arch (image compared)) {sp := depth}) {} 0).map (·.1)) = some 6 := by
+  decide +kernel
+
+/-! A number a cell stores to the frame stays counted as written after a
+narrower integer store takes its slot, and a slot left below the stack
+pointer is gone. A call the cell makes with the stack pointer above the
+one it started with is refused: the callee would write the frame. -/
+
+-- VMOVSD [RSP+8],XMM0; MOV DWORD PTR [RSP+8],1; CALL
+private def narrowed64 : List Nat :=
+  [0xc5, 0xfb, 0x11, 0x44, 0x24, 0x08, 0xc7, 0x44, 0x24, 0x08, 1, 0, 0, 0, 0xe8, 0, 0, 0, 0]
+-- VMOVSD [RSP+8],XMM0; ADD RSP,16; CALL
+private def raised : List Nat :=
+  [0xc5, 0xfb, 0x11, 0x44, 0x24, 0x08, 0x48, 0x83, 0xc4, 0x10, 0xe8, 0, 0, 0, 0]
+
+example :
+    ((reach ((sys []).arch (image narrowed64)) [] none 16 0
+      (tidy ((sys []).arch (image narrowed64)) {sp := depth}) {} 0).map
+      fun (p, _, f, _) => (p, f.frame.isEmpty, f.wrote.contains (depth + 8, 8))) =
+      some (14, true, true) := by
+  decide +kernel
+example :
+    ((reach ((sys []).arch (image raised)) [] none 16 0
+      (tidy ((sys []).arch (image raised)) {sp := depth}) {} 0).map
+      fun (p, _, f, _) => (p, f.frame.isEmpty)) = some (10, true) := by
+  decide +kernel
+example :
+    (body ((sys []).arch (image raised)) (image raised) 0 4 0 [] 0 [] (· == 4111) []).isNone = true := by
+  decide +kernel
+
+/-! The VEX forms are 128-bit ones. A 256-bit VMOVDDUP is not read, nor
+is VBLENDVPD with W set, with a frame slot as its operand, or with
+fewer than the sixteen read-only bytes its memory operand is. -/
+
+private def fetchOf (code : List Nat) (i : Nat) : Option Nat := code[i]?
+private def masked : Floats := {masks := [(3, true, .lit 0, .lit 1)]}
+private def twoLanes : List (Nat × Nat × Nat) :=
+  [(4362, 16, 0x3ff0000000000000 + 2^64 * 0x4000000000000000)]
+private def oneLane : List (Nat × Nat × Nat) := [(4362, 8, 0x3ff0000000000000)]
+
+-- VMOVDDUP XMM0,XMM1, and the same with L set.
+example : (sysFloat 4096 [] (fetchOf [0xc5, 0xfb, 0x12, 0xc1]) 0 {} {}).isSome = true := by
+  decide +kernel
+example : (sysFloat 4096 [] (fetchOf [0xc5, 0xff, 0x12, 0xc1]) 0 {} {}).isNone = true := by
+  decide +kernel
+-- VBLENDVPD XMM0,XMM1,XMM2,XMM3, and the same with W set.
+example : (sysFloat 4096 [] (fetchOf [0xc4, 0xe3, 0x71, 0x4b, 0xc2, 0x30]) 0 {} masked).isSome = true := by
+  decide +kernel
+example : (sysFloat 4096 [] (fetchOf [0xc4, 0xe3, 0xf1, 0x4b, 0xc2, 0x30]) 0 {} masked).isNone = true := by
+  decide +kernel
+-- VBLENDVPD XMM0,XMM1,[RSP+8],XMM3.
+example :
+    (sysFloat 4096 [] (fetchOf [0xc4, 0xe3, 0x71, 0x4b, 0x44, 0x24, 0x08, 0x30]) 0 {sp := depth}
+      masked).isNone = true := by
+  decide +kernel
+-- VBLENDVPD XMM0,XMM1,[RIP+0x100],XMM3, over sixteen bytes and over eight.
+example :
+    (sysFloat 4096 twoLanes (fetchOf [0xc4, 0xe3, 0x71, 0x4b, 0x05, 0, 1, 0, 0, 0x30]) 0 {}
+      masked).isSome = true := by
+  decide +kernel
+example :
+    (sysFloat 4096 oneLane (fetchOf [0xc4, 0xe3, 0x71, 0x4b, 0x05, 0, 1, 0, 0, 0x30]) 0 {}
+      masked).isNone = true := by
+  decide +kernel

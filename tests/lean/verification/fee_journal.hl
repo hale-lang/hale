@@ -1,0 +1,56 @@
+// A journal stores deltas after a version word, followed by the closing
+// balance with charges and the number of entries.
+type Journal { node: Line = Line::End; }
+type Line = enum { End, Delta(Int, Journal) };
+
+fn push(x: Int, xs: Journal) -> Journal { return Journal { node: Line::Delta(x, xs) }; }
+fn seal(fee: Int, balance: Int, count: Int, tax: Int) -> Journal {
+    return push(balance + fee + tax, push(count, Journal { node: Line::End }));
+}
+
+fn writeLines(xs: Journal, fee: Int, balance: Int, count: Int, tax: Int) -> Journal {
+    return match xs.node {
+        Line::End -> seal(fee, balance, count, tax),
+        Line::Delta(x, rest) -> push(x, writeLines(rest, fee, balance + x, count + 1, tax)),
+    };
+}
+
+fn archive(xs: Journal, tax: Int) -> Journal { return push(9, writeLines(xs, 7, 11, 0, tax)); }
+fn readLines(xs: Journal, phase: Int) -> Journal {
+    return match xs.node {
+        Line::End -> Journal { node: Line::End },
+        Line::Delta(x, rest) -> if phase == 0 {
+            readLines(rest, 1)
+        } else {
+            Journal { node: Line::Delta(x, readLines(rest, 1)) }
+        },
+    };
+}
+
+fn unseal(xs: Journal) -> Journal { return readLines(xs, 0); }
+fn posted(xs: Journal, tax: Int) -> Journal { return unseal(archive(xs, tax)); }
+
+fn ledger(xs: Journal, balance: Int, count: Int, tax: Int) -> Journal {
+    return match xs.node {
+        Line::End -> push(balance + 7 + tax, push(count, Journal { node: Line::End })),
+        Line::Delta(x, rest) -> push(x, ledger(rest, balance + x, count + 1, tax)),
+    };
+}
+fn reference(xs: Journal, tax: Int) -> Journal { return ledger(xs, 11, 0, tax); }
+
+group entries = { posted };
+claims {
+    receipt: require refines(all entries, reference);
+}
+
+fn total(xs: Journal) -> Int {
+    return match xs.node {
+        Line::End -> 0,
+        Line::Delta(x, rest) -> x + total(rest),
+    };
+}
+fn main() {
+    let end = Journal { node: Line::End };
+    let sample = push(17, push(6, end));
+    println(total(posted(sample, 1)));
+}

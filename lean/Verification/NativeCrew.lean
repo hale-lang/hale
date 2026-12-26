@@ -504,8 +504,8 @@ def once (a : Arch) (f : Forms) (im : Image) (c : Calls) (l : Loop) (enter : Nat
     Option (Stop (State × Floats)) := do
   -- A cell starts with the numbers of its loop: a constant, a caller's
   -- number, or an input. One it reads that is none of them is refused.
-  let (p,s,fl,_) ← Native.drawn a im c.draw c.bound c.draws [] (· == c.send) (c.draws+1) 0 enter
-    l.state l.numbers 0
+  let (p,s,fl,_) ← Native.drawn a im c.draw c.bound c.draws [] (· == c.send) l.state.sp (c.draws+1) 0
+    enter l.state l.numbers 0
   let (_,next) ← a.call p
   let argument := fun i => fold (s.get (f.arguments.getD i 99))
   guard (argument 1 == .lit c.subject)

@@ -326,6 +326,11 @@ structure Floats where
   -- the slot's number when the reading began, in a reading that is not
   -- open: one instruction run on the machine.
   slots : Bool := false
+  -- Every slot of the frame, by offset and width, that the reading has
+  -- written or the integer side has held: what a cell may have changed
+  -- above its stack pointer, kept even where a later store or a raise
+  -- of the stack pointer takes a slot out of `frame`.
+  wrote : List (Int × Nat) := []
   deriving DecidableEq, Repr
 
 /-- A register's number. One that holds a comparison's outcome, one a
@@ -557,6 +562,7 @@ def joinFloat (a : Arch) (closed : Bool) (l r : Fv) (x : State) (fx : Floats) (y
     pure (o, fjoined closed l r u v)
   return ({x with flags := none, carry := none, lanes := []},
     {fx with regs, frame, masks,
+             wrote := fy.wrote.foldl (fun w e => if w.contains e then w else e :: w) fx.wrote,
              lost := (fx.lost ++ fy.lost ++ gone).eraseDups,
              compared := if fx.compared == fy.compared then fx.compared else none})
 
@@ -566,6 +572,8 @@ def joinFloat (a : Arch) (closed : Bool) (l r : Fv) (x : State) (fx : Floats) (y
     quiet call on one side only, has none after. -/
 def Floats.meet (x y : Floats) : Option Floats := do
   guard (x.open_ == y.open_ && x.dropped == y.dropped && x.slots == y.slots)
+  -- The slots either side wrote, which only grow.
+  let wrote := y.wrote.foldl (fun w e => if w.contains e then w else e :: w) x.wrote
   if x == y then return x
   -- Comparison outcomes and vector lanes stay only where both sides have
   -- the same.
@@ -588,7 +596,7 @@ def Floats.meet (x y : Floats) : Option Floats := do
   let frame := x.frame.filter fun e => y.frame.contains e
   let compared := if x.compared == y.compared then x.compared else none
   return {x with regs := regs, frame := frame, lost := lost, masks := masks,
-                 compared := compared, lanes := lanes}
+                 compared := compared, lanes := lanes, wrote := wrote}
 
 /-- How a comparison of two literal numbers comes out. -/
 def decided (closed : Bool) : Fv → Fv → Option Bool
@@ -616,7 +624,7 @@ def Floats.store (f : Floats) (s : State) (o : Int) (v : Fv) : Option (State × 
   guard (clear o s.frame true)
   guard (f.frame.all fun e => e.1 == o || o + 8 ≤ e.1 || e.1 + 8 ≤ o)
   pure ({s with frame := s.frame.filter (·.1 != o)},
-    {f with frame := (o, v) :: f.frame.filter (·.1 != o)})
+    {f with frame := (o, v) :: f.frame.filter (·.1 != o), wrote := (o, 8) :: f.wrote})
 
 /-- A floating-point load of eight bytes from the frame slot at `o`: the
     number this reading stored there, the bits of the word the integer
@@ -636,13 +644,28 @@ def Floats.load (f : Floats) (s : State) (o : Int) : Option Fv := do
       guard (f.frame.all fun e => o + 8 ≤ e.1 || e.1 + 8 ≤ o)
       pure (.slot (o - depth))
 
-/-- The floating-point side after an integer instruction: a slot the
-    integer side wrote is its own from then on. A floating-point store
-    leaves no slot of the integer side on its bytes, so a slot of the
-    integer side that meets a floating-point one is newer. -/
+/-- The floating-point side after an integer instruction.
+    - The instruction may have written the flags, which the integer and
+      floating-point sides share, so no comparison of numbers is known
+      from then on.
+    - A slot the integer side wrote is its own from then on. A
+      floating-point store leaves no slot of the integer side on its
+      bytes, so a slot of the integer side that meets a floating-point
+      one is newer.
+    - A slot below the stack pointer is gone: anything may write there.
+    - Every slot the integer side holds is counted as written, so what a
+      cell changed is still known after a later store or a raise of the
+      stack pointer takes the slot away. -/
 def Floats.written (f : Floats) (s' : State) : Floats :=
-  if f.frame.isEmpty then f else
-  {f with frame := f.frame.filter fun (o, _) => s'.frame.all fun e => o + 8 ≤ e.1 || e.1 + e.2.1 ≤ o}
+  let held := s'.frame.map fun e => (e.1, e.2.1)
+  let wrote := held.foldl (fun w e => if w.contains e then w else e :: w) f.wrote
+  {f with compared := none, wrote,
+          frame := f.frame.filter fun (o, _) =>
+            o ≥ s'.sp && s'.frame.all fun e => o + 8 ≤ e.1 || e.1 + e.2.1 ≤ o}
+
+/-- The first side, with the slots either side wrote. -/
+def Floats.union (x y : Floats) : Floats :=
+  {x with wrote := y.wrote.foldl (fun w e => if w.contains e then w else e :: w) x.wrote}
 
 /-- The end of the highest slot in a state's frame, in bytes above the
     cell's stack pointer. -/
@@ -802,10 +825,11 @@ structure Cell where
   writes : Option (List (Int × Nat)) := none
 
 /-- The floating-point side after a call: as `called`, and a frame whose
-    address a call could have loses its numbers. -/
+    address a call could have loses its numbers. A slot below the stack
+    pointer is the callee's. -/
 def Floats.calledWith (f : Floats) (s : State) (keep : List Nat) (count : Nat) : Floats :=
   let g := f.called keep count
-  if s.exposed then {g with frame := []} else g
+  if s.exposed then {g with frame := []} else {g with frame := g.frame.filter (·.1 ≥ s.sp)}
 
 /-- The draws of a cell, from a place to the call that prints. Each draw
     is a call of the draw routine with the bound as its argument. A
@@ -816,7 +840,7 @@ def Floats.calledWith (f : Floats) (s : State) (keep : List Nat) (count : Nat) :
     gives the list to account for. `ends` says which call ends the
     cell, once all its draws are made. -/
 def drawn (a : Arch) (im : Image) (draw : Int) (bound count : Nat) (quiet : List Int)
-    (ends : Int → Bool) :
+    (ends : Int → Bool) (entry : Int) :
     Nat → Nat → Nat → State → Floats → Nat → Option (Nat × State × Floats × Nat)
   | 0, _, _, _, _, _ => none
   | fuel+1, k, pc, s, f, top =>
@@ -826,12 +850,16 @@ def drawn (a : Arch) (im : Image) (draw : Int) (bound count : Nat) (quiet : List
       match a.call p with
       | none => none
       | some (target, next) =>
+        -- A call writes below the stack pointer it is given. Above the
+        -- one the cell started with, that is the frame a cell is held
+        -- to leave.
+        if s.sp > entry then none else
         if target == draw then
           if k < count && fold (s.get a.first) == .lit bound then
             let regs := (List.range a.registers).map fun r =>
               (r, if r == 0 then HaleTrace.Term.arg (drawAt k)
                   else if a.keep.contains r then s.get r else .fresh (64*k + r))
-            drawn a im draw bound count quiet ends fuel (k+1) next
+            drawn a im draw bound count quiet ends entry fuel (k+1) next
               {s with regs, flags := none, carry := none, lanes := []}
               (f.calledWith s a.floatKeep a.floatCount) top
           else none
@@ -842,7 +870,7 @@ def drawn (a : Arch) (im : Image) (draw : Int) (bound count : Nat) (quiet : List
           let regs := (List.range a.registers).map fun r =>
             (r, if a.keep.contains r then s.get r
                 else .fresh (64 * (count + 1 + s.site) + r))
-          drawn a im draw bound count quiet ends fuel k next
+          drawn a im draw bound count quiet ends entry fuel k next
             {s with regs, flags := none, carry := none, lanes := [], site := s.site + 1}
             (f.calledWith s a.floatKeep a.floatCount) top
         else none
@@ -869,7 +897,8 @@ def body (a : Arch) (im : Image) (draw : Int) (bound count : Nat) (pins : List (
     (enter : Nat) (quiet : List Int) (ends : Int → Bool) (slots : List (Nat × Nat × Nat))
     (floats : Floats := {}) : Option (Nat × State × Floats × Nat) :=
   let initial := entered a pins slots
-  drawn a im draw bound count quiet ends (count + 257) 0 enter initial floats (extent initial)
+  drawn a im draw bound count quiet ends initial.sp (count + 257) 0 enter initial floats
+    (extent initial)
 
 /-- Read the cell at `enter`, which ends in the print of its line.
     `pins` are the registers read as addresses of the image. -/
@@ -1158,6 +1187,9 @@ def floatOn (stack : Nat) (a : Arch) (im : Image) (s : CPU) (fl : Floats) :
     let stored := fl''.frame.map fun (o, v) => (o - depth, v)
     let world := storeNumbers s.world sp stored
     let s := written.foldl (fun c (r, v) => c.put r v) {s with pc := im.start + next, world}
+    -- A comparison of numbers writes the flags the integer side reads:
+    -- no comparison of words is known after it.
+    let s := if fl''.compared.isSome then {s with order := none, equalityOnly := false} else s
     return (s, {fl'' with frame := [], slots := false})
   | .fork closed l r taken fall _ fl' =>
     let x ← l.number stack s fl
@@ -1219,8 +1251,9 @@ def start (t : Target) (im : Image) (enter : Nat) :
       | none => match t.floatFrame im s fl with
         | some (s, fl) => start t im enter fuel s fl lines
         | none =>
+          -- An integer instruction may write the flags both sides share.
           match (t.step im s).orElse fun _ => wordsOn a im s with
-          | some s => start t im enter fuel s fl lines
+          | some s => start t im enter fuel s {fl with compared := none} lines
           | none => none
 
 /-- What the code after a cell does, as the tests it makes on the
@@ -1274,6 +1307,8 @@ def ways (a : Arch) (guards : List (Nat × Nat)) (enter : Nat) (initial : State)
         let n ← ways a guards enter initial fuel fall s' f'
         return .ftest closed l r y n
     | none =>
+    -- An integer instruction may write the flags both sides share.
+    let f := {f with compared := none}
     match (a.step pc s).filter fun
       | .go _ s' | .emit _ _ s' | .fork _ _ _ s' => still s' f
       | _ => true with
@@ -1427,7 +1462,7 @@ def teardown (t : Target) (im : Image) : Nat → CPU → Floats → Option HaleC
         | some (s, fl) => teardown t im fuel s fl
         | none =>
           match (t.step im s).orElse fun _ => wordsOn a im s with
-          | some s => teardown t im fuel s fl
+          | some s => teardown t im fuel s {fl with compared := none}
           | none => none
 
 /-- The execution of the linked command: the header lines, the cell,

@@ -77,3 +77,18 @@ example :
     ((body (arm.arch (image loaded)) (image loaded) 0 4 0 [] 0 [] (· == 4612) [(8, 8, 3000)]).map
       fun (p, s, _, top) => (p, s.get 9, top)) = some (4, .arg 3000, 16) := by
   decide +kernel
+
+/-! The flags are one register for integer and floating-point
+instructions. On numbers, FCMP writes them: no comparison of words is
+known after it, so a later conditional branch that the integer reader
+would decide from one is not decided. -/
+
+-- FCMP D0,D1
+private def fcmp : List Nat := word 0x1e612000
+
+example :
+    ((floatOn arm.stack (arm.arch (image fcmp)) (image fcmp)
+        {pc := 4096, regs := [(arm.stack, 2^20)], order := some .lt}
+        {open_ := false, regs := [(0, .lit 1), (1, .lit 2)]}).map
+      fun (s, f) => (s.order, f.compared.isSome)) = some (none, true) := by
+  decide +kernel
