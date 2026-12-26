@@ -876,7 +876,7 @@ fn hints(
     table: &hale_model::ClaimIrTable,
     ir: &Program,
     canonical: bool,
-    scope: Option<&closure::Scope>,
+    accept: Option<&dyn Fn(usize, usize) -> bool>,
 ) -> Vec<(usize, usize)> {
     use closure::MAX_PAIRS;
     let mut pairs = vec![];
@@ -928,7 +928,7 @@ fn hints(
                 {
                     continue;
                 }
-                if scope.is_some_and(|s| !s.admits(ir, entry, reference)) {
+                if accept.is_some_and(|test| !test(entry, reference)) {
                     continue;
                 }
                 selected.insert(pair);
@@ -1020,27 +1020,7 @@ pub(super) fn try_refinement<'a>(
                             let plan = batch.reuse.plan.get_or_init(|| {
                                 closure::Plan::new(ir, &hints(model, table, ir, true, None))
                             });
-                            let plan = plan.as_ref()?;
-                            let mut derive = |p: &closure::Plan<'_>| {
-                                p.derive(f, spec, &mut proof.order)
-                                    .unwrap_or_else(|budget| {
-                                        exhausted.get_or_insert(budget);
-                                        None
-                                    })
-                            };
-                            derive(plan).or_else(|| {
-                                let pairs = plan.focused_pairs(f, spec, |scope| {
-                                    hints(model, table, ir, true, Some(scope))
-                                })?;
-                                if plan.same_frontier(&pairs) {
-                                    return None;
-                                }
-                                let mut cached = batch.reuse.focused.borrow_mut();
-                                if !cached.as_ref().is_some_and(|p| p.same_frontier(&pairs)) {
-                                    *cached = closure::Plan::new(ir, &pairs);
-                                }
-                                derive(cached.as_ref()?)
-                            })
+                            plan.as_ref()?.prove(batch, f, spec, &mut proof.order, &mut exhausted)
                         })
                         .ok_or(why)
                 })
