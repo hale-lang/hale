@@ -628,3 +628,95 @@ fn stored_dispatch_uses_every_offset_and_the_independent_final_policy() {
         .any(|r| r["ordinal"] == 14 && r["verdict"] == "violated"));
     fs::remove_dir_all(dir).unwrap();
 }
+
+// Each comparison packs a two-input field next to its specialization.
+// The two field orders must select the same local equalities in Lean.
+fn check_packed_specializations(nested: bool) {
+    use std::fmt::Write;
+    let dir = scratch(if nested {
+        "nested-fields"
+    } else {
+        "flat-fields"
+    });
+    let mut src = String::from("type Log { item: Entry = Entry::Empty; }\n");
+    let (extra, observed) = if nested {
+        // This third field requires the nested assembly pass, preserving
+        // the zero seeds of the first two fields through conversion.
+        src += "type Entry = enum { Empty, Pair(Int, Int, Int, Log) };\n";
+        (
+            ", ((0 + ((x >> 4) & 3)) * 4 + ((x >> 2) & 3)) * 4 + (x & 3)",
+            ", x & 63",
+        )
+    } else {
+        src += "type Entry = enum { Empty, Pair(Int, Int, Log) };\n";
+        ("", "")
+    };
+    let high = if nested {
+        "(0 + (x & 15)) * 16"
+    } else {
+        "(x & 12) * 16 + (x & 3) * 16"
+    };
+    let upper = if nested {
+        "(0 + (x & 240))"
+    } else {
+        "(x & 192) + (x & 48)"
+    };
+    for (kind, first, specific, ref_first) in [
+        (
+            "shift",
+            high,
+            high.replace("x &", "(x >> 4) &"),
+            "((x & 15) << 4) | (y & 15)",
+        ),
+        ("share", upper, upper.to_owned(), "(x & 240) | (y & 15)"),
+    ] {
+        for i in 0..2 {
+            let name = format!("{kind}{i}");
+            let pair = |a: &str, b: &str| {
+                if i == 0 {
+                    format!("{a}, {b}")
+                } else {
+                    format!("{b}, {a}")
+                }
+            };
+            let sums = pair(
+                &format!("{first} + (y & 15)"),
+                &format!("{specific} + (x & 15)"),
+            );
+            let masks = pair(ref_first, "x & 255");
+            writeln!(
+                src,
+                "fn {name}(q: Log, x: Int, y: Int) -> Log {{ return Log {{ item: Entry::Pair({sums}{extra}, q) }}; }}
+fn {name}Ref(q: Log, x: Int, y: Int) -> Log {{ return Log {{ item: Entry::Pair({masks}{observed}, q) }}; }}
+group {name}Rows = {{ {name} }};
+claims {{ {name}Law: require refines(all {name}Rows, {name}Ref); }}"
+            )
+            .unwrap();
+        }
+    }
+    src += "fn main() {}\n";
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem packed_guarded_"));
+    assert_eq!(
+        manifest(&dir)["term_proofs"],
+        serde_json::json!([0, 1, 2, 3])
+    );
+    // The loss of one bit on either specialized path is observable.
+    for (i, start) in [(0, "fn shift0Ref"), (2, "fn share0Ref")] {
+        let (head, tail) = src.split_once(start).unwrap();
+        let bad = format!("{head}{start}{}", tail.replacen("x & 255", "x & 254", 1));
+        let rest = (0..4).filter(|&j| j != i).collect::<Vec<_>>();
+        super::missing_comparisons(&dir, &bad, &[i], &rest);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn packed_specializations_preserve_merged_masks_through_nested_fields() {
+    check_packed_specializations(true);
+}
+
+#[test]
+fn packed_specializations_preserve_merged_masks_through_flat_fields() {
+    check_packed_specializations(false);
+}

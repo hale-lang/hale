@@ -4140,8 +4140,13 @@ the original expression tree with `Packed.sum`, `Packed.scale` and
 the word-routing theorem before rewriting the result. A zero seed
 contributes no positions. A shift of 64 or more across a path, a
 non-power-of-two scale or overlapping additions reject this proposed
-rewrite. The pass keeps the eight-packing limit and runs after the
-existing mask comparisons. At a matching pair of constructors, a
+rewrite. Within a guarded comparison, Lean replays the larger field or
+mask patterns first. For equal sizes it tries patterns with fewer
+distinct inputs first. For example, when two fields come from the same
+word, their masks may combine into a single mask. Rewriting that site
+as fields from independent words would lose this form before
+Lean could check it. The pass keeps the eight-packing limit and runs after
+the existing mask comparisons. At a matching pair of constructors, a
 masked comparison still checks every field and continuation.
 
 In `tests/lean/verification/distance_writer.hl` a pending suffix of
