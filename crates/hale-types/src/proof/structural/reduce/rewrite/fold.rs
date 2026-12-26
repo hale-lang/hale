@@ -428,6 +428,50 @@ struct MultiCandidate {
     rhs_reach: BTreeSet<usize>,
 }
 
+impl MultiCandidate {
+    fn retains_head(&self) -> bool {
+        self.rhs_reach.contains(&self.head)
+    }
+
+    // A reachable function need not be a reachable rewrite. A literal
+    // in the pattern can exclude *every* call site, including nested
+    // calls. The same formal on a self edge preserves this exclusion.
+    // Any other argument, including a slot in the outer rule, may match.
+    fn disjoint(&self, ir: &Program, later: &Self) -> bool {
+        let Apply(_, pattern) = &later.left else {
+            return false;
+        };
+        pattern.iter().enumerate().any(|(slot, arg)| {
+            let Lit(value) = arg else { return false };
+            let mut excluded = true;
+            let mut scan = |body: &Value, self_call: bool| {
+                visit_calls(body, &mut |f, args| {
+                    if f == later.head {
+                        excluded &= match args.get(slot) {
+                            Some(Lit(x)) => x != value,
+                            Some(Slot(i)) => self_call && *i == slot,
+                            _ => false,
+                        };
+                    }
+                })
+            };
+            scan(&self.right, false);
+            for &f in &self.rhs_reach {
+                match &ir.functions[f].equations {
+                    Ok(Equations::Return(v)) => scan(v, f == later.head),
+                    Ok(Equations::Cases(xs)) => {
+                        for v in xs {
+                            scan(v, f == later.head);
+                        }
+                    }
+                    Err(_) => return false,
+                }
+            }
+            excluded
+        })
+    }
+}
+
 fn matches_slot0(ir: &Program, v: &Value) -> bool {
     match v {
         Apply(f, args) => {
@@ -437,6 +481,15 @@ fn matches_slot0(ir: &Program, v: &Value) -> bool {
         Branch(_, _, yes, no) => matches_slot0(ir, yes) || matches_slot0(ir, no),
         _ => false,
     }
+}
+
+pub(super) fn recursive(ir: &Program, entry: usize) -> bool {
+    inputs(ir, entry).is_some_and(|family| {
+        ir.families[family]
+            .variants
+            .iter()
+            .any(|(_, fs)| fs.contains(&Sort::Data(family)))
+    })
 }
 
 pub(super) fn multi(
@@ -463,6 +516,20 @@ pub(super) fn multi(
     let mut seen = reachable_callees(ir, &base_outer.left);
     seen.extend(reachable_callees(ir, &base_outer.right));
 
+    // A recursive case may use a helper directly at a case result.
+    // Only the nonrecursive search can also follow a new head exposed
+    // by a previous replacement and request one nested comparison.
+    let recursive = recursive(ir, target);
+    let mut arms = BTreeSet::new();
+    for endpoint in [&base_outer.left, &base_outer.right] {
+        if let Apply(f, _) = endpoint {
+            if let Ok(Equations::Cases(rows)) = &ir.functions[*f].equations {
+                for row in rows {
+                    results(row, &mut arms);
+                }
+            }
+        }
+    }
     let mut pool = Vec::new();
     for &(entry, reference) in hints {
         if entry == target
@@ -485,10 +552,11 @@ pub(super) fn multi(
         let Apply(head, lhs_args) = &helper.left else {
             continue;
         };
-        if !matches!(lhs_args.first(), Some(Apply(..)))
-            || !seen.contains(head)
-            || helper.left == helper.right
-        {
+        let composed = matches!(lhs_args.first(), Some(Apply(..))) && seen.contains(head);
+        let direct = !arms.is_empty()
+            && (!recursive || arms.contains(head))
+            && matches!(lhs_args.first(), Some(Slot(0)));
+        if (!composed && !direct) || helper.left == helper.right {
             continue;
         }
         let Ok(Equations::Cases(rows)) = &ir.functions[*head].equations else {
@@ -506,7 +574,7 @@ pub(super) fn multi(
             && lhs_args
                 .iter()
                 .any(|arg| matches!(arg, Apply(inner, _) if !rhs_reach.contains(inner)));
-        if !eliminates_head && !peels_arg {
+        if !eliminates_head && !(composed && peels_arg) {
             continue;
         }
         if pool
@@ -546,13 +614,37 @@ pub(super) fn multi(
             if chosen_indices.contains(&idx) {
                 continue;
             }
-            // Keep step rewrite rules pairwise acyclic in Lean `simp`.
+            // Discovery visits each rule once. Lean's simp repeats
+            // them. Only head-eliminating rules on nonrecursive cases
+            // may form a forward chain. Never return to an earlier
+            // head, or mix a peeling rule with a rewrite of its result.
+            let chaining = !recursive && !arms.is_empty();
             if chosen_indices.iter().any(|&prev| {
                 let p = &pool[prev];
-                (p.head != cand.head
-                    && (p.rhs_reach.contains(&cand.head) || cand.rhs_reach.contains(&p.head)))
-                    || p.left == cand.left
+                if p.head == cand.head {
+                    return p.left == cand.left
+                        || p.retains_head()
+                        || cand.retains_head()
+                        || chosen_indices
+                            .last()
+                            .is_some_and(|&last| pool[last].head != cand.head);
+                }
+                cand.rhs_reach.contains(&p.head)
+                    || (p.rhs_reach.contains(&cand.head)
+                        && (p.retains_head()
+                            || cand.retains_head()
+                            || (!chaining && !p.disjoint(ir, cand))))
             }) {
+                continue;
+            }
+            let direct = matches!(&cand.left, Apply(_, args) if args.first() == Some(&Slot(0)));
+            if direct
+                && !arms.contains(&cand.head)
+                && (!chaining
+                    || !chosen_indices
+                        .iter()
+                        .any(|&i| pool[i].rhs_reach.contains(&cand.head)))
+            {
                 continue;
             }
             let mut trial_outer = fresh_outer();
@@ -647,9 +739,26 @@ pub(super) fn multi(
             }
             let Some(proof) = discover(ir, cand.entry, cand.reference, &mut next_deps)
                 .ok()
+                .or_else(|| {
+                    modular::discover(ir, cand.entry, cand.reference, true).map(Derivation::Modular)
+                })
                 .or_else(|| offset::derive(ir, cand.entry, cand.reference))
+                .or_else(|| prefix::guarded_cases(ir, cand.entry, cand.reference))
                 .or_else(|| {
                     super::search(ir, cand.entry, cand.reference, &mut next_deps, &sub_hints)
+                })
+                .or_else(|| {
+                    if arms.is_empty() || recursive {
+                        return None;
+                    }
+                    super::attempt(
+                        ir,
+                        cand.entry,
+                        cand.reference,
+                        &mut next_deps,
+                        &sub_hints,
+                        Pass::Nested,
+                    )
                 })
             else {
                 continue;

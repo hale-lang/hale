@@ -33,6 +33,23 @@ fn charges(xs: Journal, rate: Int) -> Int {
     };
 }
 fn bill(xs: Journal, rate: Int) -> Int { return charges(commit(xs), rate); }
+
+// Reuse the computed bill only for a live request.
+type Request { node: Order = Order::Void; }
+type Order = enum { Void, Process(Journal, Int) };
+fn invoice(r: Request) -> Int {
+    return match r.node {
+        Order::Void -> -1,
+        Order::Process(j, price) -> bill(j, price),
+    };
+}
+fn due(r: Request) -> Int {
+    return match r.node {
+        Order::Void -> -1,
+        Order::Process(j, price) -> charges(j, price),
+    };
+}
+group requests = { invoice };
 group debits = { bill };
 group indexes = { commit };
 group inserts = { readBack };
@@ -40,8 +57,11 @@ claims {
     amount: require refines(all debits, charges);
     preserve: require refines(all indexes, records);
     insert: require refines(all inserts, record);
+    invoiced: require refines(all requests, due);
 }
 fn main() {
     let j = write(1, write(2, write(3, Journal { })));
     std::test::assert(bill(j, 10) == 321, "journal order");
+    std::test::assert(invoice(Request { node: Order::Process(j, 10) }) == 321, "invoice");
+    std::test::assert(invoice(Request { }) == -1, "cancelled");
 }

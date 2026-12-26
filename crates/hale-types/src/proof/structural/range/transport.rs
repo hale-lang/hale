@@ -40,6 +40,10 @@ pub enum Fact {
     Start(Box<Fact>),
     Take(Box<Fact>),
     Bit(Bound),
+    HighBit,
+    ShiftedBit {
+        mask_left: bool,
+    },
     Computed(Option<phase::Evidence>),
     Input(usize),
     Field(usize),
@@ -216,6 +220,24 @@ impl<'a> Search<'a> {
                             }
                             Value::Binary(Op::BitAnd, a, _) if matches!(**a, Value::Lit(0..=1)) => {
                                 Fact::Bit(Bound::MaskLeft)
+                            }
+                            // Logical right shift of a word is bounded by the
+                            // shifted mask, or by the word width at the top bit.
+                            Value::Binary(Op::Shr, _, n) if matches!(**n, Value::Lit(63)) => {
+                                Fact::HighBit
+                            }
+                            Value::Binary(Op::Shr, x, n) => {
+                                let Value::Lit(shift @ 0..=62) = **n else {
+                                    return None;
+                                };
+                                let Value::Binary(Op::BitAnd, a, b) = &**x else {
+                                    return None;
+                                };
+                                let fits = |v: &Value| matches!(v, Value::Lit(mask) if (*mask as u64) >> shift <= 1);
+                                if !fits(a) && !fits(b) {
+                                    return None;
+                                }
+                                Fact::ShiftedBit { mask_left: fits(a) }
                             }
                             _ => return None,
                         }

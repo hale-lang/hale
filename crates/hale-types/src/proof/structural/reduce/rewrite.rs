@@ -13,8 +13,13 @@ const MAX_REVEALS: usize = 32;
 enum Pass {
     Ordinary,
     PreserveShared,
+    // A helper of a case equation may itself substitute a fold.
+    // Only recursive inputs can use multiple equations at this
+    // depth. Their proof cannot ask for another nested pass.
+    Nested,
     ThroughCases,
     Initialized,
+    DirectedInitialization,
 }
 
 struct Rule {
@@ -200,6 +205,16 @@ pub(in crate::proof::structural) fn seed(
         .or_else(|| attempt(ir, target, spec, order, hints, Pass::Initialized))
 }
 
+pub(in crate::proof::structural) fn directed(
+    ir: &Program,
+    target: usize,
+    spec: usize,
+    order: &mut Vec<usize>,
+    hints: &[(usize, usize)],
+) -> Option<Derivation> {
+    attempt(ir, target, spec, order, hints, Pass::DirectedInitialization)
+}
+
 pub(in crate::proof::structural) fn conditional(
     ir: &Program,
     target: usize,
@@ -219,6 +234,49 @@ pub(in crate::proof::structural) fn conditional(
         .or_else(|| fold::multi(ir, target, spec, order, hints))
 }
 
+// A valid inner rewrite can destroy the input pattern of a larger
+// equation. After the ordinary initialized search fails, work back
+// from the calls in the requested result. A right-hand head can be
+// useful if it occurs there or in the pattern of another useful rule.
+// Keep the original order and helper pool. This is only a filter on
+// substitutions, never a reason to accept one.
+fn toward(
+    ir: &Program,
+    rules: Vec<Rule>,
+    destination: &BTreeSet<usize>,
+    call: impl Fn(usize) -> Value,
+    fuel: &mut usize,
+) -> Option<Vec<Rule>> {
+    let mut edges = Vec::with_capacity(rules.len());
+    for rule in rules {
+        let head = match expose_at(ir, call(rule.spec), fuel, 64, true).ok()? {
+            Apply(i, _) => i,
+            _ => rule.spec,
+        };
+        edges.push((head, rule));
+    }
+    let mut needed = destination.clone();
+    for _ in 0..MAX_STEPS {
+        let mut next = BTreeSet::new();
+        for (head, rule) in &edges {
+            if needed.contains(head) {
+                spend(fuel, size(&rule.pattern)).ok()?;
+                callees(&rule.pattern, &mut next);
+            }
+        }
+        let before = needed.len();
+        needed.extend(next);
+        if needed.len() == before {
+            break;
+        }
+    }
+    let selected: Vec<_> = edges
+        .into_iter()
+        .filter_map(|(head, rule)| needed.contains(&head).then_some(rule))
+        .collect();
+    Some(selected)
+}
+
 fn attempt(
     ir: &Program,
     target: usize,
@@ -228,10 +286,11 @@ fn attempt(
     pass: Pass,
 ) -> Option<Derivation> {
     let preserve = pass != Pass::Ordinary;
-    let words = matches!(pass, Pass::ThroughCases | Pass::Initialized);
+    let initialized = matches!(pass, Pass::Initialized | Pass::DirectedInitialization);
+    let words = initialized || pass == Pass::ThroughCases;
     let reset = std::cell::OnceCell::new();
     let remainder = || reset.get_or_init(|| spine::remainder(ir, target)).as_ref();
-    if pass == Pass::Initialized {
+    if initialized {
         remainder()?;
     }
     let mut fuel = 131072;
@@ -261,7 +320,7 @@ fn attempt(
             });
         }
     }
-    if rules.is_empty() {
+    if rules.is_empty() && pass != Pass::DirectedInitialization {
         return None;
     }
     let mut deps = order.clone();
@@ -271,17 +330,47 @@ fn attempt(
     let mut current = expose_at(ir, call(target), &mut fuel, 64, words).ok()?;
     let expected = expose_at(ir, call(spec), &mut fuel, 64, words).ok()?;
     // A producer can have a different, universally valid rewrite.
-    // On the last pass prefer the actual callee in the specification
+    // In the initialized passes prefer the actual callee in the specification
     // at the initialized site. Keep earlier proofs and rule order intact.
     let mut destination = BTreeSet::new();
-    if pass == Pass::Initialized {
+    if initialized {
         let worker = remainder()?.worker;
         callees(&expected, &mut destination);
         let wanted = |rule: &Rule| rule.entry == worker && destination.contains(&rule.spec);
         if !rules.iter().any(wanted) {
-            return None;
+            if pass != Pass::DirectedInitialization || worker == target {
+                return None;
+            }
+            // A caller need not declare an unrestricted equality that
+            // can be false. Match the actual typed call on the other
+            // side, then prove the comparison at the initialized site.
+            let start = &remainder()?.start;
+            let f = &ir.functions[worker];
+            spend(&mut fuel, size(&expected)).ok()?;
+            let mut pending = vec![&expected];
+            let mut candidate = None;
+            while let Some(v) = pending.pop() {
+                if let Apply(i, args) = v {
+                    let g = &ir.functions[*i];
+                    if *i != worker && args == start && g.inputs == f.inputs && g.result == f.result
+                    {
+                        if candidate.replace(*i).is_some_and(|j| j != *i) {
+                            return None;
+                        }
+                    }
+                    pending.extend(args);
+                }
+            }
+            rules.push(Rule {
+                entry: worker,
+                spec: candidate?,
+                pattern: call(worker),
+            });
         }
         rules.sort_by_key(|rule| !wanted(rule));
+    }
+    if pass == Pass::DirectedInitialization {
+        rules = toward(ir, rules, &destination, call, &mut fuel)?;
     }
     let mut previous = Vec::new();
     // Try a case equation only after direct equations and conversion
@@ -343,8 +432,12 @@ fn attempt(
                 continue;
             }
             let proof = if allow_fold {
-                fold::search(ir, rule.entry, rule.spec, &mut next, candidates())
-                    .or_else(|| fold::multi(ir, rule.entry, rule.spec, &mut next, candidates()))
+                fold::search(ir, rule.entry, rule.spec, &mut next, candidates()).or_else(|| {
+                    if pass == Pass::Nested && !fold::recursive(ir, rule.entry) {
+                        return None;
+                    }
+                    fold::multi(ir, rule.entry, rule.spec, &mut next, candidates())
+                })
             } else {
                 discover(ir, rule.entry, rule.spec, &mut next).ok()
             };

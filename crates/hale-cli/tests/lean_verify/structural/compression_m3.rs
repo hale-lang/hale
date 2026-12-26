@@ -874,6 +874,123 @@ fn main(){main}"#
     // A shifted table index changes a genuinely reachable argument.
     let bad = scoped.replace("tabulatedWindow(cmf)", "tabulatedWindow(cmf + 16)");
     project(&dir, &bad, true, 26, &(0..24).collect::<Vec<_>>());
+
+    // Keep the two actual readers and every earlier comparison. In
+    // particular the two Frame references must not share inspection.
+    let independent = deflate_entry("inspection");
+    let (observations, _) = independent.split_once("fn payloadSpec(").unwrap();
+    let (base, main) = joined.split_once("fn main()").unwrap();
+    let combined = format!(
+        "{base}{observations}
+fn checkedDecode(xs: Octets, n: Int) -> Output {{
+    return limit(reportedPayload(inspectFrame(xs, 0, 0)), n);
+}}
+claims {{ delivered: require refines(all decoders, checkedDecode); }}
+fn main(){main}"
+    );
+    let m = project(&dir, &combined, true, 30, &(0..30).collect::<Vec<_>>());
+    assert_eq!(m["theorems"][29]["name"], "delivered");
+    assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+        b["ordinal"] == 29
+            && b["argument"] == 1
+            && b["word_fit"]["theorem"] == "c_29_capacity_bytes"
+    }));
+    // Break only the independent sum. The two readers still agree
+    // with each other and with the original frame reference.
+    let wrong = combined.replace("(1 + lengthResidue(t)) *", "(2 + lengthResidue(t)) *");
+    assert_ne!(wrong, combined);
+    let retained: Vec<_> = (0..26).chain([27]).collect();
+    project(&dir, &wrong, true, 30, &retained);
+    // Independently unpack the eight bit positions and append complete
+    // blocks before inspection. Keep earlier laws, including the ones
+    // about window retention, on this same application model.
+    let seq = deflate_entry("block_sequence");
+    let (seq, _) = seq.split_once("fn main()").unwrap();
+    let seq = seq.replace(
+        "sequence(bits(xs), bits(xs))",
+        "sequence(singles(xs), singles(xs))",
+    );
+    let bits = deflate_entry("bit_order");
+    let (bits, _) = bits.split_once("fn main()").unwrap();
+    let (early, late) = combined.split_once("fn reportedPayload(").unwrap();
+    let early = early.replacen(
+        "    Item,",
+        "    Item, Tape, Bit, bit, bits, one, finalBit, blocks, joinBlocks, suffix,",
+        1,
+    );
+    let body = late.replacen("framedBlock(body)", "packedSequence(body)", 1);
+    assert_ne!(late, body);
+    let layered = format!("{early}{seq}{bits}fn reportedPayload({body}");
+    let m = project(&dir, &layered, true, 36, &(0..36).collect::<Vec<_>>());
+    assert_eq!(m["theorems"][35]["name"], "delivered");
+    assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+        b["ordinal"] == 35
+            && b["argument"] == 1
+            && b["word_fit"]["theorem"] == "c_35_capacity_bytes"
+    }));
+    let bad = layered.replace("(x & 128) >> 7", "(x & 128) >> 6");
+    assert_ne!(bad, layered);
+    let keep: Vec<_> = (0..28).chain(29..=32).collect();
+    project(&dir, &bad, true, 36, &keep);
+
+    // 256 and 8 agree modulo 31 for the initialized octet. They
+    // cannot justify masking an arbitrary signed carry on entry.
+    let weighted = layered.replace(
+        "((cmf << 8) | (x & 255)) % 31",
+        "((cmf & 255) * 8 + (x & 255)) % 31",
+    );
+    assert_ne!(weighted, layered);
+    let keep: Vec<_> = (0..24).chain(25..36).collect();
+    let m = project(&dir, &weighted, true, 36, &keep);
+    assert_eq!(m["not_emitted"][0]["name"], "header");
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    for i in [25, 35] {
+        assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+            b["ordinal"] == i
+                && b["argument"] == 1
+                && b["word_fit"]["theorem"] == format!("c_{i}_capacity_bytes")
+        }));
+    }
+
+    // The invalid statement is a negative control, never required
+    // input for the proof of a valid initialized call.
+    let caller = weighted.replace(
+        "claims { header: require refines(all frames, inspectFrame); }",
+        "",
+    );
+    let clean = project(&dir, &caller, true, 35, &(0..35).collect::<Vec<_>>());
+    assert_eq!(clean["theorems"][34]["name"], "delivered");
+    assert!(clean["sequence_bounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| { b["ordinal"] == 34 && b["word_fit"]["theorem"] == "c_34_capacity_bytes" }));
+
+    // Also choose the parser without calling the implementation's
+    // three-bit dispatcher. The new law must reach both readers.
+    let opening = deflate_entry("block_opening");
+    let (opening, _) = opening.split_once("fn main()").unwrap();
+    let (prefix, body) = caller.split_once("fn sequence(").unwrap();
+    let prefix = prefix.replacen(
+        "blocks, joinBlocks, suffix,",
+        "blocks, joinBlocks, suffix, parse, endBody, storedBlock, header, offset,",
+        1,
+    );
+    let (body, rest) = body.split_once("fn packedSequence(").unwrap();
+    let sequence = body.replace("one(xs)", "opening(xs)");
+    assert_ne!(sequence, body);
+    let routed = format!("{prefix}{opening}fn sequence({sequence}fn packedSequence({rest}");
+    let m = project(&dir, &routed, true, 36, &(0..36).collect::<Vec<_>>());
+    assert_eq!(m["theorems"][27]["name"], "openingLaw");
+    assert!(m["sequence_bounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| { b["ordinal"] == 35 && b["word_fit"]["theorem"] == "c_35_capacity_bytes" }));
+    let bad = routed.replace("header(t, 3, 0, 8, 30)", "header(t, 3, 0, 8, 31)");
+    assert_ne!(bad, routed);
+    let keep: Vec<_> = (0..27).chain(30..34).collect();
+    project(&dir, &bad, true, 36, &keep);
     fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -1856,6 +1973,194 @@ fn main() {}
     ] {
         assert_ne!(bad, local);
         project(&dir, &bad, true, 3, &[0]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn terminal_inspection_checks_weighted_sums_without_discarding_earlier_failures() {
+    let dir = scratch("m3-inspection");
+    copy_deflate(&dir);
+    let src = fs::read_to_string(repo().join("tests/lean/verification/inspection.hl")).unwrap();
+    project(&dir, &src, false, 3, &[1]);
+    let shared = src.replace("return halves((a", "return digest((a");
+    assert_ne!(shared, src);
+    project(&dir, &shared, false, 3, &[0, 1]);
+    let proof = check(&dir, &src);
+    assert!(proof.contains("Cut_fold_") && proof.contains("Modular_"));
+    assert!(proof.contains("theorem route_observation_0 (x0 x1 : BitVec 64)"));
+    audit_clean(&dir, "pkg", "checked", 3);
+
+    for bad in [
+        src.replace(
+            "ResultCode::Distance -> Output { node: ResultCode::Distance }",
+            "ResultCode::Distance -> Output { node: ResultCode::Checksum }",
+        ),
+        src.replace(
+            "ResultCode::Byte(x, finish",
+            "ResultCode::Byte(x & 255, finish",
+        ),
+    ] {
+        assert_ne!(bad, src);
+        let m = project(&dir, &bad, true, 3, &[0]);
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    }
+    let moved = src.replacen("            w,\n", "            w + 1,\n", 1);
+    assert_ne!(moved, src);
+    project(&dir, &moved, true, 3, &[0, 1]);
+
+    // Independently renumbering the variables of the two expressions
+    // would make this exchange of components appear to preserve the word.
+    let swapped = src.replace("(a & 65535) | ((b", "(b & 65535) | ((a");
+    assert_ne!(swapped, src);
+    let m = project(&dir, &swapped, true, 3, &[1]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+
+    // Both online implementations share the imported updates and digest.
+    // Mutate each in isolation. Only the independent equation and its
+    // use inside the envelope should lose their proofs.
+    let path = dir.join("deflate/envelope.hl");
+    let original = fs::read_to_string(&path).unwrap();
+    for (from, to) in [("% 65521;", "% 65520;"), ("b << 16", "b << 15")] {
+        let changed = original.replacen(from, to, 1);
+        assert_ne!(original, changed);
+        fs::write(&path, changed).unwrap();
+        let m = project(&dir, &src, true, 3, &[1]);
+        if from == "b << 16" {
+            assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+        }
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn meter_dispatch_replays_its_own_equations_in_either_order() {
+    let dir = scratch("meter-dispatch");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/meter_dispatch.hl")).unwrap();
+    project(&dir, &src, false, 3, &[2]);
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem route_observation_0 (x0 : BitVec 64)"));
+    audit_clean(&dir, "pkg", "checked", 3);
+    let outer = "    dueAmount: require refines(all charges, due);";
+    let last = "    billedAmount: require refines(all settlements, billed);";
+    let reversed = src
+        .replace(outer, "")
+        .replace(last, &format!("{last}\n{outer}"));
+    assert_ne!(reversed, src);
+    project(&dir, &reversed, true, 3, &[0, 1, 2]);
+    for (from, to, rows) in [
+        ("settle(xs, 7, fee)", "settle(xs, 8, fee)", &[1, 2][..]),
+        (
+            "Reading::Fault(n) -> n,",
+            "Reading::Fault(n) -> n + 1,",
+            &[1],
+        ),
+        ("total(t) + (x & 15)", "total(t) + (x & 31)", &[2]),
+        ("(m & 255)", "(m & 15)", &[2]),
+    ] {
+        let bad = src.replacen(from, to, 1);
+        assert_ne!(bad, src);
+        project(&dir, &bad, true, 3, rows);
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn initialized_comparison_preserves_the_input_of_a_larger_equation() {
+    let dir = scratch("ticket-label");
+    // clip -> low is true, but using it inside code(clip(q))
+    // hides the input of display -> label. The choice equation
+    // must be established locally on an initialized register.
+    let src = r#"type Tickets { line: Line = Line::End; }
+type Line = enum { End, Next(Int, Tickets) };
+type Route { zone: Zone = Zone::Closed; }
+type Zone = enum { Closed, Lane(Int) };
+
+fn choose(xs: Tickets, zone: Int) -> Route {
+    return match xs.line {
+        Line::End -> Route { zone: Zone::Closed },
+        Line::Next(x, t) -> if x < 0 { choose(t, x & 63) }
+        else { if (zone * 128 + (x & 127)) % 7 == 0 {
+            Route { zone: Zone::Lane(x) }
+        } else { Route { zone: Zone::Closed } } },
+    };
+}
+fn assign(xs: Tickets, zone: Int) -> Route {
+    return match xs.line {
+        Line::End -> Route { zone: Zone::Closed },
+        Line::Next(x, t) -> if x < 0 { assign(t, x & 63) }
+        else { if ((zone & 63) * 2 + (x & 127)) % 7 == 0 {
+            Route { zone: Zone::Lane(x) }
+        } else { Route { zone: Zone::Closed } } },
+    };
+}
+fn clip(q: Route) -> Route {
+    return match q.zone {
+        Zone::Closed -> Route { zone: Zone::Closed },
+        Zone::Lane(x) -> Route { zone: Zone::Lane(x & 15) },
+    };
+}
+fn low(q: Route) -> Route {
+    return match q.zone {
+        Zone::Closed -> Route { zone: Zone::Closed },
+        Zone::Lane(x) -> Route { zone: Zone::Lane(15 & x) },
+    };
+}
+fn code(q: Route) -> Int {
+    return match q.zone {
+        Zone::Closed -> -1,
+        Zone::Lane(x) -> 100 + x,
+    };
+}
+fn display(q: Route) -> Int { return code(clip(q)); }
+fn label(q: Route) -> Int {
+    return match q.zone {
+        Zone::Closed -> -1,
+        Zone::Lane(x) -> 100 + (x & 15),
+    };
+}
+fn route(xs: Tickets) -> Int { return display(choose(xs, 2)); }
+fn printed(xs: Tickets) -> Int { return label(assign(xs, 2)); }
+
+group clips = { clip };
+group codes = { display };
+group assignments = { choose };
+group tickets = { route };
+claims {
+    lane: require refines(all clips, low);
+    view: require refines(all codes, label);
+    choice: require refines(all assignments, assign);
+    result: require refines(all tickets, printed);
+}
+fn main() {
+    let xs = Tickets { line: Line::Next(17, Tickets { }) };
+    std::test::assert(route(xs) == 101, "open lane");
+}
+"#;
+    let a = "    lane: require refines(all clips, low);";
+    let b = "    result: require refines(all tickets, printed);";
+    let swapped = src.replace(a, "SWAP").replace(b, a).replace("SWAP", b);
+    assert_ne!(src, swapped);
+    project(&dir, &swapped, true, 4, &[0, 1, 3]);
+    let m = project(&dir, src, true, 4, &[0, 1, 3]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    assert!(m["not_emitted"][0]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("Next(0, End()), -1"));
+    audit_coverage(&dir, "pkg", "checked", 4, &[2]);
+    let standalone = src.replace("    choice: require refines(all assignments, assign);", "");
+    project(&dir, &standalone, true, 3, &[0, 1, 2]);
+    let changed = standalone.replace("assign(xs, 2)", "assign(xs, 3)");
+    assert_ne!(standalone, changed);
+    project(&dir, &changed, true, 3, &[0, 1]);
+    for bad in [
+        src.replace("xs, 2)", "xs, 128)"),
+        src.replace("63) * 2", "63) * 3"),
+        src.replace("choose(t, x & 63)", "choose(t, x & 127)"),
+    ] {
+        assert_ne!(src, bad);
+        project(&dir, &bad, true, 4, &[0, 1]);
     }
     fs::remove_dir_all(dir).unwrap();
 }

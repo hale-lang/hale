@@ -242,6 +242,15 @@ fn counter_discovery_respects_order_initial_values_and_overflow() {
     ] {
         withhold(&dir, &source, 0, old, new);
     }
+    // Each pulse may carry a bit extracted from elsewhere in the word.
+    // This controls the payload range separately from the room argument.
+    for extract in ["(32 & v) >> 5", "(v & 4095) >> 11", "v >> 63"] {
+        let shifted = source.replace("1 & v", extract);
+        assert_ne!(source, shifted);
+        assert!(check(&dir, &shifted).contains("theorem c_0_capacity_bytes :"));
+    }
+    withhold(&dir, &source, 0, "1 & v", "(96 & v) >> 5");
+    withhold(&dir, &source, 0, "1 & v", "v >> 62");
     // The internal reset is still valid. Both public calls start
     // elsewhere, so the arithmetic premise cannot be discharged.
     let changed = source.replace("sample(low(xs), 1, 0, 0)", "sample(low(xs), 1, 0, 256)");

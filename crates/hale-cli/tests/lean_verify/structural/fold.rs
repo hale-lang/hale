@@ -34,10 +34,10 @@ fn reversed(s: &str) -> String {
 fn batch_fold_proves_the_actual_insert_before_reusing_it() {
     let dir = scratch("journal-fold");
     let src = fs::read_to_string(repo().join("tests/lean/verification/journal_fold.hl")).unwrap();
-    project(&dir, &src, false, 3, &[2]);
-    project(&dir, &reversed(&src), true, 3, &[0, 1, 2]);
+    project(&dir, &src, false, 4, &[2]);
+    project(&dir, &reversed(&src), true, 4, &[0, 1, 2, 3]);
     let proof = check(&dir, &src);
-    assert_eq!(proof.matches("theorem induction_helper_").count(), 2);
+    assert_eq!(proof.matches("theorem induction_helper_").count(), 3);
     if let Some(lake) = lake() {
         let row = proof
             .lines()
@@ -58,20 +58,23 @@ fn batch_fold_proves_the_actual_insert_before_reusing_it() {
             "{err}"
         );
     }
+    let wrong = src.replace("bill(j, price),", "bill(j, price + 1),");
+    assert_ne!(wrong, src);
+    project(&dir, &wrong, true, 4, &[0, 1, 2]);
     // Without the independently checked insertion there is no support
-    // for either consumer, even if the two rows can refer to each other.
+    // for the consumers, even if they can refer to each other.
     let missing = src.replace("insert: require refines(all inserts, record);", "");
-    let rows = project(&dir, &missing, true, 2, &[]);
+    let rows = project(&dir, &missing, true, 3, &[]);
     for r in rows["not_emitted"].as_array().unwrap() {
         assert_eq!(r["verdict"], "uncertified");
     }
     let swapped = src.replace("write(n, write(m, t))", "write(m, write(n, t))");
-    let rows = project(&dir, &swapped, true, 3, &[]);
+    let rows = project(&dir, &swapped, true, 4, &[]);
     assert_eq!(rows["not_emitted"][2]["verdict"], "violated");
     let shifted = src.replace("charges(commit(xs), rate)", "charges(commit(xs), rate + 1)");
-    project(&dir, &shifted, true, 3, &[1, 2]);
+    project(&dir, &shifted, true, 4, &[1, 2]);
     let unrelated = src.replace("close(append(p, n))", "close(append(p, 0))");
-    let rows = project(&dir, &unrelated, true, 3, &[]);
+    let rows = project(&dir, &unrelated, true, 4, &[]);
     assert_eq!(rows["not_emitted"][0]["verdict"], "uncertified");
     assert_eq!(rows["not_emitted"][2]["verdict"], "violated");
     fs::remove_dir_all(dir).unwrap();
@@ -577,5 +580,244 @@ fn replay_counts_auxiliary_equations_even_inside_one_fold() {
             })),
         "{refusal}"
     );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn recursive_outputs_replay_both_the_prefix_and_the_join() {
+    let dir = scratch("switch-jobs");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/switch_jobs.hl")).unwrap();
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem step_rule"));
+    project(&dir, &reversed(&src), true, 3, &[0, 1, 2]);
+    // An inner case can change even if the first closed job is unaffected.
+    for (old, new, keep) in [
+        (
+            "mark(36) } else { mark(21)",
+            "mark(35) } else { mark(21)",
+            &[1][..],
+        ),
+        ("merge(a, b, 0)", "merge(a, b, 1)", &[2]),
+        (
+            "merge(read(j), spool(t), 0)",
+            "merge(read(j), spool(t), 1)",
+            &[1, 2],
+        ),
+    ] {
+        let changed = src.replace(old, new);
+        assert_ne!(src, changed);
+        project(&dir, &changed, true, 3, keep);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn retained_heads_do_not_chain_into_a_looping_simp_set() {
+    let dir = scratch("fold-peel");
+    // The two true equations would let simp grow the argument forever:
+    // adjust(add(double(x))) -> adjust(batch(x))
+    //                        -> adjust(add(double(duplicate(x)))) -> ...
+    // One ordered pass finishes, so checking just that pass is insufficient.
+    let src = r#"type Log { row: Row = Row::End; }
+type Row = enum { End, More(Int, Log) };
+type Input { item: Request = Request::Empty; }
+type Request = enum { Empty, Edit(Log), Inspect(Log), Next(Input) };
+fn line(x: Int, xs: Log) -> Log { return Log { row: Row::More(x, xs) }; }
+fn duplicate(xs: Log) -> Log {
+    return match xs.row {
+        Row::End -> Log { row: Row::End },
+        Row::More(x, t) -> line(x, duplicate(t)),
+    };
+}
+fn add(xs: Log) -> Log {
+    return match xs.row {
+        Row::End -> Log { row: Row::End },
+        Row::More(x, t) -> line(x + 1, add(t)),
+    };
+}
+fn double(xs: Log) -> Log {
+    return match xs.row {
+        Row::End -> Log { row: Row::End },
+        Row::More(x, t) -> line(x * 2, double(t)),
+    };
+}
+fn adjust(xs: Log) -> Log {
+    return match xs.row {
+        Row::End -> Log { row: Row::End },
+        Row::More(x, t) -> line(x - 3, adjust(t)),
+    };
+}
+fn batch(xs: Log) -> Log {
+    return match xs.row {
+        Row::End -> Log { row: Row::End },
+        Row::More(x, t) -> line(x * 2 + 1, batch(t)),
+    };
+}
+fn applyBoth(xs: Log) -> Log { return adjust(add(double(xs))); }
+fn joined(xs: Log) -> Log { return adjust(batch(xs)); }
+fn original(xs: Log) -> Log { return add(double(duplicate(xs))); }
+fn handle(r: Input) -> Log {
+    return match r.item {
+        Request::Empty -> Log { row: Row::End },
+        Request::Edit(xs) -> applyBoth(xs),
+        Request::Inspect(xs) -> batch(xs),
+        Request::Next(t) -> handle(t),
+    };
+}
+fn report(r: Input) -> Log {
+    return match r.item {
+        Request::Empty -> Log { row: Row::End },
+        Request::Edit(xs) -> joined(xs),
+        Request::Inspect(xs) -> original(xs),
+        Request::Next(t) -> report(t),
+    };
+}
+group edits = { applyBoth };
+group merged = { batch };
+group jobs = { handle };
+claims {
+    edited: require refines(all edits, joined);
+    originalView: require refines(all merged, original);
+    result: require refines(all jobs, report);
+}
+fn main() {}
+"#;
+    for recursive in [false, true] {
+        let src = if recursive {
+            src.to_owned()
+        } else {
+            src.replace(", Next(Input)", "")
+                .replace("        Request::Next(t) -> handle(t),\n", "")
+                .replace("        Request::Next(t) -> report(t),\n", "")
+        };
+        for input in [&src, &reversed(&src)] {
+            let helper_rows: &[usize] = if input == &src { &[0, 1] } else { &[1, 2] };
+            let m = project(&dir, input, true, 3, helper_rows);
+            assert_eq!(m["not_emitted"][0]["name"], "result");
+            assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+            let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+            assert!(!proof.contains("theorem step_rule"));
+        }
+        if lake().is_some() {
+            let (code, out, err) = run(
+                &[
+                    "verify",
+                    "main.hl",
+                    "--lean-derive",
+                    "--lean-check",
+                    "pkg",
+                    "--check-lean",
+                    "pkg",
+                ],
+                &dir,
+            );
+            assert_eq!(code, 1, "{out} {err}");
+            assert!(
+                format!("{out} {err}").contains("Lean checked 2 theorem(s)"),
+                "{out} {err}"
+            );
+        }
+        // Keeping the head while peeling just one argument is still safe alone.
+        let single = src.replace(
+            "Request::Inspect(xs) -> original(xs)",
+            "Request::Inspect(xs) -> batch(xs)",
+        );
+        let proof = check(&dir, &single);
+        assert_eq!(proof.matches("theorem step_rule").count(), 1);
+
+        // Both replacements now eliminate their own heads. Only the
+        // nonrecursive input may use the exposed intermediate call.
+        let chain = src
+            .replace("x - 3, adjust(t)", "x, adjust(t)")
+            .replace("return adjust(batch(xs));", "return batch(xs);")
+            .replace(
+                "Request::Edit(xs) -> joined(xs)",
+                "Request::Edit(xs) -> original(xs)",
+            );
+        if recursive {
+            let m = project(&dir, &chain, true, 3, &[0, 1]);
+            assert_eq!(m["not_emitted"][0]["name"], "result");
+        } else {
+            let proof = check(&dir, &chain);
+            assert_eq!(proof.matches("theorem step_rule").count(), 2);
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn recursive_case_rules_require_disjoint_calls_even_on_self_edges() {
+    let dir = scratch("fold-disjoint");
+    let src = r#"type Log { row: Row = Row::End; }
+type Row = enum { End, More(Int, Log) };
+type Input { item: Request = Request::Empty; }
+type Request = enum { Empty, Edit(Log), Inspect(Log), Next(Input) };
+fn line(x: Int, xs: Log) -> Log { return Log { row: Row::More(x, xs) }; }
+fn combine(xs: Log, mode: Int) -> Log {
+    return match xs.row {
+        Row::End -> Log { row: Row::End },
+        Row::More(x, t) -> line(x + 1, combine(t, mode)),
+    };
+}
+fn legacy(xs: Log) -> Log {
+    return match xs.row {
+        Row::End -> Log { row: Row::End },
+        Row::More(x, t) -> line(x + 1, combine(t, 1)),
+    };
+}
+fn revised(xs: Log) -> Log {
+    return match xs.row {
+        Row::End -> Log { row: Row::End },
+        Row::More(x, t) -> line(x + 1, combine(t, 1)),
+    };
+}
+fn updated(xs: Log) -> Log {
+    return match xs.row {
+        Row::End -> Log { row: Row::End },
+        Row::More(x, t) -> line(x + 1, updated(t)),
+    };
+}
+fn before(xs: Log) -> Log { return combine(xs, 0); }
+fn handle(r: Input) -> Log {
+    return match r.item {
+        Request::Empty -> Log { row: Row::End },
+        Request::Edit(xs) -> legacy(xs),
+        Request::Inspect(xs) -> combine(xs, 0),
+        Request::Next(t) -> handle(t),
+    };
+}
+fn report(r: Input) -> Log {
+    return match r.item {
+        Request::Empty -> Log { row: Row::End },
+        Request::Edit(xs) -> revised(xs),
+        Request::Inspect(xs) -> updated(xs),
+        Request::Next(t) -> report(t),
+    };
+}
+group edits = { legacy };
+group merged = { before };
+group jobs = { handle };
+claims {
+    edited: require refines(all edits, revised);
+    originalView: require refines(all merged, updated);
+    result: require refines(all jobs, report);
+}
+fn main() {}
+"#;
+    // The first rule can only reach combine(_, 1). The second rule
+    // requires combine(_, 0) and applies at a separate original site.
+    let proof = check(&dir, src);
+    assert_eq!(proof.matches("theorem step_rule").count(), 2);
+    for (from, to) in [
+        ("combine(t, 1)", "combine(t, 0)"),
+        ("combine(t, 1)", "combine(t, x)"),
+        ("combine(t, mode)", "combine(t, 0)"),
+    ] {
+        let changed = src.replace(from, to);
+        assert_ne!(changed, src);
+        let m = project(&dir, &changed, true, 3, &[0, 1]);
+        assert_eq!(m["not_emitted"][0]["name"], "result");
+        assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    }
     fs::remove_dir_all(dir).unwrap();
 }

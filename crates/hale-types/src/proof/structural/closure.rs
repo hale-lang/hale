@@ -416,7 +416,7 @@ impl Selection<'_> {
     // A seed may itself compose independently derivable equations.
     // The ordinary rewrite pass accepts only freshly rediscovered proofs.
     // It does not consult the worklist or call closure discovery.
-    fn seed(&self, row: &Pair, order: &mut Vec<usize>) -> Option<Derivation> {
+    fn seed(&self, row: &Pair, order: &mut Vec<usize>, extended: bool) -> Option<Derivation> {
         for i in [row.entry, row.reference] {
             visit(self.ir, i, order, &mut BTreeSet::new()).ok()?;
         }
@@ -424,6 +424,18 @@ impl Selection<'_> {
             .ok()
             .or_else(|| {
                 reduce::rewrite::seed(self.ir, row.entry, row.reference, order, &self.candidates)
+            })
+            .or_else(|| {
+                if !extended {
+                    return None;
+                }
+                reduce::rewrite::directed(
+                    self.ir,
+                    row.entry,
+                    row.reference,
+                    order,
+                    &self.candidates,
+                )
             })
     }
 
@@ -444,7 +456,7 @@ impl Selection<'_> {
         };
         let empty = Table::new();
         match rule {
-            None => self.seed(row, &mut vec![]).is_some(),
+            None => self.seed(row, &mut vec![], false).is_some(),
             Some(rule) => self
                 .links(&pair_equation(self.ir, row), &empty, rule, false)
                 .is_some(),
@@ -462,7 +474,7 @@ impl Selection<'_> {
             None => self
                 .rows
                 .get(id)
-                .is_some_and(|row| self.seed(row, &mut vec![]).is_some()),
+                .is_some_and(|row| self.seed(row, &mut vec![], true).is_some()),
             Some(rule) => {
                 let eq = self
                     .rows
@@ -638,7 +650,7 @@ impl Selection<'_> {
         let row = self.rows.get(id)?;
         let fact = facts.get(id)?;
         let Some(rule) = &fact.rule else {
-            let proof = self.seed(row, order)?;
+            let proof = self.seed(row, order, extended)?;
             *used += proof.extra_inductions().min(MAX_USES + 1 - *used);
             if *used > MAX_USES {
                 return None;
@@ -679,6 +691,44 @@ struct Use {
     reverse: bool,
     context: Value,
     args: Vec<Value>,
+}
+
+// When the canonical batch overflows, an open comparison can try a
+// selection restricted to the data and functions used by its peers.
+// This only filters suggestions. Never reuse a checked goal as a premise.
+#[derive(Default)]
+pub(super) struct Scope {
+    functions: BTreeSet<usize>,
+    sorts: BTreeSet<Sort>,
+}
+
+impl Scope {
+    pub(super) fn admits(&self, ir: &Program, entry: usize, reference: usize) -> bool {
+        if ir.functions[entry]
+            .inputs
+            .iter()
+            .any(|s| !self.sorts.contains(s))
+        {
+            return false;
+        }
+        // Look through forwarding calls. Keep terminals, conditions,
+        // and unresolved heads conservatively. The usual projection
+        // and independent proof checks still apply to both endpoints.
+        let relevant = |mut i: usize| {
+            for _ in 0..64 {
+                if self.functions.contains(&i) {
+                    return true;
+                }
+                match &ir.functions[i].equations {
+                    Ok(Equations::Return(Value::Apply(h, _))) => i = *h,
+                    Ok(Equations::Cases(_)) => return false,
+                    _ => return true,
+                }
+            }
+            true
+        };
+        relevant(entry) || relevant(reference)
+    }
 }
 
 pub(super) struct Plan<'a> {
@@ -724,6 +774,21 @@ impl<'a> Plan<'a> {
         closure::replay(&table, &saturated.facts, |i, r| selection.check_forward(i, r)).ok()?;
         let synthesized = (saturated.facts.len() < table.len())
             .then(|| {
+                // A directed initialization proof is a fallback seed
+                // only for a goal not settled by forward composition.
+                for (id, ok) in &mut seed_cache {
+                    if !*ok && !saturated.facts.contains_key(id) {
+                        let row = selection.rows.get(id)?;
+                        *ok = reduce::rewrite::directed(
+                            ir,
+                            row.entry,
+                            row.reference,
+                            &mut vec![],
+                            &selection.candidates,
+                        )
+                        .is_some();
+                    }
+                }
                 let (res, reason) = closure::search_with_reason(
                     &table,
                     SearchLimits::default(),
@@ -752,6 +817,43 @@ impl<'a> Plan<'a> {
             synthesized,
             last_selected,
         })
+    }
+
+    pub(super) fn scope(&self, target: usize, spec: usize) -> Option<Scope> {
+        self.last_selected?;
+        let ir = self.selection.ir;
+        let f = &ir.functions[target];
+        let mut scope = Scope::default();
+        scope.sorts.insert(Sort::Word);
+        // Include both sides of the requested equation and siblings
+        // with the same signature. An intermediate implementation may
+        // use helpers that neither of the two endpoints calls directly.
+        for &(a, b) in self.selection.candidates.iter().chain([&(target, spec)]) {
+            let g = &ir.functions[a];
+            if g.inputs != f.inputs || g.result != f.result {
+                continue;
+            }
+            for i in [a, b] {
+                if scope.functions.contains(&i) {
+                    continue;
+                }
+                let mut deps = Vec::new();
+                if visit(ir, i, &mut deps, &mut BTreeSet::new()).is_ok() {
+                    scope.functions.extend(deps);
+                }
+            }
+        }
+        for &i in &scope.functions {
+            let g = &ir.functions[i];
+            scope.sorts.extend(g.inputs.iter().copied());
+            scope.sorts.insert(g.result);
+        }
+        Some(scope)
+    }
+
+    pub(super) fn same_frontier(&self, pairs: &[(usize, usize)]) -> bool {
+        self.last_selected.is_some() == (pairs.len() > MAX_PAIRS)
+            && self.selection.candidates == pairs[..pairs.len().min(MAX_PAIRS)]
     }
 
     // Proofs include the dependency order of the current consumer.

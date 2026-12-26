@@ -13,6 +13,9 @@ pub struct Modular {
     pub seeds: Vec<i64>,
     pub summaries: Vec<usize>,
     pub observe: Option<usize>,
+    /// Equality of two observations on arbitrary word components.
+    /// A recursive step uses the formula's own observation on both sides.
+    pub terminal: Option<(usize, BitLaw)>,
     pub cases: Vec<ModularCase>,
 }
 
@@ -201,7 +204,31 @@ fn modulus(v: &Value) -> Option<i64> {
     }
 }
 
-pub(super) fn discover(ir: &Program, target: usize, spec: usize) -> Option<Modular> {
+// Component identities do not justify an arbitrary final conversion.
+// Check both functions on the same, ordered vector of fresh words.
+fn observation(ir: &Program, actual: usize, expected: usize, fuel: &mut usize) -> Option<BitLaw> {
+    let f = &ir.functions[actual];
+    let g = &ir.functions[expected];
+    if f.inputs != g.inputs || f.result != Sort::Word || g.result != Sort::Word {
+        return None;
+    }
+    let inputs = f.inputs.len();
+    let mut expand = |i| {
+        let call = Apply(i, (0..inputs).map(Slot).collect());
+        let value = reduce_with(Reduction::Conversion, ir, call, None, 64, fuel).ok()?;
+        word(&value, &mut (0..inputs).collect())
+    };
+    let left = expand(actual)?;
+    let right = expand(expected)?;
+    crate::proof::bits::certifies(&left, &right).then_some(BitLaw {
+        inputs,
+        left,
+        right,
+        different_at: None,
+    })
+}
+
+pub(super) fn discover(ir: &Program, target: usize, spec: usize, search: bool) -> Option<Modular> {
     let [Sort::Data(family)] = *ir.functions[target].inputs.as_slice() else {
         return None;
     };
@@ -217,7 +244,7 @@ pub(super) fn discover(ir: &Program, target: usize, spec: usize) -> Option<Modul
     let Equations::Cases(rows) = ir.functions[*fold].equations.as_ref().ok()? else {
         return None;
     };
-    // An optional common final observation may combine more than one
+    // An optional final observation may combine more than one
     // component. Its body is opaque to the polynomial argument.
     let form = returned(ir, *formula)?;
     let (observe, parts) = match form {
@@ -256,6 +283,7 @@ pub(super) fn discover(ir: &Program, target: usize, spec: usize) -> Option<Modul
     }
     let first_field = a.len();
     let mut cases = Vec::new();
+    let mut terminal = None;
     for (tag, (_, fields)) in ir.families[family].variants.iter().enumerate() {
         let mut tail = None;
         for (i, ty) in fields.iter().enumerate() {
@@ -309,7 +337,13 @@ pub(super) fn discover(ir: &Program, target: usize, spec: usize) -> Option<Modul
                 .collect::<Option<Vec<_>>>()?
         } else {
             match (observe, body) {
-                (Some(g), Apply(h, xs)) if g == *h => xs.clone(),
+                (Some(g), Apply(h, xs)) => {
+                    if (!search && g != *h) || terminal.is_some_and(|prev| prev != *h) {
+                        return None;
+                    }
+                    terminal = Some(*h);
+                    xs.clone()
+                }
                 (None, x) => vec![x.clone()],
                 _ => return None,
             }
@@ -335,6 +369,10 @@ pub(super) fn discover(ir: &Program, target: usize, spec: usize) -> Option<Modul
             components,
         });
     }
+    let terminal = match (terminal, observe) {
+        (Some(h), Some(g)) if h != g => Some((h, observation(ir, h, g, &mut fuel)?)),
+        _ => None,
+    };
     Some(Modular {
         modulus: m,
         fold: *fold,
@@ -342,6 +380,7 @@ pub(super) fn discover(ir: &Program, target: usize, spec: usize) -> Option<Modul
         seeds,
         summaries,
         observe,
+        terminal,
         cases,
     })
 }

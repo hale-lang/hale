@@ -3096,8 +3096,19 @@ literal seeds. Discovery generalizes the state words to arbitrary
 residues below a common positive literal divisor. Each constructor
 has at most one recursive child. A simultaneous induction bounds every
 summary on the child, proves each next state stays in range and checks
-equality of the two resulting observations. If a common function
-combines several components, each component must agree individually.
+equality of the two resulting observations. When a function combines
+several components, each component must agree individually.
+
+With `--lean-derive`, the formula and the terminal cases of the recursion
+may use different functions to combine those words. All terminal cases
+must use the same function and both functions must have matching word
+signatures. The compiler expands the two bodies on one ordered list of
+fresh words. The bitwise verifier checks equality for every assignment
+to that list. Lean replays this equality on the projected functions
+and applies it to the component equalities at each terminal. At a
+recursive step the induction hypothesis already gives the formula's
+function. Agreement on the seeded example alone cannot justify a
+conversion.
 
 The procedure accepts nonnegative constants, masked word fields,
 bounded state and summary words, addition, multiplication and signed
@@ -3490,8 +3501,14 @@ The compiler checks bounds on the actual 64-bit additions, products
 and subtractions before using mathematical intervals. A failed signed
 less-than test against a nonnegative literal can raise a lower bound on
 the same resolved expression. One-bit fields require an explicit input
-predicate or a producer proof, such as a mask with 1. Generalization
-is over the entire recursive input, including malformed suffixes. The
+predicate or a producer proof. For a logical right shift by `k` of a
+masked word, the unsigned result is at most the unsigned mask divided
+by `2^k`. Either operand can supply the constant mask. Lean checks this
+upper bound is below two. Shifting any word right by 63 also suffices
+by the width of the input. Retaining a second bit can invalidate this
+step even when two consumers agree on the entire result.
+
+Generalization is over the entire input, including malformed suffixes. The
 analysis attempts up to eight counters and tracks up to eight word
 parameters, 512 relevant call or emission sites and 32 rows per
 function. Each generated arithmetic induction has a local limit of two
@@ -3879,6 +3896,25 @@ equality cache. Replay applies the induction at the actual arguments,
 including the initial value. These source equalities provide no evidence
 for a specialized private machine entry.
 
+The caller does not have to declare the false comparison. After forward
+composition, `--lean-derive` can match a worker to a unique callee in the
+exposed reference using the same parameter and result types and the same
+actual arguments. The candidate belongs only to this comparison. Its
+proof must establish the seed, every recursive update and the result on
+each constructor. The search can work back from the calls in the reference
+through up to eight layers of proposed substitutions. This filters out
+inner rewrites that could hide a larger application. Each retained step
+still requires its own proof, including substitutions inside branches.
+
+For example, the reference can weight the masked high octet by eight
+instead of 256 in the divisibility test. Both coefficients have the same
+remainder modulo 31. The proof checks the machine bounds before reducing
+either expression. The two initialized readers retain the same output
+and byte bounds even when the statement about arbitrary carry values
+is absent. In the separate ticket example, a valid rewrite of a lane
+identifier would hide the input of the complete label calculation.
+The comparison uses the label equation at its original arguments.
+
 `tests/lean/verification/block_sequence.hl` compares the block loop at
 arbitrary fuel and unread tape with a traversal that appends action
 lists. It also checks the packed entry that supplies both arguments
@@ -3889,10 +3925,16 @@ compares joining with a recursive call on the extracted suffix to
 calling the loop on the tape at the actual successful boundary.
 The `flag` law checks selection on an arbitrary encoded bit and tail.
 
-These comparisons share the single-block decoder. Its format rules
-need independent evidence. The cursor observation is the complete
-returned plan. Eager evaluation of a later call can still occur when
-an earlier error discards its result.
+The sequence comparison above uses a shared single-block decoder.
+`block_opening.hl` independently reads the final flag and chooses the
+parser in low-then-high order. The implementation branches on the high
+type bit first. The proof includes every shorter tape, arbitrary stored
+words (including noncanonical bits), the returned plan and unread
+suffix. The selected stored, fixed and dynamic parsers remain shared.
+Replacing the implementation's opening call in the sequence comparison
+uses this prefix proof and the append equation in the same induction.
+The comparison still observes the complete plan. A later call can be
+evaluated even when an earlier error discards its result.
 
 `block_budget.hl` separately compares the framed entry with an entry
 that extends its iteration allowance by an arbitrary tape. The
@@ -4070,18 +4112,95 @@ Both layers count toward the 64-use limit on expanded proofs.
 `journal_fold.hl` batches adjacent records and recovers their order
 before computing a charge at an arbitrary rate.
 
-When a constructor case requires rewriting several independent subterms
-(such as bounded history trimming together with a guarded window lookup),
-the opt-in `FoldSteps` derivation composes up to four independently
-proved universal helper equations across both sides of the constructor
-cases, provided at least one outer endpoint pattern-matches the primary
-structural input, each helper's left-hand side is a composed
-producer-consumer application (`f(g(...), ...)`), and each helper
-strictly eliminates its head symbol or peels an un-recreated wrapper
-argument without cyclic rewrite heads. Each
-helper equation is re-proved without assuming the outer goal and emitted
-in its own `Cut_fold_` namespace, charging one plus its own auxiliary
-inductions toward the same 64-use ceiling. Similarly, `Staged` sequential
+With `--lean-derive`, a constructor case can use up to four universal
+equations on either side of the comparison. At least one endpoint must
+match on the structural input. For a recursive input, discovery looks
+for a producer inside a consumer, such as trimming the history before
+a window lookup. A rewrite must eliminate its head function or remove
+a wrapper that it cannot reintroduce.
+
+On recursive inputs a helper can also match a call at the result
+of a constructor case, including a branch result. Such a direct
+replacement must eliminate that head. The rule must apply to an
+original case result without help from a previous replacement.
+Discovery can prove the helper by checking a finite prefix and each
+shorter input with the original branch conditions. It rechecks the
+exact call arguments wherever it uses that equation. `switch_jobs.hl`
+reads two switches per job, including either missing switch, and
+concatenates the resulting messages in queue order.
+
+When the input has no recursive fields, the cases need no induction
+hypothesis. A helper can also take the input of its own law directly.
+Its head must occur as a result in a case or be reachable through a
+previous replacement. These direct replacements must eliminate their
+head. On these inputs a later step may use a function exposed by
+an earlier one only if both replacements eliminate their own heads.
+
+Discovery tries each selected rule once. Lean's `simp` repeats rules
+until none apply. To keep these consistent, a replacement cannot lead
+back to an earlier distinct head. Rules for one head must be adjacent,
+have different patterns and eliminate that head if there is more than
+one. A rule that keeps its head while peeling an argument cannot take
+part in a chain, since another rule could recreate the peeled argument.
+
+For recursive cases, two rules that eliminate their heads can still
+apply independently when the first mentions the second function at
+incompatible arguments. Discovery requires one literal in the second
+pattern to disagree with every call at that position in the first
+replacement and its reachable definitions. A self-call may forward
+that same parameter unchanged. For example, calls at mode 1 cannot
+enable a rule for mode 0 if all recursive calls preserve the mode.
+A computed mode or a reset to 0 prevents this argument. When discovery
+cannot separate the rules, it skips the combination. The individual
+helper proofs remain available.
+
+Every helper has an independent proof in a `Cut_fold_` namespace.
+Each use and its auxiliary inductions count toward the same 64-use
+limit. The case proof cannot assume the outer goal.
+
+In `tests/lean/verification/inspection.hl`, `statusLaw` replaces online
+inspection by a traversal that computes a checksum and a separate
+function that keeps the words and selects the terminal. It holds at
+arbitrary starting registers. The `account` equation replaces that
+checksum at the actual seeds 1 and 0 by weighted suffix sums. The
+implementation masks the combined word to 32 bits. The reference
+masks each half to 16 bits before combining them in the opposite
+operand order. The bit proof covers all pairs of 64-bit inputs.
+
+Only a successful end can become a checksum failure. All other failures
+keep their exact status and all preceding words, including high bits.
+This gives a comparison on every envelope. The parser and expansion of
+the block plan are still shared. The argument starts at the typed
+equations and supplies no machine-entry or physical buffer evidence.
+
+In `meter_dispatch.hl` the same case rule checks the billed amount
+at a particular initial meter value and preserves a caller-provided
+fault code. The final meter is reduced modulo 97. The two calculations
+place its low byte in bits 3 through 10 by masking before or after
+the shift. Removing a needed helper or changing its arguments can leave
+the containing comparison open while the helper itself still holds.
+
+An equation used in a nonrecursive case may itself require a substitution
+by a proved fold. Discovery can use a single fold at that site. When
+the inner comparison is itself on a recursive input, it can use the
+same four-equation procedure. That recursive case cannot start another
+nested comparison. The compiler excludes the enclosing comparison in
+both directions and charges the resulting equations to the shared
+replay budget. In `journal_fold.hl`,
+the live request calls the bill calculation. The proof of that call must
+reconstruct the journal in insertion order before comparing charges.
+The cancellation case remains independent of the calculation.
+
+For the combined decoder comparison, `bit_order.hl` extracts each bit
+of a low octet by its position. The reference supplies that tape as
+both the iteration allowance and the input of the sequence reader from
+`block_sequence.hl`. Its block continuation uses a separate append
+operation. The resulting comparison covers the complete prefix,
+terminal, unsigned capacity and byte fit for both decoders. The reference
+still shares the individual block parsers, final flag, suffix operation
+and expansion with the implementation.
+
+Similarly, `Staged` sequential
 producer/consumer decomposition peels up to seven nested suffix cuts (up
 to eight sequential emission stages per constructor arm) under a bounded
 524,288-unit normalization allowance, replaying each quantified stage
@@ -4208,6 +4327,18 @@ and both operands as a typed application during matching. No arithmetic
 law follows from its symbol. A change of operator or operand requires
 fresh evidence. Conditional terms outside the supported projection
 leave their dependent comparisons open.
+
+The initial structural worklist selects up to 32 projected function
+pairs in model order. Only when a pair was omitted at that limit and
+a comparison remains open can `--lean-derive` retry with a more focused
+selection. It collects functions and sorts from both sides of that
+comparison and from selected comparisons with the same signature.
+It excludes candidate pairs requiring absent input sorts or whose
+two forwarding paths both lead to case functions outside that set.
+An unresolved forwarding path stays eligible. The retry uses the same
+canonical order and 32-pair limit. The compiler reuses a plan only for
+the same selection and still reconstructs each proof in its caller.
+Unrelated data families cannot establish an equation by type alone.
 
 When forward saturation over the declared pairs leaves a selected
 structural comparison open under `--lean-derive`, the adapter runs

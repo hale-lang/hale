@@ -93,6 +93,10 @@ crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#11	available	requ
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#12	calculation	require refines(all bills, total)	Uncertified	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#12	result	require refines(all jobs, report)	Uncertified	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#12	routing	require refines(all scans, audited)	Uncertified	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#13	choice	require refines(all assignments, assign)	Violated	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#13	lane	require refines(all clips, low)	Holds	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#13	result	require refines(all tickets, printed)	Uncertified	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#13	view	require refines(all codes, label)	Holds	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#3	ringBound	require refines(all ringSlices, ringBytesSpec)	Invalid	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#3	sameReadings	require refines(all readings, expected)	Uncertified	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#4	headerLaw	require refines(all parsers, fields)	Invalid	None
@@ -104,6 +108,12 @@ crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#6	recurrence	requ
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#7	reading	require refines(all readers, other)	Uncertified	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#8	total	require refines(all meters, expected)	Holds	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#9	complete	require refines(all loggers, expected)	Holds	None
+crates/hale-cli/tests/lean_verify/structural/fold.rs#0	edited	require refines(all edits, joined)	Holds	None
+crates/hale-cli/tests/lean_verify/structural/fold.rs#0	originalView	require refines(all merged, original)	Holds	None
+crates/hale-cli/tests/lean_verify/structural/fold.rs#0	result	require refines(all jobs, report)	Uncertified	None
+crates/hale-cli/tests/lean_verify/structural/fold.rs#1	edited	require refines(all edits, revised)	Holds	None
+crates/hale-cli/tests/lean_verify/structural/fold.rs#1	originalView	require refines(all merged, updated)	Holds	None
+crates/hale-cli/tests/lean_verify/structural/fold.rs#1	result	require refines(all jobs, report)	Uncertified	None
 crates/hale-cli/tests/lean_verify/verification.rs#0	growing	require preserves(all gauges, (probe.peak >= old(probe.peak)))	Holds	None
 crates/hale-cli/tests/lean_verify/verification.rs#0	ordered	require invariant(all gauges, (observed <= probe.peak))	Holds	None
 crates/hale-cli/tests/lean_verify/verification.rs#0	warm	require invariant(all gauges, observed >= 0)	Holds	None

@@ -121,6 +121,13 @@ impl Replay<'_> {
                 Bound::MaskRight => "(Band.maskRight (by decide +kernel))".into(),
                 _ => unreachable!(),
             },
+            (Fact::HighBit, _) => {
+                "(by rw [BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]; exact (Nat.div_lt_iff_lt_mul (by decide +kernel)).mpr (BitVec.isLt _))".into()
+            }
+            (Fact::ShiftedBit { mask_left }, _) => {
+                let side = if *mask_left { "left" } else { "right" };
+                format!("(by rw [BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow, BitVec.toNat_and]; exact Nat.lt_of_le_of_lt (Nat.div_le_div_right Nat.and_le_{side}) (by decide +kernel))")
+            }
             (Fact::Computed(Some(proof)), _) => {
                 phase::prove(self.owner, &self.t.states[&self.owner], proof, value, |j| {
                     self.bit(arm, j)

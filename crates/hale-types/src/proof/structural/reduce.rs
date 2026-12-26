@@ -763,7 +763,7 @@ pub(super) fn discover_with_search(
     if let Some(proof) = chain::precompose(ir, target, spec, dependencies) {
         return Ok(proof);
     }
-    if let Some(proof) = modular::discover(ir, target, spec) {
+    if let Some(proof) = modular::discover(ir, target, spec, search) {
         return Ok(Derivation::Modular(proof));
     }
     if let Some(summary) = measure::discover(ir, target, spec) {

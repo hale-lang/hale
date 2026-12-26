@@ -1,0 +1,86 @@
+// Route a queue of jobs by the first two switches on each job.
+// A missing switch prints a separate diagnostic and continues.
+type Job { data: Line = Line::End; }
+type Line = enum { End, Switch(Int, Job) };
+type Queue { item: Ticket = Ticket::Empty; }
+type Ticket = enum { Empty, Single(Job), More(Job, Queue) };
+type Print { row: Row = Row::End; }
+type Row = enum { End, Code(Int, Print) };
+
+fn mark(x: Int) -> Print {
+    return Print { row: Row::Code(x, Print { row: Row::End }) };
+}
+fn second(t: Job, zone: Int) -> Print {
+    return match t.data {
+        Line::End -> mark(-2),
+        Line::Switch(k, rest) -> if k == 0 {
+            if zone < 0 { mark(14) } else { mark(21) }
+        } else { if zone < 0 { mark(7) } else { mark(36) } },
+    };
+}
+fn read(j: Job) -> Print {
+    return match j.data {
+        Line::End -> mark(-1),
+        Line::Switch(n, t) -> second(t, n),
+    };
+}
+fn label(t: Job, n: Int) -> Print {
+    return match t.data {
+        Line::End -> mark(-2),
+        Line::Switch(k, rest) -> if n >= 0 {
+            if k != 0 { mark(36) } else { mark(21) }
+        } else { if k == 0 { mark(14) } else { mark(7) } },
+    };
+}
+fn describe(j: Job) -> Print {
+    return match j.data {
+        Line::End -> mark(-1),
+        Line::Switch(n, t) -> label(t, n),
+    };
+}
+fn merge(a: Print, b: Print, extra: Int) -> Print {
+    return match a.row {
+        Row::End -> if extra == 0 { b } else { Print { row: Row::Code(extra, b) } },
+        Row::Code(x, rest) -> Print { row: Row::Code(x, merge(rest, b, extra)) },
+    };
+}
+fn pair(a: Print, b: Print) -> Print { return merge(a, b, 0); }
+fn append(a: Print, b: Print) -> Print {
+    return match a.row {
+        Row::Code(x, rest) -> Print { row: Row::Code(x, append(rest, b)) },
+        Row::End -> b,
+    };
+}
+fn spool(q: Queue) -> Print {
+    return match q.item {
+        Ticket::Empty -> Print { row: Row::End },
+        Ticket::Single(j) -> read(j),
+        Ticket::More(j, t) -> merge(read(j), spool(t), 0),
+    };
+}
+fn requested(q: Queue) -> Print {
+    return match q.item {
+        Ticket::Empty -> Print { row: Row::End },
+        Ticket::Single(j) -> describe(j),
+        Ticket::More(j, t) -> append(describe(j), requested(t)),
+    };
+}
+group orders = { spool };
+group pages = { pair };
+group jobs = { read };
+claims {
+    result: require refines(all orders, requested);
+    batch: require refines(all pages, append);
+    individual: require refines(all jobs, describe);
+}
+fn first(p: Print) -> Int {
+    return match p.row {
+        Row::End -> 0,
+        Row::Code(n, t) -> n,
+    };
+}
+fn main() {
+    let j = Job { data: Line::Switch(-3, Job { data: Line::Switch(1, Job { }) }) };
+    let q = Queue { item: Ticket::More(j, Queue { item: Ticket::Single(Job { }) }) };
+    std::test::assert(first(spool(q)) == 7, "negative zone");
+}

@@ -282,8 +282,14 @@ fn only_typed_structural_pairs_spend_the_same_selection_in_either_order() {
     use std::fmt::Write;
     let dir = scratch("packet-selection");
     let packet = example();
-    for ty in ["Int", "Feed"] {
+    for ty in ["Int", "Ignored", "Feed"] {
         let mut src = String::new();
+        // A separate constructor family can fill the first selection,
+        // but cannot supply any inputs to the packet format proof.
+        if ty == "Ignored" {
+            writeln!(src, "type Ignored {{ node: Marker = Marker::Blank; }}").unwrap();
+            writeln!(src, "type Marker = enum {{ Blank, Add(Int, Ignored) }};").unwrap();
+        }
         for i in 0..35 {
             writeln!(src, "fn aaa{i}(x: {ty}) -> {ty} {{ return x; }}").unwrap();
         }
@@ -302,8 +308,22 @@ fn only_typed_structural_pairs_spend_the_same_selection_in_either_order() {
             )
             .unwrap();
             let (code, out, err) = run(&["verify", "main.hl", "--lean-derive", "--json"], &dir);
-            if ty == "Int" {
+            if ty != "Feed" {
                 assert_eq!(code, 0, "{out} {err}");
+                if ty == "Ignored" {
+                    let path = dir.join("main.hl");
+                    let input = fs::read_to_string(&path).unwrap();
+                    let changed = input.replace("join(oldLog, large(xs))", "join(xs, large(xs))");
+                    assert_ne!(input, changed);
+                    fs::write(path, changed).unwrap();
+                    let (code, out, err) =
+                        run(&["verify", "main.hl", "--lean-derive", "--json"], &dir);
+                    assert_eq!(code, 1, "{out} {err}");
+                    assert!(
+                        out.contains("retain") && !out.contains("closure_pairs"),
+                        "{out}"
+                    );
+                }
                 continue;
             }
             assert_eq!(code, 1, "{out} {err}");

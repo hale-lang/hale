@@ -325,7 +325,8 @@ impl Derivation {
             cs.iter().any(|c| c.guard.is_some() || !c.laws.is_empty())
         };
         match self {
-            Self::Modular(_) | Self::Transport(_) | Self::Supply(_) => false,
+            Self::Modular(m) => m.terminal.is_some(),
+            Self::Transport(_) | Self::Supply(_) => false,
             Self::Guard(_) => true,
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
             Self::FoldSteps { steps, outer } => {
@@ -746,24 +747,30 @@ fn expose(ir: &Program, i: usize, v: &Value, names: &mut BTreeSet<usize>) -> Opt
     }
 }
 
-fn callees(v: &Value, out: &mut BTreeSet<usize>) {
+fn visit_calls(v: &Value, visit: &mut impl FnMut(usize, &[Value])) {
     use Value::*;
-    if let Apply(f, _) = v {
-        out.insert(*f);
+    if let Apply(f, args) = v {
+        visit(*f, args);
     }
     match v {
-        Apply(_, xs) | Construct(_, _, xs) => xs.iter().for_each(|x| callees(x, out)),
+        Apply(_, xs) | Construct(_, _, xs) => xs.iter().for_each(|x| visit_calls(x, visit)),
         Branch(_, test, yes, no) => {
-            test.iter().for_each(|x| callees(x, out));
-            callees(yes, out);
-            callees(no, out);
+            test.iter().for_each(|x| visit_calls(x, visit));
+            visit_calls(yes, visit);
+            visit_calls(no, visit);
         }
         Binary(_, a, b) => {
-            callees(a, out);
-            callees(b, out);
+            visit_calls(a, visit);
+            visit_calls(b, visit);
         }
         _ => (),
     }
+}
+
+fn callees(v: &Value, out: &mut BTreeSet<usize>) {
+    visit_calls(v, &mut |f, _| {
+        out.insert(f);
+    });
 }
 
 #[cfg(test)]
@@ -831,6 +838,8 @@ fn visit(
 pub(super) struct Reuse<'a> {
     hints: std::cell::OnceCell<Vec<(usize, usize)>>,
     plan: std::cell::OnceCell<Option<closure::Plan<'a>>>,
+    // Keep at most one additional plan, never a consumer's proof order.
+    focused: std::cell::RefCell<Option<closure::Plan<'a>>>,
 }
 
 // A declaration can suggest a useful intermediate equality without
@@ -841,6 +850,7 @@ fn hints(
     table: &hale_model::ClaimIrTable,
     ir: &Program,
     canonical: bool,
+    scope: Option<&closure::Scope>,
 ) -> Vec<(usize, usize)> {
     use closure::MAX_PAIRS;
     let mut pairs = vec![];
@@ -890,6 +900,9 @@ fn hints(
                     || f.inputs != g.inputs || f.result != g.result
                     || f.equations.is_err() || g.equations.is_err()
                 {
+                    continue;
+                }
+                if scope.is_some_and(|s| !s.admits(ir, entry, reference)) {
                     continue;
                 }
                 selected.insert(pair);
@@ -969,18 +982,37 @@ pub(super) fn try_refinement<'a>(
             let mut exhausted = None;
             let lemma = reduce::discover_with_search(ir, f, spec, &mut proof.order, batch.search)
                 .or_else(|why| {
-                    let rows = batch.reuse.hints.get_or_init(|| hints(model, table, ir, false));
+                    let rows = batch
+                        .reuse
+                        .hints
+                        .get_or_init(|| hints(model, table, ir, false, None));
                     reduce::rewrite::search(ir, f, spec, &mut proof.order, rows)
                         .or_else(|| {
                             if !batch.search {
                                 return None;
                             }
                             let plan = batch.reuse.plan.get_or_init(|| {
-                                closure::Plan::new(ir, &hints(model, table, ir, true))
+                                closure::Plan::new(ir, &hints(model, table, ir, true, None))
                             });
-                            plan.as_ref()?.derive(f, spec, &mut proof.order).unwrap_or_else(|budget| {
-                                exhausted = Some(budget);
-                                None
+                            let plan = plan.as_ref()?;
+                            let mut derive = |p: &closure::Plan<'_>| {
+                                p.derive(f, spec, &mut proof.order)
+                                    .unwrap_or_else(|budget| {
+                                        exhausted.get_or_insert(budget);
+                                        None
+                                    })
+                            };
+                            derive(plan).or_else(|| {
+                                let scope = plan.scope(f, spec)?;
+                                let pairs = hints(model, table, ir, true, Some(&scope));
+                                if plan.same_frontier(&pairs) {
+                                    return None;
+                                }
+                                let mut cached = batch.reuse.focused.borrow_mut();
+                                if !cached.as_ref().is_some_and(|p| p.same_frontier(&pairs)) {
+                                    *cached = closure::Plan::new(ir, &pairs);
+                                }
+                                derive(cached.as_ref()?)
                             })
                         })
                         .ok_or(why)
