@@ -67,149 +67,6 @@ fn audit_clean(dir: &Path, pkg_name: &str, out_name: &str, expected_claims: u64)
 }
 
 #[test]
-fn exact_sizes_count_multi_field_records_and_keep_nonuniform_agreement() {
-    let dir = scratch("m3-record-sizes");
-    let src = r#"type Log { node: Entry = Entry::Done; }
-type Entry = enum { Done, Event(Int, Log), Note(Int, Log) };
-type Trace { node: Row = Row::Stop; }
-type Row = enum { Stop, Data(Int, Int, Trace) };
-
-fn record(xs: Log) -> Trace {
-    return match xs.node {
-        Entry::Done -> Trace { node: Row::Data(0, 9, Trace { node: Row::Stop }) },
-        Entry::Event(x, t) -> Trace { node: Row::Data(x, 7, Trace { node: Row::Data(x & 127, 8, record(t)) }) },
-        Entry::Note(x, t) -> Trace { node: Row::Data(x, 5, Trace { node: Row::Data(x & 63, 6, record(t)) }) },
-    };
-}
-fn expected(xs: Log) -> Trace {
-    return match xs.node {
-        Entry::Done -> Trace { node: Row::Data(0, 9, Trace { node: Row::Stop }) },
-        Entry::Event(x, t) -> Trace { node: Row::Data(x, 7, Trace { node: Row::Data(127 & x, 8, expected(t)) }) },
-        Entry::Note(x, t) -> Trace { node: Row::Data(x, 5, Trace { node: Row::Data(63 & x, 6, expected(t)) }) },
-    };
-}
-group loggers = { record };
-claims { complete: require refines(all loggers, expected); }
-fn main() {}
-"#;
-    let ordinary = project(&dir, src, false, 1, &[0]);
-    assert!(ordinary["structural_projections"][0]
-        .get("map_size")
-        .is_none());
-    let m = project(&dir, src, true, 1, &[0]);
-    let projection = &m["structural_projections"][0];
-    let bound = &projection["map_size"];
-    assert_eq!(bound["per_element"], 2);
-    assert_eq!(bound["overhead"], 1);
-    assert_eq!(bound["unit"], "nonterminal_constructor");
-    assert!(bound.get("byte_fit").is_none());
-    assert!(projection.get("writer_size").is_none());
-    let proof = check(&dir, src);
-    assert!(proof.contains("theorem c_0_map_size"));
-    audit_clean(&dir, "pkg", "audit", 1);
-
-    let no_marker = src.replace(
-        "Trace { node: Row::Data(0, 9, Trace { node: Row::Stop }) }",
-        "Trace { node: Row::Stop }",
-    );
-    let shorter = project(&dir, &no_marker, true, 1, &[0]);
-    assert_eq!(
-        shorter["structural_projections"][0]["map_size"]["overhead"],
-        0
-    );
-
-    // Agreement survives when both implementations emit a single
-    // record for Note, but two per input no longer holds.
-    let mixed = src
-        .replace(
-            "Trace { node: Row::Data(x & 63, 6, record(t)) }",
-            "record(t)",
-        )
-        .replace(
-            "Trace { node: Row::Data(63 & x, 6, expected(t)) }",
-            "expected(t)",
-        );
-    let same = project(&dir, &mixed, true, 1, &[0]);
-    assert!(same["structural_projections"][0].get("map_size").is_none());
-    let wrong = src.replacen("0, 9, Trace", "0, 8, Trace", 1);
-    let rejected = project(&dir, &wrong, true, 1, &[]);
-    assert_eq!(rejected["not_emitted"][0]["verdict"], "violated");
-}
-
-#[test]
-fn aligned_counts_follow_the_initializer_and_every_terminal_phase() {
-    let dir = scratch("m3-jobs");
-    // The phase value is unrelated to the offset within the batch.
-    let src = r#"type Jobs { node: Item = Item::End; }
-type Item = enum { End, More(Int, Jobs) };
-fn blank(rest: Jobs) -> Jobs { return Jobs { node: Item::More(-1, rest) }; }
-fn fill(n: Int) -> Jobs {
-    return if n == 9 { Jobs { node: Item::End } } else {
-        if n == 10 { blank(blank(Jobs { node: Item::End })) }
-        else { blank(Jobs { node: Item::End }) }
-    };
-}
-fn batch(xs: Jobs, n: Int) -> Jobs {
-    return match xs.node {
-        Item::End -> fill(n),
-        Item::More(v, rest) -> Jobs { node: Item::More(v, batch(rest, if n == 11 { 9 } else { n + 1 })) },
-    };
-}
-fn dispatch(xs: Jobs) -> Jobs { return batch(xs, 9); }
-fn reference(xs: Jobs) -> Jobs { return batch(xs, 9); }
-group senders = { dispatch };
-claims { packets: require refines(all senders, reference); }
-fn main() {}
-"#;
-    let m = project(&dir, src, true, 1, &[0]);
-    let bound = &m["structural_projections"][0]["map_size"];
-    assert_eq!(bound["round_to"], 3);
-    assert!(bound.get("overhead").is_none());
-    check(&dir, src);
-    audit_clean(&dir, "pkg", "audit", 1);
-    if lake().is_some() {
-        // A different positive width is valid metadata in isolation.
-        // Change no declarations and require a fresh type comparison.
-        let mut wrong = m.clone();
-        wrong["structural_projections"][0]["map_size"]["round_to"] = json!(2);
-        fs::write(dir.join("pkg/MANIFEST.json"), wrong.to_string()).unwrap();
-        let (code, out, err) = run(
-            &[
-                "ingest-lean",
-                "--fold-imports",
-                "--package",
-                "pkg",
-                "-o",
-                "wrong",
-            ],
-            &dir,
-        );
-        assert_ne!(code, 0, "{out} {err}");
-        assert!(
-            format!("{out} {err}").contains("could not confirm capacity"),
-            "{out} {err}"
-        );
-        assert!(!dir.join("wrong/coverage.json").exists());
-    }
-    for changed in [
-        src.replace(
-            "blank(blank(Jobs { node: Item::End }))",
-            "blank(Jobs { node: Item::End })",
-        ),
-        src.replace("batch(xs, 9)", "batch(xs, 10)"),
-        src.replace("if n == 11 { 9 } else { n + 1 }", "n + 1"),
-    ] {
-        let unchanged = project(&dir, &changed, true, 1, &[0]);
-        assert!(unchanged["structural_projections"][0]
-            .get("map_size")
-            .is_none());
-    }
-    let wrong = src.replacen("batch(xs, 9)", "batch(xs, 10)", 1);
-    let rejected = project(&dir, &wrong, true, 1, &[]);
-    assert_eq!(rejected["not_emitted"][0]["verdict"], "violated");
-}
-
-#[test]
 fn rfc_tables_match_explicit_specification_and_packed_lookups_on_both_targets() {
     let dir = scratch("m3-rfc-tables");
     let src = format!("{}\n{}", deflate_library(), deflate_entry("rfc_tables"));
@@ -1309,4 +1166,147 @@ fn main() {}
         .unwrap()
         .contains("theorem c_0_consumption "));
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn exact_sizes_count_multi_field_records_and_keep_nonuniform_agreement() {
+    let dir = scratch("m3-record-sizes");
+    let src = r#"type Log { node: Entry = Entry::Done; }
+type Entry = enum { Done, Event(Int, Log), Note(Int, Log) };
+type Trace { node: Row = Row::Stop; }
+type Row = enum { Stop, Data(Int, Int, Trace) };
+
+fn record(xs: Log) -> Trace {
+    return match xs.node {
+        Entry::Done -> Trace { node: Row::Data(0, 9, Trace { node: Row::Stop }) },
+        Entry::Event(x, t) -> Trace { node: Row::Data(x, 7, Trace { node: Row::Data(x & 127, 8, record(t)) }) },
+        Entry::Note(x, t) -> Trace { node: Row::Data(x, 5, Trace { node: Row::Data(x & 63, 6, record(t)) }) },
+    };
+}
+fn expected(xs: Log) -> Trace {
+    return match xs.node {
+        Entry::Done -> Trace { node: Row::Data(0, 9, Trace { node: Row::Stop }) },
+        Entry::Event(x, t) -> Trace { node: Row::Data(x, 7, Trace { node: Row::Data(127 & x, 8, expected(t)) }) },
+        Entry::Note(x, t) -> Trace { node: Row::Data(x, 5, Trace { node: Row::Data(63 & x, 6, expected(t)) }) },
+    };
+}
+group loggers = { record };
+claims { complete: require refines(all loggers, expected); }
+fn main() {}
+"#;
+    let ordinary = project(&dir, src, false, 1, &[0]);
+    assert!(ordinary["structural_projections"][0]
+        .get("map_size")
+        .is_none());
+    let m = project(&dir, src, true, 1, &[0]);
+    let projection = &m["structural_projections"][0];
+    let bound = &projection["map_size"];
+    assert_eq!(bound["per_element"], 2);
+    assert_eq!(bound["overhead"], 1);
+    assert_eq!(bound["unit"], "nonterminal_constructor");
+    assert!(bound.get("byte_fit").is_none());
+    assert!(projection.get("writer_size").is_none());
+    let proof = check(&dir, src);
+    assert!(proof.contains("theorem c_0_map_size"));
+    audit_clean(&dir, "pkg", "audit", 1);
+
+    let no_marker = src.replace(
+        "Trace { node: Row::Data(0, 9, Trace { node: Row::Stop }) }",
+        "Trace { node: Row::Stop }",
+    );
+    let shorter = project(&dir, &no_marker, true, 1, &[0]);
+    assert_eq!(
+        shorter["structural_projections"][0]["map_size"]["overhead"],
+        0
+    );
+
+    // Agreement survives when both implementations emit a single
+    // record for Note, but two per input no longer holds.
+    let mixed = src
+        .replace(
+            "Trace { node: Row::Data(x & 63, 6, record(t)) }",
+            "record(t)",
+        )
+        .replace(
+            "Trace { node: Row::Data(63 & x, 6, expected(t)) }",
+            "expected(t)",
+        );
+    let same = project(&dir, &mixed, true, 1, &[0]);
+    assert!(same["structural_projections"][0].get("map_size").is_none());
+    let wrong = src.replacen("0, 9, Trace", "0, 8, Trace", 1);
+    let rejected = project(&dir, &wrong, true, 1, &[]);
+    assert_eq!(rejected["not_emitted"][0]["verdict"], "violated");
+}
+
+#[test]
+fn aligned_counts_follow_the_initializer_and_every_terminal_phase() {
+    let dir = scratch("m3-jobs");
+    // The phase value is unrelated to the offset within the batch.
+    let src = r#"type Jobs { node: Item = Item::End; }
+type Item = enum { End, More(Int, Jobs) };
+fn blank(rest: Jobs) -> Jobs { return Jobs { node: Item::More(-1, rest) }; }
+fn fill(n: Int) -> Jobs {
+    return if n == 9 { Jobs { node: Item::End } } else {
+        if n == 10 { blank(blank(Jobs { node: Item::End })) }
+        else { blank(Jobs { node: Item::End }) }
+    };
+}
+fn batch(xs: Jobs, n: Int) -> Jobs {
+    return match xs.node {
+        Item::End -> fill(n),
+        Item::More(v, rest) -> Jobs { node: Item::More(v, batch(rest, if n == 11 { 9 } else { n + 1 })) },
+    };
+}
+fn dispatch(xs: Jobs) -> Jobs { return batch(xs, 9); }
+fn reference(xs: Jobs) -> Jobs { return batch(xs, 9); }
+group senders = { dispatch };
+claims { packets: require refines(all senders, reference); }
+fn main() {}
+"#;
+    let m = project(&dir, src, true, 1, &[0]);
+    let bound = &m["structural_projections"][0]["map_size"];
+    assert_eq!(bound["round_to"], 3);
+    assert!(bound.get("overhead").is_none());
+    check(&dir, src);
+    audit_clean(&dir, "pkg", "audit", 1);
+    if lake().is_some() {
+        // A different positive width is valid metadata in isolation.
+        // Change no declarations and require a fresh type comparison.
+        let mut wrong = m.clone();
+        wrong["structural_projections"][0]["map_size"]["round_to"] = json!(2);
+        fs::write(dir.join("pkg/MANIFEST.json"), wrong.to_string()).unwrap();
+        let (code, out, err) = run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "-o",
+                "wrong",
+            ],
+            &dir,
+        );
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(
+            format!("{out} {err}").contains("could not confirm capacity"),
+            "{out} {err}"
+        );
+        assert!(!dir.join("wrong/coverage.json").exists());
+    }
+    for changed in [
+        src.replace(
+            "blank(blank(Jobs { node: Item::End }))",
+            "blank(Jobs { node: Item::End })",
+        ),
+        src.replace("batch(xs, 9)", "batch(xs, 10)"),
+        src.replace("if n == 11 { 9 } else { n + 1 }", "n + 1"),
+    ] {
+        let unchanged = project(&dir, &changed, true, 1, &[0]);
+        assert!(unchanged["structural_projections"][0]
+            .get("map_size")
+            .is_none());
+    }
+    let wrong = src.replacen("batch(xs, 9)", "batch(xs, 10)", 1);
+    let rejected = project(&dir, &wrong, true, 1, &[]);
+    assert_eq!(rejected["not_emitted"][0]["verdict"], "violated");
 }
