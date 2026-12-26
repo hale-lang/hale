@@ -228,9 +228,12 @@ pub enum Derivation {
     /// The last frontier used in this replayed equation.
     Closure { round: usize, steps: Vec<Rewrite> },
     Prefixes(Vec<Prefix>),
-    /// Exhaustive, nonrecursive prefix cases up to a shared continuation.
-    /// No induction hypothesis or facts about the continuation are used.
-    Inspect(Vec<Inspection>),
+    /// Exhaustive, nonrecursive prefix cases. A different continuation
+    /// must be justified by a separate universal equation.
+    Inspect {
+        cases: Vec<Inspection>,
+        reader: Option<Box<FoldStep>>,
+    },
     /// A universal auxiliary equation applied before comparing the
     /// result of each sequence prefix.
     FoldPrefixes {
@@ -261,6 +264,9 @@ impl Derivation {
                 .iter()
                 .map(|step| 1 + step.proof.extra_inductions())
                 .sum(),
+            Self::Inspect { reader, .. } => reader
+                .as_ref()
+                .map_or(0, |r| 1 + r.proof.extra_inductions()),
             Self::Transport(plan) => plan.helpers.len(),
             // The step summaries, extension and empty-cursor equation
             // precede the induction comparing the two allowances.
@@ -285,7 +291,6 @@ impl Derivation {
             | Self::Guard(_)
             | Self::Modular(_)
             | Self::Prefixes(_)
-            | Self::Inspect(_)
             | Self::Split { .. }
             | Self::Precompose { .. } => 0,
         }
@@ -300,9 +305,12 @@ impl Derivation {
         match self {
             Self::FoldPrefixes { helper, cases, .. } => uses(helper) || prefixes(cases),
             Self::Prefixes(cs) => prefixes(cs),
-            Self::Inspect(cs) => cs
-                .iter()
-                .any(|c| c.guard.as_ref().is_some_and(|g| !g.offsets.is_empty())),
+            Self::Inspect { cases, reader } => {
+                reader.as_ref().is_some_and(|r| r.proof.uses_offsets())
+                    || cases
+                        .iter()
+                        .any(|c| c.guard.as_ref().is_some_and(|g| !g.offsets.is_empty()))
+            }
             Self::Guard(g) => !g.offsets.is_empty(),
             Self::FoldResults(p) => p
                 .states
@@ -336,7 +344,10 @@ impl Derivation {
         match self {
             Self::Modular(m) => m.terminal.is_some(),
             Self::Transport(_) | Self::Supply(_) => false,
-            Self::Inspect(cs) => cs.iter().any(|c| c.guard.is_some()),
+            Self::Inspect { cases, reader } => {
+                reader.as_ref().is_some_and(|r| r.proof.uses_bits())
+                    || cases.iter().any(|c| c.guard.is_some())
+            }
             Self::Guard(_) => true,
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
             Self::FoldSteps { steps, outer } => {
@@ -441,6 +452,8 @@ pub struct Inspection {
 /// A checked equality along one side of a reader comparison.
 #[derive(Debug)]
 pub enum Conversion {
+    /// Apply the separately checked reader equation to the actual operands.
+    Reader { context: Value, args: Vec<Value> },
     /// Definitional reduction, possibly over an arbitrary unread suffix.
     Reduce {
         left: Value,

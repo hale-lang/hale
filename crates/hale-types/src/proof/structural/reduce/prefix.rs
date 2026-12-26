@@ -19,19 +19,17 @@ fn check(
     fuel: &mut usize,
 ) -> Checked<Option<Prefix>> {
     let h = Hypothesis::induction(lemma, tail.into_iter().collect());
-    let mut eval = |v| {
-        reduce(
-            ir,
-            bind(v, std::slice::from_ref(&input), fuel)?,
-            Some(&h),
-            96,
-            fuel,
-        )
+    let mode = match (&lemma.left, &lemma.right) {
+        (Apply(i, _), Apply(j, _)) if !lemma.params.is_empty() => Reduction::Group(*i, *j),
+        _ => Reduction::Induction,
     };
+    let mut args = vec![input];
+    args.extend((1..=lemma.params.len()).map(Slot));
+    let mut eval = |v| reduce_with(mode, ir, bind(v, &args, fuel)?, Some(&h), DEPTH, fuel);
     let (mut left, right) = (eval(&lemma.left)?, eval(&lemma.right)?);
     if left != right {
         if let Some(replaced) = rewrite(&left, fields.len() + 1, fuel)? {
-            left = reduce(ir, replaced, Some(&h), 96, fuel)?;
+            left = reduce_with(mode, ir, replaced, Some(&h), DEPTH, fuel)?;
         }
     }
     let mut laws = vec![];
@@ -47,7 +45,7 @@ fn check(
         return Ok(None);
     };
     Ok(Some(Prefix {
-        input,
+        input: args.swap_remove(0),
         fields,
         tail,
         laws,
@@ -99,6 +97,39 @@ pub(super) fn using(
     fuel: &mut usize,
 ) -> Option<Vec<Prefix>> {
     discover(ir, target, spec, true, rewrite, fuel)
+}
+
+// The two workers may re-enter their initial phases only after several
+// inputs. Their other arguments can change on every such step. Keep
+// them universal in the hypothesis, even when they share the input sort.
+pub(super) fn with_parameters(ir: &Program, target: usize, spec: usize) -> Option<Derivation> {
+    let [Sort::Data(family), params @ ..] = ir.functions[target].inputs.as_slice() else {
+        return None;
+    };
+    if params.is_empty() {
+        return None;
+    }
+    let mut fuel = NORMALIZATION;
+    let lemma = normal(ir, target, spec, &mut fuel).ok()?;
+    if ![&lemma.left, &lemma.right]
+        .iter()
+        .all(|v| matches!(v, Apply(_, xs) if xs.first() == Some(&Slot(0))))
+    {
+        return None;
+    }
+    enumerate(ir, *family, params, |input, fields, tail| {
+        check(
+            ir,
+            &lemma,
+            input,
+            fields,
+            tail,
+            true,
+            &mut |_, _, _| Ok(None),
+            &mut fuel,
+        )
+    })
+    .map(Derivation::Prefixes)
 }
 
 fn discover(
@@ -174,11 +205,14 @@ fn conversion(
 // Two readers can inspect different numbers of constructors before
 // invoking the same downstream computation. Check its arguments without
 // expanding it on the residual input. All shorter endings must agree too.
-pub(super) fn inspect(ir: &Program, target: usize, spec: usize) -> Option<Derivation> {
+pub(super) fn inspect(
+    ir: &Program,
+    target: usize,
+    spec: usize,
+    hints: &[(usize, usize)],
+    order: &mut Vec<usize>,
+) -> Option<Derivation> {
     let f = &ir.functions[target];
-    let (&Sort::Data(family), params) = f.inputs.split_first()? else {
-        return None;
-    };
     let output @ Sort::Data(_) = f.result else {
         return None;
     };
@@ -191,13 +225,103 @@ pub(super) fn inspect(ir: &Program, target: usize, spec: usize) -> Option<Deriva
                 .collect::<BTreeSet<_>>(),
         )
     };
-    let mut shared = dependencies(target)?;
-    let other = dependencies(spec)?;
-    shared.retain(|&i| i != target && i != spec && other.contains(&i));
-    if shared.is_empty() {
-        return None;
+    let left = dependencies(target)?;
+    let right = dependencies(spec)?;
+    let shared: BTreeSet<_> = left
+        .intersection(&right)
+        .copied()
+        .filter(|&i| i != target && i != spec)
+        .collect();
+    if !shared.is_empty() {
+        let mut fuel = NORMALIZATION;
+        if let Some(cases) = inspect_cases(ir, target, spec, &shared, None, &mut fuel) {
+            return Some(Derivation::Inspect {
+                cases,
+                reader: None,
+            });
+        }
     }
+
+    // If the residual readers differ, a claim can suggest their initial
+    // states. Match both workers by identity. Only a fresh, universal
+    // induction may justify substituting one for the other.
     let mut fuel = NORMALIZATION;
+    for &(entry, reference) in hints {
+        let a = &ir.functions[entry];
+        let b = &ir.functions[reference];
+        if entry == target
+            || !left.contains(&entry)
+            || a.inputs.len() < 2
+            || a.inputs != b.inputs
+            || b.result != output
+        {
+            continue;
+        }
+        let mut expose = |id| {
+            let args = (0..a.inputs.len()).map(Slot).collect();
+            rewrite::expose(ir, Apply(id, args), &mut fuel, DEPTH)
+        };
+        let (Ok(from), Ok(to)) = (expose(entry), expose(reference)) else {
+            continue;
+        };
+        let (Apply(i, _), Apply(j, _)) = (&from, &to) else {
+            continue;
+        };
+        if i == j || !left.contains(i) || !right.contains(j) {
+            continue;
+        }
+        let mut keep = shared.clone();
+        keep.extend([*i, *j]);
+        let equation = Reader {
+            from: &from,
+            to: &to,
+            arity: a.inputs.len(),
+        };
+        let Some(cases) = inspect_cases(ir, target, spec, &keep, Some(&equation), &mut fuel) else {
+            continue;
+        };
+        let mut deps = order.clone();
+        if visit(ir, reference, &mut deps, &mut BTreeSet::new()).is_err() {
+            continue;
+        }
+        let Some(proof) = with_parameters(ir, entry, reference) else {
+            continue;
+        };
+        *order = deps;
+        let reader = FoldStep {
+            entry,
+            reference,
+            left: from,
+            right: to,
+            proof,
+        };
+        return Some(Derivation::Inspect {
+            cases,
+            reader: Some(Box::new(reader)),
+        });
+    }
+    None
+}
+
+struct Reader<'a> {
+    from: &'a Value,
+    to: &'a Value,
+    arity: usize,
+}
+
+fn inspect_cases(
+    ir: &Program,
+    target: usize,
+    spec: usize,
+    shared: &BTreeSet<usize>,
+    reader: Option<&Reader<'_>>,
+    fuel: &mut usize,
+) -> Option<Vec<Inspection>> {
+    let f = &ir.functions[target];
+    let (&Sort::Data(family), params) = f.inputs.split_first()? else {
+        return None;
+    };
+    let output = f.result;
     let cases = enumerate(ir, family, params, |input, fields, _| {
         let mut eval = |i| {
             let args = std::iter::once(input.clone())
@@ -208,29 +332,28 @@ pub(super) fn inspect(ir: &Program, target: usize, spec: usize) -> Option<Deriva
             // Expand the producer before taking a bounded number of
             // consumer steps. Each path starts with the actual call.
             for count in std::iter::once(0).chain(std::iter::repeat_n(2, MAX_CASES)) {
-                let mode = Reduction::Retain(&shared, output, count);
-                spend(&mut fuel, size(&old))?;
-                let next = reduce_with(mode, ir, old.clone(), None, DEPTH, &mut fuel)?;
+                let mode = Reduction::Retain(shared, output, count);
+                spend(fuel, size(&old))?;
+                let next = reduce_with(mode, ir, old.clone(), None, DEPTH, fuel)?;
                 if next == old {
                     if count == 0 {
                         continue;
                     }
                     break;
                 }
-                path.push(conversion(
-                    ir,
-                    mode,
-                    old,
-                    &next,
-                    fields.len() + 1,
-                    &mut fuel,
-                )?);
+                path.push(conversion(ir, mode, old, &next, fields.len() + 1, fuel)?);
                 old = next;
             }
             Ok::<_, Failure>((path, old))
         };
-        let (lhs, left) = eval(target)?;
+        let (mut lhs, mut left) = eval(target)?;
         let (rhs, right) = eval(spec)?;
+        if let Some(eq) = reader {
+            if let Some((next, link)) = substitute_reader(eq, &left, fields.len() + 1, fuel)? {
+                left = next;
+                lhs.push(link);
+            }
+        }
         let mut paths = [lhs, rhs];
         let guard = if left == right {
             None
@@ -240,12 +363,12 @@ pub(super) fn inspect(ir: &Program, target: usize, spec: usize) -> Option<Deriva
             // strict prefix and the copy fits the remaining allowance.
             let cost = size(&left) + size(&right);
             let retry = alignment(ir, &left, &right)
-                .filter(|_| cost <= fuel)
+                .filter(|_| cost <= *fuel)
                 .map(|hint| (hint, [left.clone(), right.clone()]));
-            let mut proof = guarded::guarded(left, right, &[], &fields, &mut fuel, true);
+            let mut proof = guarded::guarded(left, right, &[], &fields, fuel, true);
             if let (None, Some((hint, ends))) = (&proof, retry) {
-                spend(&mut fuel, cost)?;
-                proof = advance(ir, hint, ends, &mut paths, &fields, &mut fuel)?;
+                spend(fuel, cost)?;
+                proof = advance(ir, hint, ends, &mut paths, &fields, fuel)?;
             }
             let Some(proof) = proof else { return Ok(None) };
             Some(proof)
@@ -257,7 +380,48 @@ pub(super) fn inspect(ir: &Program, target: usize, spec: usize) -> Option<Deriva
             guard,
         }))
     })?;
-    Some(Derivation::Inspect(cases))
+    // A failed shorter attempt cannot supply the use of the reader.
+    let applied = cases.iter().any(|c| {
+        c.paths[0]
+            .iter()
+            .any(|link| matches!(link, Conversion::Reader { .. }))
+    });
+    (reader.is_none() || applied).then_some(cases)
+}
+
+// Apply a closed equation under a result guard. Matching does not
+// use the guard as an assumption. Leave every other branch intact.
+fn substitute_reader(
+    reader: &Reader<'_>,
+    left: &Value,
+    hole: usize,
+    fuel: &mut usize,
+) -> Checked<Option<(Value, Conversion)>> {
+    let mut todo = vec![left];
+    while let Some(term) = todo.pop() {
+        spend(fuel, 1)?;
+        if let Branch(_, _, yes, no) = term {
+            todo.extend([yes.as_ref(), no.as_ref()]);
+            continue;
+        }
+        let mut bindings = vec![None; reader.arity];
+        if !matches(reader.from, term, &mut bindings) {
+            continue;
+        }
+        let Some(values) = bindings.into_iter().collect::<Option<Vec<_>>>() else {
+            continue;
+        };
+        spend(fuel, size(left) + size(term))?;
+        let args: Vec<_> = values.into_iter().cloned().collect();
+        let replacement = bind_with(Reduction::Conversion, reader.to, &args, fuel)?;
+        let mut context = left.clone();
+        abstract_value(&mut context, term, hole, fuel)?;
+        let mut slots: Vec<_> = (0..hole).map(Slot).collect();
+        slots.push(replacement);
+        let next = bind_with(Reduction::Conversion, &context, &slots, fuel)?;
+        return Ok(Some((next, Conversion::Reader { context, args })));
+    }
+    Ok(None)
 }
 
 // Reserve the caller parameters before allocating the constructor fields.
@@ -417,7 +581,7 @@ fn advance(
         };
         let mut context = ends[side].clone();
         let hole = fields.len() + 1;
-        abstract_word(&mut context, from, hole, fuel)?;
+        abstract_value(&mut context, from, hole, fuel)?;
         let mut args = (0..hole).map(Slot).collect::<Vec<_>>();
         args.push(to.clone());
         ends[side] = bind_with(Reduction::Conversion, &context, &args, fuel)?;
@@ -484,13 +648,13 @@ fn guard_words<'a>(mut x: &'a Value, mut y: &'a Value) -> Option<(&'a Value, &'a
 }
 
 // Unlike suffix abstraction, include arithmetic operands and tests.
-fn abstract_word(v: &mut Value, from: &Value, hole: usize, fuel: &mut usize) -> Checked<()> {
+fn abstract_value(v: &mut Value, from: &Value, hole: usize, fuel: &mut usize) -> Checked<()> {
     spend(fuel, 1)?;
     if v == from {
         *v = Slot(hole);
         return Ok(());
     }
-    let mut visit = |v: &mut Value| abstract_word(v, from, hole, fuel);
+    let mut visit = |v: &mut Value| abstract_value(v, from, hole, fuel);
     match v {
         Slot(_) | Lit(_) => (),
         Apply(_, xs) | Construct(_, _, xs) => {

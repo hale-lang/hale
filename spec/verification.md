@@ -4240,6 +4240,25 @@ comparison theorem. Lean checks coverage and strict descent. Failure
 to find a step leaves the claim open unless there is an actual
 counterexample. These limits never restrict the input sequence.
 
+With `--lean-derive`, the induction can also quantify over the
+other parameters of two readers. They may change at every step,
+including when one of them is another sequence of the input type.
+Only the unconsumed tail of the input provides a recursive hypothesis.
+The base cases check every possible shorter ending at arbitrary
+values of the other parameters.
+
+In `tests/lean/verification/width_groups.hl`, the optimized reader
+counts down three positions per code length. The comparison starts
+the scalar reader at bit position zero and the optimized reader at
+three positions left. It quantifies over the entire bit tape, both
+alphabet sizes, the remaining count and the previously read lengths.
+The readers agree after zero, one or two bits followed by an end.
+After three bits they either pass the same arguments to the table
+builder or recurse with the updated count and list. The theorem
+keeps wrapping word arithmetic. It assumes neither a positive count
+nor a restriction on payload words. It makes no assertion for
+arbitrary initial values of the internal phase registers.
+
 **Readers at different positions.** With `--lean-derive`, two calls
 of the same case function can have different concrete prefixes before
 a common suffix. Discovery follows matching guards with one identical
@@ -4274,6 +4293,17 @@ the same next bit. A four-bit field supplies the count minus four.
 The proof checks all 16 possibilities. It covers both distance-code
 limits and the complete bounded decode at the source level. It
 supplies no evidence for a particular binary's loads or stores.
+
+A comparison can also suggest an equality between two different
+continuations. The compiler must reconstruct a universal proof for
+the exact pair before using it. It matches every argument of the
+initialized call, substitutes the result in the enclosing expression
+by congruence, then checks the residual prefixes as before. It uses
+no branch assumption to establish the substitution. The packed
+reader test imports `width_groups.hl` to read all subsequent widths
+and retains the original comparisons against the bit reader. The
+table construction and payload parser are still shared. These
+source comparisons supply no linked implementation evidence.
 
 **Composition of pure calls.** When the implementation
 and specification take the same intermediate input `p(x)` and pass
