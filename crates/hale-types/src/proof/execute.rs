@@ -20,6 +20,30 @@ type Guard = Condition<usize>;
 mod choice;
 type Result<T> = std::result::Result<T, &'static str>;
 
+// These checked prohibitions constrain the call graph. They introduce
+// no execution steps and supply no proof premises. Still project every
+// statement and argument, including the body of each nested call.
+fn only_effect_restrictions(f: &FnDecl) -> bool {
+    f.decorators.is_empty()
+        || (!f.effects.is_empty()
+            && f.effects
+                .iter()
+                .all(|e| matches!(e, hale_syntax::ast::EffectAssert::Forbid(_)))
+            && f.decorators.iter().all(|d| {
+                matches!(
+                    d.name.as_str(),
+                    "deterministic"
+                        | "no_syscall"
+                        | "no_block"
+                        | "no_ffi"
+                        | "no_publish"
+                        | "no_spawn"
+                        | "no_recursion"
+                        | "effects"
+                )
+            }))
+}
+
 struct Imports<'a> {
     renames: &'a [(Vec<String>, String)],
     typed: &'a crate::typed_bodies::TypedBodies,
@@ -186,7 +210,7 @@ impl<'a> Evaluator<'a> {
 
     fn call(&mut self, f: &FnDecl, args: Vec<Term>, depth: u8) -> Result<Term> {
         super::signature(f)?;
-        if f.params.len() != args.len() || !f.decorators.is_empty() || f.rpc.is_some() {
+        if f.params.len() != args.len() || !only_effect_restrictions(f) || f.rpc.is_some() {
             return Err("requires a resolved pure call with explicit arguments");
         }
         if let Some((base, calls)) = &mut self.ranked {
@@ -300,6 +324,14 @@ impl<'a> Evaluator<'a> {
             for s in &arm.stmts {
                 self.assignment(s, &mut no, depth)?
             }
+        }
+        // Calls can specialize a guard to a closed test. Both arms
+        // have already passed the ordinary execution checks. Keep only
+        // the chosen state so later substitutions do not expand dead
+        // branches on every use of a local.
+        if let Ok(test) = p.bind::<std::convert::Infallible, _>(&mut |_| Err(())) {
+            *scope = if test.eval(&|v| match *v {}) { yes } else { no };
+            return Ok(true);
         }
         for (x, old) in scope {
             let (a, b) = (&yes[x], &no[x]);

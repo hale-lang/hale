@@ -168,6 +168,23 @@ pub(in super::super) fn update_signature(
     })
 }
 
+// A record writer takes an arena, optionally a record, and scalar
+// registers. Exclude erased parameters before asking Lean for a plan.
+pub(in super::super) fn record_signature(
+    bytes: &[u8],
+    symbol: &str,
+    input: bool,
+    words: usize,
+) -> Option<bool> {
+    signature(bytes, symbol, |params, results| {
+        let pointers = if input { 2 } else { 1 };
+        params.len() == pointers + words
+            && params[..pointers].iter().all(|b| *b == 0x7f)
+            && params[pointers..].iter().all(|b| *b == 0x7e)
+            && results == [0x7f]
+    })
+}
+
 // Worker arguments exclude the arena. The old history follows the
 // first word. A changed order must be checked by the target reader.
 pub(in super::super) fn stream_signature(bytes: &[u8], symbol: &str, arity: usize) -> Option<bool> {

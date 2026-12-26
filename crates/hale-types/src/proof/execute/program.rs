@@ -75,7 +75,7 @@ impl Frame {
 impl Evaluator<'_> {
     pub(in crate::proof) fn routine(&mut self, f: &FnDecl, typed: &TypedBodies) -> Option<Routine> {
         super::super::signature(f).ok()?;
-        if !f.decorators.is_empty() || f.rpc.is_some() || f.params.len() > 32 {
+        if !super::only_effect_restrictions(f) || f.rpc.is_some() || f.params.len() > 32 {
             return None;
         }
         let scope = f

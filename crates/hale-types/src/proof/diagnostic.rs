@@ -278,6 +278,8 @@ struct Leaf {
 
 pub(super) struct Search {
     pub remaining: usize,
+    /// Opt-in word contracts can follow unshared conditional operands.
+    pub split_operands: bool,
     pub exhausted: bool,
     pub record: bool,
     first: Option<Leaf>,
@@ -287,6 +289,7 @@ impl Search {
     pub fn new(record: bool) -> Self {
         Self {
             remaining: STEPS,
+            split_operands: false,
             exhausted: false,
             record,
             first: None,

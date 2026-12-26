@@ -138,6 +138,9 @@ Claim [345..356] group member `MissingGate` names no declared locus or fn. Unkno
 --- crates/hale-cli/tests/lean_verify/verification/diagnostics.rs#0 ---
 Claim [404..410] claim `within` uncertified (value): `count` loop exceeds the static unrolling limit. First unresolved obligation `evaluate count`. No local assumptions. Used 0 of 256 loop iterations (limit reached, needed 257).
 Claim [460..463] claim `low` uncertified (value): `offset` loop bounds need concrete integers. First unresolved obligation `evaluate offset`. No local assumptions. The unsupported step involves dynamic range bounds.
+--- crates/hale-cli/tests/lean_verify/verification/projection.rs#1 ---
+Claim [399..406] claim `clipped` uncertified (value): `limit` no resolved imported function. First unresolved obligation `(result <= cap)`. No local assumptions.
+Claim [512..520] claim `reorders` uncertified (value): `compare` no resolved imported function. First unresolved obligation `(result == 0)`. No local assumptions.
 --- crates/hale-cli/tests/model_cli.rs#2 ---
 Claim [37..41] group member `p::*` names no import alias — the glob form expands `import "…" as p`, which this bundle does not declare. Unknown names are errors, never empty sets
 Claim [23..44] group `kvs` resolves to no declarations. A claim quantifying over an empty group holds vacuously — if the group may legitimately be empty, say `may_be_empty`

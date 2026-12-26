@@ -4110,6 +4110,15 @@ value, missing argument or ambiguous binding cannot select an
 imported free body by its leaf name. The proof table carries the
 resolved function index separately from any display spelling.
 
+A checked stack of effect prohibitions on an `Int` function is
+transparent to word evaluation and sequenced call projection.
+This includes `@deterministic`, `@no_syscall`, `@no_block`, `@no_ffi`,
+`@no_publish`, `@no_spawn`, `@no_recursion` and `@effects(none: {...})`.
+The effect checker still checks the call graph. The evaluator gains
+no premises from these assertions and still requires a body for
+every call. Other decorators in the stack keep the call outside
+these projections.
+
 `HaleIR.Program.correct` proves by induction that substituting bindings
 and call arguments preserves execution. `HaleIR.Projects` checks the
 function identity and agreement with a separately projected expression.
@@ -4180,9 +4189,16 @@ and calls with checked bodies on an acyclic call path. A counted range
 with nonnegative literal endpoints admits up to 256 iterations of local
 assignments. Each iteration sees the preceding updates. A branch with
 only local assignments in its arms gets a conditional value for each
-changed local at the shared continuation. Each path must return a word.
-The projection
-bounds depth at 128 and charges a 4096-node execution budget. External
+changed local at the shared continuation. If substitution closes the
+test over constants, both arms must still project before the evaluator
+retains the selected state. Ordinary case splitting follows a nested
+decision shared with a result arm. For word contracts, `--lean-derive`
+can also follow a separate decision that produced a compared operand.
+A premise that decides the whole comparison takes priority.
+Lean checks the resulting value law on its full word expression. A
+bounded retry permits up to 18 case splits if the ordinary tactics
+fail. Each path must return a word. The projection bounds depth at
+128 and charges a 4096-node execution budget. External
 calls, unknown targets, unsupported effects and budget exhaustion leave
 the corresponding obligation open.
 
@@ -7875,6 +7891,35 @@ the writer or another reachable helper, the ordered symbol list and both
 stage signatures. A missing helper or an unverified operation supplies
 no universal binding. All intermediate images must stay live and
 immutable while used.
+
+A writer that carries words through recursion records a `prior.frame`.
+It identifies the projected worker and terminal helper, their retained
+symbols and the complete vector of initial words. The worker consumes
+the immediate child and supplies its full successor vector. Each leaf
+calls the terminal helper on the projected arguments. A register stays
+fixed at its initial value only if every recursive branch forwards
+that same position. Induction quantifies over the input and the
+remaining registers. In particular, specializing an initialized flag
+provides no theorem for arbitrary flags at a private entry.
+
+`Seeds` and `Folds` connect the emitted words, their order, the whole
+suffix and every intermediate and final copy to the decoded functions.
+`Wraps` checks a retained writer initializer. `ProcessWrapped` passes its
+exact output to `Processes` for the reader. This composition assumes
+that the caller selects those entries and preserves the intermediate
+image. If the source constructs a prefix directly in the caller,
+`prior.frame.reader_symbol` identifies the reader and the binding's
+symbol identifies the caller. `Pipes` checks the actual writer call,
+prefix operations, reader arguments and copies through the caller's
+return. No separate entry is attributed to the inlined prefix.
+
+The importer checks the worker and terminal against the original
+source dependency edges, retypes the initialization and both stage
+proofs, and checks the images, layouts, copy proofs and ordered words.
+A closed decoding equation may be reused within one module for
+identical entry data and identical stages. Lean checks the equality at
+each use. The inductions and reference comparisons remain specific to
+each projected law.
 
 The emitter proposes closed transition plans by reduction. The kernel
 checks up to 16 plans in one list equality so the transitions share

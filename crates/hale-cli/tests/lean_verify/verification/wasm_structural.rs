@@ -981,6 +981,77 @@ fn routed_fields_keep_full_words_and_ignored_channels() {
 }
 
 #[test]
+fn unsigned_halfword_loads_preserve_the_exact_slot_and_width() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("headers.hl", "wasm-halfword-headers");
+    build(&dir);
+    check_export(&dir, "0\n");
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    let [layout, length, accepted] = a["bindings"].as_array().unwrap().as_slice() else {
+        panic!("expected three bindings: {a}");
+    };
+    assert_eq!(layout["observation"], "recursive-image");
+    assert_eq!(layout["symbol"], "encode");
+    assert_eq!(length["symbol"], "extract");
+    assert_eq!(accepted["symbol"], "mismatches");
+    for row in [length, accepted] {
+        assert_eq!(row["observation"], "composed-recursive-image");
+        assert_eq!(row["prior"]["symbol"], "encode");
+    }
+    audit_results(&dir, "app.wasm", &m, "halfwords", None);
+
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    // The command supplies two nonnegative, 16-bit values. Loading
+    // all 64 bits agrees there but would spill bits into the complement.
+    let load = [0x33, 0, 4, 0x21];
+    mutate_word(&dir, &bytes, &load, 0, 0x29);
+    check_export(&dir, "0\n");
+    rejects(&dir);
+}
+
+#[test]
+fn a_halfword_at_a_computed_address_cannot_change_inputs() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("sensor_channels.hl", "wasm-halfword-inputs");
+    let path = dir.join("main.hl");
+    // Route the second sensor's low 16 bits to the middle channel.
+    // LLVM computes its address by adding 12 before a zero-offset load.
+    let src = fs::read_to_string(&path)
+        .unwrap()
+        .replace("b & 255", "a & 255")
+        .replace("255 & b", "255 & a")
+        .replace("a ^ b", "b & 65535");
+    fs::write(path, src).unwrap();
+    build(&dir);
+    execute(&dir, 2, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    assert_eq!(a["bindings"][0]["symbol"], "collect");
+    audit_results(&dir, "app.wasm", &m, "channels", None);
+
+    // Only the number of readings is printed. The proofs must still
+    // reject the other sensor, byte truncation and signed extension.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    let load = [0x41, 12, 0x6a, 0x33, 0, 0];
+    for (at, value) in [(1, 4), (3, 0x31), (3, 0x32)] {
+        mutate_word(&dir, &bytes, &load, at, value);
+        execute(&dir, 2, 0);
+        rejects(&dir);
+    }
+}
+
+#[test]
 fn aligned_header_checks_include_arbitrary_malformed_pairs() {
     if !available() {
         return;
@@ -2223,25 +2294,429 @@ fn wrong_state_update_fails_even_if_only_the_first_level_is_printed() {
     );
 }
 
+// Check the writer separately from its composition with the reader.
+// A change invisible to the command can still alter the next registers.
+fn check_stored_writer(dir: &Path) {
+    let path = dir.join("app.wasm");
+    let original = fs::read(&path).unwrap();
+    let sums = [
+        0x42, 0xf1, 0xff, 3, 0x81, 0x22, 2, 0x20, 2, 0x20, 3, 0x7c, 0x42, 0xf1, 0xff, 3, 0x81,
+    ];
+    let scan = [
+        0x21, 5, 0x20, 0, 0x10, 0xa7, 0x80, 0x80, 0x80, 0, 0x20, 0, 0x20, 1, 0x42, 0, 0x42, 0,
+        0x42, 0, 0x42, 1, 0x42, 0, 0x10,
+    ];
+    let out = [
+        0x21, 1, 0x20, 5, 0x10, 0x9d, 0x80, 0x80, 0x80, 0, 0x20, 1, 0x20, 0, 0x10, 0x88,
+    ];
+    let controls: &[(&str, &[u8], usize, u8)] = &[
+        (
+            "flip",
+            &[
+                0x20, 1, 0x42, 0xff, 1, 0x83, 0x20, 3, 0x42, 0, 0x52, 0xad, 0x85,
+            ],
+            10,
+            0x51,
+        ),
+        ("modulus", &sums, 1, 0xf0),
+        ("unsigned", &sums, 4, 0x82),
+        ("swap", &sums, 10, 2),
+        (
+            "child",
+            &[
+                0x20, 0, 0x20, 1, 0x41, 12, 0x6a, 0x28, 0, 0, 0x20, 1, 0x31, 0, 4, 0x22, 10,
+            ],
+            5,
+            4,
+        ),
+        (
+            "stale",
+            &[11, 0x20, 6, 0x20, 0, 16, 0x83, 0x80, 0x80, 0x80, 0, 0x21, 0],
+            2,
+            7,
+        ),
+        (
+            "seed",
+            &[0x20, 0, 0x20, 1, 0x42, 1, 0x42, 0, 0x42, 0, 16],
+            5,
+            0,
+        ),
+        (
+            "link",
+            &[
+                0x20, 3, 0x36, 0, 0, 0x20, 5, 0x20, 0, 16, 0x83, 0x80, 0x80, 0x80, 0, 0x21, 1,
+                0x20, 4, 16, 0x9d, 0x80, 0x80, 0x80, 0, 0x20, 1, 0x20,
+            ],
+            1,
+            1,
+        ),
+        (
+            "release",
+            &[
+                0x20, 6, 0x20, 0, 16, 0x83, 0x80, 0x80, 0x80, 0, 0x21, 0, 0x20, 4, 16,
+            ],
+            13,
+            7,
+        ),
+        (
+            "suffix",
+            &[
+                0x20, 3, 0x42, 0, 0x52, 0xad, 0x85, 0x37, 0, 4, 0x20, 6, 0x41, 1, 0x36, 2, 0, 0x20,
+                8, 0x20, 6, 0x36, 2, 0, 0x20, 6, 0x41, 12, 0x6a, 0x20, 5, 0x36,
+            ],
+            30,
+            8,
+        ),
+        (
+            "changedFlip",
+            &[0x20, 0, 0x20, 1, 0x42, 1, 0x42, 0, 0x42, 1, 0x10],
+            9,
+            2,
+        ),
+        ("changedSum", &scan, 21, 0),
+        ("oldPrefix", &scan, 13, 3),
+        ("oldOutput", &out, 11, 3),
+        ("wrongCopier", &out, 15, 0x83),
+    ];
+    for &(label, pattern, offset, byte) in controls {
+        mutate_word(dir, &original, pattern, offset, byte);
+        // Keep malformed pointer and scope controls under the reader only.
+        if matches!(label, "modulus" | "unsigned" | "changedFlip" | "changedSum") {
+            check_export(dir, "0\n");
+        }
+        fs::rename(&path, dir.join(format!("{label}.wasm"))).unwrap();
+    }
+    fs::write(&path, original).unwrap();
+
+    let ledger = scratch("wasm-writer-ledger");
+    fs::write(
+        ledger.join("main.hl"),
+        r#"type Items { node: Item = Item::End; }
+type Item = enum { End, Next(Int, Items) };
+type Ledger { node: Record = Record::Done; }
+type Record = enum { Done, Line(Int, Ledger) };
+fn line(n: Int, rest: Ledger) -> Ledger { return Ledger { node: Record::Line(n, rest) }; }
+fn totals(amount: Int, count: Int) -> Ledger {
+    return line(amount, line(count, line(amount - count, line(count + 7, Ledger { }))));
+}
+fn book(xs: Items, amount: Int, count: Int) -> Ledger {
+    return match xs.node {
+        Item::End -> line(99, totals(amount, count)),
+        Item::Next(n, rest) -> line(n + 2, line(count, book(rest, amount + n, count + 1))),
+    };
+}
+fn post(xs: Items) -> Ledger { return line(12, line(13, book(xs, 10, 7))); }
+fn tally(xs: Ledger) -> Int {
+    return match xs.node {
+        Record::Done -> 0,
+        Record::Line(x, rest) -> x + tally(rest),
+    };
+}
+fn main() {
+    let xs = Items { node: Item::Next(5, Items { }) };
+    println(tally(post(xs)));
+    println(tally(post(Items { })));
+    println(tally(book(xs, 11, 1)));
+    println(tally(totals(8, 9)));
+}
+"#,
+    )
+    .unwrap();
+    build(&ledger);
+    check_export(&ledger, "183\n158\n148\n32\n0\n");
+
+    let pkg = dir.join("pkg");
+    let library =
+        |file: &str| fs::read_to_string(repo().join("lean/Verification").join(file)).unwrap();
+    let artifact = fs::read_to_string(pkg.join("Artifact.lean")).unwrap();
+    let state = library("StructuralState.lean");
+    let (support, _) = artifact.split_once(&state).unwrap();
+    let builder = library("StructuralBuilder.lean");
+    let checks = r#"open HaleWasm.Heap.Spine
+abbrev Word := BitVec 64
+
+def readBytes (file : String) : IO HaleWasm.Bytes := do
+  let b ← IO.FS.readBinFile file
+  return ⟨b.size, b.data.foldr (fun x n => n * 256 + x.toNat) 1⟩
+
+def expect (label : String) (ok : Bool) : IO Unit := do
+  unless ok do throw (IO.userError label)
+
+def pushes (words : List Word) : List (Piece Word) :=
+  words.flatMap (fun w => [.push 1 [some w,none],.copy]) ++ [.copy]
+
+def main (args : List String) : IO Unit := do
+  let [dir,ledger] := args | throw (IO.userError "expected two modules")
+  let load := fun (s : String) => readBytes (dir ++ "/" ++ s ++ ".wasm")
+  let sym := fun (s : String) => s.toList.map Char.toNat
+  let shape : Layout := [[],[false,true]]
+  let e : HaleWasm.Heap.Spine.Entry :=
+    ⟨sym "blocks",sym "__hale_deep_copy.Octets.shared",shape,shape,3⟩
+  let t := sym "trailer"
+  let b ← load "app"
+  let seed := fun a f => (readSeed a e t).eval [517,258,f]
+  let ends := fun low => some (WriterAction.seed 0 (pushes [low,2,2,1]))
+  expect "byte order" (seed b 0 == ends 5 && seed b 1 == ends 4)
+  -- The unchecked source rewrite low(a) xor flip would give 7 here.
+  expect "actual nonzero test" (seed b 2 == ends 4 && seed (← load "flip") 1 == ends 5)
+  expect "terminal arguments" ((readFold b e t 0).eval [0,517,258,1] ==
+    some (.finish [517,258,1] (pushes [255,255,0,0,1])))
+  let step := fun a => (readFold a e t 1).eval [257,-65525,-65528,1]
+  let next := fun x y => some (WriterAction.recur [x,y,1] (pushes [1,255,254,0,1,0]))
+  expect "ordered signed remainders" (step b == next (-3) (-10))
+  expect "changed modulus" (step (← load "modulus") == next (-4) (-11))
+  expect "second sum uses first twice" (step (← load "swap") == next (-3) (-6))
+  let wrap := fun a => (readWrapped a e t (sym "encode")).eval []
+  expect "initial state" (wrap b == some (.recur [1,0,0] (pushes [1,120])))
+  expect "changed seed" (wrap (← load "seed") == some (.recur [0,0,0] (pushes [1,120])))
+  for file in ["unsigned","child","stale"] do
+    expect file (step (← load file)).isNone
+  for file in ["suffix","release"] do
+    expect file (seed (← load file) 0).isNone
+  expect "wrong link" (wrap (← load "link")).isNone
+  expect "reader call is not an encoder result" ((readWrapped b e t (sym "corrupt")).eval []).isNone
+  expect "arity" ((readFold b {e with forwarded := 2} t 1).eval [1,2,3]).isNone
+  let scanner : HaleWasm.Heap.Spine.Entry :=
+    ⟨sym "scan",sym "__hale_deep_copy.Output.shared",shape,[[],[false,true]] ++ List.replicate 9 [],0⟩
+  let pipe := fun a => readPiped a e t scanner 5 (sym "corrupt")
+  let sent := fun f a => some ([1,0,f],[Piece.push 1 [some 1,none],.copy,.push 1 [some 120,none],.copy],
+    [0,0,0,a,0],[Piece.copy,Piece.copy])
+  expect "inline prefix and two output copies" (pipe b == sent 1 1)
+  expect "caller changes the flag" (pipe (← load "changedFlip") == sent 2 1)
+  expect "reader arguments" (pipe (← load "changedSum") == sent 1 0)
+  for file in ["oldPrefix","oldOutput","wrongCopier"] do
+    expect file (pipe (← load file)).isNone
+  expect "missing reader register" (readPiped b e t scanner 4 (sym "corrupt")).isNone
+  expect "different input layout" (readPiped b e t {scanner with input := [[]]} 5 (sym "corrupt")).isNone
+  let j ← readBytes ledger
+  let z := sym "totals"
+  let book := {e with name := sym "book", copier := sym "__hale_deep_copy.Ledger.shared", forwarded := 2}
+  expect "independent seed" ((readSeed j book z).eval [15,8] == some (.seed 0 (pushes [15,7,8,15])))
+  expect "fee and amount" ((readFold j book z 1).eval [6,10,7] ==
+    some (.recur [16,8] (pushes [7,8])))
+  expect "closing amount" ((readFold j book z 0).eval [0,15,8] == some (.finish [15,8] (pushes [99])))
+  expect "opening balance" ((readWrapped j book z (sym "post")).eval [] ==
+    some (.recur [10,7] (pushes [13,12])))
+"#;
+    fs::write(
+        dir.join("ReadWriter.lean"),
+        format!("{support}{state}\n{builder}\n{checks}"),
+    )
+    .unwrap();
+    let result = std::process::Command::new(lake().unwrap())
+        .current_dir(pkg)
+        .args(["env", "lean", "--run"])
+        .arg(dir.join("ReadWriter.lean"))
+        .arg(dir)
+        .arg(ledger.join("app.wasm"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
 // Each test builds and checks its own module. Keep the successful
 // replay and the forged checksum independent of test order.
 fn build_stored_reader(tag: &str) -> PathBuf {
     let dir = fixture("stored.hl", tag);
+    build_derived(&dir);
+    check_export(&dir, "0\n");
+    dir
+}
+
+// The four universal laws each carry a separate induction. Keep the
+// original module and all executable declarations, and check one entire
+// claim per kernel run so the tests can be scheduled independently.
+fn stored_claim(name: &str, tag: &str) -> PathBuf {
+    let dir = build_stored_reader(tag);
+    let src = fs::read_to_string(dir.join("main.hl")).unwrap();
+    let wanted = format!("{name}: require refines(");
+    let single = src
+        .lines()
+        .filter(|l| !l.contains("require refines(") || l.trim_start().starts_with(&wanted))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(single.matches("require refines(").count(), 1);
+    fs::write(dir.join("main.hl"), format!("{single}\n")).unwrap();
+    dir
+}
+
+#[test]
+fn stored_compositions_keep_all_original_laws_and_capacity_slots() {
+    if !available() {
+        return;
+    }
+    let dir = build_stored_reader("wasm-stored-inventory");
     let (code, out, err) = run(
         &[
-            "build",
-            "--lean-derive",
+            "verify",
             "main.hl",
             "--target",
             "wasm32",
-            "-o",
+            "--lean-derive",
+            "--lean",
+            "pkg",
+            "--lean-artifact",
             "app.wasm",
         ],
         &dir,
     );
     assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    assert_eq!(a["coverage"]["whole_program"], false);
+    let rows = a["bindings"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    for (n, (name, arity)) in [("corrupt", 1), ("scan", 6), ("stream", 7), ("stream", 7)]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(rows[n]["ordinal"], n);
+        assert_eq!(rows[n]["symbol"], name);
+        assert_eq!(a["entries"][n]["arity"], arity);
+        if n >= 2 {
+            assert_eq!(rows[n]["capacity"], format!("c_{n}_capacity"));
+            assert_eq!(rows[n]["initial_offset"], 0);
+            assert_eq!(rows[n]["forwarded_words"], 1);
+        }
+    }
+    let file = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert!(file.contains("from LinkedMap0_"));
+    assert!(file.contains("from LinkedMap2_"));
+}
+
+fn check_stored_composition(claim: &str, tag: &str, inline: bool) {
+    if !available() {
+        return;
+    }
+    let dir = stored_claim(claim, tag);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let b = &m["artifact"]["bindings"][0];
+    let prior = &b["prior"];
+    let frame = &prior["frame"];
+    assert_eq!(prior["symbol"], if inline { "corrupt" } else { "encode" });
+    assert_eq!(frame["symbol"], "blocks");
+    assert_eq!(frame["terminal_symbol"], "trailer");
+    assert_eq!(
+        frame["initial_words"],
+        serde_json::json!([1, 0, u8::from(inline)])
+    );
+    assert_eq!(b["initial_words"], serde_json::json!([0, 0, 0, 1, 0]));
+    if inline {
+        assert_eq!(frame["reader_symbol"], "scan");
+    } else {
+        assert!(frame.get("reader_symbol").is_none());
+    }
+    if claim == "delivered" {
+        assert_eq!(b["capacity"], "c_0_capacity");
+        assert_eq!(b["initial_offset"], 0);
+    }
+    audit_results(&dir, "app.wasm", &m, "frame_checked", None);
+    let mut wrong = m.clone();
+    wrong["artifact"]["bindings"][0]["prior"]["frame"]["initial_words"][2] =
+        serde_json::json!(u8::from(!inline));
+    audit_results(
+        &dir,
+        "app.wasm",
+        &wrong,
+        "switched_flag",
+        Some("recursive image evidence"),
+    );
+}
+#[test]
+fn a_corrupt_frame_uses_the_inline_writer_and_both_reader_copies() {
+    check_stored_composition("detects", "wasm-piped-detects", true);
+}
+#[test]
+fn a_stored_writer_replays_the_unbounded_round_trip() {
+    check_stored_composition("roundtrip", "wasm-wrapped-roundtrip", false);
+}
+#[test]
+fn a_stored_writer_replays_delivery_at_every_capacity() {
+    check_stored_composition("delivered", "wasm-wrapped-delivery", false);
+}
+#[test]
+fn a_different_nonzero_flag_still_reports_corruption_but_fails_the_caller_proof() {
+    if !available() {
+        return;
+    }
+    let dir = stored_claim("detects", "wasm-piped-flag");
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(
+        &dir,
+        &bytes,
+        &[0x20, 0, 0x20, 1, 0x42, 1, 0x42, 0, 0x42, 1, 0x10],
+        9,
+        2,
+    );
     check_export(&dir, "0\n");
-    dir
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("Artifact.lean:"),
+        "{out} {err}"
+    );
+    assert_eq!(
+        manifest(&dir)["artifact"]["bindings"][0]["prior"]["frame"]["initial_words"],
+        serde_json::json!([1, 0, 1])
+    );
+}
+#[test]
+fn journal_receipt_binds_every_field_even_when_the_printed_total_is_unchanged() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("settled_journal.hl", "wasm-journal-balance");
+    build_derived(&dir);
+    execute(&dir, 299, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let frame = &m["artifact"]["bindings"][0]["prior"]["frame"];
+    assert_eq!(frame["symbol"], "writeLines");
+    assert_eq!(frame["terminal_symbol"], "seal");
+    assert_eq!(frame["initial_words"], serde_json::json!([11, 0, 7]));
+    audit_results(&dir, "app.wasm", &m, "journal_checked", None);
+    let mut wrong = m.clone();
+    wrong["artifact"]["bindings"][0]["prior"]["frame"]["terminal_symbol"] =
+        serde_json::json!("archive");
+    audit_results(
+        &dir,
+        "app.wasm",
+        &wrong,
+        "journal_wrong_terminal",
+        Some("invalid writer or reader symbol"),
+    );
+    // Exchange just the stored balance and count in the terminal helper.
+    // Both are still included in the same sum printed by the command.
+    let mut bytes = fs::read(dir.join("app.wasm")).unwrap();
+    let site = |i: u8| {
+        let pattern = [0x22, 6, 0x20, i, 0x37, 0, 4, 0x20, 6];
+        let mut positions = bytes
+            .windows(pattern.len())
+            .enumerate()
+            .filter(|(_, xs)| *xs == pattern);
+        let p = positions.next().unwrap().0;
+        assert!(positions.next().is_none());
+        p + 3
+    };
+    let pair = (site(1), site(2));
+    bytes.swap(pair.0, pair.1);
+    fs::write(dir.join("app.wasm"), bytes).unwrap();
+    execute(&dir, 299, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("linked framed writer"),
+        "{out} {err}"
+    );
 }
 
 #[test]
@@ -2249,25 +2724,23 @@ fn stored_reader_checks_checksum_and_trailing_capacity_for_arbitrary_streams() {
     if !available() {
         return;
     }
-    let dir = build_stored_reader("wasm-stored-capacity");
+    let dir = stored_claim("bounded", "wasm-stored-capacity");
     let (code, out, err) = verify(&dir);
     assert_eq!(code, 0, "{out} {err}");
     let m = manifest(&dir);
     let a = &m["artifact"];
-    assert_eq!(
-        a["coverage"]["model_only_ordinals"],
-        serde_json::json!([0, 1, 3])
-    );
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
     assert_eq!(a["coverage"]["whole_program"], false);
     assert_eq!(a["entries"][0]["arity"], 7);
     let b = &a["bindings"][0];
-    assert_eq!(b["ordinal"], 2);
+    assert_eq!(b["ordinal"], 0);
     assert_eq!(b["symbol"], "stream");
     assert_eq!(b["forwarded_words"], 1);
     assert_eq!(b["initial_offset"], 0);
     assert_eq!(b["initial_words"], serde_json::json!([0, 0, 0, 1, 0]));
-    assert_eq!(b["capacity"], "c_2_capacity");
+    assert_eq!(b["capacity"], "c_0_capacity");
     audit_results(&dir, "app.wasm", &m, "stored_checked", None);
+    check_stored_writer(&dir);
 
     let mut moved = m.clone();
     moved["artifact"]["bindings"][0]
@@ -2296,7 +2769,7 @@ fn stored_reader_rejects_a_changed_checksum_modulus_despite_matching_output() {
     if !available() {
         return;
     }
-    let dir = build_stored_reader("wasm-stored-modulus");
+    let dir = stored_claim("bounded", "wasm-stored-modulus");
     // Change the modulus for the second checksum sum. All of main's
     // payloads are too short to distinguish the two divisors.
     let bytes = fs::read(dir.join("app.wasm")).unwrap();

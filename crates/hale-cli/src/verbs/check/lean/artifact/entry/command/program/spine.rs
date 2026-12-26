@@ -3,6 +3,7 @@
 mod accumulator;
 mod builder;
 mod component;
+mod framed;
 mod lookup;
 mod machine;
 mod stream;
@@ -218,6 +219,11 @@ impl ProofPlan {
                     return None;
                 }
             }
+            if let spine::Producer::Framed(w) = &c.first {
+                if !framed::retained(p, &c, w, bytes) {
+                    return None;
+                }
+            }
             let copy = copier(p, c.middle);
             return (candidate(bytes, &p.functions[c.inner].name)
                 && candidate(bytes, &copy)
@@ -274,6 +280,7 @@ pub(in super::super::super) fn emit(
     bindings: &mut Vec<serde_json::Value>,
 ) -> Components {
     let mut helpers = Components::default();
+    let mut decoded = machine::Stages::default();
     for t in theorems {
         let n = t.ordinal;
         let Some(ClaimIr::Proof(q)) = table.rows.iter().find(|r| r.ordinal == n).map(|r| &r.law)
@@ -382,6 +389,9 @@ pub(in super::super::super) fn emit(
                             let rel = if matches!(&c.first, spine::Producer::Writer(_)) {
                                 builder::library(text);
                                 format!("ProcessWrites artifactBytes LinkedMap{n}_{f}.Prior.entry LinkedMap{n}_{f}.Prior.names LinkedMap{n}_{f}.entry")
+                            } else if matches!(&c.first, spine::Producer::Framed(_)) {
+                                framed::library(text);
+                                framed::relation(&format!("LinkedMap{n}_{f}."))
                             } else {
                                 format!("ProcessAfter {pair}")
                             };
@@ -405,7 +415,20 @@ pub(in super::super::super) fn emit(
                     )
                 }
             };
-            let name = &program.functions[worker].name;
+            let reader_name = &program.functions[worker].name;
+            let inline = matches!(
+                &plan,
+                ProofPlan::Composed(c) if matches!(&c.first, spine::Producer::Framed(w) if w.inline)
+            );
+            let (name, arity, relation) = if inline {
+                (
+                    &program.functions[*i].name,
+                    1,
+                    framed::piped(&format!("LinkedMap{n}_{f}."), arity - 1),
+                )
+            } else {
+                (reader_name, arity, relation)
+            };
             let ns = format!("LinkedMap{n}_{f}");
             let label = format!("c_{n}_f{f}");
             let root = if unbound.is_empty() {
@@ -431,6 +454,16 @@ pub(in super::super::super) fn emit(
                     binding["initial_words"] = json!(m.initial);
                 }
                 binding["prior"] = json!({"structural_worker":c.inner,"symbol":program.functions[c.inner].name,"copier":self::copier(program,c.middle)});
+                if let spine::Producer::Framed(w) = &c.first {
+                    binding["prior"]["frame"] = json!({
+                        "worker":w.worker, "symbol":program.functions[w.worker].name,
+                        "terminal":w.terminal, "terminal_symbol":program.functions[w.terminal].name,
+                        "initial_words":w.initial
+                    });
+                    if w.inline {
+                        binding["prior"]["frame"]["reader_symbol"] = json!(reader_name);
+                    }
+                }
                 if matches!(&c.first, spine::Producer::Forwarded(_)) {
                     binding["prior"]["forwarded_words"] = json!(forwarded);
                 }
@@ -487,16 +520,16 @@ pub(in super::super::super) fn emit(
             let (start, subject) = if let ProofPlan::Composed(c) = &plan {
                 let before = format!("{label}_prior");
                 writeln!(text, "namespace Prior").unwrap();
-                let prior_words = if matches!(&c.first, spine::Producer::Forwarded(_)) {
-                    forwarded
-                } else {
-                    0
+                let (prior_worker, prior_words) = match &c.first {
+                    spine::Producer::Forwarded(_) => (c.inner, forwarded),
+                    spine::Producer::Framed(w) => (w.worker, w.initial.len()),
+                    _ => (c.inner, 0),
                 };
                 images(text, program, k, c.middle, false);
                 writeln!(
                     text,
                     "def entry : HaleWasm.Heap.Spine.Entry := ⟨{},{},{},{},{prior_words}⟩",
-                    lean_list(program.functions[c.inner].name.as_bytes()),
+                    lean_list(program.functions[prior_worker].name.as_bytes()),
                     lean_list(self::copier(program, c.middle).as_bytes()),
                     layout(program, k),
                     layout(program, c.middle)
@@ -511,6 +544,7 @@ pub(in super::super::super) fn emit(
                         self::worker(&before, text, program, k, c.inner, rs)
                     }
                     spine::Producer::Writer(w) => builder::emit(&before, text, program, k, c, w),
+                    spine::Producer::Framed(w) => framed::emit(&before, text, program, k, c, w),
                 }
                 writeln!(text, "end Prior").unwrap();
                 (c.middle, "Prior.")
@@ -518,15 +552,15 @@ pub(in super::super::super) fn emit(
                 (k, "")
             };
             images(text, program, start, j, !subject.is_empty());
-            writeln!(
-                text,
-                "def {evidence} : HaleWasm.Heap.Spine.Entry := ⟨{},{},{},{},{control}⟩\ndef entry := {evidence}",
-                lean_list(name.as_bytes()),
+            let target_entry = format!(
+                "⟨{},{},{},{},{control}⟩",
+                lean_list(reader_name.as_bytes()),
                 lean_list(copier.as_bytes()),
                 layout(program, start),
                 layout(program, j)
-            )
-            .unwrap();
+            );
+            writeln!(text,"def {evidence} : HaleWasm.Heap.Spine.Entry := {target_entry}\ndef entry := {evidence}").unwrap();
+            let reuse = (&mut decoded, target_entry.as_str(), ns.as_str());
             copy(&label, text, program, j);
             match &plan {
                 ProofPlan::Accumulating(a) => accumulator::emit(&label, text, program, k, *i, a),
@@ -560,26 +594,38 @@ pub(in super::super::super) fn emit(
                             .unwrap();
                         }
                         spine::Reader::Initialized(m) => {
-                            machine::worker(&after, &label, text, program, start, c.outer, m);
-                            let rel = if matches!(&c.first, spine::Producer::Writer(_)) {
-                                "ProcessWrites artifactBytes Prior.entry Prior.names entry"
-                            } else {
-                                "ProcessAfter artifactBytes Prior.entry entry"
-                            };
-                            writeln!(
-                                text,
-                                "theorem _root_.{label}_map (x : D{k}){bind} :
+                            machine::worker(
+                                reuse, &after, &label, text, program, start, c.outer, m,
+                            );
+                            if let spine::Producer::Framed(w) = &c.first {
+                                if w.inline {
+                                    framed::pipe(text, &label, k, c, w, m);
+                                }
+                            }
+                            if !inline {
+                                let rel = match &c.first {
+                                    spine::Producer::Writer(_) => {
+                                        "ProcessWrites artifactBytes Prior.entry Prior.names entry"
+                                            .to_owned()
+                                    }
+                                    spine::Producer::Framed(_) => framed::relation(""),
+                                    _ => "ProcessAfter artifactBytes Prior.entry entry".to_owned(),
+                                };
+                                writeln!(
+                                    text,
+                                    "theorem _root_.{label}_map (x : D{k}){bind} :
     {rel} {} (Prior.Input.image x) (Output.image (f{i} x{args})) :=
   ⟨_, {label}_prior_map x, {after}_map (f{} x){args}⟩",
-                                machine::words(m),
-                                c.inner
-                            )
-                            .unwrap();
+                                    machine::words(m),
+                                    c.inner
+                                )
+                                .unwrap();
+                            }
                         }
                     }
                 }
                 ProofPlan::Initialized(m) => {
-                    machine::worker(&label, &label, text, program, k, *i, m)
+                    machine::worker(reuse, &label, &label, text, program, k, *i, m)
                 }
             }
             let held = if state.is_some() {
