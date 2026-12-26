@@ -46,6 +46,67 @@ pub(super) fn upper(op: Compare, test: &[Value; 2], yes: bool) -> Option<&Value>
     }
 }
 
+pub(super) struct Floor<'a> {
+    value: &'a Value,
+    minimum: u64,
+    negated: bool,
+}
+
+pub(super) fn floor(op: Compare, test: &[Value; 2], yes: bool) -> Option<Floor<'_>> {
+    let (value, k) = match (op, test, yes) {
+        (Compare::Ge, [v, Value::Lit(k)], true)
+        | (Compare::Le, [Value::Lit(k), v], true)
+        | (Compare::Lt, [v, Value::Lit(k)], false)
+        | (Compare::Gt, [Value::Lit(k), v], false) => (v, *k),
+        _ => return None,
+    };
+    Some(Floor {
+        value,
+        minimum: k.try_into().ok()?,
+        negated: !yes,
+    })
+}
+
+// The floor must concern the same expression before the optional shift.
+// Infer unsigned endpoints only for values in the signed positive half.
+pub(super) fn offset(v: &Value, floors: &[Option<Floor<'_>>]) -> Option<super::Fact> {
+    use Value::{Binary, Lit};
+    let Binary(Op::Sub, input, base) = v else {
+        return None;
+    };
+    let Lit(base) = **base else { return None };
+    let base = u64::try_from(base).ok()?;
+    let (input, shift) = match input.as_ref() {
+        Binary(Op::Shr, x, n) => {
+            let Lit(n @ 0..=63) = **n else { return None };
+            (x.as_ref(), Some(n as u32))
+        }
+        input => (input, None),
+    };
+    let Binary(Op::BitAnd, left, right) = input else {
+        return None;
+    };
+    let (mask_left, top) = match (&**left, &**right) {
+        (_, Lit(m)) => (false, u64::try_from(*m).ok()?),
+        (Lit(m), _) => (true, u64::try_from(*m).ok()?),
+        _ => return None,
+    };
+    let bits = shift.unwrap_or(0);
+    if (top >> bits) >= base + 256 {
+        return None;
+    }
+    floors.iter().enumerate().rev().find_map(|(gate, fact)| {
+        let floor = fact.as_ref()?;
+        (input == floor.value && (floor.minimum >> bits) >= base).then_some(super::Fact::Offset {
+            gate,
+            negated: floor.negated,
+            mask_left,
+            top,
+            shift,
+        })
+    })
+}
+
 // An upper bound on a static initializer. The emitter proves each
 // operation and the final nonnegative range on the same word terms.
 pub(super) fn upper_bound(v: &Value) -> Option<u64> {
