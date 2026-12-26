@@ -4344,6 +4344,36 @@ and the later blocks start at the exact bit suffix. The comparison
 includes the bytes returned before a bad checksum or a full output
 buffer. The runtime example starts its second block at bit ten.
 
+**Carrying a replacement through a traversal.** A recursive search
+may replace a distinguished word when returning from a call. An
+alternative implementation can carry the replacement as an extra
+argument. With `--lean-derive`, the compiler can use the initializer
+`k` in an ordinary wrapper to propose the following equation for
+every replacement `r` and every input.
+
+```text
+worker(xs, args, r) = if reference(xs, args) == k { r } else { reference(xs, args) }
+```
+
+The extra argument can precede other parameters. Discovery requires
+the wrapper to forward each original argument in order. It checks
+every constructor and branch with wrapping word semantics. Residual
+word calls can be treated as arbitrary values. Only calls with the
+same function and the same operands can share one value. Lean checks
+the universal equation and specializes it at `r = k`.
+
+In `tests/lean/verification/symbol_reader.hl`, 513 means invalid
+and 512 means that a longer code could still match. Even a matching
+cell can contain 513 in an arbitrary table. The proof covers that
+case. It compares both code-length and payload decoding, including
+reserved distances, short input and the tape after the boundary.
+Several callees may change in one branch. Each replacement requires
+an independently established equation on the actual arguments.
+The existing limit of 64 proof uses includes all branches. Recursive
+calls can use the induction hypothesis only on the same child field.
+This proves equality with the specified reader. It supplies no
+separate guarantee about the wire format or a linked binary.
+
 **Composition of pure calls.** When the implementation
 and specification take the same intermediate input `p(x)` and pass
 the remaining arguments unchanged, the compiler first tries induction

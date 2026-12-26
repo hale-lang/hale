@@ -4543,3 +4543,206 @@ claims { history: require refines(all totals, sequence); }
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+fn symbol_reader(dir: &Path) -> String {
+    copy_deflate(dir);
+    fs::read_to_string(repo().join("tests/lean/verification/symbol_reader.hl")).unwrap()
+}
+
+#[test]
+fn symbol_reader_replays_the_initialized_lookup_in_both_alphabets() {
+    let dir = scratch("m3-symbol-reader");
+    let src = symbol_reader(&dir);
+    project(&dir, &src, false, 10, &[2]);
+    let proof = check(&dir, &reverse_laws(&src));
+    assert!(proof.contains("Aligned_") && proof.contains(".step_rule"));
+    audit_clean(&dir, "pkg", "audit", 10);
+    project(&dir, &src, true, 10, &(0..10).collect::<Vec<_>>());
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn symbol_reader_requires_the_actual_symbol_and_both_codebooks() {
+    let dir = scratch("m3-symbol-arguments");
+    let src = symbol_reader(&dir);
+    for (from, to, kept) in [
+        // A match can itself carry the invalid value. A preceding
+        // wider entry changes that answer even on this path.
+        ("choose(c, missing)", "c", vec![2, 3]),
+        ("step(d, n, p, x)", "step(l, n, p, x)", (0..4).collect()),
+        ("canonical(dist)", "canonical(lit)", (0..5).collect()),
+        (
+            "step(book, n, p, x)",
+            "step(book, n, p, n)",
+            (0..8).collect(),
+        ),
+    ] {
+        let changed = src.replace(from, to);
+        assert_ne!(src, changed);
+        let m = project(&dir, &changed, true, 10, &kept);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], "uncertified");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+// The seed precedes the key. The two updates disagree with one
+// another and the recursive consumer changes calls in a guard as
+// well as in the arithmetic around its recursive result.
+fn route_prices() -> String {
+    let definitions = r#"type Routes { node: Row = Row::End; }
+type Row = enum { End, Backup(Routes), Offer(Int, Int, Routes), Reroute(Routes) };
+
+fn replaceMissing(cost: Int, other: Int) -> Int {
+    return if cost == 17 { other } else { cost };
+}
+fn quote(xs: Routes, key: Int) -> Int {
+    return match xs.node {
+        Row::End -> 17,
+        Row::Backup(t) -> replaceMissing(quote(t, key), 29),
+        Row::Offer(zone, fee, t) -> if zone == key { fee } else { quote(t, key) },
+        Row::Reroute(t) -> replaceMissing(quote(t, key), 4),
+    };
+}
+fn visit(xs: Routes, next: Int, key: Int) -> Int {
+    return match xs.node {
+        Row::End -> next,
+        Row::Backup(t) -> visit(t, 29, key),
+        Row::Offer(zone, fee, t) -> if zone == key { replaceMissing(fee, next) }
+            else { visit(t, next, key) },
+        Row::Reroute(t) -> visit(t, 4, key),
+    };
+}
+fn cost(xs: Routes, key: Int) -> Int { return visit(xs, 17, key); }
+fn charge(xs: Routes, key: Int) -> Int { return quote(xs, key) + 1; }
+fn price(xs: Routes, key: Int) -> Int { return cost(xs, key) + 1; }
+fn ledger(xs: Routes, key: Int) -> Int {
+    return match xs.node {
+        Row::End -> 0,
+        Row::Backup(t) -> charge(t, key) + ledger(t, key),
+        Row::Offer(zone, fee, t) -> if quote(t, key) == fee { ledger(t, zone) }
+            else { charge(t, zone) + ledger(t, key) },
+        Row::Reroute(t) -> ledger(t, key),
+    };
+}
+fn invoice(xs: Routes, key: Int) -> Int {
+    return match xs.node {
+        Row::End -> 0,
+        Row::Backup(t) -> price(t, key) + invoice(t, key),
+        Row::Offer(zone, fee, t) -> if cost(t, key) == fee { invoice(t, zone) }
+            else { price(t, zone) + invoice(t, key) },
+        Row::Reroute(t) -> invoice(t, key),
+    };
+}
+group providers = { cost };
+group charges = { price };
+group totals = { invoice };
+claims {
+    batch: require refines(all totals, ledger);
+    surcharge: require refines(all charges, charge);
+    prices: require refines(all providers, quote);
+}
+"#;
+    format!("{definitions}fn main() {{}}\n")
+}
+
+#[test]
+fn route_prices_keep_independent_replacements_in_the_guard_and_the_body() {
+    let dir = scratch("m3-route-prices");
+    let src = route_prices();
+    project(&dir, &src, false, 3, &[]);
+    check(&dir, &src);
+    audit_clean(&dir, "pkg", "audit", 3);
+    check(&dir, &reverse_laws(&src));
+    for (from, to, kept) in [
+        ("visit(t, 29, key)", "visit(t, 4, key)", vec![]),
+        ("price(t, zone)", "price(t, key)", vec![1, 2]),
+        ("cost(t, key) == fee", "cost(t, zone) == fee", vec![1, 2]),
+    ] {
+        let changed = src.replace(from, to);
+        assert_ne!(src, changed);
+        let m = project(&dir, &changed, true, 3, &kept);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], "violated");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+// Compare with the grouped reader and also with its original scalar
+// specification. Preserve all the old claims in the imported modules.
+#[test]
+fn symbol_lookup_composes_through_unaligned_blocks_and_both_decoder_comparisons() {
+    let dir = scratch("m3-symbol-frames");
+    let driver = unaligned_widths(&dir);
+    let table = dir.join("width_groups.hl");
+    let widths = fs::read_to_string(&table).unwrap();
+    fs::rename(&table, dir.join("old_widths.hl")).unwrap();
+    fs::write(
+        dir.join("old_driver.hl"),
+        driver.replace("./width_groups", "./old_widths"),
+    )
+    .unwrap();
+    fs::copy(
+        repo().join("tests/lean/verification/symbol_reader.hl"),
+        dir.join("symbol_reader.hl"),
+    )
+    .unwrap();
+    let (reader, rest) = widths.split_once("fn scalar(").unwrap();
+    let (_, claims) = rest.split_once("group parsers").unwrap();
+    let reader = reader
+        .replace("put, start, reorder", "put, reorder")
+        .replace("start(t,", "openCodes(t,");
+    fs::write(
+        table,
+        format!(
+            r#"import "./old_widths" as old {{ scalar, direct as previous, readWidths as originalWidths }};
+import "./symbol_reader" as alphabet {{ openCodes }};
+{reader}group loops = {{ readWidths }};
+group initialized = {{ direct }};
+claims {{
+    grouped: require refines(all loops, originalWidths);
+    complete: require refines(all initialized, previous);
+}}
+group parsers{claims}"#
+        ),
+    )
+    .unwrap();
+    let (implementation, rest) = driver.split_once("fn original(").unwrap();
+    let (_, claims) = rest.split_once("group streams").unwrap();
+    let mut src = format!("{implementation}group streams{claims}");
+    let mut imports = vec![];
+    for (spec, peer) in [
+        ("enter", "fromCounts"),
+        ("header", "fromTape"),
+        ("highTag", "high"),
+        ("choose", "low"),
+        ("one", "block"),
+        ("blocks", "rest"),
+        ("framedBlock", "readAll"),
+        ("original", "decode"),
+    ] {
+        imports.push(format!("{peer} as prior{peer}"));
+        src = src.replace(&format!(", {spec});"), &format!(", prior{peer});"));
+    }
+    let src = src.replace(
+        "    result:",
+        "    originalResult: require refines(all streams, original);\n    result:",
+    );
+    let src = format!(
+        "import \"./old_driver\" as prior {{ {}, original }};\n{src}",
+        imports.join(", ")
+    );
+    let m = project(&dir, &src, true, 31, &(0..31).collect::<Vec<_>>());
+    assert_eq!(m["theorems"][7]["name"], "originalResult");
+    let bounds = m["sequence_bounds"].as_array().unwrap();
+    for ordinal in [7, 8, 17] {
+        assert!(bounds
+            .iter()
+            .any(|b| b["ordinal"] == ordinal && b["argument"] == 1));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
