@@ -241,8 +241,16 @@ fn shaded(dir: &Path) {
     let (code, out, err) = audit(dir, "graph");
     assert_eq!(code, 0, "{out} {err}");
     assert!(format!("{out}{err}").contains(" 0 flagged"), "{out} {err}");
+    // Without the file the audit holds the row to the package's own
+    // module.
+    let alone = |name: &str| {
+        run(&["ingest-lean", "--fold-imports", "--package", "pkg", "-o", name], dir)
+    };
+    let (code, out, err) = alone("alone");
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(format!("{out}{err}").contains(" 0 flagged"), "{out} {err}");
     // Without the arithmetic the row is the integer one, and the audit
-    // finds the module's binary64 locals.
+    // finds the module's binary64 locals, in the file and in the package.
     let mut m = meta.clone();
     m["artifact"]["command"]
         .as_object_mut()
@@ -251,6 +259,10 @@ fn shaded(dir: &Path) {
     fs::write(dir.join("pkg/MANIFEST.json"), serde_json::to_vec(&m).unwrap()).unwrap();
     let (code, out, err) = audit(dir, "unnamed");
     assert_ne!(code, 0, "{out} {err}");
+    assert!(format!("{out}{err}").contains("linked sampling input mismatch"), "{out} {err}");
+    let (code, out, err) = alone("unnamed-alone");
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(format!("{out}{err}").contains("linked sampling input mismatch"), "{out} {err}");
     fs::write(dir.join("pkg/MANIFEST.json"), serde_json::to_vec(&meta).unwrap()).unwrap();
 
     let bytes = fs::read(dir.join("app.wasm")).unwrap();

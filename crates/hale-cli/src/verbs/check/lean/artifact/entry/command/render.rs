@@ -18,46 +18,51 @@ pub(in crate::verbs::check::lean::artifact::entry) fn machine(text: &mut String)
 
 /// Whether the module's `main` keeps a binary64 local. The integer
 /// reader refuses such a `main` outright, and it is read in binary64.
-/// The name section names `main`, as the reader's own search does not
-/// need: Lean finds the entry again from the module.
+/// `main` is found as the readers find it (`forwarded`): the export
+/// named `main` is a wrapper whose second call, after the constructors,
+/// is the command's body.
 pub(in crate::verbs::check::lean::artifact::entry) fn float_main(module: &[u8]) -> bool {
     use object::read::Bytes;
     fn part<'a>(b: &mut Bytes<'a>) -> Option<Bytes<'a>> {
         let n = usize::try_from(b.read_uleb128().ok()?).ok()?;
         b.read_bytes(n).ok()
     }
+    fn locals(body: &mut Bytes<'_>) -> Option<Vec<u8>> {
+        let mut kinds = Vec::new();
+        for _ in 0..body.read_uleb128().ok()? {
+            body.read_uleb128().ok()?;
+            kinds.push(*body.read::<u8>().ok()?);
+        }
+        Some(kinds)
+    }
     let scan = || -> Option<bool> {
+        if !module.starts_with(b"\0asm\x01\0\0\0") {
+            return None;
+        }
         let mut b = Bytes(module.get(8..)?);
-        let (mut imported, mut main, mut code) = (0u64, None, Vec::new());
+        let (mut imported, mut export, mut code) = (0u64, None, Vec::new());
         while !b.is_empty() {
             let id = *b.read::<u8>().ok()?;
             let mut section = part(&mut b)?;
             match id {
-                0 if part(&mut section)?.0 == b"name" => {
-                    while !section.is_empty() {
-                        let kind = *section.read::<u8>().ok()?;
-                        let mut sub = part(&mut section)?;
-                        if kind == 1 {
-                            for _ in 0..sub.read_uleb128().ok()? {
-                                let index = sub.read_uleb128().ok()?;
-                                if part(&mut sub)?.0 == b"main" {
-                                    main = Some(index);
-                                }
-                            }
-                        }
-                    }
-                }
                 2 => {
                     for _ in 0..section.read_uleb128().ok()? {
                         part(&mut section)?;
                         part(&mut section)?;
+                        if *section.read::<u8>().ok()? != 0 {
+                            return None;
+                        }
+                        section.read_uleb128().ok()?;
+                        imported += 1;
+                    }
+                }
+                7 => {
+                    for _ in 0..section.read_uleb128().ok()? {
+                        let name = part(&mut section)?;
                         let kind = *section.read::<u8>().ok()?;
-                        match kind {
-                            0 => {
-                                section.read_uleb128().ok()?;
-                                imported += 1;
-                            }
-                            _ => return None,
+                        let index = section.read_uleb128().ok()?;
+                        if name.0 == b"main" && kind == 0 {
+                            export = Some(index);
                         }
                     }
                 }
@@ -69,14 +74,29 @@ pub(in crate::verbs::check::lean::artifact::entry) fn float_main(module: &[u8]) 
                 _ => {}
             }
         }
-        let mut body = *code.get(usize::try_from(main?.checked_sub(imported)?).ok()?)?;
-        for _ in 0..body.read_uleb128().ok()? {
-            body.read_uleb128().ok()?;
-            if *body.read::<u8>().ok()? == 0x7c {
-                return Some(true);
+        let body = |index: u64| -> Option<Bytes<'_>> {
+            code.get(usize::try_from(index.checked_sub(imported)?).ok()?).copied()
+        };
+        // The wrapper: locals, then only the moves and the two calls the
+        // readers follow.
+        let mut wrapper = body(export?)?;
+        locals(&mut wrapper)?;
+        let mut calls = Vec::new();
+        loop {
+            match *wrapper.read::<u8>().ok()? {
+                0x0b => break,
+                0x01 | 0x1a => {}
+                0x10 => calls.push(wrapper.read_uleb128().ok()?),
+                0x20..=0x22 => {
+                    wrapper.read_uleb128().ok()?;
+                }
+                _ => return None,
             }
         }
-        Some(false)
+        let [_, command] = calls[..] else {
+            return None;
+        };
+        Some(locals(&mut body(command)?)?.contains(&0x7c))
     };
     scan().unwrap_or(false)
 }
