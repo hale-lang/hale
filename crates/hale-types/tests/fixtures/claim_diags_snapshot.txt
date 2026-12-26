@@ -150,6 +150,9 @@ Claim [451..458] claim `reading` uncertified (product): `value`: induction does 
 --- crates/hale-cli/tests/lean_verify/verification/diagnostics.rs#0 ---
 Claim [404..410] claim `within` uncertified (value): `count` loop exceeds the static unrolling limit. First unresolved obligation `evaluate count`. No local assumptions. Used 0 of 256 loop iterations (limit reached, needed 257).
 Claim [460..463] claim `low` uncertified (value): `offset` loop bounds need concrete integers. First unresolved obligation `evaluate offset`. No local assumptions. The unsupported step involves dynamic range bounds.
+--- crates/hale-cli/tests/lean_verify/verification/projection.rs#1 ---
+Claim [399..406] claim `clipped` uncertified (value): `limit` no resolved imported function. First unresolved obligation `(result <= cap)`. No local assumptions.
+Claim [512..520] claim `reorders` uncertified (value): `compare` no resolved imported function. First unresolved obligation `(result == 0)`. No local assumptions.
 --- crates/hale-cli/tests/lean_verify/verification/wasm_structural/writers.rs#2 ---
 Claim [986..994] claim `complete` uncertified (product): `pack`: no generalizable application context. First unresolved obligation `pack refines expect (Part::More(1, fill(Action::Single(x1, x2), 2)) == Part::More(1, walk(Action::Single(x1, x2))))`. Assuming Part::More(1, fill(x2, 2)) == Part::More(1, walk(x2)).
 --- crates/hale-cli/tests/model_cli.rs#2 ---
