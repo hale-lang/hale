@@ -439,6 +439,100 @@ impl Selection<'_> {
             })
     }
 
+    // When expanding a caller duplicates an input, the unfolded equation
+    // may exceed the depth available for congruence. Work at the original
+    // call instead. For example, to compare f(p(x), n) with the result of
+    // a checked peer g(q(x), n), we need universal equalities f = g (unless
+    // identical), p = r and q = r, and the peer's own full equation.
+    fn caller(
+        &self,
+        goal: &Pair,
+        solved: &closure::SearchOutcome,
+        order: &mut Vec<usize>,
+        used: &mut usize,
+    ) -> Option<Derivation> {
+        use Value::{Apply, Slot};
+        let entry = &self.ir.functions[goal.entry];
+        let Ok(Equations::Return(Apply(f, xs))) = &entry.equations else {
+            return None;
+        };
+        let arity = entry.inputs.len();
+        let checked = |a, b| solved.facts.contains_key(&key(a, b));
+        for &(peer, reference) in &self.candidates {
+            if reference != goal.reference || !checked(peer, reference) {
+                continue;
+            }
+            let Ok(Equations::Return(Apply(g, ys))) = &self.ir.functions[peer].equations else {
+                continue;
+            };
+            if xs.len() != ys.len() || (f != g && !checked(*f, *g)) {
+                continue;
+            }
+            // Only one operand may change. Match the entire input of
+            // the two producers, including constants and slot order.
+            let mut differences = xs.iter().zip(ys).enumerate().filter(|(_, (x, y))| x != y);
+            let Some((slot, (Apply(p, args), Apply(q, other)))) = differences.next() else {
+                continue;
+            };
+            if args != other || differences.next().is_some() {
+                continue;
+            }
+            let Some(&(_, shared)) = self
+                .candidates
+                .iter()
+                .find(|&&(a, b)| a == *p && checked(a, b) && checked(*q, b))
+            else {
+                continue;
+            };
+
+            // Each use reconstructs a lower proof tree under the same
+            // 64-use bound. This step cannot recursively call caller
+            // or supply any new fact to the worklist.
+            let mut deps = order.clone();
+            let mut steps = vec![];
+            let mut push = |a, b, reverse, context, args| {
+                let d = self.derive(
+                    &key(a, b),
+                    true,
+                    &solved.lemmas,
+                    &solved.facts,
+                    &mut deps,
+                    used,
+                )?;
+                steps.push(Rewrite {
+                    entry: a,
+                    reference: b,
+                    reverse,
+                    context,
+                    args,
+                    proof: super::RewriteProof::Universal(d),
+                });
+                Some(())
+            };
+            if f != g {
+                push(*f, *g, false, Slot(arity), xs.clone())?;
+            }
+            let mut fields = xs.clone();
+            fields[slot] = Slot(arity);
+            let context = Apply(*g, fields);
+            push(*p, shared, false, context.clone(), args.clone())?;
+            push(*q, shared, true, context, args.clone())?;
+            push(
+                peer,
+                reference,
+                false,
+                Slot(arity),
+                (0..arity).map(Slot).collect(),
+            )?;
+            *order = deps;
+            return Some(Derivation::Rewrite {
+                steps,
+                through_cases: false,
+            });
+        }
+        None
+    }
+
     fn equation(&self, id: &str, lemmas: &Table) -> Option<Equation> {
         if let Some(row) = self.rows.get(id) {
             return Some(pair_equation(self.ir, row));
@@ -698,6 +792,7 @@ struct Use {
 // This only filters suggestions. Never reuse a checked goal as a premise.
 pub(super) struct Scope {
     target: Option<usize>,
+    require_connected_calls: bool,
     functions: BTreeSet<usize>,
     sorts: BTreeSet<Sort>,
 }
@@ -743,19 +838,31 @@ impl Scope {
             // Replacing an entire recursive consumer by an unrelated
             // one can erase a pattern needed by a more specific rule.
             Ok(Equations::Cases(_)) => return to,
-            Ok(Equations::Return(Value::Apply(_, args))) => {
+            Ok(Equations::Return(Value::Apply(left, args))) => {
                 // Two pipelines may share a consumer, yet apply it to
-                // different producers. Retain a common case definition
-                // as a possible bridge even when neither side calls it.
-                if f.inputs == goal.inputs
-                    && f.result == goal.result
-                    && matches!(
-                        ir.functions[reference].equations,
-                        Ok(Equations::Return(Value::Apply(..)))
-                    )
-                    && !self.functions.contains(&reference)
+                // different producers. A common case definition can
+                // still bridge functions that never call each other.
+                if let Ok(Equations::Return(Value::Apply(right, _))) =
+                    &ir.functions[reference].equations
                 {
-                    return false;
+                    let known = self.functions.contains(&reference);
+                    let outside = self.require_connected_calls && !self.functions.contains(&entry);
+                    if f.inputs == goal.inputs
+                        && f.result == goal.result
+                        && (!known
+                            || (outside && args.iter().any(|x| matches!(x, Value::Apply(..)))))
+                    {
+                        return false;
+                    }
+                    // A terminal operation in a forwarding chain does
+                    // not connect otherwise unrelated producers.
+                    if outside
+                        && !known
+                        && !self.functions.contains(left)
+                        && !self.functions.contains(right)
+                    {
+                        return false;
+                    }
                 }
                 // A law for read(write(xs)) needs the producer as well
                 // as the reader. Keep direct dependencies unconditionally.
@@ -875,6 +982,7 @@ impl<'a> Plan<'a> {
         let collect = |peers: &BTreeSet<usize>, narrow: bool| {
             let mut scope = Scope {
                 target: narrow.then_some(target),
+                require_connected_calls: false,
                 functions: BTreeSet::new(),
                 sorts: BTreeSet::from([Sort::Word]),
             };
@@ -930,6 +1038,14 @@ impl<'a> Plan<'a> {
                 break;
             }
         }
+        // If even the connected signature set overflows, omit
+        // disconnected forwarding calls before taking the canonical
+        // prefix. Never start an extra search or change a fitting set.
+        let focused = select(&scope);
+        if focused.len() <= MAX_PAIRS {
+            return Some(focused);
+        }
+        scope.require_connected_calls = true;
         Some(select(&scope))
     }
 
@@ -1016,6 +1132,15 @@ impl<'a> Plan<'a> {
             return Ok(None);
         };
         if !synth.facts.contains_key(&id) {
+            let mut used = 1;
+            if let Some(row) = self.selection.rows.get(&id) {
+                if let Some(proof) = self.selection.caller(row, synth, order, &mut used) {
+                    return Ok(Some(proof));
+                }
+                if used > MAX_USES {
+                    return Err(limit("closure_replay_uses", MAX_USES, used));
+                }
+            }
             if synth.exhausted {
                 let limits = SearchLimits::default();
                 return Err(match reason {

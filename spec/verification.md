@@ -4233,6 +4233,14 @@ the set stops growing or it has made one pass per pair.
   `read(write(xs))` needs its immediate argument producers, including
   `write`, in the set. Sharing only the reader is insufficient.
 
+If the narrowed set still exceeds 32 pairs, the compiler filters
+forwarding pairs once more. It drops a pair when neither endpoint
+nor either immediate callee belongs to the collected functions. For
+a pair with the goal signature, it also drops an uncollected caller
+that passes another call as an argument. A shared specification alone
+can attract unrelated pipelines. The filter runs before the same
+bounded retry and leaves fitting selections unchanged.
+
 These filters select suggestions. The retry keeps model order and the
 32-pair limit. A plan is shared only for the same selection. Each
 caller reconstructs its own proofs. A missing equation can leave the
@@ -4257,6 +4265,31 @@ intermediate equations over function applications, constructors and
 opaque binary word operations are checked in the structural IR,
 instantiated with typed value arguments, and expanded into nested
 congruence and symmetry steps within the same 64-use replay budget.
+
+A consumer can duplicate its input many times after unfolding.
+If the selected comparison is still open, the compiler can instead
+compose equations at the original call. Suppose a checked caller
+returns `g(q(xs), n)` and agrees with the requested reference on
+every input. To prove the same comparison for `f(p(xs), n)` the
+compiler requires all of the following.
+
+- The consumers are identical or an independently checked equation
+  equates them on every input.
+- Exactly one operand differs. Both producers receive the same tuple
+  and each is proved equal to the same reference function on every
+  tuple. Every other operand, including the room, must match.
+- The proof of the checked caller and all needed equations can be
+  reconstructed from the existing checked facts within the 64-use
+  budget. This step adds no facts to the worklist.
+
+Lean checks each application, including the reversed equality for
+the second producer, by congruence and transitivity. This requires
+equality of complete returned values. Shared predicates or effects
+alone give no such equality. In the two-writer test the common value
+is the full frame. Both readers must return the specified prefix and
+status for either writer and the original room. The equations cover
+finite inputs, with the same bit placement and literal encoding in
+both writers. They give no linked execution or allocation guarantee.
 
 A capacity proof may follow nonrecursive forwarding functions as
 long as the same budget argument reaches the limiter. Replay applies

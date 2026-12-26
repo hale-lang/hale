@@ -2171,10 +2171,7 @@ fn main() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn one_writer_round_trips_through_both_readers_with_all_decoder_laws() {
-    let dir = scratch("m3-framed-writer");
-    copy_deflate(&dir);
+fn writer_roundtrip_source() -> String {
     let [.., routed] = decoder_programs();
     let (base, _) = routed.split_once("fn main()").unwrap();
     let base = base
@@ -2184,7 +2181,7 @@ fn one_writer_round_trips_through_both_readers_with_all_decoder_laws() {
             "    totalBytes, padded, unpacked, relative, tokens, restored, payload, observed, openFrame, contents, stamped, original, compress, exchange\n};");
     let zlib = deflate_entry("zlib");
     let (writer, _) = zlib.split_once("group clipped").unwrap();
-    let src = format!(
+    format!(
         r#"{base}{writer}claims {{ stamp: require refines(all sums, original); }}
 fn replayStream(xs: Octets, n: Int) -> Output {{
     return inflateSinglePass(compress(xs), n);
@@ -2197,19 +2194,14 @@ fn main() {{
     std::test::assert(status(replayStream(input, 3)) == 5, "room");
 }}
 "#
-    );
-    let all = (0..42).collect::<Vec<_>>();
-    let m = project(&dir, &src, true, 42, &all);
-    assert_eq!(m["theorems"][41]["name"], "roundtrip");
-    assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
-        b["ordinal"] == 41
-            && b["argument"] == 1
-            && b["word_fit"]["theorem"] == "c_41_capacity_bytes"
-    }));
+    )
+}
+
+fn reverse_laws(src: &str) -> String {
     // Move all laws together and put the dependent claim first.
     let mut rows = Vec::new();
     let mut body = String::new();
-    let mut rest = src.as_str();
+    let mut rest = src;
     while let Some((prefix, tail)) = rest.split_once("claims {") {
         body.push_str(prefix);
         let (claims, suffix) = tail.split_once('}').unwrap();
@@ -2218,10 +2210,26 @@ fn main() {{
     }
     body.push_str(rest);
     rows.reverse();
-    let reversed = body.replace(
+    body.replace(
         "fn main()",
         &format!("claims {{\n    {};\n}}\nfn main()", rows.join(";\n    ")),
-    );
+    )
+}
+
+#[test]
+fn one_writer_round_trips_through_both_readers_with_all_decoder_laws() {
+    let dir = scratch("m3-framed-writer");
+    copy_deflate(&dir);
+    let src = writer_roundtrip_source();
+    let all = (0..42).collect::<Vec<_>>();
+    let m = project(&dir, &src, true, 42, &all);
+    assert_eq!(m["theorems"][41]["name"], "roundtrip");
+    assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+        b["ordinal"] == 41
+            && b["argument"] == 1
+            && b["word_fit"]["theorem"] == "c_41_capacity_bytes"
+    }));
+    let reversed = reverse_laws(&src);
     let m = project(&dir, &reversed, true, 42, &all);
     assert_eq!(m["theorems"][0]["name"], "roundtrip");
     // First change only the second caller, then only the shared writer.
@@ -2251,24 +2259,8 @@ fn main() {{
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn the_packed_writer_and_fused_writer_share_the_complete_frame_specification() {
-    let dir = scratch("m3-fused-frame");
-    copy_deflate(&dir);
-    let checksum = fs::read_to_string(repo().join("tests/lean/verification/checksum.hl")).unwrap();
-    let (before, main) = checksum.split_once("fn main() {").unwrap();
-    let before = before
-        .replace(
-            "Octets, Item, put,",
-            "Octets, Item, put, Tape, Bit, frame, place, annex, pack, inflate,",
-        )
-        .replace(
-            "group frames = { compress };",
-            "group frames = { compress, writeFrame };",
-        );
-    // Use the same independent weighted trailer, including the exact
-    // header and final partial cell. The helper quantifies all four inputs.
-    let writer = r#"fn trailerBytes(w: Int) -> Octets {
+fn fused_writer() -> &'static str {
+    r#"fn trailerBytes(w: Int) -> Octets {
     return put((w >> 24) & 255, put((w >> 16) & 255, put((w >> 8) & 255,
         put(w & 255, Octets { node: Item::End }))));
 }
@@ -2292,7 +2284,27 @@ fn writeFrame(xs: Octets) -> Octets {
 }
 group serializers = { serialize };
 claims { adjacent: require refines(all serializers, separate); }
-"#;
+"#
+}
+
+#[test]
+fn the_packed_writer_and_fused_writer_share_the_complete_frame_specification() {
+    let dir = scratch("m3-fused-frame");
+    copy_deflate(&dir);
+    let checksum = fs::read_to_string(repo().join("tests/lean/verification/checksum.hl")).unwrap();
+    let (before, main) = checksum.split_once("fn main() {").unwrap();
+    let before = before
+        .replace(
+            "Octets, Item, put,",
+            "Octets, Item, put, Tape, Bit, frame, place, annex, pack, inflate,",
+        )
+        .replace(
+            "group frames = { compress };",
+            "group frames = { compress, writeFrame };",
+        );
+    // Use the same independent weighted trailer, including the exact
+    // header and final partial cell. The helper quantifies all four inputs.
+    let writer = fused_writer();
     let src = format!(
         r#"{before}{writer}fn main() {{
     let x = put(0, put(144, put(7, put(210, put(255, Octets {{ }})))));
@@ -2425,5 +2437,104 @@ fn main() {
     let m = project(&dir, &wrong, true, 3, &[0]);
     assert_eq!(m["not_emitted"][0]["verdict"], "violated");
     assert_eq!(m["not_emitted"][1]["verdict"], "violated");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn paired_roundtrip_source() -> String {
+    let program = writer_roundtrip_source();
+    let (before, _) = program.split_once("fn main()").unwrap();
+    // Disambiguate the envelope operation from bit placement, and
+    // the checksum over input octets from the one over output bytes.
+    let before = before.replace("place(", "placeField(").replace(
+        "original, compress, exchange",
+        "original, compress, exchange, annex, pack, frame, encode, adler, wrap, place",
+    );
+    let checksum = deflate_entry("checksum");
+    let (checksum, _) = checksum.split_once("// Classify an arbitrary").unwrap();
+    let mut checksum = checksum.to_string();
+    for name in [
+        "weightedTrailer",
+        "lengthResidue",
+        "weightedSum",
+        "octetSum",
+        "halves",
+        "combined",
+    ] {
+        let distinct = format!("input{}{}", name[..1].to_uppercase(), &name[1..]);
+        checksum = checksum.replace(name, &distinct);
+    }
+    let writer = fused_writer();
+    format!(
+        r#"{before}{checksum}group checksums = {{ trailerValue }};
+claims {{ residue: require refines(all checksums, inputWeightedTrailer); }}
+{writer}group encoders = {{ writeFrame, compress }};
+claims {{ written: require refines(all encoders, expectedFrame); }}
+
+fn scalarWritten(xs: Octets, n: Int) -> Output {{
+    return inflate(writeFrame(xs), n);
+}}
+fn streamedWritten(xs: Octets, n: Int) -> Output {{
+    return inflateSinglePass(writeFrame(xs), n);
+}}
+group writtenStreams = {{ scalarWritten, streamedWritten }};
+claims {{ receive: require refines(all writtenStreams, observed); }}
+fn main() {{
+    let x = put(0, put(144, put(7, put(210, put(255, Octets {{ }})))));
+    std::test::assert(status(scalarWritten(x, 5)) == 0, "ordinary");
+    std::test::assert(totalBytes(streamedWritten(x, 5)) == 616, "streamed");
+    std::test::assert(status(streamedWritten(x, 4)) == 5, "room");
+}}
+"#
+    )
+}
+
+#[test]
+fn both_writers_round_trip_through_both_readers_in_either_claim_order() {
+    let dir = scratch("m3-paired-writers");
+    copy_deflate(&dir);
+    let src = paired_roundtrip_source();
+    let all = (0..46).collect::<Vec<_>>();
+    for (program, ordinal) in [(&src, 45usize), (&reverse_laws(&src), 0)] {
+        let m = project(&dir, program, true, 46, &all);
+        assert_eq!(m["theorems"][ordinal]["name"], "receive");
+        let bound = format!("c_{ordinal}_capacity_bytes");
+        assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+            b["ordinal"] == ordinal && b["argument"] == 1 && b["word_fit"]["theorem"] == bound
+        }));
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        assert!(proof.contains(&format!("theorem c_{ordinal}_projection :")));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_changed_caller_or_writer_invalidates_only_dependent_round_trips() {
+    let dir = scratch("m3-paired-writer-mutations");
+    copy_deflate(&dir);
+    let src = paired_roundtrip_source();
+    let all = (0..46).collect::<Vec<_>>();
+    for (from, to, unaffected, failures) in [
+        (
+            "inflateSinglePass(writeFrame(xs), n);",
+            "inflateSinglePass(writeFrame(xs), n + 1);",
+            45,
+            &["receive"][..],
+        ),
+        (
+            "frame(xs), 0, 0, adler(xs, 1, 0)",
+            "frame(xs), 0, 0, adler(xs, 0, 0)",
+            44,
+            &["written", "receive"][..],
+        ),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        let m = project(&dir, &src.replace(from, to), true, 46, &all[..unaffected]);
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        for (i, name) in failures.iter().enumerate() {
+            assert_eq!(m["not_emitted"][i]["name"], *name);
+            assert_eq!(m["not_emitted"][i]["verdict"], "violated");
+            assert!(!proof.contains(&format!("theorem c_{} :", unaffected + i)));
+        }
+    }
     fs::remove_dir_all(dir).unwrap();
 }
