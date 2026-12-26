@@ -243,6 +243,21 @@ pub(in crate::verbs::ingest_lean::package) fn confirm(
             let (id, slot) = (nat(row, "ordinal")?, nat(row, "slot")?);
             let sweep = format!("sweep_{id}_{slot}");
             let command = &manifest["artifact"]["command"];
+            if command["observation"] == "any_schedule_sampled_image" {
+                // What the threads and the collector were read from is
+                // compared with the linked file on its own.
+                let threads = (0..nat(&row["output"]["crew"], "workers")?)
+                    .map(|i| format!("crewThread_{i}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                writeln!(
+                    checks,
+                    "example : HaleRaster.Crew.Corresponds {sweep} c_{id}_sampling_{slot}_output
+    (HaleRaster.Crew.linked [{threads}] crewCollector) := command_rendered"
+                )
+                .unwrap();
+                continue;
+            }
             let wasm = manifest["artifact"]["target"]
                 .as_str()
                 .is_some_and(|t| t.starts_with("wasm32"));
