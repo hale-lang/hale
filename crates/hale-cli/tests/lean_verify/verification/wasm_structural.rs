@@ -6,6 +6,8 @@ use super::*;
 mod writers;
 #[path = "wasm_structural/comparison.rs"]
 mod comparison;
+#[path = "wasm_structural/passes.rs"]
+mod passes;
 
 fn available() -> bool {
     // Match the compiler's lookup on distributions with only lld-18.
@@ -1354,12 +1356,8 @@ fn main() {
     rejects_returned(&dir);
 }
 
-#[test]
-fn wasm_frame_preserves_the_separate_window_law_and_module_limit() {
-    if !available() {
-        return;
-    }
-    let dir = window_modules("wasm-zlib");
+fn zlib_frame(tag: &str) -> PathBuf {
+    let dir = window_modules(tag);
     let source = fs::read_to_string(repo().join("tests/lean/verification/zlib.hl")).unwrap();
     let (definitions, _) = source.split_once("fn main()").unwrap();
     let definitions = definitions.replacen("    Octets,", "    Octets,\n    Item,", 1);
@@ -1375,6 +1373,15 @@ fn main() {{
         ),
     )
     .unwrap();
+    dir
+}
+
+#[test]
+fn wasm_frame_preserves_the_separate_window_law_and_module_limit() {
+    if !available() {
+        return;
+    }
+    let dir = zlib_frame("wasm-zlib");
     // The invalid header never reaches a copy. Expansion and the
     // window-size calculation have separate all-input bindings.
     observed_command(&dir, 2, 8, &[0, 1, 2, 3, 4, 5, 6, 8, 9, 11, 12], &[10, 7]);
@@ -1399,6 +1406,11 @@ fn main() {{
         assert_eq!(site["prepared"]["requires"], serde_json::json!(["address_and_room_fit"]));
         assert_eq!(site["prepared"]["producer"], uses[0]["prepared"]["producer"]);
         assert!(site["prepared"]["delivery"].is_string());
+        let stage = &site["prepared"]["stage"];
+        assert!(stage["symbol"].as_str().unwrap().ends_with("__inspect"));
+        assert_eq!(stage["forwarded_words"], 3);
+        assert!(stage["theorem"].as_str().unwrap().ends_with("_through"));
+        assert_eq!(stage["requires"][0], "live_immutable_reader_result");
     }
     assert!(uses.iter().any(|s| s["path"].as_array().unwrap().len() == 2));
 

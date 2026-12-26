@@ -93,6 +93,10 @@ def ProcessAfter (b : Bytes) (first second : Entry) (args : List W) (x z : Image
 def ProcessBoth (b : Bytes) (first second : Entry) (args : List W) (x z : Image) : Prop :=
   ∃ y, Processes b first args x y ∧ Processes b second args y z
 
+-- Disjoint input vectors, with the same intermediate image on both sides.
+def ProcessPair (b : Bytes) (first second : Entry) (left right : List W) (x z : Image) : Prop :=
+  ∃ y, Processes b first left x y ∧ Processes b second right y z
+
 -- Move a low mask from the right of an equality to the low field
 -- without changing the high field. No value restriction on either word.
 theorem lowEq (k : W) (n : Nat) (hk : k.toNat < 2^n) (x y : W) :

@@ -143,6 +143,8 @@ crates/hale-cli/tests/lean_verify/verification/wasm_structural.rs#2	distance	req
 crates/hale-cli/tests/lean_verify/verification/wasm_structural.rs#5	level	require refines(all filters, expected)	Holds	None
 crates/hale-cli/tests/lean_verify/verification/wasm_structural/comparison.rs#0	saved	require refines(all trimSteps, dropOldestSpec)	Invalid	None
 crates/hale-cli/tests/lean_verify/verification/wasm_structural/comparison.rs#2	saved	require refines(all trimSteps, dropOldestSpec)	Invalid	None
+crates/hale-cli/tests/lean_verify/verification/wasm_structural/passes.rs#0	checked	require refines(all clipped, restricted)	Invalid	None
+crates/hale-cli/tests/lean_verify/verification/wasm_structural/passes.rs#1	prefix	require refines(all bounded, report)	Holds	None
 crates/hale-cli/tests/lean_verify/verification/wasm_structural/writers.rs#2	complete	require refines(all bundles, expect)	Uncertified	None
 crates/hale-cli/tests/model_cli.rs#0	wired	require subscribes(some subs, topic Evt)	Holds	None
 crates/hale-cli/tests/model_diff.rs#0	consumed	require subscribes(some workers, topic Evt)	Holds	None

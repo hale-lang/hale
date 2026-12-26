@@ -43,15 +43,38 @@ private def checkWasmInspector (actual expected : Name) : MetaM Unit := do
     throwError "Wasm returned-value inspection mismatch for {actual}"
 
 /- Recover a strict source call from the original definitions. The
-   surrounding functions belong to the model. Only the nested reader has
-   an artifact binding. Check exact operand order before any unfolding of
+   enclosing caller stays in the model. A separate artifact binding can
+   cover the immediate consumer. Check exact operand order before any unfolding of
    the operands themselves. -/
 private def readerBody (f : Name) (args : Array Expr) : MetaM Expr := do
   let .defnInfo d ← getConstInfo f | throwError "not a reader caller: {f}"
   return (d.value.beta args).consumeMData
 
+-- Only descend through a unique argument of a strict source application.
+-- Look for occurrences in siblings to reject duplicates, never to select
+-- a consumer from an arbitrary subterm of a branch or lambda.
+private def retainedStep (body call : Expr) (member worker through : Name) : MetaM Expr := do
+  let contains := fun (e : Expr) => (e.find? (·.isConstOf member)).isSome
+  let mut current := body
+  -- Match the projection depth bound in payload_prefix.
+  for _ in [:16] do
+    let .const f _ := current.getAppFn | throwError "non-call on retained path for {through}"
+    unless current.isApp && f.getPrefix == member.getPrefix do
+      throwError "non-strict retained path for {through}"
+    let args := current.getAppArgs
+    if f == worker then
+      unless args[0]? == some call && !(args.extract 1 args.size).any contains &&
+          !call.getAppArgs.any contains do
+        throwError "wrong or repeated reader operand for {through}"
+      return current
+    let uses := args.filter contains
+    unless uses.size == 1 do throwError "non-unique retained path for {through}"
+    current := uses[0]!.consumeMData
+  throwError "missing retained step for {through}"
+
 private def checkReaderUse (proof publication run source outer request member reference : Name)
-    (path : List Name) (prepared : Option (Name × Name × Name × Option (Name × Name))) : MetaM Unit := do
+    (path : List Name) (prepared : Option (Name × Name × Name × Option (Name × Name)))
+    (stage : Option (Name × Name × Name × Name)) : MetaM Unit := do
   let caller :: rest := path | throwError "empty reader path"
   let types := (← getConstInfo caller).type
   let statement := (← getConstInfo proof).type
@@ -59,6 +82,10 @@ private def checkReaderUse (proof publication run source outer request member re
     let mut body ← readerBody caller xs
     for next in rest do
       unless body.isAppOf next do throwError "wrong intermediate call in {proof}"
+      -- Preserve uniqueness before substitution, even if the next
+      -- function would drop or duplicate one of the actual arguments.
+      if stage.isSome && (body.find? (·.isConstOf member)).isSome then
+        throwError "reader in intermediate arguments for {proof}"
       body ← readerBody next body.getAppArgs
     let some call := body.find? (·.isAppOf member) | throwError "missing reader in {proof}"
     let args := call.getAppArgs
@@ -119,3 +146,26 @@ private def checkReaderUse (proof publication run source outer request member re
         unless write != rest && Kernel.isDefEqGuarded env {}
             (← getConstInfo finalName).type (← mkForallFVars xs both) do
           throwError "wrong final observation for {finalName}"
+        if let some (through, worker, workerRequest, induction) := stage then
+          let step ← retainedStep body call member worker through
+          -- Require the exact consumer request in the execution of the
+          -- original source, before substituting the reader equation.
+          let requestValue := mkAppN (mkConst workerRequest) step.getAppArgs
+          let target := mkApp reached.appArg!.appFn! requestValue
+          let reaches := mkApp reached.appFn! target
+          let operands := step.getAppArgs.set! 0 raw
+          let pass ← inferType (mkAppN (mkConst induction) operands)
+          let result := mkAppN (mkConst worker) operands
+          let context := fun (z : Expr) => body.replace fun e => if e == step then some z else none
+          let kept ← withLocalDeclD `z (← inferType result) fun z => do
+            let outer := context z
+            unless outer.containsFVar z.fvarId! && (outer.find? (·.isConstOf member)).isNone do
+              throwError "retained result does not isolate the reader for {through}"
+            mkForallFVars #[z] (← mkAppM ``List.IsPrefix #[mkApp payload outer, mkApp payload z])
+          let observed ← mkEq finalValue (context result)
+          let delivered ← mkAppM ``List.IsPrefix #[mkApp payload finalValue, mkApp payload result]
+          let combined := [reaches, published.appFn!.appArg!, pass, kept, observed, delivered].foldr
+            (mkApp2 (mkConst ``And)) both
+          unless Kernel.isDefEqGuarded env {}
+              (← getConstInfo through).type (← mkForallFVars xs combined) do
+            throwError "wrong retained observation for {through}"
