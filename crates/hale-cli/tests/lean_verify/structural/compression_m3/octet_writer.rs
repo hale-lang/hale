@@ -3,7 +3,7 @@ use super::{
     audit_clean, check, copy_deflate, fs, project, repo, reverse_laws, run, scratch, Path,
 };
 
-fn source(dir: &Path) -> String {
+pub(super) fn source(dir: &Path) -> String {
     copy_deflate(dir);
     let base = repo().join("tests/lean/verification");
     for module in ["zlib.hl", "scalar_roundtrip.hl"] {

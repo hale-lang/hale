@@ -4534,19 +4534,39 @@ stay unchanged.
 A declared comparison with a third implementation can connect two
 readers that use different private helpers. To prove `f(xs, n) = g(xs, n)`
 through `h`, the compiler reconstructs both `f = h` and `h = g` for the
-entire input tuple. Neither proof can invoke this extra transitivity
-step. The two proofs share the 64-lookup allowance with the callee
-search, and every use still counts toward the replay limit. An isolated
-lookup that failed on this model may return the same failure again,
-with the original diagnostic. Each lookup still consumes budget.
+entire input tuple. A caller can use this argument at the particular
+operands of a nested call. Once a middle implementation is chosen,
+neither leg can invoke this extra transitivity step. Both proofs share
+the 64-lookup allowance with the callee search, and every use still
+counts toward the replay limit. A repeated isolated lookup on this
+model can return a cached failure with its original diagnostic. Each
+lookup still consumes budget.
+
+When a caller proof exceeds 64 uses, the compiler can substitute
+its actual operands into an unconditional chain of equalities. It
+composes the surrounding expressions and preserves the order and
+direction of the steps. A restricted use or a split on a constructor
+stays in its own proof. The compiler counts every remaining use in
+the resulting proof, including repeated occurrences, and applies
+the same limit again.
+
+Lean's runtime permits 244 constructor tags with fields in one inductive
+type. For a larger union of functions the emitter groups requests into
+indexed families of up to 244 constructors each. The original request
+names unfold to pairs of constructors. The source interpreter still
+matches each function and its ordered arguments, and every function
+retains its execution theorem. The command observer limit is unchanged.
 
 The combined symbol-reader test compares two ways of searching the
 dynamic tables through the rest of an unaligned block sequence. It
 retains all imported comparisons, including the separate checks against
 the scalar reader and the frame specification. The input bytes and room
 are arbitrary. Equality includes the exact output prefix and terminal
-on malformed input. Linked calls and physical memory need separate
-evidence.
+on malformed input. A further comparison passes the direct fixed-code
+writer's frame to this reader and proves the exact bounded round trip
+against the normalized input. This covers arbitrary words and capacity
+under the model's wrapping semantics. Linked calls and physical memory
+need separate evidence.
 
 In `tests/lean/verification/mixed_decoder.hl`, the first block uses the
 mixed reader and the remaining blocks use the common continuation.
