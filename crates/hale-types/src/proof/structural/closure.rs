@@ -794,6 +794,7 @@ pub(super) struct Scope {
     target: Option<usize>,
     consumer: Option<usize>,
     require_connected_calls: bool,
+    primary: Option<BTreeSet<usize>>,
     functions: BTreeSet<usize>,
     sorts: BTreeSet<Sort>,
 }
@@ -839,6 +840,25 @@ impl Scope {
             // one can erase a pattern needed by a more specific rule.
             Ok(Equations::Cases(_)) => return to,
             Ok(Equations::Return(Value::Apply(left, args))) => {
+                // Prefer specializations whose input follows the same
+                // first argument through the producer chain. An adapter
+                // that starts with a different input can be relevant
+                // when one of its endpoints is a direct dependency.
+                if let Some(primary) = &self.primary {
+                    if !primary.contains(&entry)
+                        && !primary.contains(&reference)
+                        && matches!(args.first(), Some(Value::Apply(..)))
+                        && args.iter().any(|x| matches!(x, Value::Lit(_)))
+                    {
+                        let mut input = args.first();
+                        while let Some(Value::Apply(_, xs)) = input {
+                            input = xs.first();
+                        }
+                        if !matches!(input, Some(Value::Slot(0))) {
+                            return false;
+                        }
+                    }
+                }
                 // Two pipelines may share a consumer, yet apply it to
                 // different producers. A common case definition can
                 // still bridge functions that never call each other.
@@ -987,6 +1007,7 @@ impl<'a> Plan<'a> {
                 target: narrow.then_some(target),
                 consumer: None,
                 require_connected_calls: false,
+                primary: None,
                 functions: BTreeSet::new(),
                 sorts: BTreeSet::from([Sort::Word]),
             };
@@ -1049,6 +1070,20 @@ impl<'a> Plan<'a> {
             let focused = select(&scope);
             if focused.len() <= MAX_PAIRS {
                 return focused;
+            }
+            scope.require_connected_calls = true;
+            let connected = select(&scope);
+            if connected.len() <= MAX_PAIRS {
+                return connected;
+            }
+            // If neither selection fits, prefer comparisons forwarding the
+            // structural input over unrelated specialized calls. Keep the
+            // original dependencies before hints added themselves.
+            scope.require_connected_calls = false;
+            scope.primary = Some(collect(&peers, true).functions);
+            let primary = select(&scope);
+            if primary.len() <= MAX_PAIRS {
+                return primary;
             }
             scope.require_connected_calls = true;
             select(&scope)

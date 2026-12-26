@@ -4315,6 +4315,17 @@ that passes another call as an argument. A shared specification alone
 can attract unrelated pipelines. The filter runs before the same
 bounded retry and leaves fitting selections unchanged.
 
+When both selections still overflow, the compiler also looks at the
+first structural argument in specializations such as `read(make(x), 4)`.
+It follows first arguments through the nested calls. It prefers a path
+starting at the original structural input over one starting at another
+parameter or a constant. An endpoint in the original peer dependencies
+is exempt from this filter. The compiler tries this filter on the
+narrowed selection, then together with the forwarding filter if needed.
+This keeps separate tests of individual parser states from displacing
+writer and decoder comparisons in a large package. The selection limit
+stays at 32. Every retained equation still needs an independent proof.
+
 A forwarding wrapper can have a different signature from its
 consumer. For example, `read(xs, n, w)` may pass `supplied(xs, w)`
 and `n` to a two-argument decoder. If the selection still overflows

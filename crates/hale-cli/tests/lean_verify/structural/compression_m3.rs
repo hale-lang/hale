@@ -2958,3 +2958,39 @@ fn main() {}
     assert!(!proof.contains("theorem c_0 :"));
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn fixed_reader_comparisons_coexist_with_both_complete_framed_paths() {
+    fn definitions(src: &str) -> &str {
+        let (_, body) = src.split_once("};").unwrap();
+        body.split_once("fn main()").unwrap().0
+    }
+    let dir = scratch("m3-fixed-all-readers");
+    copy_deflate(&dir);
+    let framed = supplied_trailer_source().replacen(
+        "    Octets,",
+        "    Octets, seven, eight, nine, lengthBase, extra, distanceBase, distanceExtra, copies, fused,",
+        1,
+    );
+    let (base, main) = framed.split_once("fn main()").unwrap();
+    let distance = definitions(FIXED_FIELDS).replace("offset:", "checkedDistance:");
+    let lookahead =
+        fs::read_to_string(repo().join("tests/lean/verification/fixed_lookahead.hl")).unwrap();
+    let symbols = definitions(&lookahead)
+        .replace("readers", "symbolReaders")
+        .replace("prefix:", "symbolPrefix:");
+    // The whole reader and the individual stages share the same continuation.
+    let widths = definitions(FIXED_WIDTHS).replace("finalBit", "ninthBit");
+    let (stages, rest) = widths.split_once("fn more(").unwrap();
+    let (_, laws) = rest.split_once("group atSeven").unwrap();
+    let src = format!("{base}{distance}{symbols}{stages}group atSeven{laws}fn main(){main}");
+    let all = (0..56).collect::<Vec<_>>();
+    for (program, trailer) in [(&src, 48usize), (&reverse_laws(&src), 7)] {
+        let m = project(&dir, program, true, 56, &all);
+        assert_eq!(m["theorems"][trailer]["name"], "arbitraryTrailer");
+        assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+            b["ordinal"] == trailer && b["argument"] == 1 && b["word_fit"].is_object()
+        }));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
