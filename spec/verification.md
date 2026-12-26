@@ -4173,17 +4173,43 @@ law follows from its symbol. A change of operator or operand requires
 fresh evidence. Conditional terms outside the supported projection
 leave their dependent comparisons open.
 
-The initial structural worklist selects up to 32 projected function
-pairs in model order. Only when a pair was omitted at that limit and
-a comparison remains open can `--lean-derive` retry with a more focused
-selection. It collects functions and sorts from both sides of that
-comparison and from selected comparisons with the same signature.
-It excludes candidate pairs requiring absent input sorts or whose
-two forwarding paths both lead to case functions outside that set.
-An unresolved forwarding path stays eligible. The retry uses the same
-canonical order and 32-pair limit. The compiler reuses a plan only for
-the same selection and still reconstructs each proof in its caller.
-Unrelated data families cannot establish an equation by type alone.
+The structural worklist selects up to 32 projected function pairs in
+model order. When that limit omits a pair and a comparison remains
+open, `--lean-derive` can retry once. It collects functions and sorts
+from the comparison and selected pairs with the same signature. It
+excludes candidates requiring absent input sorts or whose two forwarding
+paths both lead to case functions outside that set.
+
+If that selection still overflows, the compiler narrows it before the
+retry. It starts at the two endpoints and follows selected pairs that
+share an endpoint. It collects the functions they call and fixes the
+input sorts. An eligible pair can expose another producer, so the
+compiler repeats this collection over the original bounded batch until
+the set stops growing or it has made one pass per pair.
+
+- For a case definition, the reference must reach a collected function
+  or a terminal or unresolved forwarding path.
+- Between two forwarding definitions with the goal signature, the
+  reference must occur in the collected functions. A common case
+  definition can still connect two different implementations.
+- When neither endpoint occurs there, a forwarding call such as
+  `read(write(xs))` needs its immediate argument producers, including
+  `write`, in the set. Sharing only the reader is insufficient.
+
+These filters select suggestions. The retry keeps model order and the
+32-pair limit. A plan is shared only for the same selection. Each
+caller reconstructs its own proofs. A missing equation can leave the
+dependent comparison open, and a remaining overflow still reports the
+selection limit.
+
+In the combined compression test both decoders read the output of
+`compress(xs)` with the caller's room. The round trip compares their
+full results to `limit(normalized(xs), room)`, including the prefix
+and status when room runs out. This uses the writer equations and the
+comparison between the two readers. A changed initial checksum or a
+changed room in one caller can refute the round trip while leaving the
+individual comparisons intact. The result concerns the typed equations
+and does not assert physical writes or linked entry correspondence.
 
 When forward saturation over the declared pairs leaves a selected
 structural comparison open under `--lean-derive`, the adapter runs
