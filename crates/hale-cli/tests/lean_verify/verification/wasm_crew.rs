@@ -347,6 +347,10 @@ fn workers_that_share_rows_print_only_allowed_images() {
         let dir = check("ray_crew.hl", "wasm-crew-rows", 2);
         // Addresses the reader forms, on words written by hand.
         check_examples(&dir, "wasm-crew-bounds");
+        // Workers that shade in floating point, each cell's draws shared
+        // in three ways, against the exact scene of this package's sweep.
+        super::native_crew::shaded(&dir);
+        check_examples(&dir, "fleet-numeric");
         controls(&dir);
         foreign(&dir);
         fs::remove_dir_all(dir).unwrap();
@@ -359,6 +363,10 @@ fn workers_that_share_rows_print_only_allowed_images() {
 fn workers_that_share_draws_print_only_allowed_images() {
     if available() {
         let dir = check("claim_crew.hl", "wasm-crew-draws", 3);
+        super::native_crew::shaded(&dir);
+        // The same for the source's own split of six draws, four, one and
+        // one, and two others, against the claims' exact scene.
+        check_examples(&dir, "fleet-numeric-claims");
         fs::remove_dir_all(dir).unwrap();
     }
 }

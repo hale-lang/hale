@@ -105,7 +105,15 @@ fn cell_entry(main: &Window<'_>, arm: bool, draw: u64, print: &[u64]) -> Result<
         .ok_or_else(|| "no loop in `main` holds a draw and a printed line".to_owned())
 }
 
-/// The native cell reader and all it is built on.
+/// The rounding model and the numerical contract of a cell.
+pub(super) fn numeric(text: &mut String) {
+    for lib in [ROUNDING, NUMERIC] {
+        if !text.contains(lib) {
+            text.push_str(lib);
+        }
+    }
+}
+
 /// The reader of cells without a native target.
 pub(super) fn shared(text: &mut String) {
     session::events(text);
@@ -116,6 +124,7 @@ pub(super) fn shared(text: &mut String) {
     }
 }
 
+/// The native cell reader and all it is built on.
 pub(super) fn libraries(text: &mut String, target: TargetSpec, arm: bool) {
     machine(text, target);
     session::events(text);
@@ -223,11 +232,7 @@ pub(in crate::verbs::check::lean::artifact::entry) fn emit(
     // The numerical contract is stated against the exact scene, which a
     // package has where its visibility theorem is checked.
     if out["visibility"]["status"] == "checked" {
-        for lib in [ROUNDING, NUMERIC] {
-            if !text.contains(lib) {
-                text.push_str(lib);
-            }
-        }
+        numeric(text);
     }
     let RenderInputs {
         target: reader,

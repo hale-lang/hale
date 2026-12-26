@@ -2751,6 +2751,53 @@ a zero, and it takes the processor's default floating-point
 environment for granted. A proof that uses it has to keep its values
 in the normal range, or zero.
 
+**Several workers that shade in floating point.** A crew's package
+whose sweep has a checked visibility theorem also carries
+`HaleIR.Sampling.Fleet.Crew.Near`, the numerical form of the crew
+theorem, on every target. As with the contract of one cell, no reader
+supplies a shaded worker from linked code yet. The integer crews are
+still held to the reference word for word.
+
+- `Crew.Near` asks of each job that its word, as a signed integer, is
+  within the job's tolerance of the exact contribution of its answers
+  plus the job's shift, and at most the job's size. A shift is what a
+  job adds once, whatever its answers: the code's offset before it drops
+  the fraction, as `Int(t * 10 + 0.5)` adds a half. The sizes of the
+  jobs of a cell add up to less than 2^63, so the collector's additions
+  are those of the integers (`sum_toInt`) and their order does not
+  matter.
+- `near`: in every reachable state of the crew, under any order of
+  draws, sends and deliveries, nothing is printed yet, or one image is,
+  no work is left, every job was taken once, and each cell is within
+  the sum of its jobs' tolerances (`Crew.budget`) of the exact total of
+  the answers the workers took for it plus the shifts of its jobs
+  (`Crew.offset`). `near_image` gives the same over a valid tape of the
+  sweep.
+- A `Print` is how a job turns its answers' machine values into the
+  integer it sends: the function, its scale `g`, its shift `h` and its
+  slack. `Print.Close B` says the function is within `slack n` of
+  `g` times the exact sum plus `h`, for `n` values of size at most `B`.
+  The rounding model's sum, scaled with a rounding and its fraction
+  dropped, is one (`Print.rounded`, `rounded_close`), and `Print.plus`
+  adds a whole number to another.
+- `shaded`: a job that prints with such a `Print` the machine values of
+  its answers, each within `η` of the exact value, is within
+  `slack n + n·η·|g|` of `g` times the exact contribution plus `h`.
+- `rendered_near` puts these together with `Visibility.accurate`. If
+  the visibility contract holds at `η` (`Visibility.Errors`) and each
+  job prints with `p` the values it allows, then every image the crew
+  can print is, cell by cell, within its budget of the reference's
+  exact totals at scale `g`, plus `h` once for each of the cell's jobs,
+  over the answers the workers took. `nearB` decides the rest of the
+  premises by evaluation, and `rendered_shaded` concludes from it.
+
+A cell's budget is a sum over its jobs, because each job rounds its own
+sum and drops its own fraction. So a cell split between more workers
+may print a different number from one that is not split, and its
+budget is larger. Its target moves too: a cell split into `k` jobs has
+the shift `k` times. Overflow, values below the normal range, NaNs and
+signed zeros are outside the model, as for one cell.
+
 For repeated invocations, `c_N_sampling_i_frames` checks the signed
 lines of each frame in the ordered trace. The host state carries across
 frame boundaries. A failed request ends the sequence and retains the

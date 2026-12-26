@@ -434,10 +434,28 @@ fn foreign(dir: &Path) {
     );
 }
 
+/// A crew whose sweep has a visibility theorem carries the statement for
+/// workers that shade in floating point. Both fixtures have one. The
+/// statement is the same on every target: the Wasm tests check it on
+/// shades written by hand.
+pub(super) fn shaded(dir: &Path) {
+    let m = manifest(dir);
+    let crewed = m["sampling"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["output"]["crew"]["status"] == "checked")
+        .unwrap();
+    assert_eq!(crewed["output"]["visibility"]["status"], "checked");
+    let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert!(artifact.contains("theorem rendered_shaded"));
+}
+
 /// Two threads share the rows of an image.
 fn rows() {
     let dir = fixture("ray_crew.hl", "native-crew-rows");
     check(&dir, 2);
+    shaded(&dir);
     controls(&dir);
     foreign(&dir);
     fs::remove_dir_all(dir).unwrap();
@@ -448,6 +466,7 @@ fn rows() {
 fn draws() {
     let dir = fixture("claim_crew.hl", "native-crew-draws");
     check(&dir, 3);
+    shaded(&dir);
     let m = manifest(&dir);
     let code = &m["artifact"]["command"]["code"]["threads"][0];
     assert!(code["cells"].as_array().unwrap().len() > 1, "{code}");
