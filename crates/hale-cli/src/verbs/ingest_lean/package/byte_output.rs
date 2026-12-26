@@ -31,7 +31,15 @@ pub(super) struct Observation<'a> {
     property: Property,
 }
 
+#[derive(Clone, Copy)]
+struct Prepared {
+    tag: u64,
+    field: u64,
+    producer: u64,
+}
+
 enum Property {
+    Traversal(Option<Prepared>),
     WordFit,
     Fixed(u64, u64),
     Aligned(u64),
@@ -47,10 +55,15 @@ pub(super) fn map_size(row: &Value, id: u64) -> Result<Observation<'_>, String> 
 }
 
 pub(super) fn projected_size(row: &Value, id: u64) -> Result<Option<Observation<'_>>, String> {
-    match (row.get("map_size"), row.get("payload_size")) {
-        (None, None) => Ok(None),
-        (Some(r), None) => map_size(r, id).map(Some),
-        (None, Some(r)) => parse_observation(r, id, View::Payload).map(Some),
+    match (
+        row.get("map_size"),
+        row.get("payload_size"),
+        row.get("traversal_bound"),
+    ) {
+        (None, None, None) => Ok(None),
+        (Some(r), None, None) => map_size(r, id).map(Some),
+        (None, Some(r), None) => parse_observation(r, id, View::Payload).map(Some),
+        (None, None, Some(r)) => parse_observation(r, id, View::Traversal).map(Some),
         _ => Err(format!("conflicting output observations for claim {id}")),
     }
 }
@@ -60,6 +73,7 @@ pub(super) fn word_fit(row: &Value, id: u64) -> Result<Observation<'_>, String> 
 }
 
 enum View {
+    Traversal,
     Map,
     Payload,
     Words,
@@ -88,6 +102,28 @@ fn parse_observation(row: &Value, id: u64, view: View) -> Result<Observation<'_>
         expected["theorem"] = format!("c_{id}_word_fit").into();
         expected["proves"] = "each_word_fits_one_byte".into();
         Property::WordFit
+    } else if matches!(view, View::Traversal) {
+        expected["theorem"] = format!("c_{id}_traversal_bound").into();
+        expected["input"] = 0.into();
+        let prepared = if let Some(h) = row.get("prepared") {
+            let index = |key: &str| {
+                h[key]
+                    .as_u64()
+                    .ok_or_else(|| format!("missing traversal {key}"))
+            };
+            let tag = index("tag")?;
+            let field = index("field")?;
+            let producer = index("producer")?;
+            expected["prepared"] = json!({"tag":tag, "field":field, "producer":producer});
+            Some(Prepared {
+                tag,
+                field,
+                producer,
+            })
+        } else {
+            None
+        };
+        Property::Traversal(prepared)
     } else if matches!(view, View::Payload) {
         let tag = number("tag")?;
         let field = number("field")?;
@@ -159,8 +195,19 @@ fn parse_observation(row: &Value, id: u64, view: View) -> Result<Observation<'_>
 }
 
 impl Observation<'_> {
+    pub(super) fn producer(&self) -> Option<u64> {
+        match self.property {
+            Property::Traversal(Some(p)) => Some(p.producer),
+            _ => None,
+        }
+    }
+
     fn observation(&self, ns: &str, input: &str, result: &str) -> String {
         match self.property {
+            Property::Traversal(prepared) => {
+                let measure = if prepared.is_some() { "preparedSpan" } else { "inputSpan" };
+                format!("{ns}.span {result} ≤ {ns}.{measure} {input}")
+            }
             Property::WordFit => format!("(∀ w ∈ {ns}.words {result}, BitVec.toNat w < 256)"),
             Property::Payload {overhead:None,..} => format!("{ns}.payload {result} = some {input}"),
             Property::Payload {overhead:Some(n),..} => format!(
@@ -189,19 +236,25 @@ impl Observation<'_> {
     ) -> Result<(), String> {
         let members = self.members.iter().copied().collect::<BTreeSet<_>>();
         let uses = |d: &Decl, key: &str| indices(d.proof_uses.iter(), &format!("{ns}.{key}"));
+        // A different helper may also return a sequence. Check the
+        // reference and all members against the original claim.
+        if matches!(self.property, Property::Traversal(_) | Property::WordFit) {
+            let entry = if self.arguments == 1 { "f" } else { "entry" };
+            let mut endpoints = members.clone();
+            endpoints.insert(self.reference);
+            if indices(claim.type_uses.iter(), &format!("{ns}.{entry}")) != endpoints {
+                let kind = if matches!(self.property, Property::WordFit) {
+                    "word fit"
+                } else {
+                    "traversal"
+                };
+                return Err(format!("{kind} dependency mismatch for {}", self.theorem));
+            }
+        }
         let lemma = match self.property {
             Property::Payload { .. } => "payloadBound".to_owned(),
-            Property::WordFit => {
-                // A different helper may also return bytes. The range
-                // must refer to the actual claim endpoints.
-                let entry = if self.arguments == 1 { "f" } else { "entry" };
-                let mut endpoints = members.clone();
-                endpoints.insert(self.reference);
-                if indices(claim.type_uses.iter(), &format!("{ns}.{entry}")) != endpoints {
-                    return Err(format!("word fit dependency mismatch for {}", self.theorem));
-                }
-                format!("octets_{}", self.reference)
-            }
+            Property::Traversal(_) => "traversalBound".to_owned(),
+            Property::WordFit => format!("octets_{}", self.reference),
             _ => "mapSpan".to_owned(),
         };
         let matches = |root: &Decl, helper: &str| {
@@ -238,7 +291,18 @@ impl Observation<'_> {
             Property::Payload { tag, field, .. } => {
                 format!("checkWriterSpan `{ns}.inputSpan none false\n  checkPayload `{ns}.payload `{ns}.inputSpan {tag} {field}")
             }
-            _ => format!("checkWriterSpan `{ns}.inputSpan none false\n  checkWriterSpan `{ns}.span none false"),
+            _ => {
+                let mut check = format!("checkWriterSpan `{ns}.inputSpan none false\n  checkWriterSpan `{ns}.span none false");
+                if let Property::Traversal(Some(p)) = self.property {
+                    write!(
+                        check,
+                        "\n  checkPreparedSpan `{ns}.preparedSpan `{ns}.inputSpan `{ns}.f{} {} {}",
+                        p.producer, p.tag, p.field
+                    )
+                    .unwrap();
+                }
+                check
+            }
         };
         writeln!(
             checks,
@@ -957,5 +1021,44 @@ mod tests {
                 "unit": "nonterminal_constructor", "interpretation": "unsigned"
             }));
         assert!(inventory(&duplicate).is_err());
+    }
+
+    #[test]
+    fn traversal_bounds_keep_the_input_measure_and_model_scope() {
+        let bound = json!({"theorem":"c_1_traversal_bound","scope":"model",
+            "unit":"nonterminal_constructor","input":0,"reference":4,"members":[2,3],
+            "arguments":1,"prepared":{"tag":2,"field":0,"producer":7}});
+        let m = json!({
+            "theorems":[{"ordinal":1,"theorem":"c_1"}],"not_emitted":[],
+            "structural_projections":[{"ordinal":1,"theorem":"c_1_projection",
+                "functions":[{"index":2,"name":"a"},{"index":3,"name":"b"},
+                             {"index":4,"name":"spec"},{"index":7,"name":"prepare"}],
+                "traversal_bound":bound}]
+        });
+        let (roots, coverage) = inventory(&m).unwrap();
+        assert!(roots.contains("c_1_traversal_bound"));
+        assert_eq!(
+            coverage["claim_rows"][0]["structural_projection"]["traversal_bound"],
+            bound
+        );
+        for (key, value) in [
+            ("scope", json!("linked")),
+            ("theorem", json!("c_1_capacity")),
+            ("input", json!(1)),
+            ("members", json!([2, 2])),
+            ("unit", json!("byte")),
+            ("arguments", json!(0)),
+            ("prepared", json!({"tag":2,"field":0,"producer":8})),
+            ("prepared", json!({"tag":2,"field":0})),
+        ] {
+            let mut bad = m.clone();
+            bad["structural_projections"][0]["traversal_bound"][key] = value;
+            assert!(inventory(&bad).is_err(), "{key}");
+        }
+        for key in ["map_size", "reader_bound", "payload_size", "writer_size"] {
+            let mut bad = m.clone();
+            bad["structural_projections"][0][key] = bound.clone();
+            assert!(inventory(&bad).is_err(), "{key}");
+        }
     }
 }

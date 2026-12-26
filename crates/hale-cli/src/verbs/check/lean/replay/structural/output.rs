@@ -2,6 +2,7 @@
 //! single word with a tail. Other families retain their length proof.
 mod consumption;
 mod count;
+mod traversal;
 mod payload;
 mod expansion;
 mod prefix;
@@ -49,6 +50,9 @@ pub(super) fn emit(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
     if let Some(m) = &p.payload {
         payload::emit(out, ordinal, p, ns, m);
     }
+    if let Some(t) = &p.traversal {
+        traversal::emit(out, ordinal, p, ns, t);
+    }
     if let Some(m) = &p.map_size {
         count::emit(out, ordinal, p, ns, m);
     }
@@ -63,7 +67,7 @@ pub(super) fn emit(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
         // Readers and writers already have a view. A map has
         // only a span, and other streams need both definitions.
         if p.consumption.is_none() && p.expansion.is_none() {
-            if p.map_size.is_none() {
+            if p.map_size.is_none() && p.traversal.is_none() {
                 let mut tails = vec![None; p.program.families[plan.output].variants.len()];
                 tails[plan.cell.tag] = Some(plan.cell.tail);
                 writeln!(out, "namespace {ns}").unwrap();

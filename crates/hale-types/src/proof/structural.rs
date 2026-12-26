@@ -1,6 +1,8 @@
 //! Discovery of structural refinement lemmas for ordinary recursive data.
 mod observation;
 pub mod range;
+mod traversal;
+pub use traversal::Traversal;
 mod consumption;
 pub use consumption::Consumption;
 mod expansion;
@@ -521,6 +523,8 @@ pub struct Proof<'a> {
     pub map_size: Option<MapSize>,
     /// Sequence inside a tagged result, including the empty-success case.
     pub payload: Option<Payload>,
+    /// Bound by the actual sequence supplied to a chain of passes.
+    pub traversal: Option<Traversal<'a>>,
 }
 
 /// A position in the result type contributing one element to its
@@ -982,6 +986,7 @@ pub(super) fn try_refinement<'a>(
         consumption: None,
         map_size: None,
         payload: None,
+        traversal: None,
     };
     Some((|| {
         use Refusal::{Invalid, Missing};
@@ -1080,6 +1085,9 @@ pub(super) fn try_refinement<'a>(
                 proof.map_size = MapSize::discover(ir, spec);
                 if proof.map_size.is_none() {
                     proof.payload = Payload::discover(ir, spec);
+                    if proof.payload.is_none() {
+                        proof.traversal = Traversal::discover(ir, spec);
+                    }
                 }
             }
             for &(_, member, _) in &proof.entries {
