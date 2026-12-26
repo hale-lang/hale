@@ -135,9 +135,13 @@ Claim [193..206] group member `MissingWorker` names no declared locus or fn. Unk
 Claim [201..207] group `probes` is declared more than once
 --- crates/hale-cli/tests/law_selection_reaches_the_artifact.rs#6 ---
 Claim [345..356] group member `MissingGate` names no declared locus or fn. Unknown names are errors, never empty sets.
+--- crates/hale-cli/tests/lean_verify/structural/composed.rs#1 ---
+Claim [429..436] claim `allDays` uncertified (product): `expected` needs a concrete, non-fallible Int signature without default arguments. First unresolved obligation `refines expected`. No local assumptions.
 --- crates/hale-cli/tests/lean_verify/verification/diagnostics.rs#0 ---
 Claim [404..410] claim `within` uncertified (value): `count` loop exceeds the static unrolling limit. First unresolved obligation `evaluate count`. No local assumptions. Used 0 of 256 loop iterations (limit reached, needed 257).
 Claim [460..463] claim `low` uncertified (value): `offset` loop bounds need concrete integers. First unresolved obligation `evaluate offset`. No local assumptions. The unsupported step involves dynamic range bounds.
+--- crates/hale-cli/tests/lean_verify/verification/wasm_structural/writers.rs#2 ---
+Claim [986..994] claim `complete` uncertified (product): `pack`: no generalizable application context. First unresolved obligation `pack refines expect (Part::More(1, fill(Action::Single(x1, x2), 2)) == Part::More(1, walk(Action::Single(x1, x2))))`. Assuming Part::More(1, fill(x2, 2)) == Part::More(1, walk(x2)).
 --- crates/hale-cli/tests/model_cli.rs#2 ---
 Claim [37..41] group member `p::*` names no import alias — the glob form expands `import "…" as p`, which this bundle does not declare. Unknown names are errors, never empty sets
 Claim [23..44] group `kvs` resolves to no declarations. A claim quantifying over an empty group holds vacuously — if the group may legitimately be empty, say `may_be_empty`
