@@ -882,19 +882,42 @@ end {ns}"
         let prove = |out: &mut String, name: &str, data: usize, l: &Lemma| {
             induction(out, name, data, l, stage, defs, guards)
         };
+        let literal = |j: usize| {
+            matches!(
+                &self.program.functions[j].equations,
+                Ok(Equations::Return(Value::Apply(_, xs))) if xs.iter().any(|x| matches!(x, Value::Lit(_)))
+            )
+        };
         match derivation {
             Derivation::Modular(m) => modular::emit(out, family, i, m),
             Derivation::Supply(plan) => supply::emit(out, self, i, plan),
             Derivation::Transport(plan) => transport::emit(out, self, i, family, plan),
             Derivation::Guard(law) => {
                 let name = format!("guarded_entry_{i}");
-                guarded::emit(out, &name, law);
+                // A call left intact by conversion still denotes the
+                // same definition. Let Lean check the endpoints without
+                // expanding the builder in an unreachable alternative.
+                let mut residual = BTreeSet::new();
+                collect_guarded_fns(law, &mut residual);
+                let retained = residual.into_iter().any(|j| {
+                    matches!(
+                        self.program.functions[j].equations,
+                        Ok(Equations::Return(_))
+                    )
+                });
+                let staged =
+                    retained || law.recovery.is_some() && (literal(i) || literal(reference));
+                guarded::emit_with(out, &name, law, staged);
                 // Discovery reserved slot zero for the constructor subject.
                 // This equation still quantifies over the whole subject.
                 let args = law.slots.iter()
                     .map(|(n, _)| format!(" x{}", n - 1))
                     .collect::<String>();
-                format!("simpa only [{defs}{extra}] using {name}{args}")
+                if staged {
+                    format!("exact {name}{args}")
+                } else {
+                    format!("simpa only [{defs}{extra}] using {name}{args}")
+                }
             }
             Derivation::Measure(m) => {
                 measure::emit(out, self.program, i, reference, m, extra, guards)
@@ -1035,7 +1058,19 @@ end {ns}"
             }
             Derivation::Direct(lemma) => {
                 let args = prove(out, &i.to_string(), family, lemma);
-                let check = format!("simpa only [{defs}{extra}] using induction_{i} x0{args}");
+                // The induction discharges closed branch tests before
+                // unfolding both continuations. Use the same order at
+                // a guarded wrapper that supplies a literal argument.
+                let staged = !lemma.guarded.is_empty()
+                    && (matches!(lemma.left, Value::Branch(..)) && literal(i)
+                        || matches!(lemma.right, Value::Branch(..)) && literal(reference));
+                let config = if staged {
+                    " (config := { decide := true })"
+                } else {
+                    ""
+                };
+                let check =
+                    format!("simpa{config} only [{defs}{extra}] using induction_{i} x0{args}");
                 // At the public equation a data producer may still be
                 // hidden behind a constructor helper. Unfolding a lookup
                 // in its guard first can prevent branch_i from matching.
