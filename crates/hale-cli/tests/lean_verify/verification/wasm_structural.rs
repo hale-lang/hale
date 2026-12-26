@@ -1406,6 +1406,7 @@ fn main() {{
     // all of its bytes, even though the proof never reads its payload.
     let path = dir.join("app.wasm");
     let mut bytes = fs::read(&path).unwrap();
+    check_checksum_frames(&dir.join("pkg"), &bytes, &m, stream);
     let size = 65537 - bytes.len() - 4;
     assert!((16384..65536).contains(&size));
     bytes.extend([
@@ -3053,6 +3054,120 @@ fn the_second_pass_only_requires_inputs_reachable_from_the_first() {
     assert_ne!(code, 0, "{out} {err}");
     assert!(
         format!("{out}{err}").contains("could not verify the linked transition"),
+        "{out} {err}"
+    );
+}
+
+// Exercise the reader on a retained checksum pass independently of
+// whether its caller, producer or a complete group survived linking.
+fn check_checksum_frames(
+    pkg: &Path,
+    bytes: &[u8],
+    manifest: &serde_json::Value,
+    stream: &serde_json::Value,
+) {
+    let dir = scratch("wasm-checksum-frames");
+    let name = manifest["structural_projections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|p| p["functions"].as_array().unwrap())
+        .filter_map(|f| f["name"].as_str())
+        .find(|s| s.ends_with("__inspect"))
+        .unwrap();
+    let copier = stream["copier"].as_str().unwrap();
+    // Find the start of the recursive argument list. Immediately before
+    // it, a nested helper creates a subregion and closes it first.
+    let args = [0x20, 0, 0x20, 7, 0x20, 2, 0x20, 8, 0x42, 0xff, 1, 0x83];
+    let at = bytes.windows(args.len()).position(|w| w == args).unwrap();
+    let calls = &bytes[at - 22..at + args.len()];
+    // Use the worker's older handle for either the child creation or
+    // the inner release. Never run a module with a damaged lifetime.
+    for (pos, file) in [(0, "parent.wasm"), (14, "release.wasm")] {
+        assert_eq!(&calls[pos..pos + 3], &[0x20, 1, 0x10]);
+        mutate_word(&dir, bytes, calls, pos + 1, 5);
+        fs::rename(dir.join("app.wasm"), dir.join(file)).unwrap();
+    }
+
+    let check = dir.join("CheckFrames.lean");
+    fs::write(
+        &check,
+        r#"import Artifact
+open HaleWasm.Heap.Spine
+def main (args : List String) : IO Unit := do
+  let [path, name, copier] := args | throw (IO.userError "expected module directory and symbols")
+  let read := fun file => do
+    let data ← IO.FS.readBinFile (path ++ "/" ++ file)
+    pure (⟨data.size, data.data.foldr (fun x n => n * 256 + x.toNat) 1⟩ : HaleWasm.Bytes)
+  let layout := List.replicate 10 [] ++ [[false,true]]
+  let e : Entry := ⟨name.toList.map Char.toNat, copier.toList.map Char.toNat, layout, layout, 3⟩
+  let b := artifactBytes
+  for tag in [0:10] do
+    unless advance b e ⟨tag,[]⟩ [131073,1,2] == some (.stop ⟨tag,[]⟩) do
+      throw (IO.userError s!"wrong terminal {tag}")
+  unless advance b e ⟨0,[]⟩ [131072,1,2] == some (.stop ⟨6,[]⟩) do
+    throw (IO.userError "lost checksum mismatch")
+  let step := fun m => advance m e ⟨10,[some 261,none]⟩ [19,-65529,17]
+  unless step b == some (.resume [19,-3,14] (some ⟨10,[some 261,none]⟩)) do
+    throw (IO.userError "wrong word, trailer or running sums")
+  for file in ["parent.wasm","release.wasm"] do
+    unless (step (← read file)).isNone do throw (IO.userError file)
+"#,
+    )
+    .unwrap();
+    let result = std::process::Command::new(lake().unwrap())
+        .current_dir(pkg)
+        .args(["env", "lean", "--run"])
+        .arg(check)
+        .arg(dir)
+        .arg(name)
+        .arg(copier)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
+fn forwarded_words_remain_live_across_two_signed_remainders() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("calibrated_line.hl", "wasm-forwarded-remainders");
+    let path = dir.join("main.hl");
+    let source = fs::read_to_string(&path)
+        .unwrap()
+        .replace(
+            "fn item(",
+            "fn bias(x: Int) -> Int { return (x + 7) % 257; }\n\
+             fn adjust(x: Int) -> Int { return (x + bias(x)) % 31; }\nfn item(",
+        )
+        .replace("item(x + 7,", "item(adjust(x),");
+    fs::write(path, source).unwrap();
+    build(&dir);
+    execute(&dir, 27, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let b = &m["artifact"]["bindings"][0];
+    assert_eq!(b["symbol"], "release");
+    assert_eq!(b["prior"]["symbol"], "calibrate");
+    assert_eq!(b["prior"]["forwarded_words"], 1);
+    audit_results(&dir, "app.wasm", &m, "signed", None);
+
+    // Both remainders see positive dividends in main. Changing the
+    // second instruction to rem_u changes a negative sample's result.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x42, 31, 0x81], 2, 0x82);
+    execute(&dir, 27, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("linked transition"),
         "{out} {err}"
     );
 }
