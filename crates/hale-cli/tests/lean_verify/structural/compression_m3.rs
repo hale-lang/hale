@@ -2538,3 +2538,97 @@ fn a_changed_caller_or_writer_invalidates_only_dependent_round_trips() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+fn supplied_trailer_source() -> String {
+    let program = paired_roundtrip_source();
+    let (before, _) = program.split_once("fn main()").unwrap();
+    let before = before.replace("adler, wrap, place", "adler, wrap, place, normalized");
+    let checksum = deflate_entry("checksum");
+    let (_, tail) = checksum.split_once("fn emitStatus(").unwrap();
+    let (input, _) = tail.split_once("group inspections").unwrap();
+    let input = input
+        .replace("reported", "reportInput")
+        .replace("weightedTrailer", "inputWeightedTrailer");
+
+    format!(
+        r#"{before}fn emitStatus({input}
+group suppliedMessages = {{ checkedMessage }};
+group withTrailer = {{ readMessage }};
+claims {{
+    messageBytes: require refines(all suppliedMessages, reportInput);
+    messageStatus: require refines(all withTrailer, messageSpec);
+}}
+fn supplied(xs: Octets, w: Int) -> Octets {{ return wrap(encode(xs), w); }}
+fn scalarRead(xs: Octets, n: Int, w: Int) -> Output {{
+    return inflate(supplied(xs, w), n);
+}}
+fn streamingRead(xs: Octets, n: Int, w: Int) -> Output {{
+    return inflateSinglePass(supplied(xs, w), n);
+}}
+fn expectedRead(xs: Octets, n: Int, w: Int) -> Output {{
+    return limit(emitStatus(xs, inputWeightedTrailer(xs), w & 4294967295), n);
+}}
+group receiving = {{ scalarRead, streamingRead }};
+claims {{ arbitraryTrailer: require refines(all receiving, expectedRead); }}
+fn main() {{
+    let x = put(255, Octets {{ }});
+    std::test::assert(status(scalarRead(x, 1, 16777472)) == 0, "valid");
+    std::test::assert(status(streamingRead(x, 1, 16777473)) == 6, "invalid");
+    std::test::assert(totalBytes(streamingRead(x, 1, 16777473)) == 255, "prefix");
+    std::test::assert(status(streamingRead(x, 0, 16777473)) == 5, "full");
+}}
+"#
+    )
+}
+
+#[test]
+fn supplied_trailer_checks_error_precedence_in_both_decoders_and_both_orders() {
+    let dir = scratch("m3-supplied-checksum");
+    copy_deflate(&dir);
+    let src = supplied_trailer_source();
+    let all = (0..49).collect::<Vec<_>>();
+    for (program, ordinal) in [(&src, 48usize), (&reverse_laws(&src), 0)] {
+        let m = project(&dir, program, true, 49, &all);
+        assert_eq!(m["theorems"][ordinal]["name"], "arbitraryTrailer");
+        assert_eq!(
+            m["theorems"][if ordinal == 0 { 1 } else { 47 }]["name"],
+            "messageStatus"
+        );
+        let bound = format!("c_{ordinal}_capacity_bytes");
+        assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+            b["ordinal"] == ordinal && b["argument"] == 1 && b["word_fit"]["theorem"] == bound
+        }));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn supplied_trailer_keeps_the_input_word_and_capacity_distinct() {
+    let dir = scratch("m3-supplied-mutations");
+    copy_deflate(&dir);
+    let src = supplied_trailer_source();
+    for (from, to) in [
+        (
+            "inflateSinglePass(supplied(xs, w), n);",
+            "inflateSinglePass(supplied(xs, w ^ 1), n);",
+        ),
+        (
+            "inflate(supplied(xs, w), n);",
+            "inflate(supplied(xs, w), n + 1);",
+        ),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        let m = project(
+            &dir,
+            &src.replace(from, to),
+            true,
+            49,
+            &(0..48).collect::<Vec<_>>(),
+        );
+        assert_eq!(m["not_emitted"][0]["name"], "arbitraryTrailer");
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        assert!(!proof.contains("theorem c_48 :"));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

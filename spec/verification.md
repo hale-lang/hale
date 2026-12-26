@@ -4241,6 +4241,16 @@ that passes another call as an argument. A shared specification alone
 can attract unrelated pipelines. The filter runs before the same
 bounded retry and leaves fitting selections unchanged.
 
+A forwarding wrapper can have a different signature from its
+consumer. For example, `read(xs, n, w)` may pass `supplied(xs, w)`
+and `n` to a two-argument decoder. If the selection still overflows
+and omits the requested pair, the compiler can apply the same
+forwarding filters to both the wrapper signature and its immediate
+consumer signature. This requires a nested call as an argument.
+The compiler keeps that alternative only if the requested pair now
+fits. This is a choice of inputs to the existing search. It adds
+no proof rounds or premises.
+
 These filters select suggestions. The retry keeps model order and the
 32-pair limit. A plan is shared only for the same selection. Each
 caller reconstructs its own proofs. A missing equation can leave the
@@ -4255,6 +4265,18 @@ comparison between the two readers. A changed initial checksum or a
 changed room in one caller can refute the round trip while leaving the
 individual comparisons intact. The result concerns the typed equations
 and does not assert physical writes or linked entry correspondence.
+
+The supplied-trailer test compares both decoders on
+`wrap(encode(xs), w)` for every finite octet sequence, room and
+trailer word. The reference emits each low byte, then reports
+success if the independently weighted checksum equals the low
+32 bits of `w`, or a checksum error otherwise. The output limiter
+applies to that whole result. If a byte still needs to be emitted
+when the room reaches zero, the result ends in `Full`. Merely
+reaching zero after the last byte leaves the checksum decision
+intact. The theorem covers arbitrary trailers on a valid literal
+payload. The separate decoder comparisons cover arbitrary input
+frames with the shared per-block parsers.
 
 When forward saturation over the declared pairs leaves a selected
 structural comparison open under `--lean-derive`, the adapter runs
