@@ -230,6 +230,11 @@ pub fn accumulator(p: &Program, member: usize) -> Option<Accumulator> {
 pub struct Lookup {
     pub producer: Forward,
     pub slots: Vec<usize>,
+    pub read: Scalar,
+}
+
+/// A structural scalar query independently of how the receiver was built.
+pub struct Scalar {
     pub state: usize,
     pub query: usize,
     pub reads: Vec<Step>,
@@ -280,6 +285,27 @@ pub fn lookup(p: &Program, member: usize) -> Option<Lookup> {
         })
         .collect::<Option<Vec<_>>>()?;
     let producer = machine::forward(p, *first, None)?;
+    let read = scalar(p, member, *i)?;
+    Some(Lookup {
+        producer,
+        slots,
+        read,
+    })
+}
+
+pub(super) fn scalar(p: &Program, member: usize, i: usize) -> Option<Scalar> {
+    let f = p.functions.get(i)?;
+    let [Sort::Data(state), words @ ..] = f.inputs.as_slice() else {
+        return None;
+    };
+    if i == member
+        || f.result != Sort::Word
+        || words.is_empty()
+        || words.iter().any(|s| *s != Sort::Word)
+        || !linear(p, *state)
+    {
+        return None;
+    }
     let mut d = Discovery {
         p,
         member,
@@ -288,12 +314,10 @@ pub fn lookup(p: &Program, member: usize) -> Option<Lookup> {
         helpers: BTreeSet::new(),
         masks: BTreeSet::new(),
     };
-    let reads = d.arms(*i)?;
-    Some(Lookup {
-        producer,
-        slots,
-        state,
-        query: *i,
+    let reads = d.arms(i)?;
+    Some(Scalar {
+        state: *state,
+        query: i,
         reads,
         helpers: d.helpers,
         masks: d.masks,

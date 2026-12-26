@@ -74,6 +74,8 @@ mod wasm_reference;
 mod wasm_structural;
 #[path = "verification/wasm_render.rs"]
 mod wasm_render;
+#[path = "verification/wasm_quantized.rs"]
+mod wasm_quantized;
 use super::{lake, repo, run, scratch};
 use std::{
     fs,

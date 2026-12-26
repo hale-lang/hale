@@ -21,7 +21,7 @@ enum Wire {
 }
 use Wire::*;
 
-fn supported(t: &Term) -> bool {
+pub(super) fn supported(t: &Term) -> bool {
     match t {
         Term::Lit(_) | Term::Arg(_) => true,
         Term::BitNot(x) => supported(x),

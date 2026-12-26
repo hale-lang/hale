@@ -131,56 +131,16 @@ impl Contracts {
             return None;
         };
         let c = Capacity {
+            subject: i,
             limiter: i,
             budget: 1,
             input,
             result,
             tails: self.count(ir, result)?.to_vec(),
+            constructors: BTreeSet::new(),
         };
-        let mut constructors = BTreeSet::new();
-        let mut spends = false;
-        for v in rows {
-            let exposed = expose(ir, i, v, &mut constructors)?;
-            if !c.bound(&exposed, false, &mut spends) {
-                return None;
-            }
-        }
-        if !spends {
-            return None;
-        }
-        self.limits.insert(i, (input, constructors));
+        let c = c.check_rows(ir, rows, true, &Value::Slot(1))?;
+        self.limits.insert(i, (input, c.constructors));
         Some(())
-    }
-}
-
-// Expose only a direct constructor with positional fields. Replay
-// unfolds the corresponding definition in the capacity induction.
-fn expose(ir: &Program, i: usize, v: &Value, names: &mut BTreeSet<usize>) -> Option<Value> {
-    match v {
-        Value::Branch(op, test, x, y) => Some(Value::Branch(
-            *op,
-            test.clone(),
-            expose(ir, i, x, names)?.into(),
-            expose(ir, i, y, names)?.into(),
-        )),
-        Value::Apply(j, xs) if *j != i => {
-            let Equations::Return(Value::Construct(k, tag, fields)) =
-                ir.functions[*j].equations.as_ref().ok()?
-            else {
-                return None;
-            };
-            let actual = fields
-                .iter()
-                .map(|field| {
-                    let Value::Slot(pos) = field else {
-                        return None;
-                    };
-                    xs.get(*pos).cloned()
-                })
-                .collect::<Option<_>>()?;
-            names.insert(*j);
-            Some(Value::Construct(*k, *tag, actual))
-        }
-        _ => Some(v.clone()),
     }
 }

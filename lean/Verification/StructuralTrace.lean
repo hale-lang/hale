@@ -249,42 +249,133 @@ private def fixed : Term → Bool
   | .shl a _ | .shr a _ => fixed a
   | _ => false
 
-private def follow (c : Code) (tag : Nat) (fields : List Bool) : Tree → Frame → Plan
+private inductive InputFrame where
+  | node (tag : Nat) (fields : List Bool)
+  | update
+  | prepend
+  | words
+
+private def InputFrame.isWords : InputFrame → Bool
+  | .words => true
+  | _ => false
+
+-- A state update may call its worker once, on the original immutable
+-- state. Record every word passed to that call. Only its returned
+-- pointer can occupy the child slot of a copied row.
+private def updateStep (c : Code) (s : Frame) (e : Event) :
+    Option (Option Cell × Frame) := do
+  match e with
+  | .call f args [] =>
+    if f == c.self then
+      let a::x::ws := args | none
+      let some .arena := s.get a | none
+      let some .held := s.get x | none
+      guard (!s.child && s.result.isNone && args.length + 1 == s.args.length)
+      return (some .result,{s with child := true, arguments := ← ws.mapM (scalar s)})
+    call c s f args
+  | .store a k v => return (none,← put s a k v)
+  | _ => none
+
+-- Prepend builds one fresh row whose link is the original immutable
+-- history. Only the actual copier may consume it. Neither an unlinked
+-- allocation nor a recursive result can stand in for the history.
+private def prependStep (c : Code) (s : Frame) : Event → Option (Option Cell × Frame)
+  | .store a k v => do
+    guard s.result.isNone
+    return (none,← put s a k v)
+  | .call f args [] => do
+    if (c.roles.lookup f).isSome then return ← call c s f args
+    let some g := c.copy | none
+    guard (f == g && s.result.isNone)
+    let [row,a] := args | none
+    let some .arena := s.get a | none
+    let r ← inspect c.output s (← s.get row)
+    let some .held := r.link | none
+    guard (s.writes.length == 2+r.fields.length)
+    return (some .copied,{s with result := some (.resume [] (some (r.tag,r.fields)))})
+  | _ => none
+
+-- A word helper has no pointer inputs, memory effects or recursive
+-- calls. Inlining can create a child of the current scratch arena.
+-- The child inherits the caller setting and must close first.
+private def InputFrame.step (input : InputFrame) (c : Code) (s : Frame) (e : Event) :
+    Option (Option Cell × Frame) := do
+  if let .node tag fs := input then return ← Spine.step c tag fs s e
+  if let .update := input then return ← updateStep c s e
+  if let .prepend := input then return ← prependStep c s e
+  let .call f args [] := e | none
+  match ← c.roles.lookup f, args with
+  | .alloc, _ => none
+  | .create, [.result j] =>
+    let (k,true)::_ := s.scopes | none
+    guard (j == k)
+    return (some .scratch,{s with scopes := (s.sites.length,true) :: s.scopes})
+  | _, _ => call c s f args
+
+private def follow (c : Code) (input : InputFrame) : Tree → Frame → Plan
   | .ret v,s =>
-    if s.live then .reject else
-    match c.copy,s.get v,s.result with
-    | some _,some .copied,some result => result
-    | none,some a,none => match finish c.output s a with
-      | some (.done t xs) => .done t xs
-      | _ => .reject
-    | _,_,_ => .reject
+    if s.live then .reject
+    else if input.isWords then
+      match scalar s v with
+      | some w => .done 0 [some w]
+      | none => .reject
+    else
+      match input,c.copy,s.get v,s.result with
+      | .node ..,some _,some .copied,some result => result
+      | .prepend,_,some .copied,some result@(.resume [] (some _)) => result
+      | .update,_,some .copied,some result@(.resume _ (some _)) => result
+      | .node ..,none,some a,none | .update,_,some a,none =>
+        match finish c.output s a with
+        | some (.done t xs) => .done t xs
+        | _ => .reject
+      | _,_,_,_ => .reject
   | .step (.call (-129) [v,.lit k] []) rest,s =>
     -- Trace reserves -0x81 for i64.rem_s. A Wasm function index is
     -- unsigned. No division by zero or substitution of unsigned rem.
     match scalar s v with
     | some x =>
-      if c.copy.isSome && s.args.length > 2 && k > 0 && k < 2^64 then
-        -- The stage environment contains the input word followed by
-        -- all registers except the fixed control. Each instruction
-        -- extends it by one word, checked again by act.
-        let i := s.args.length - 2 + s.temporaries
-        .srem i x k (follow c tag fields rest {s with
+      if k > 0 && k < 2^64 && (input.isWords || (c.copy.isSome && s.args.length > 2)) then
+        -- A helper has only an arena before its words. A staged
+        -- worker drops the fixed control and keeps the input word.
+        -- Each temporary extends the environment checked by act.
+        let i := s.args.length - (if input.isWords then 1 else 2) + s.temporaries
+        .srem i x k (follow c input rest {s with
           temporaries := s.temporaries + 1, sites := s.sites ++ [some (.scalar (.arg i))]})
       else .reject
     | none => .reject
   | .step e rest,s =>
-    match step c tag fields s e with
+    match input.step c s e with
     | none => .reject
-    | some (a,u) => follow c tag fields rest {u with sites := u.sites ++ [a]}
+    | some (a,u) => follow c input rest {u with sites := u.sites ++ [a]}
   | .branch b y n,s =>
     match test s b with
     | none => .reject
     | some t =>
       if fixed t.a && fixed t.b then
         if t.holds 128 (fun _ => 8) (environment [])
-        then follow c tag fields y s else follow c tag fields n s
-      else .fork t (follow c tag fields y s) (follow c tag fields n s)
+        then follow c input y s else follow c input n s
+      else .fork t (follow c input y s) (follow c input n s)
   | _,_ => .reject
+
+private def readFrame (b : Bytes) (f : Nat) (c : Code) (arena : Nat) (input : InputFrame)
+    (args : List Cell) : Option Plan := do
+  let create := c.roles.findSome? fun (i,r) => match r with
+    | .create => some i.toNat
+    | _ => none
+  let t ← Trace.structuralBody b f [arena] create
+  return follow c input t {args}
+
+-- Resolve an arena-taking scalar helper. The caller supplies its i64
+-- arguments in order, with no constructor field at position zero.
+def readWords (b : Bytes) (name : List Nat) (arity : Nat) : Option Plan := do
+  guard (arity ≤ 31)
+  let m ← openModule b
+  let f ← privateIndex b name
+  let rt ← Trace.roles b
+  guard (rt.lookup (f : Int)).isNone
+  let _ ← entryBody m f ([96,1+arity,127] ++ List.replicate arity 126 ++ [1,126])
+  let args := Cell.arena :: (List.range arity).map fun j => .scalar (.arg j)
+  readFrame b f ⟨f,none,rt,[]⟩ 0 .words args
 
 end HaleWasm.Heap.Spine
 
@@ -314,16 +405,45 @@ def readPlan (b : Bytes) (e : Entry) (mode : Mode) (tag : Nat) (extra : List Ter
   let _ ← entryBody m g [96,2,127,127,1,127]
   let rt ← Trace.roles b
   guard (f != g && (rt.lookup (f : Int)).isNone && (rt.lookup (g : Int)).isNone)
-  let create := rt.findSome? fun (i,r) => match r with
-    | .create => some i.toNat
-    | _ => none
   let (id,arena,layout,copy,args) := match mode with
     | .worker => (f,0,e.input,some g,[Cell.arena,.wrapper] ++ extra.map Cell.scalar)
     | .copy => (g,1,e.output,none,[Cell.wrapper,.arena])
   let fields ← layout[tag]?
   guard (fields.count true ≤ 1)
-  let t ← Trace.structuralBody b id [arena] create
-  return follow ⟨id,copy,rt,e.output⟩ tag fields t {args}
+  readFrame b id ⟨id,copy,rt,e.output⟩ arena (.node tag fields) args
+
+-- A state update takes the new word before the state pointer, then
+-- the worker's word arguments. The copy uses the reversed arena ABI.
+def readUpdate (b : Bytes) (name : List Nat) (worker : Entry) : Option Plan := do
+  let n := worker.forwarded
+  guard (0 < n && n ≤ 29 && worker.input == worker.output)
+  let m ← openModule b
+  let f ← privateIndex b name
+  let g ← privateIndex b worker.name
+  let h ← privateIndex b worker.copier
+  let roles ← Trace.roles b
+  guard (f != g && g != h && f != h && [f,g,h].all fun i => (roles.lookup (i : Int)).isNone)
+  let words := List.replicate n 126
+  let _ ← entryBody m f ([96,3+n,127,126,127] ++ words ++ [1,127])
+  let _ ← entryBody m g ([96,2+n,127,127] ++ words ++ [1,127])
+  let _ ← entryBody m h [96,2,127,127,1,127]
+  let args := [Cell.arena,.scalar (.arg 0),.held] ++
+    (List.range n).map fun j => .scalar (.arg (j+1))
+  readFrame b f ⟨g,some h,roles,worker.output⟩ 0 .update args
+
+-- A direct constructor takes exactly one word and the old history.
+-- There is no trimming worker, and the copy still runs with the
+-- reversed arena ABI on the freshly assembled image.
+def readPrepend (b : Bytes) (name : List Nat) (worker : Entry) : Option Plan := do
+  guard (worker.forwarded == 0 && worker.input == worker.output && name == worker.name)
+  let m ← openModule b
+  let f ← privateIndex b name
+  let g ← privateIndex b worker.copier
+  let roles ← Trace.roles b
+  guard (f != g && [f,g].all fun i => (roles.lookup (i : Int)).isNone)
+  let _ ← entryBody m f [96,3,127,126,127,1,127]
+  let _ ← entryBody m g [96,2,127,127,1,127]
+  readFrame b f ⟨f,some g,roles,worker.output⟩ 0 .prepend [.arena,.scalar (.arg 0),.held]
 
 -- The kernel already checks the copier on every constructor. Keep
 -- exactly the plans forwarding the same tag and each field in place.
