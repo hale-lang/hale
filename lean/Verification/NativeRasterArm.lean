@@ -71,11 +71,16 @@ def armFrame (im : Image) (s : CPU) (fl : Floats) : Option (CPU × Floats) := do
   let t2 := (w >>> 10) % 32
   let base ← s.get rn
   let sp ← s.get 31
-  let p := HaleCommand.offset base (8 * HaleTrace.signed ((w >>> 15) % 128) 7)
+  -- Both halves' addresses as the command reader forms them: a word
+  -- wraps at 64 bits, and an address stays in its base's region.
+  let p ← HaleCommand.plus base (8 * HaleTrace.signed ((w >>> 15) % 128) 7)
+  let q ← HaleCommand.plus p 8
   let word := fun r => HaleCommand.saved (100 + r)
   if load then
+    -- A pair load into one register twice is unpredictable.
+    guard (t1 != t2)
     let x ← s.read im p 8
-    let y ← s.read im (p + 8) 8
+    let y ← s.read im q 8
     let rx ← (List.range 32).find? fun r => word r == x
     let ry ← (List.range 32).find? fun r => word r == y
     return ({s with pc := s.pc + 4}, (fl.set t1 (.saved rx)).set t2 (.saved ry))
@@ -83,7 +88,7 @@ def armFrame (im : Image) (s : CPU) (fl : Floats) : Option (CPU × Floats) := do
     let .saved rx ← fl.read t1 | none
     let .saved ry ← fl.read t2 | none
     let s ← s.store im sp p 8 (word rx)
-    let s ← s.store im sp (p + 8) 8 (word ry)
+    let s ← s.store im sp q 8 (word ry)
     return ({s with pc := s.pc + 4}, fl)
 
 def arm : Target where
