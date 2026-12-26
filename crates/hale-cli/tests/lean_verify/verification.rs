@@ -20,6 +20,8 @@ mod device;
 mod interval;
 #[path = "verification/quantized_m4b.rs"]
 mod quantized_m4b;
+#[path = "verification/python_mapped_accelerator.rs"]
+mod python_mapped_accelerator;
 #[path = "verification/commands.rs"]
 mod commands;
 #[path = "verification/programs.rs"]
@@ -44,6 +46,8 @@ mod wasm_record;
 mod finite_entries;
 #[path = "verification/table_entries.rs"]
 mod table_entries;
+#[path = "verification/wasm_crew.rs"]
+mod wasm_crew;
 #[path = "verification/native_crew.rs"]
 mod native_crew;
 #[path = "verification/native_render.rs"]

@@ -2422,8 +2422,53 @@ what is assumed of the rest of the program:
 
 The code that starts the threads, what a thread does after its last
 message, and the delivery of every message are in `open`. Code the readers
-do not follow leaves the command open with a reason. That includes workers
-without a thread of their own, and `wasm32`.
+do not follow leaves the command open with a reason. On these targets
+that includes workers without a thread of their own.
+
+On `wasm32` the workers have no thread. `main` makes each one's locus and
+runs it to its end before the next. `command_rendered` has the same type
+and the same `observation` there, and says the same of every order of
+steps, of which this module takes one. `HaleRaster.Crew.Linear` reads a
+function of the module as code over registers: its locals, the slots of
+the operand stack, and the arguments and the result of a call. The same
+readers then give a worker's messages and the handler's sum and print.
+The compiler supplies names and the layout of the loci. The functions, the
+branches, the texts and the places where cells start are found in the
+module by the kernel. `crewMain` is what `main` does up to the first time
+it drains the bus, and these are read from its code, not assumed:
+
+* It starts exactly the source's workers, once each and in order, with the
+  words it stored in their loci. That code is in no loop, so it runs
+  once, and the code of `main` after it calls no worker's `run` directly
+  and nothing through the table. What `main` does after its first drain
+  is open all the same.
+* It registers one handler, which is this one, under the number the
+  workers send to, and the code of `main` after it calls the registration
+  no more.
+* The collector's cells and its counter are zero when the first worker
+  starts, and `main` writes nothing to the collector after that. It
+  stores nothing over the module's data.
+* Every address it forms is one the machine has: a 32-bit sum wraps, so
+  an address of the image stays below 2^32 and a distance from a block or
+  the frame below 2^24, in a memory of at most 2^31 bytes. The shadow
+  stack starts at `global 0`'s initial value, at or above the end of the
+  static data, and the heap at `__heap_base`, at or above the stack and
+  within the memory.
+* Each write it makes lies in its own region. A write to a block lies
+  within the size its allocation asked for, a literal below 2^31. A
+  `memset` or `memcpy` to its frame lies between its stack pointer and
+  the frame's top, as a store does. A store to an address of the image
+  lies below where the shadow stack starts, so below the heap, and clear
+  of the module's data. A copy reads zeros only from its source block.
+
+`requires` names what is left: that there is one thread, in no
+cooperative pool, that the arena gives each block of the size asked
+for to one owner, in the heap apart from the static data and the shadow
+stack, that the shadow stack stays above the static memory, the data and
+the zero-initialized globals `main` stores to, the send service, the handler
+taking one message at a time, and the services leaving these words
+alone. The rest of `main` after it first drains the
+bus and the delivery of every message are in `open`.
 
 For each coordinate, a fixed population consists of the integers from
 zero up to the exclusive bound. The reference maps each integer and
@@ -2705,6 +2750,53 @@ that overflows, a result below the normal range, a NaN and the sign of
 a zero, and it takes the processor's default floating-point
 environment for granted. A proof that uses it has to keep its values
 in the normal range, or zero.
+
+**Several workers that shade in floating point.** A crew's package
+whose sweep has a checked visibility theorem also carries
+`HaleIR.Sampling.Fleet.Crew.Near`, the numerical form of the crew
+theorem, on every target. As with the contract of one cell, no reader
+supplies a shaded worker from linked code yet. The integer crews are
+still held to the reference word for word.
+
+- `Crew.Near` asks of each job that its word, as a signed integer, is
+  within the job's tolerance of the exact contribution of its answers
+  plus the job's shift, and at most the job's size. A shift is what a
+  job adds once, whatever its answers: the code's offset before it drops
+  the fraction, as `Int(t * 10 + 0.5)` adds a half. The sizes of the
+  jobs of a cell add up to less than 2^63, so the collector's additions
+  are those of the integers (`sum_toInt`) and their order does not
+  matter.
+- `near`: in every reachable state of the crew, under any order of
+  draws, sends and deliveries, nothing is printed yet, or one image is,
+  no work is left, every job was taken once, and each cell is within
+  the sum of its jobs' tolerances (`Crew.budget`) of the exact total of
+  the answers the workers took for it plus the shifts of its jobs
+  (`Crew.offset`). `near_image` gives the same over a valid tape of the
+  sweep.
+- A `Print` is how a job turns its answers' machine values into the
+  integer it sends: the function, its scale `g`, its shift `h` and its
+  slack. `Print.Close B` says the function is within `slack n` of
+  `g` times the exact sum plus `h`, for `n` values of size at most `B`.
+  The rounding model's sum, scaled with a rounding and its fraction
+  dropped, is one (`Print.rounded`, `rounded_close`), and `Print.plus`
+  adds a whole number to another.
+- `shaded`: a job that prints with such a `Print` the machine values of
+  its answers, each within `η` of the exact value, is within
+  `slack n + n·η·|g|` of `g` times the exact contribution plus `h`.
+- `rendered_near` puts these together with `Visibility.accurate`. If
+  the visibility contract holds at `η` (`Visibility.Errors`) and each
+  job prints with `p` the values it allows, then every image the crew
+  can print is, cell by cell, within its budget of the reference's
+  exact totals at scale `g`, plus `h` once for each of the cell's jobs,
+  over the answers the workers took. `nearB` decides the rest of the
+  premises by evaluation, and `rendered_shaded` concludes from it.
+
+A cell's budget is a sum over its jobs, because each job rounds its own
+sum and drops its own fraction. So a cell split between more workers
+may print a different number from one that is not split, and its
+budget is larger. Its target moves too: a cell split into `k` jobs has
+the shift `k` times. Overflow, values below the normal range, NaNs and
+signed zeros are outside the model, as for one cell.
 
 For repeated invocations, `c_N_sampling_i_frames` checks the signed
 lines of each frame in the ordered trace. The host state carries across
@@ -7215,11 +7307,12 @@ fixture across a list of target CPUs.
   that slot as the runtime's caller arena still depends on the linker
   name and runtime layout.
 * Wasm packages include the entire validated v1 module up to 32 KiB.
-  Two cases admit modules up to 64 KiB. A keyed session claim
+  Three cases admit modules up to 64 KiB. A sampled command with
+  several workers includes the bus runtime. A keyed session claim
   can include the bus runtime, even when the reply layout leaves
   that claim at the model level. A closed command observed through
   a returned constructor value can include all the linked helper
-  functions. Both use the complete module in the proof and digest.
+  functions. All use the complete module in the proof and digest.
   The separate host-call profile keeps its original limit.
   Function imports used elsewhere, such as `printf` in `main`, count
   towards the function indices. The checked entry and its initializer
@@ -8790,9 +8883,18 @@ and operations and by those that broadcast a word, permute the four or
 move one half in or out. An AVX instruction on 128 bits clears the upper
 half, as `VZEROUPPER` does for every register, and an SSE instruction
 leaves it. An aligned move of 32 bytes to or from memory is not
-followed, since nothing is known of an address modulo 32. Operations on
-narrower lanes, vector multiplication and shifts, constants loaded from
-beside the code, and EVEX instructions are not followed.
+followed, since nothing is known of an address modulo 32. On 64-bit
+lanes the readers also follow low-half and sign-extended 32-to-64-bit
+products (`PMULUDQ`/`VPMULUDQ` and `PMULDQ`/`VPMULDQ` on x86-64),
+immediate and per-lane logical and arithmetic shifts (`PSLLQ`, `PSRLQ`,
+`VPSLLVQ` and `VPSRLVQ` on x86-64; `SHL`, `USHR`, `SSHR`, `USRA` and
+`SSRA` on ARM64 `Vd.2D`), 64-bit lane comparisons and lane-mask selects
+(`PCMPEQQ`, `PCMPGTQ`, `BLENDVPD` and `VBLENDVPD` on x86-64; `CMEQ`,
+`CMGT`, `CMGE`, `CMHI`, `CMHS`, `BSL`, `BIT`, `BIF` and `MOVI Vd.2D` on
+ARM64), verified immutable 8-byte `.rodata` constant loads (`rodata`),
+and bounded intra-image private helper calls (`helpers`, up to depth 4).
+Operations on narrower lanes, unverified image data, and EVEX
+instructions are not followed.
 
 A store that a later one overwrites, and a store of the word that is
 there already, make no difference to the comparison, so the compiler may
@@ -8810,7 +8912,7 @@ no base. On ARM64 they follow CSINC, CSINV and CSNEG. Any other SBB is
 not followed.
 
 An `open` row gives the reason: an argument on the stack, a function
-with no entry of its own in the file, an entry of 1024 bytes or more,
+with no entry of its own in the file, an entry of 4096 bytes or more,
 or an entry that uses vector registers in a way the reader does not
 follow. Any other instruction the
 reader does not follow makes Lean refuse the package. A package whose
@@ -8826,6 +8928,50 @@ it under `instruction_semantics`. A function whose ordered routine is
 open has no row. Hale does not check a fixed array's subscript at run time. For such a
 function `bounds_F`, where the package has it, speaks of the source
 alone, and nothing is shown of the entry.
+
+### Linked quantized transfers, mapped weights, and pipelines
+
+When `--lean-artifact` verifies `carries_F` for a written quantized
+buffer stage and its instruction tree satisfies output-port write
+confinement (`HaleTrace.Quantized.storesOnly`, ruling out even
+value-preserving writes to read-only input or mapped-weight ports), the
+package instantiates a target-neutral `HaleTrace.Quantized.LinkedRun`
+(`linked_run_F`) and emits linked component theorems in `Artifact.lean`:
+
+- `artifact.quantized_transfers[]` records `linked_transfer_buffer_F`
+  (`linkedWordTransfer` or `linkedScatterTransfer`), carrying every
+  written output component's signed error interval against the
+  full-precision reference and the outer byte frame to actual linked
+  execution, plus `linked_trajectory_F` for multi-call error
+  accumulation when `trajectory_F` is present.
+- `artifact.mapped_weights[]` records `linked_mapped_transfer_buffer_F`
+  (`linkedMappedWordTransfer` or `linkedMappedScatterTransfer`) and,
+  when dispatches are present, `linked_mapped_dispatch_O_E_F`
+  (`linkedDispatchedMapped`). Read-only memory-mapped weight spans
+  (such as `PROT_READ` / `mmap.ACCESS_READ` pages passed across C or
+  Python `ctypes` bindings) require only `Fits` and disjointness from
+  the writable output port (`output_port_unmapped`), never Hale arena
+  ownership, and `storesOnly` guarantees the linked entry performs zero
+  stores to mapped ports.
+- `artifact.buffer_pipelines[]` records `linked_pipeline_P`
+  (`linkedComposed`) when both stages are linked, and
+  `linked_pipeline_accel_P` (`linkedAcceleratedStage1`) when Stage 2 is
+  linked and Stage 1 is a status-checked `@ffi("c")` accelerator
+  dispatch whose fallback stage is linked. Under Stage 1's external
+  write-frame premise alone (`Device.Frame`), linked Stage-2 execution
+  preserves unconditional output saturation ranges (`output_ranges`),
+  read-only mapped weights, and the outer byte frame even on adversarial
+  intermediate heap contents; nonzero device status executes the linked
+  fallback entry and recovers the exact two-stage full-precision error
+  intervals (`end_to_end`).
+
+These linked component theorems do not claim linked coverage for
+`model_only_ordinals`. `hale ingest-lean --artifact` resolves every
+entry, private helper window, and `.rodata` word directly from the
+supplied binary image, verifies definitional equality of each stage's
+`LinkedRun` placement and `MeetsRW` execution premises in Lean, and
+checks every linked quantized, mapped-weight, dispatch, and pipeline
+root in the dependency graph.
 
 ### Wasm32 array entries
 

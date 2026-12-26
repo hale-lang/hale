@@ -1021,6 +1021,77 @@ fn routed_fields_keep_full_words_and_ignored_channels() {
 }
 
 #[test]
+fn unsigned_halfword_loads_preserve_the_exact_slot_and_width() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("headers.hl", "wasm-halfword-headers");
+    build(&dir);
+    check_export(&dir, "0\n");
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    let [layout, length, accepted] = a["bindings"].as_array().unwrap().as_slice() else {
+        panic!("expected three bindings: {a}");
+    };
+    assert_eq!(layout["observation"], "recursive-image");
+    assert_eq!(layout["symbol"], "encode");
+    assert_eq!(length["symbol"], "extract");
+    assert_eq!(accepted["symbol"], "mismatches");
+    for row in [length, accepted] {
+        assert_eq!(row["observation"], "composed-recursive-image");
+        assert_eq!(row["prior"]["symbol"], "encode");
+    }
+    audit_results(&dir, "app.wasm", &m, "halfwords", None);
+
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    // The command supplies two nonnegative, 16-bit values. Loading
+    // all 64 bits agrees there but would spill bits into the complement.
+    let load = [0x33, 0, 4, 0x21];
+    mutate_word(&dir, &bytes, &load, 0, 0x29);
+    check_export(&dir, "0\n");
+    rejects(&dir);
+}
+
+#[test]
+fn a_halfword_at_a_computed_address_cannot_change_inputs() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("sensor_channels.hl", "wasm-halfword-inputs");
+    let path = dir.join("main.hl");
+    // Route the second sensor's low 16 bits to the middle channel.
+    // LLVM computes its address by adding 12 before a zero-offset load.
+    let src = fs::read_to_string(&path)
+        .unwrap()
+        .replace("b & 255", "a & 255")
+        .replace("255 & b", "255 & a")
+        .replace("a ^ b", "b & 65535");
+    fs::write(path, src).unwrap();
+    build(&dir);
+    execute(&dir, 2, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    assert_eq!(a["bindings"][0]["symbol"], "collect");
+    audit_results(&dir, "app.wasm", &m, "channels", None);
+
+    // Only the number of readings is printed. The proofs must still
+    // reject the other sensor, byte truncation and signed extension.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    let load = [0x41, 12, 0x6a, 0x33, 0, 0];
+    for (at, value) in [(1, 4), (3, 0x31), (3, 0x32)] {
+        mutate_word(&dir, &bytes, &load, at, value);
+        execute(&dir, 2, 0);
+        rejects(&dir);
+    }
+}
+
+#[test]
 fn aligned_header_checks_include_arbitrary_malformed_pairs() {
     if !available() {
         return;

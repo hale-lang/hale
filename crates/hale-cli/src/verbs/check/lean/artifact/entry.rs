@@ -103,6 +103,11 @@ pub(in crate::verbs::check::lean) fn crew_inputs(
     command::crew::inputs(target, bytes, row)
 }
 
+/// Whether a sampled command has workers and a proof about them.
+fn crewed(row: &serde_json::Value) -> bool {
+    row["output"]["crew"]["status"] == "checked"
+}
+
 fn window<'a>(
     target: TargetSpec,
     bytes: &'a [u8],
@@ -684,9 +689,11 @@ pub(super) fn emit<'a>(
         || table.rows.iter().any(|row| {
             matches!(&row.law, ClaimIr::Proof(q) if matches!(q.predicate, Predicate::SessionOnce(_)))
         })
+        || sampled.iter().any(crewed)
     {
         // Include the linked helpers of a command returning constructor
-        // values. The session profile also retains the entire bus runtime.
+        // values. The session profile also retains the entire bus runtime,
+        // and so does a command with workers.
         64 * 1024
     } else {
         super::LIMIT
@@ -710,7 +717,10 @@ pub(super) fn emit<'a>(
             include_str!("../../../../../../../lean/Verification/Storage.lean"))
     };
     let mut text = format!("import Proofs\n\n{WORD}\n{memory}\n{HEAP}\n");
-    let render = wasm && sampled.iter().any(|row| row["output"]["source"]["status"] == "checked");
+    let render = wasm
+        && sampled
+            .iter()
+            .any(|row| row["output"]["source"]["status"] == "checked" || crewed(row));
     if wasm {
         if !bytes.starts_with(b"\0asm\x01\0\0\0") {
             return Err("expected a Wasm v1 module".into());
@@ -1669,8 +1679,18 @@ theorem {label}_bytes : noHost linked_{f} ∧
             }
         }
         (None, None) if wasm && sampled.iter().any(|r| r.get("output").is_some()) => {
-            match command::render::emit(model, sampled, &subjects, &mut checked, &mut text) {
-                Ok(info) => Some(info),
+            let mut proof = text.clone();
+            let info = match sampled.iter().find(|row| crewed(row)) {
+                Some(row) => command::crew::emit(
+                    model, row, &subjects, &mut checked, &mut proof, target, &bytes,
+                ),
+                None => command::render::emit(model, sampled, &subjects, &mut checked, &mut proof),
+            };
+            match info {
+                Ok(info) => {
+                    text = proof;
+                    Some(info)
+                }
                 Err(reason) => {
                     open = Some(reason);
                     None

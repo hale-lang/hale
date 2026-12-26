@@ -142,13 +142,15 @@ fn linked_crew(artifact: &Value, row: &Value, dump: &Dump) -> Result<(), String>
         .as_u64()
         .ok_or("missing rendering entry")? as usize;
     let workers = crew["workers"].as_u64().ok_or("missing crew workers")?;
+    let wasm = artifact["target"]
+        .as_str()
+        .ok_or("missing linked crew target")?
+        .starts_with("wasm32");
+    let threads = if wasm { 0 } else { workers };
+    let contract = crate::verbs::lean_evidence::sampling::linked_crew;
     if crew["status"] != "checked"
-        || crew["threads"] != crew["workers"]
-        || artifact["target"]
-            .as_str()
-            .is_none_or(|t| t.starts_with("wasm32"))
-        || *command
-            != crate::verbs::lean_evidence::sampling::linked_crew(index, row, &command["code"])
+        || crew["threads"].as_u64() != Some(threads)
+        || *command != contract(index, row, &command["code"], wasm)
         || !artifact["entries"]
             .as_array()
             .is_some_and(|xs| xs.iter().any(|x| x["function"] == out["member"]))
@@ -162,7 +164,11 @@ fn linked_crew(artifact: &Value, row: &Value, dump: &Dump) -> Result<(), String>
             .filter(|d| {
                 d.module == "Artifact"
                     && d.body_present == Some(true)
-                    && if theorem { d.theorem() } else { d.kind == "def" }
+                    && if theorem {
+                        d.theorem()
+                    } else {
+                        d.kind == "def"
+                    }
             })
             .ok_or_else(|| format!("missing linked crew declaration `{name}`"))
     };
@@ -185,14 +191,42 @@ fn linked_crew(artifact: &Value, row: &Value, dump: &Dump) -> Result<(), String>
         &["HaleRaster.Crew.certified", "crew_collector", entry],
     ) && holds(
         &collector.type_uses,
-        &["HaleRaster.Crew.Handled.matches", "crewCollector", sweep, entry],
+        &[
+            "HaleRaster.Crew.Handled.matches",
+            "crewCollector",
+            sweep,
+            entry,
+        ],
     ) && holds(
         &find("crewCollector", false)?.proof_uses,
-        &["HaleRaster.Crew.collected", "crewHandler", "crewPrints"],
-    );
+        if wasm {
+            &[
+                "HaleRaster.Crew.Linear.collected",
+                "artifactBytes",
+                "crewMain",
+            ]
+        } else {
+            &["HaleRaster.Crew.collected", "crewHandler", "crewPrints"]
+        },
+    ) && (!wasm
+        || holds(
+            &find("crewMain", false)?.proof_uses,
+            &["HaleRaster.Crew.Linear.started", "artifactBytes"],
+        ));
     for i in 0..workers {
         let thread = format!("crewThread_{i}");
         let checked = format!("crew_thread_{i}");
+        let enters = format!("crewEntry_{i}");
+        let reads: &[&str] = if wasm {
+            &[
+                "HaleRaster.Crew.Linear.threaded",
+                "artifactBytes",
+                "crewMain",
+                sweep,
+            ]
+        } else {
+            &["HaleRaster.Crew.threaded", &enters, sweep]
+        };
         good = good
             && root.type_uses.contains(&thread)
             && root.proof_uses.contains(&checked)
@@ -206,10 +240,7 @@ fn linked_crew(artifact: &Value, row: &Value, dump: &Dump) -> Result<(), String>
                     output,
                 ],
             )
-            && holds(
-                &find(&thread, false)?.proof_uses,
-                &["HaleRaster.Crew.threaded", &format!("crewEntry_{i}"), sweep],
-            );
+            && holds(&find(&thread, false)?.proof_uses, reads);
     }
     if !good {
         return Err("linked crew dependency mismatch".into());
@@ -254,19 +285,22 @@ fn crew(out: &Value, dump: &Dump, sampling: &str, sweep: &str) -> Result<(), Str
 /// A native linked sampling theorem is about the package's own image,
 /// data and reader. Find the three again in the linked file, as the
 /// compiler does, and state in Lean that the package's are those. The
-/// row's two numbers are compared here.
+/// row's two numbers are compared here. A Wasm32 package has the whole
+/// module, which is compared elsewhere. Of a command with workers, what
+/// its reader is applied to is compared here on every target.
 pub(super) fn native_input(manifest: &Value, file: &[u8]) -> Result<Option<String>, String> {
     let artifact = &manifest["artifact"];
     let command = &artifact["command"];
     let triple = artifact["target"].as_str().unwrap_or_default();
-    if command["theorem"] != "command_rendered" || triple.starts_with("wasm32") {
+    let crewed = command["observation"] == "any_schedule_sampled_image";
+    if command["theorem"] != "command_rendered" || triple.starts_with("wasm32") && !crewed {
         return Ok(None);
     }
     let target = hale_types::target::TargetSpec::known()
         .into_iter()
         .find(|t| t.triple == triple)
         .ok_or("linked sampling input mismatch")?;
-    if command["observation"] == "any_schedule_sampled_image" {
+    if crewed {
         let row = manifest["sampling"]
             .as_array()
             .and_then(|rows| rows.iter().find(|r| r["theorem"] == command["sampling"]))
