@@ -3,6 +3,7 @@
 mod comparison;
 mod framed;
 mod publication;
+mod retained;
 mod stream;
 mod update;
 mod word;
@@ -82,6 +83,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             && row["observation"] != "recursive-image"
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.Composed")
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.ProcessBoth")
+            && !uses.type_uses.contains("HaleWasm.Heap.Spine.ProcessPair")
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.ProcessAfter")
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.ProcessWrites")
             && !uses
@@ -135,6 +137,10 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         let adapter = row.get("structural_adapter");
         let writer = row["prior"].get("helpers").is_some();
         let shared = row["prior"].get("forwarded_words").is_some();
+        let split = composed && row["prior"].get("arguments").is_some();
+        if split && (shared || adapter.is_some() || writer) {
+            return Err(format!("ambiguous argument partition for {root}"));
+        }
         let frame = row["prior"].get("frame");
         let inline = frame.is_some_and(|fr| fr.get("reader_symbol").is_some());
         if wrapped != row.get("frame").is_some()
@@ -175,6 +181,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
                         || accumulating
                         || streaming
                         || shared
+                        || split
                         || scalar
                         || adapter.is_some())
                         && (1..30).contains(n)
@@ -396,14 +403,33 @@ example : ∀ h k, HaleWasm.Heap.Spine.Reads artifactBytes {ns}.entry {ns}.query
             let requires =
                 |root: &str, dep: &str| ds.get(root).is_some_and(|d| d.proof_uses.contains(dep));
             let pair = format!("artifactBytes {ns}.Prior.entry {ns}.entry");
-            let prior_count = if shared { forwarded } else { 0 };
-            let prior_args = if shared { extra.as_str() } else { "" };
+            let prior_count = if split {
+                let slots = rows(prior, "arguments")?;
+                if slots.is_empty()
+                    || slots.len() >= forwarded
+                    || slots.iter().enumerate().any(|(i, v)| v.as_u64() != Some((i + 1) as u64))
+                {
+                    return Err(format!("invalid register partition for {root}"));
+                }
+                slots.len()
+            } else if shared {
+                forwarded
+            } else {
+                0
+            };
+            let prior_args = vars[..prior_count].iter().map(|x| format!(" {x}")).collect::<String>();
+            let start = if split { prior_count } else { 0 };
+            let last_args = vars[start..].iter().map(|x| format!(" {x}")).collect::<String>();
+            let final_count = control - start;
             let stage_input = if shared {
                 format!("({source}.f{inner} x{extra})")
             } else {
                 "x".into()
             };
-            let (producer, process) = if shared {
+            let (producer, process) = if split {
+                let left = lean_list(&vars[..prior_count]);
+                (format!("Processes artifactBytes {ns}.Prior.entry {left}"), format!("ProcessPair {pair} {left}"))
+            } else if shared {
                 if forwarded == 0 || forwarded > 7 {
                     return Err(format!("invalid shared arity for {root}"));
                 }
@@ -495,6 +521,15 @@ example : ∀ h k, HaleWasm.Heap.Spine.Reads artifactBytes {ns}.entry {ns}.query
                     format!("Processes artifactBytes {ns}.entry {words}"),
                     all,
                 )
+            } else if split {
+                let right = lean_list(&vars[start..]);
+                (
+                    worker,
+                    1 + final_count,
+                    format!("{process} {right}"),
+                    format!("Processes artifactBytes {ns}.entry {right}"),
+                    last.clone(),
+                )
             } else if shared {
                 let all = format!("c_{id}_f{f}_last_all");
                 if !requires(&last, &all) {
@@ -538,12 +573,12 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 example : {ns}.Prior.entry.name = {} := rfl
 example : {ns}.Prior.entry.copier = {} := rfl
 example : {ns}.Prior.entry.forwarded = {prior_count} := rfl
-example : {ns}.entry.forwarded = {control} := rfl
+example : {ns}.entry.forwarded = {final_count} := rfl
 example : {ns}.Prior.Output.image = {ns}.Input.image := rfl
-example : ∀ x{extra}, {source}.f{i} x{extra} = {source}.f{outer} ({source}.f{inner} x{prior_args}){extra} := fun x{extra} => rfl
+example : ∀ x{extra}, {source}.f{i} x{extra} = {source}.f{outer} ({source}.f{inner} x{prior_args}){last_args} := fun x{extra} => rfl
 example : ∀ x, HaleWasm.Heap.Spine.Runs artifactBytes {ns}.Prior.entry .copy ({ns}.Prior.Output.image x) ({ns}.Prior.Output.image x) := @{prefix}_copy
 example : ∀ x{prior_args}, HaleWasm.Heap.Spine.{producer} ({ns}.Prior.Input.image x) ({ns}.Prior.Output.image ({source}.f{inner} x{prior_args})) := @{prefix}_map
-example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_input}) ({ns}.Output.image ({source}.f{outer} {stage_input}{extra})) := @{last}",lean_list(first.as_bytes()),lean_list(helper.as_bytes())).unwrap();
+example : ∀ x{last_args}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_input}) ({ns}.Output.image ({source}.f{outer} {stage_input}{last_args})) := @{last}",lean_list(first.as_bytes()),lean_list(helper.as_bytes())).unwrap();
             (arity, relation, worker, induction)
         } else {
             if row["observation"] != "recursive-image"
@@ -565,6 +600,8 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
             "HaleWasm.Heap.Spine.Streams"
         } else if accumulating {
             "HaleWasm.Heap.Spine.Accumulates"
+        } else if split {
+            "HaleWasm.Heap.Spine.ProcessPair"
         } else if shared {
             "HaleWasm.Heap.Spine.ProcessBoth"
         } else if inline {

@@ -6,6 +6,7 @@ use std::fmt::Write;
 
 pub(super) fn emit(
     out: &mut String,
+    bytes: &[u8],
     transfers: &mut Vec<serde_json::Value>,
     proof: &Proof<'_>,
     n: u32,
@@ -92,7 +93,7 @@ theorem {root}{bind} :
         "ordinal": n, "function": f, "theorem":root, "binding":binding["theorem"],
         "scope":"caller", "bits":32, "requires":requires
     });
-    let sites = caller::emit(out, proof, n, *i, &label);
+    let sites = caller::emit(out, bytes, proof, n, *i, f, &label);
     if !sites.is_empty() {
         row["source_calls"] = sites.into();
     }

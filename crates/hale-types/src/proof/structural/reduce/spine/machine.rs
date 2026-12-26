@@ -344,11 +344,15 @@ fn preserved(step: &Step, slot: usize, value: i64, excluded: &mut Vec<Value>) ->
     }
 }
 
-pub(super) fn forward(
-    p: &Program,
-    i: usize,
-    prior: Option<(usize, i64, usize)>,
-) -> Option<Forward> {
+/// A direct structural pass with arbitrary word registers. A terminal
+/// tag has no payload. Only a constructor carrying a word and the
+/// matched child can make a recursive call.
+pub struct RegisterPass {
+    pub machine: Machine,
+    pub steps: Vec<Step>,
+}
+
+pub fn register_pass(p: &Program, i: usize) -> Option<RegisterPass> {
     let f = &p.functions[i];
     let ([Sort::Data(k), words @ ..], Sort::Data(j), Ok(Equations::Cases(arms))) =
         (f.inputs.as_slice(), f.result, &f.equations)
@@ -372,37 +376,84 @@ pub(super) fn forward(
     };
     let mut fuel = NORMALIZATION;
     let mut steps = vec![];
-    let mut terminal = None;
-    let mut guard = None;
     let variants = &p.families[*k].variants;
     if variants.len() != arms.len() {
         return None;
     }
-    for (tag, ((_, fields), arm)) in variants.iter().zip(arms).enumerate() {
+    for ((_, fields), arm) in variants.iter().zip(arms) {
         let tail = match fields.as_slice() {
-            [] if terminal.is_none() => {
-                terminal = Some(tag);
-                None
-            }
+            [] => None,
             [Sort::Word, Sort::Data(_)] => Some(f.inputs.len() + 1),
             _ => return None,
         };
-        let step = m.transition(p, arm, tail, &mut vec![], &mut fuel)?;
-        if tail.is_some() {
-            let Step::Test(Compare::Eq, [Slot(slot), Lit(value)], yes, _) = &step else {
+        steps.push(m.transition(p, arm, tail, &mut vec![], &mut fuel)?);
+    }
+    Some(RegisterPass { machine: m, steps })
+}
+
+/// Two passes can consume disjoint parts of the caller's word vector.
+/// Require the actual nested call and the complete tuple in slot order.
+/// No selector, argument or initialization is supplied by the proof.
+pub fn register_pair(p: &Program, member: usize) -> Option<(RegisterPass, RegisterPass)> {
+    let f = &p.functions[member];
+    let Ok(Equations::Return(Apply(outer, xs))) = &f.equations else {
+        return None;
+    };
+    let [Apply(inner, ys), rest @ ..] = xs.as_slice() else {
+        return None;
+    };
+    let input = &p.functions[*inner];
+    let output = &p.functions[*outer];
+    if ys.len() != input.inputs.len()
+        || xs.len() != output.inputs.len()
+        || ys.len() + rest.len() != f.inputs.len()
+        || input.inputs != f.inputs[..ys.len()]
+        || output.inputs[0] != input.result
+        || output.inputs[1..] != f.inputs[ys.len()..]
+        || output.result != f.result
+        || ys
+            .iter()
+            .chain(rest)
+            .enumerate()
+            .any(|(slot, v)| *v != Slot(slot))
+    {
+        return None;
+    }
+    Some((register_pass(p, *inner)?, register_pass(p, *outer)?))
+}
+
+pub(super) fn forward(
+    p: &Program,
+    i: usize,
+    prior: Option<(usize, i64, usize)>,
+) -> Option<Forward> {
+    let RegisterPass { machine: m, steps } = register_pass(p, i)?;
+    // The guarded two-pass proof needs a *unique* terminal and a
+    // common guard, even though a general direct pass needs neither.
+    let Sort::Data(k) = p.functions[i].inputs[0] else {
+        return None;
+    };
+    let mut terminal = None;
+    let mut guard = None;
+    for (tag, ((_, fields), step)) in p.families[k].variants.iter().zip(&steps).enumerate() {
+        if fields.is_empty() {
+            if terminal.replace(tag).is_some() {
+                return None;
+            }
+        } else {
+            let Step::Test(Compare::Eq, [Slot(slot), Lit(value)], yes, _) = step else {
                 return None;
             };
             let test = (*slot, *value, returns_tag(yes)?);
-            if !(1..=words.len()).contains(slot)
+            if !(1..=m.forwarded).contains(slot)
                 || guard.replace(test).is_some_and(|prev| prev != test)
             {
                 return None;
             }
-            if prior.is_some() && !preserved(&step, *slot, *value, &mut vec![]) {
+            if prior.is_some() && !preserved(step, *slot, *value, &mut vec![]) {
                 return None;
             }
         }
-        steps.push(step);
     }
     let (slot, value, empty) = guard?;
     let terminal = terminal?;
