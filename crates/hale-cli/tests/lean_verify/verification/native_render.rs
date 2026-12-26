@@ -283,8 +283,9 @@ fn foreign_data(dir: &Path) {
     assert!(!dir.join("foreign/coverage.json").exists());
 }
 
-/// The ray tracer: read, audited, and the audit's refusals.
-fn read_and_audited() {
+/// The ray tracer: read and audited, and the reader's own examples. The
+/// package is left for the audit's refusals.
+fn read_and_audited() -> PathBuf {
     let dir = fixture("rays.hl", "native-render");
     check(&dir);
     // The reader's own steps on code written by hand: what a cell is
@@ -301,8 +302,7 @@ fn read_and_audited() {
     // The numerical contract of a cell, on shades written by hand,
     // against the exact scene of this package's own sweep.
     check_examples(&dir, "raster-numeric");
-    foreign_cell(&dir);
-    foreign_data(&dir);
+    dir
 }
 
 /// The ray tracer with changed bytes, each a reading by the kernel.
@@ -498,7 +498,7 @@ example : valid c_0_sampling_0_output
     );
 }
 
-// On Linux the four are tests of their own: the runner there ends a
+// On Linux the five are tests of their own: the runner there ends a
 // test at eight minutes, and each has several readings by the kernel.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
@@ -506,7 +506,23 @@ fn a_linked_render_is_read_cell_by_cell_and_held_to_the_source_sweep() {
     if lake().is_none() {
         return;
     }
-    read_and_audited();
+    let dir = read_and_audited();
+    foreign_data(&dir);
+}
+
+// The row that names another cell has a package of its own on Linux:
+// without the linked file the audit runs the reader at the cell the row
+// names, which costs more than the reading above, and the two in one
+// test ran past the runner's limit on a loaded runner.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn a_linked_render_row_naming_another_cell_is_refused() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = fixture("rays.hl", "native-render-cell");
+    verify(&dir);
+    foreign_cell(&dir);
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -546,7 +562,10 @@ fn a_linked_render_is_read_cell_by_cell_and_held_to_the_source_sweep() {
     if lake().is_none() {
         return;
     }
-    read_and_audited();
+    let dir = read_and_audited();
+    // The row first: the package with foreign data is not restored.
+    foreign_cell(&dir);
+    foreign_data(&dir);
     changed();
     payouts();
     // The shaded ray tracer holds about 5.5 GB.
