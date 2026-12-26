@@ -5,6 +5,9 @@
 use super::{check, deflate_entry, deflate_library, fs, lake, repo, run, scratch, Command, Path};
 use serde_json::{json, Value};
 
+#[path = "compression_m3/octet_writer.rs"]
+mod octet_writer;
+
 fn project(dir: &Path, src: &str, derive: bool, count: usize, proved: &[usize]) -> Value {
     fs::write(dir.join("main.hl"), src).unwrap();
     let mut args = vec!["verify", "main.hl", "--lean", "pkg"];

@@ -4544,6 +4544,35 @@ changed room in one caller can refute the round trip while leaving the
 individual comparisons intact. The result concerns the typed equations
 and does not assert physical writes or linked entry correspondence.
 
+The `octet_writer.hl` example packs fixed Huffman literal codes directly
+into octets. It starts with the block header in the low three bits.
+An eight-bit code keeps the current bit position. A nine-bit code
+advances it by one and can fill a second octet. The payload comparison
+includes the seven-bit end code and padding. The frame comparison
+also covers the wrapper and checksum. Both readers must still return
+the specified prefix and terminal for every finite input and room word.
+
+```sh
+hale verify tests/lean/verification/octet_writer.hl --lean-derive --lean proof --check-lean proof
+```
+
+For traversals with matching literal initial arguments, proof search
+can specialize one control word while quantifying the other word
+arguments. Starting from the initial value, the compiler collects the
+literal successors in recursive calls on direct children. Lean checks
+all those cases together by structural induction, including the
+terminal constructors and every argument to the next call. In this
+example all eight positions are reachable. The carried word is arbitrary
+in the induction and initialized by the caller. Bit identities use the
+same wrapping word operations as the original equations.
+
+This search admits up to 16 distinct control values, with no bound on
+the input length. A symbolic successor or a case that fails to match
+leaves this route open. Exceeding the limit reports `structural_phases`
+when no earlier limit explains the failure. These are source comparisons
+with the supplied encoder and readers. Physical storage, linked execution
+and conformance to an external format specification need separate evidence.
+
 The supplied-trailer test compares both decoders on
 `wrap(encode(xs), w)` for every finite octet sequence, room and
 trailer word. The reference emits each low byte, then reports
