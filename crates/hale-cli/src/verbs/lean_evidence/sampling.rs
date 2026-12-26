@@ -178,6 +178,32 @@ pub(in crate::verbs) fn linked_native(index: usize, row: &Value, draw: u64, cell
     })
 }
 
+/// The same for a native command whose cells are computed by workers.
+/// `code` names the functions that were read.
+pub(in crate::verbs) fn linked_crew(index: usize, row: &Value, code: &Value) -> Value {
+    json!({
+        "function":index, "symbol":"main", "theorem":"command_rendered",
+        "evidence":"instruction-semantics", "observation":"any_schedule_sampled_image",
+        "sampling":row["theorem"], "member":row["output"]["member"],
+        "crew":row["output"]["crew"]["theorem"], "code":code,
+        "requires":["faithful symbol names and runtime contracts",
+            "main starts each named thread once, on its own locus, and no other sender of the topic",
+            "main registers the named handler alone under the named subject number, on a collector whose cells and count are zero",
+            "each message is delivered at most once, with the bytes that were sent, by the send service with the queue, serializer and flags it is given",
+            "the handler runs one message at a time, and nothing else writes the collector",
+            "no worker or collector is quarantined or draining, and the runtime's guard words read zero",
+            "the runtime services around them, with the arguments they are given, change no word that a worker or the handler holds",
+            "successful bounded draws, each answer returned to one caller",
+            "successful puts and signed decimal printf with trailing newline and no other output"],
+        "open":["entry_that_starts_the_workers","thread_after_its_last_message",
+            "every_message_is_delivered","generator_distribution","host_implementation",
+            "runtime_implementation"]
+    })
+}
+
+/// One definition of a linked crew: its name, type and value.
+pub(in crate::verbs) type CrewInput = (String, &'static str, String);
+
 /// What the native reader is applied to, as the compiler finds it in a
 /// linked file: the reader's target, the command image and the
 /// read-only data as Lean terms, the draw routine's address and the

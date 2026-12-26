@@ -1,6 +1,7 @@
 //! Composition through main. A closed command has no inputs and one
 //! signed-word or string output. Keep its computation, layouts and method commits
 //! independent of the linked instruction stream.
+pub(super) mod crew;
 mod native;
 pub(super) mod program;
 pub(super) mod raster;

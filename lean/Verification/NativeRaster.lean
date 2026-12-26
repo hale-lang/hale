@@ -297,10 +297,15 @@ def stepAt (im : Image) (width : Nat)
     | _ => none
   near.orElse fun _ => step im.start (bytesOf im) pc s
 
-/-- The registers as a fixed list, one entry each. A word is evaluated
-    where it is used, not at every step. -/
+/-- The registers as a fixed list, one entry each, once 24 writes have been
+    put in front of it. Until then the state is as it was: `get` takes the
+    newest entry. The 24 only weighs two costs of a proof by evaluation,
+    making the list and looking through a longer one, and any number gives
+    the same words. A word is evaluated where it is used. -/
 def tidy (a : Arch) (s : State) : State :=
-  {s with regs := (List.range a.registers).map fun r => (r, s.get r)}
+  match s.regs.drop (a.registers+24) with
+  | [] => s
+  | _ => {s with regs := (List.range a.registers).map fun r => (r, s.get r)}
 
 /-- The state holds words only: no instruction has put anything in a
     vector register. A cell and the code between cells are read as

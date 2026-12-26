@@ -648,6 +648,10 @@ pub struct SampledTask {
     /// Update operands over the range indices, then the draw. The
     /// accumulator's operand is zero.
     pub arguments: Vec<Term>,
+    /// The worker's locus.
+    pub locus: String,
+    /// How many `Int` fields the locus declares.
+    pub fields: u64,
 }
 
 /// Workers that each send `coordinates, partial total` over one topic,
@@ -666,6 +670,17 @@ pub struct SampledCrew {
     pub expect: u64,
     /// How many of the workers have a thread of their own.
     pub threads: u64,
+    /// The collector's locus.
+    pub collector: String,
+    /// Its message handler.
+    pub handler: String,
+    /// The topic of the messages.
+    pub topic: String,
+    /// Where each coordinate, and then the total, is in the payload.
+    pub payload: Vec<u64>,
+    /// The word of the collector that counts the messages, over its
+    /// fields in the order the compiler lays them out.
+    pub counter: u64,
 }
 
 /// Source literal passed to a header print, before decimal rendering.

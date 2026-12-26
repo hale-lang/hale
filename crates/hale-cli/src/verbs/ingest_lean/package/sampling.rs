@@ -25,6 +25,7 @@ fn linked(manifest: &Value, dump: &Dump) -> Result<(), String> {
     if command["theorem"] != "command_rendered"
         && command.get("sampling").is_none()
         && command["observation"] != "ordered_sampled_lines"
+        && command["observation"] != "any_schedule_sampled_image"
     {
         return Ok(());
     }
@@ -34,6 +35,9 @@ fn linked(manifest: &Value, dump: &Dump) -> Result<(), String> {
         .and_then(|rows| rows.iter().find(|r| r["theorem"] == name))
         .ok_or("missing linked sampling observation")?;
     let out = &row["output"];
+    if command["observation"] == "any_schedule_sampled_image" {
+        return linked_crew(artifact, row, dump);
+    }
     let sweep = theorem(out, "command")?;
     let source = &out["source"];
     let index = command["function"]
@@ -126,6 +130,93 @@ fn linked(manifest: &Value, dump: &Dump) -> Result<(), String> {
     Ok(())
 }
 
+/// The linked theorem of a command with workers rests on one theorem for
+/// each thread, about that worker's task and what was read of its code,
+/// and one for the collector's handler. What the readers were applied to
+/// is held to the linked file in `native_input`.
+fn linked_crew(artifact: &Value, row: &Value, dump: &Dump) -> Result<(), String> {
+    let command = &artifact["command"];
+    let out = &row["output"];
+    let crew = &out["crew"];
+    let index = command["function"]
+        .as_u64()
+        .ok_or("missing rendering entry")? as usize;
+    let workers = crew["workers"].as_u64().ok_or("missing crew workers")?;
+    if crew["status"] != "checked"
+        || crew["threads"] != crew["workers"]
+        || artifact["target"]
+            .as_str()
+            .is_none_or(|t| t.starts_with("wasm32"))
+        || *command
+            != crate::verbs::lean_evidence::sampling::linked_crew(index, row, &command["code"])
+        || !artifact["entries"]
+            .as_array()
+            .is_some_and(|xs| xs.iter().any(|x| x["function"] == out["member"]))
+    {
+        return Err("linked crew contract mismatch".into());
+    }
+    let (sweep, entry) = (theorem(out, "command")?, theorem(crew, "entry")?);
+    let output = theorem(out, "theorem")?;
+    let find = |name: &str, theorem: bool| {
+        dump.get(name)
+            .filter(|d| {
+                d.module == "Artifact"
+                    && d.body_present == Some(true)
+                    && if theorem { d.theorem() } else { d.kind == "def" }
+            })
+            .ok_or_else(|| format!("missing linked crew declaration `{name}`"))
+    };
+    let holds = |uses: &std::collections::BTreeSet<String>, names: &[&str]| {
+        names.iter().all(|n| uses.contains(*n))
+    };
+    let root = find("command_rendered", true)?;
+    let collector = find("crew_collector", true)?;
+    let mut good = holds(
+        &root.type_uses,
+        &[
+            "HaleRaster.Crew.Corresponds",
+            "HaleRaster.Crew.linked",
+            "crewCollector",
+            sweep,
+            output,
+        ],
+    ) && holds(
+        &root.proof_uses,
+        &["HaleRaster.Crew.certified", "crew_collector", entry],
+    ) && holds(
+        &collector.type_uses,
+        &["HaleRaster.Crew.Handled.matches", "crewCollector", sweep, entry],
+    ) && holds(
+        &find("crewCollector", false)?.proof_uses,
+        &["HaleRaster.Crew.collected", "crewHandler", "crewPrints"],
+    );
+    for i in 0..workers {
+        let thread = format!("crewThread_{i}");
+        let checked = format!("crew_thread_{i}");
+        good = good
+            && root.type_uses.contains(&thread)
+            && root.proof_uses.contains(&checked)
+            && holds(
+                &find(&checked, true)?.type_uses,
+                &[
+                    "HaleRaster.Crew.Works",
+                    &thread,
+                    &format!("{entry}_{i}"),
+                    sweep,
+                    output,
+                ],
+            )
+            && holds(
+                &find(&thread, false)?.proof_uses,
+                &["HaleRaster.Crew.threaded", &format!("crewEntry_{i}"), sweep],
+            );
+    }
+    if !good {
+        return Err("linked crew dependency mismatch".into());
+    }
+    Ok(())
+}
+
 /// The theorem of a command with workers is about the crew that is named
 /// in the row, and rests on the output theorem and the crew's own sums.
 fn crew(out: &Value, dump: &Dump, sampling: &str, sweep: &str) -> Result<(), String> {
@@ -175,6 +266,22 @@ pub(super) fn native_input(manifest: &Value, file: &[u8]) -> Result<Option<Strin
         .into_iter()
         .find(|t| t.triple == triple)
         .ok_or("linked sampling input mismatch")?;
+    if command["observation"] == "any_schedule_sampled_image" {
+        let row = manifest["sampling"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|r| r["theorem"] == command["sampling"]))
+            .ok_or("linked crew input mismatch")?;
+        let (defs, code) = crate::verbs::check::lean::crew_inputs(target, file, row)
+            .map_err(|_| "linked crew input mismatch")?;
+        if command["code"] != code {
+            return Err("linked crew input mismatch".into());
+        }
+        let mut text = String::from("import Main\n");
+        for (name, ty, value) in defs {
+            text.push_str(&format!("example : {name} = ({value} : {ty}) := rfl\n"));
+        }
+        return Ok(Some(text));
+    }
     let found = crate::verbs::check::lean::render_inputs(target, file)
         .map_err(|_| "linked sampling input mismatch")?;
     if command["draw"] != found.draw || command["cell"] != found.cell {
