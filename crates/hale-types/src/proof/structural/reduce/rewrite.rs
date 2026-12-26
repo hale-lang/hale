@@ -195,6 +195,7 @@ pub(in crate::proof::structural) fn seed(
         .or_else(|| transport::derive(ir, target, spec))
         .or_else(|| supply::derive(ir, target, spec))
         .or_else(|| fold::multi(ir, target, spec, order, hints))
+        .or_else(|| masked::initialized(ir, target, spec))
 }
 
 pub(in crate::proof::structural) fn conditional(
@@ -267,6 +268,7 @@ fn attempt(
     // have stalled. Rewriting a producer too early can destroy a shared
     // argument of a larger equation. The auxiliary induction has no
     // access to this worklist.
+    let reset = std::cell::OnceCell::new();
     let mut allow_fold = false;
     let mut reveals = 0;
     while steps.len() < MAX_STEPS {
@@ -322,6 +324,14 @@ fn attempt(
             } else {
                 discover(ir, rule.entry, rule.spec, &mut next).ok()
             };
+            let proof = proof.map(RewriteProof::Universal).or_else(|| {
+                if !preserve || allow_fold {
+                    return None;
+                }
+                let reset = reset.get_or_init(|| spine::remainder(ir, target)).as_ref()?;
+                masked::restricted(ir, reset, rule.entry, rule.spec, &args, &mut fuel)
+                    .map(RewriteProof::Restricted)
+            });
             let Some(proof) = proof else {
                 continue;
             };

@@ -6,7 +6,7 @@ use hale_types::proof::structural::Modular;
 pub(super) const RESIDUE: &str =
     include_str!("../../../../../../../../lean/Verification/Residue.lean");
 
-fn track(v: &Value, m: i64) -> String {
+pub(super) fn track(v: &Value, m: i64) -> String {
     tracked(v, m, false)
 }
 

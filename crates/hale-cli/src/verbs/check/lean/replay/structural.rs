@@ -3,7 +3,7 @@
 //! never an axiom, evaluator result or application-specific proof script.
 use hale_model::proof::structural::{Equations, Op, Sort, Value};
 use hale_types::proof::structural::{
-    BitLaw, Capacity, Comparison, Derivation, Guarded, Lemma, Prefix, Proof, Recovery,
+    BitLaw, Capacity, Comparison, Derivation, Guarded, Lemma, Prefix, Proof, Recovery, RewriteProof,
 };
 use std::{
     cell::RefCell,
@@ -12,11 +12,12 @@ use std::{
 };
 
 mod execution;
-pub(in crate::verbs::check::lean) use execution::calls;
+pub(in crate::verbs::check::lean) use execution::{calls, reaches};
 mod guarded;
 mod modular;
 mod measure;
 mod output;
+pub(in crate::verbs::check::lean) use output::prefix_lemma;
 mod staged;
 mod transport;
 mod supply;
@@ -92,10 +93,20 @@ fn limiting_definitions(c: &Capacity) -> String {
     unfold
 }
 
-fn span(out: &mut String, p: &Proof<'_>, c: &Capacity, name: &str) {
-    let k = c.result;
+pub(in crate::verbs::check::lean) fn map_count(count: &hale_types::proof::structural::MapCount, n: &str) -> String {
+    use hale_types::proof::structural::MapCount;
+    match count {
+        MapCount::Fixed { stride, suffix } => format!("{n} * {stride} + {suffix}"),
+        MapCount::Aligned { phases } => {
+            let width = phases.len();
+            format!("({n} + {}) / {width} * {width}", width - 1)
+        }
+    }
+}
+
+fn span(out: &mut String, p: &Proof<'_>, k: usize, tails: &[Option<usize>], name: &str) {
     writeln!(out, "def {name} : D{k} → Nat").unwrap();
-    for (tag, tail) in c.tails.iter().enumerate() {
+    for (tag, tail) in tails.iter().enumerate() {
         let args = (0..p.program.families[k].variants[tag].1.len())
             .map(|j| if *tail == Some(j) { " rest" } else { " _" })
             .collect::<String>();
@@ -116,7 +127,7 @@ fn capacity(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
     let reference = p.spec.1;
     let t = c.input;
     writeln!(out, "namespace {ns}").unwrap();
-    span(out, p, c, "span");
+    span(out, p, c.result, &c.tails, "span");
     let inputs = &p.program.functions[reference].inputs;
     let vars = (0..inputs.len())
         .map(|i| format!("x{i}"))
@@ -140,11 +151,32 @@ fn capacity(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
         inferred.push_str(" _");
     }
     let unfold = limiting_definitions(c);
-    let transfer = if subject == reference {
+    let mut transfer = if subject == reference {
         String::new()
     } else {
         format!("  rw [← returns_{subject} ({tuple}) trivial]\n")
     };
+    writeln!(transfer, "  unfold entry{subject}").unwrap();
+    // The consumer may change the terminal or discard a suffix. Reuse
+    // the payload relation without asserting equality of the two results.
+    if !p.delivery.is_empty() {
+        writeln!(out, "end {ns}").unwrap();
+        let cell = c.byte_output(p.program).expect("prefix proof requires a stream");
+        output::view(out, ns, c.result, &cell);
+        writeln!(out, "namespace {ns}").unwrap();
+        for (j, step) in p.delivery.iter().enumerate() {
+            let name = format!("kept{j}");
+            prefix_lemma(out, p, step, ordinal, &name);
+            let (vars, args) = measure::binders(&p.program.functions[step.function].inputs);
+            let i = step.function;
+            let a = step.input;
+            writeln!(out, "private theorem shorter{j}{vars} : span (f{i}{args}) ≤ span x{a} := by
+  change stream.span (f{i}{args}) ≤ stream.span x{a}
+  rw [← stream.length, ← stream.length]
+  exact ({name}{args}).length_le").unwrap();
+            writeln!(transfer, "  refine Nat.le_trans (shorter{j}{}) ?_", " _".repeat(step.args.len())).unwrap();
+        }
+    }
     writeln!(
         out,
         "theorem consumes (xs : D{t}) (n : BitVec 64){state} :
@@ -155,8 +187,7 @@ fn capacity(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
   all_goals solve_by_elim [HaleIR.boundStep, Nat.zero_le, Ne.symm]
 theorem referenceBound {binders} :
     span (entry{reference} ({tuple})) ≤ x{n}.toNat := by
-{transfer}  unfold entry{subject}
-  exact consumes _ x{n}{inferred}
+{transfer}  exact consumes _ x{n}{inferred}
 end {ns}"
     )
     .unwrap();
@@ -473,7 +504,11 @@ fn collect_comparison_fns(c: &Comparison, out: &mut BTreeSet<usize>) {
             collect_comparison_fns(a, out);
             collect_comparison_fns(b, out);
         }
-        Comparison::Same | Comparison::Impossible | Comparison::Words | Comparison::Routed(..) => {}
+        Comparison::Same
+        | Comparison::Impossible
+        | Comparison::Words
+        | Comparison::Routed(..)
+        | Comparison::Sum(..) => {}
     }
 }
 
@@ -601,6 +636,10 @@ fn collect_derivation_seeds(derivation: &Derivation, seeds: &mut BTreeSet<usize>
                     }
                 }
             }
+        }
+        Derivation::Congruence { context, lemma, .. } => {
+            collect_value_fns(context, seeds);
+            collect_lemma_fns(lemma, seeds);
         }
         Derivation::Split { lemma, .. } | Derivation::Direct(lemma) => {
             collect_lemma_fns(lemma, seeds);
@@ -782,26 +821,6 @@ impl Replay<'_> {
                     writeln!(out, "namespace {ns}").unwrap();
                     let (a, b) = (step.entry, step.reference);
                     let entry = &self.program.functions[a];
-                    let binders = entry
-                        .inputs
-                        .iter()
-                        .enumerate()
-                        .map(|(n, t)| format!(" (x{n} : {})", sort(*t)))
-                        .collect::<String>();
-                    let args = (0..entry.inputs.len())
-                        .map(|n| format!(" x{n}"))
-                        .collect::<String>();
-                    let evidence = self.cached_equality(a, b, &args).unwrap_or_else(|| {
-                        self.evidence_in(out, &child_ns, a, b, &step.proof, "", depth + 1)
-                    });
-                    writeln!(
-                        out,
-                        "theorem equality{binders} : f{a}{args} = f{b}{args} := by
-  {evidence}
-end {ns}"
-                    )
-                    .unwrap();
-                    self.record_equality(a, b, format!("{child_ns}.equality"));
                     let actual = step
                         .args
                         .iter()
@@ -809,7 +828,42 @@ end {ns}"
                         .collect::<String>();
                     let context = term(&step.context);
                     let ty = sort(entry.result);
-                    let mut equality = format!("({ns}.equality{actual})");
+                    let mut equality = match &step.proof {
+                        RewriteProof::Restricted(lemma) => {
+                            // This induction quantifies a projected register. Apply
+                            // it at this site only. Conversion checks the arguments
+                            // on both ends of the enclosing transitivity step.
+                            let Sort::Data(k) = entry.inputs[0] else {
+                                unreachable!()
+                            };
+                            prove(out, &a.to_string(), k, lemma);
+                            writeln!(out, "end {ns}").unwrap();
+                            format!("({ns}.induction_{a}{actual})")
+                        }
+                        RewriteProof::Universal(proof) => {
+                            let binders = entry
+                                .inputs
+                                .iter()
+                                .enumerate()
+                                .map(|(n, t)| format!(" (x{n} : {})", sort(*t)))
+                                .collect::<String>();
+                            let args = (0..entry.inputs.len())
+                                .map(|n| format!(" x{n}"))
+                                .collect::<String>();
+                            let evidence = self.cached_equality(a, b, &args).unwrap_or_else(|| {
+                                self.evidence_in(out, &child_ns, a, b, proof, "", depth + 1)
+                            });
+                            writeln!(
+                                out,
+                                "theorem equality{binders} : f{a}{args} = f{b}{args} := by
+  {evidence}
+end {ns}"
+                            )
+                            .unwrap();
+                            self.record_equality(a, b, format!("{child_ns}.equality"));
+                            format!("({ns}.equality{actual})")
+                        }
+                    };
                     if step.reverse {
                         equality = format!("(Eq.symm {equality})");
                     }
@@ -915,6 +969,16 @@ end {ns}"
                 let test = split_test(*slot, *value);
                 let args = induction(out, &i.to_string(), family, lemma, &test, defs, guards);
                 format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
+            }
+            Derivation::Congruence {
+                context,
+                hole,
+                lemma,
+            } => {
+                let args = prove(out, &i.to_string(), family, lemma);
+                let ty = sort(*hole);
+                let body = term(context);
+                format!("simpa only [{defs}{extra}] using congrArg (fun x{arity} : {ty} => {body}) (induction_{i} x0{args})")
             }
             Derivation::Direct(lemma) => {
                 let args = prove(out, &i.to_string(), family, lemma);

@@ -1,0 +1,64 @@
+// Each pair stores an instrument number and a reading. Reject a
+// negative instrument number and keep every earlier measurement.
+type Samples { item: Item = Item::End; }
+type Item = enum { End, Next(Int, Samples) };
+type Log { row: Row = Row::Done; }
+type Row = enum { Done, Missing, Invalid, Limit, Reading(Int, Log) };
+
+fn collect(xs: Samples, phase: Int) -> Log {
+    return match xs.item {
+        Item::End -> if phase == 0 { Log { row: Row::Done } }
+        else { Log { row: Row::Missing } },
+        Item::Next(w, rest) -> if phase == 0 {
+            if w < 0 { Log { row: Row::Invalid } } else { collect(rest, 1) }
+        } else { Log { row: Row::Reading(w & 4095, collect(rest, 0)) } },
+    };
+}
+fn allReadings(xs: Samples) -> Log { return collect(xs, 0); }
+
+fn restrict(rows: Log, n: Int) -> Log {
+    return match rows.row {
+        Row::Reading(w, rest) -> if n == 0 { Log { row: Row::Limit } }
+        else { Log { row: Row::Reading(w, restrict(rest, n - 1)) } },
+        Row::Done -> Log { row: Row::Done },
+        Row::Missing -> Log { row: Row::Missing },
+        Row::Invalid -> Log { row: Row::Invalid },
+        Row::Limit -> Log { row: Row::Limit },
+    };
+}
+fn expected(xs: Samples, n: Int) -> Log { return restrict(allReadings(xs), n); }
+
+fn sample(xs: Samples, n: Int, phase: Int) -> Log {
+    return match xs.item {
+        Item::End -> if phase == 0 { Log { row: Row::Done } }
+        else { Log { row: Row::Missing } },
+        Item::Next(w, rest) -> if phase == 0 {
+            if w < 0 { Log { row: Row::Invalid } } else { sample(rest, n, 1) }
+        } else {
+            if n == 0 { Log { row: Row::Limit } }
+            else { Log { row: Row::Reading(w & 4095, sample(rest, n - 1, 0)) } }
+        },
+    };
+}
+fn recording(xs: Samples, n: Int) -> Log { return sample(xs, n, 0); }
+group recorders = { recording };
+claims { readings: require refines(all recorders, expected); }
+
+fn total(xs: Log) -> Int {
+    return match xs.row {
+        Row::Done -> 0,
+        Row::Invalid -> -10,
+        Row::Limit -> -20,
+        Row::Missing -> -30,
+        Row::Reading(w, rest) -> w + total(rest),
+    };
+}
+fn put(w: Int, rest: Samples) -> Samples { return Samples { item: Item::Next(w, rest) }; }
+fn main() {
+    let end = Samples { };
+    let readings = put(7, put(50, put(9, put(100, end))));
+    std::test::assert(total(recording(readings, 2)) == 150, "exactly two readings");
+    std::test::assert(total(recording(put(-4, end), 0)) == -10, "invalid before capacity");
+    std::test::assert(total(recording(put(5, end), 0)) == -30, "missing before capacity");
+    println(total(allReadings(readings)) + total(recording(readings, 1)));
+}

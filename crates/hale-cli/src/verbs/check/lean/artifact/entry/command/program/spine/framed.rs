@@ -29,13 +29,13 @@ pub(super) fn relation(ns: &str) -> String {
     format!("ProcessWrapped artifactBytes {ns}Prior.entry {ns}Prior.terminal {ns}Prior.wrapper {ns}entry")
 }
 
-pub(super) fn retained(p: &Program, c: &Composition, w: &Framed, bytes: &[u8]) -> bool {
+pub(super) fn retained(p: &Program, wrapper: usize, w: &Framed, bytes: &[u8]) -> bool {
     let matches = |i: usize, input: bool| {
         let f = &p.functions[i];
         buffer::record_signature(bytes, &f.name, input, f.inputs.len() - usize::from(input))
             == Some(true)
     };
-    matches(w.worker, true) && matches(w.terminal, false) && matches(c.inner, true)
+    matches(w.worker, true) && matches(w.terminal, false) && matches(wrapper, true)
 }
 
 // Each copy applies to the entire new prefix and its suffix *before*
@@ -124,7 +124,7 @@ pub(super) fn emit(
     out: &mut String,
     p: &Program,
     input: usize,
-    c: &Composition,
+    wrapper: usize,
     w: &Framed,
 ) {
     let middle = w.middle;
@@ -163,7 +163,7 @@ set_option maxRecDepth 32768
 set_option linter.unusedSimpArgs false
 set_option linter.unusedVariables false",
         lean_list(p.functions[w.terminal].name.as_bytes()),
-        lean_list(p.functions[c.inner].name.as_bytes())
+        lean_list(p.functions[wrapper].name.as_bytes())
     )
     .unwrap();
     let mut plans = vec!["readSeed artifactBytes entry terminal".to_owned()];
@@ -320,7 +320,7 @@ theorem _root_.{label}_map (x : D{input}) :
     Wraps artifactBytes entry terminal wrapper (Input.image x) (Output.image (f{} x)) := by
   refine .wrap wrapperAction ({label}_start x) ?_
 {}",
-        c.inner, prefix.steps
+        wrapper, prefix.steps
     )
     .unwrap();
 }

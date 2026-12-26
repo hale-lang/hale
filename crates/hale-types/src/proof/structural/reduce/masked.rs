@@ -2,6 +2,75 @@
 //! A successful result carries the equality back to every original test.
 use super::*;
 
+// A private recursive comparison can be false on an arbitrary
+// register but true on every call from these wrappers. Quantify the
+// invariant as a masked parameter. Every recursive step must still
+// match that parameter, and replay specializes it to the actual seed.
+pub(super) fn restricted(
+    ir: &Program,
+    reset: &spine::Remainder<'_>,
+    target: usize,
+    spec: usize,
+    args: &[Value],
+    fuel: &mut usize,
+) -> Option<Lemma> {
+    if target != reset.worker || args != reset.start {
+        return None;
+    }
+    let f = &ir.functions[target];
+    let g = &ir.functions[spec];
+    let [Sort::Data(family), ..] = f.inputs.as_slice() else {
+        return None;
+    };
+    if f.inputs != g.inputs || f.result != g.result {
+        return None;
+    }
+    let k = reset.register;
+    let Lit(seed) = args[k] else { return None };
+    // A numeric upper bound is only a proposed mask. Check the
+    // specialization bit for bit, including sparse masks.
+    let mask = reset.upper;
+    if seed & mask != seed {
+        return None;
+    }
+    let mut slots = (0..args.len()).map(Slot).collect::<Vec<_>>();
+    slots[k] = Binary(Op::BitAnd, Slot(k).into(), Lit(mask).into());
+    let mut lemma = Lemma {
+        left: Apply(target, slots.clone()),
+        right: Apply(spec, slots),
+        params: f
+            .inputs
+            .iter()
+            .copied()
+            .enumerate()
+            .skip(1)
+            .map(|(j, t)| (t, Slot(j)))
+            .collect(),
+        guarded: vec![],
+        bits: vec![],
+    };
+    induct_using(ir, *family, &mut lemma, fuel, true, |_, _, _| Ok(None))
+        .ok()?
+        .then_some(lemma)
+}
+
+pub(super) fn initialized(ir: &Program, target: usize, spec: usize) -> Option<Derivation> {
+    let reset = spine::remainder(ir, target)?;
+    let mut fuel = NORMALIZATION;
+    let normal = normal(ir, target, spec, &mut fuel).ok()?;
+    let (Apply(a, args), Apply(b, other)) = (normal.left, normal.right) else {
+        return None;
+    };
+    if args != other || args.first() != Some(&Slot(0)) {
+        return None;
+    }
+    let mut lemma = restricted(ir, &reset, a, b, &args, &mut fuel)?;
+    for ((_, argument), value) in lemma.params.iter_mut().zip(args.into_iter().skip(1)) {
+        *argument = value;
+    }
+    Some(Derivation::Direct(lemma))
+}
+
 /// A router can branch on several disjoint fields without ever writing
 /// their union. Candidate windows must still pass all bit equalities,
 /// including every use of the same word in the selected arguments.

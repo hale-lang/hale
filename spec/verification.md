@@ -3243,9 +3243,93 @@ The generated `selected_K` definitions state the inferred predicates
 over the same inductive types as the source equations. In the presence
 of remaining input premises, `HaleIR.EquationsN.conditionalReady`
 states those implications for every member and the reference. This
-is an auxiliary theorem in the generated package. It supplies no
-unconditional `word_fit` evidence. Closing all premises at the public
-reference permits the usual `_bytes` root.
+is a conditional theorem in the generated package. Closing all premises
+at the public reference permits the usual unconditional `_bytes` root.
+
+When the full set of remaining premises can be represented as byte
+predicates, `sequence_bounds[].conditional_word_fit` identifies that
+existing theorem, its adapter and the ordered `requires` list. Each
+`argument` is the zero-based position in the public signature.
+`byte` requires the word's unsigned value to be below 256.
+`exact_words` requires that bound for every word in the lossless
+output view of the argument. `selected_K` applies the named predicate
+in the claim's equation namespace to that argument. Its constructor
+equations specify exactly which fields are constrained and how the
+predicate recurses. The index K is local to that projection.
+
+Ingestion reconstructs every implication against the compiled reference
+signature. It checks the complete argument and premise vectors on each
+member and the reference, as well as the original adapter and producer
+dependencies. The entry is mutually exclusive with `word_fit`. A premise
+outside these forms leaves the implication in the Lean package without
+a conditional inventory entry. No model or linked claim is added.
+A caller using `Ready.write` must still establish the listed predicates
+and a fitting destination.
+
+When a complete Wasm32 recursive binding also carries the capacity,
+`artifact.byte_transfers` can identify a `c_N_fF_publish` theorem for
+that member. Ingestion checks the member execution and the publication
+against the same reference call. Publication requires `Fits 32` for
+the caller's span, offset and unsigned budget. With `word_fit`, the
+compiler discharges the byte requirement on every input. Otherwise
+the caller must also prove all `conditional_word_fit` predicates.
+Under those premises `Written` recovers the result
+from the emitted bytes and the full terminal, including a failure after
+a valid prefix. It preserves every address outside the written prefix.
+This contract applies to the caller's memory adapter. The backend still
+owes input mapping, writable ownership, disjointness from live inputs
+and agreement of actual stores, count and terminal. Supplemental roots
+do not contribute another linked claim.
+
+A transfer can include `source_calls` for enclosing projected routines.
+Each path lists function indices from the outermost routine to the
+direct caller. A `c_N_fF_via_C` root quantifies over all inputs of C.
+`Makes` proves that evaluating C reaches F with the indicated values.
+The publication theorem applies to those values, retaining its original
+premises. `Runs` supplies C's result with the reader's reference result
+substituted at that occurrence. Ingestion reconstructs the arguments
+and the surrounding expression from the imported definitions.
+
+Discovery follows straight-line applications with one direct reader
+use, a computed first argument and a forwarded room argument. An outer
+wrapper must call the next routine in tail position. The search considers
+up to 16 levels and 16 uses per binding. Branch-dependent calls receive
+no such unconditional assertion. These observations have `scope: source`.
+The outer routine, its input producer and postprocessing still require
+their own target proofs.
+
+A source call may have a `prepared` entry for a producer P passed as
+the reader's first argument. This requires a single byte premise on
+that argument. The compiler starts with the reader's field demands,
+infers any additional fields needed in P, and proves the required
+predicate over P's output for all its inputs. For selected fields,
+structural induction projects the stronger invariant to the reader's
+predicate. This projection currently supports word and recursive fields.
+For the output family, the predicate is exact byte fit of the word list.
+
+The `c_N_fF_via_C_prepared` theorem applies this proof to the actual
+arguments at the call. It preserves the destination and room condition.
+Ingestion checks P's identity, the universal producer theorem and the
+specialized conclusion against the original publication. An unknown
+producer, a remaining producer premise or an unsupported projection
+leaves the original conditional publication intact. This is still
+publication of F's result before C's postprocessing.
+
+An optional `prepared.delivery` root extends the observation to C's
+own result. It proves that C returns a prefix of the reader's word list
+and publishes C's count, terminal and payload under the same destination
+condition. A header error can drop all bytes. A checksum failure can
+return a different terminal after an unchanged prefix. Publication uses
+the original memory and requires no intermediate write.
+
+The compiler checks every arm along the path from the reader result
+through enclosing calls. A step can return its input, choose a terminal,
+or emit the unchanged head and recurse on that input's tail with new
+registers. The proof checks both arms of a conditional. Substitution of a
+different payload leaves this prefix obligation open, preserving any
+proofs of the inner publication and execution. Ingestion checks the
+prefix and final publication against the enclosing call and the
+reader's actual arguments. These roots remain source evidence.
 
 In `plan_ranges.hl`, `expand` requires byte-valued `Literal` fields and
 passes unrestricted `Copy` distances to the window and lookup checks.
@@ -3501,6 +3585,17 @@ cursor. Its first argument must still be a proper constructor child.
 For counterexamples each input is constructed at its own declared type.
 Only evaluations of both original calls on the same closed tuple
 can refute the law.
+
+With `--lean-derive`, the two results can enclose the traversals
+in identical constructors. The compiler unfolds nonrecursive helpers
+and checks each family, tag and field count. Exactly one field may
+differ at each level. All sibling fields must agree by conversion.
+The compiler proves equality of the two calls in the differing field
+by induction and applies `congrArg` to rebuild the entire result.
+A parameter used only in an enclosing field stays arbitrary there.
+Every input to either inner call retains its type and its original
+position at specialization. Changing a tag, a sibling or a recursive
+argument requires a new proof of the full equality.
 
 In `tests/lean/verification/history.hl` a span requests one byte per
 step from a newest-first history. Each read requires a distance from
@@ -7847,7 +7942,32 @@ stage signatures. A missing helper or an unverified operation supplies
 no universal binding. All intermediate images must stay live and
 immutable while used.
 
-A writer that carries words through recursion records a `prior.frame`.
+With `--lean-derive`, an initialized reader with a single forwarded
+capacity can also acquire a `reader_comparison` on its binding. The
+reference must apply the declared observer to a full reader on the
+same input and the unchanged public capacity. Both readers must have
+the same input and result families. The compiler checks the full
+reader's independent initialization, retained worker signature, phases,
+layout and copier using the same transition rules as the bounded reader.
+
+For each input and word budget the additional theorem gives both
+`Processes` results. The first is the full reader's image. The second
+is the image obtained by applying the projected observer to that
+reader's value at the same budget, with span at most the unsigned
+budget. The observer therefore determines the treatment of partial
+output and every terminal. Ingestion checks both direct dependencies,
+the observer and adapter applications in the reference, the argument
+vectors, images and the type of the combined theorem. This is additional
+evidence for the same claim. A missing full reader symbol leaves the
+bounded entry proof available. A decoded transition that disagrees with
+the proposed comparison fails replay.
+
+The comparison concerns independent calls under the entry assumptions.
+It provides no invocation of a linked observer, no requirement to store
+both outputs simultaneously and no equality of unrelated side effects.
+
+A writer that carries words through recursion records a `frame`
+on its own binding or a `prior.frame` when followed by a reader.
 It identifies the projected worker and terminal helper, their retained
 symbols and the complete vector of initial words. The worker consumes
 the immediate child and supplies its full successor vector. Each leaf
@@ -7859,7 +7979,41 @@ provides no theorem for arbitrary flags at a private entry.
 
 `Seeds` and `Folds` connect the emitted words, their order, the whole
 suffix and every intermediate and final copy to the decoded functions.
-`Wraps` checks a retained writer initializer. `ProcessWrapped` passes its
+`Wraps` checks a retained writer initializer. A
+`wrapped-recursive-image` binding compares the complete output of this
+entry to the projected reference for every finite input. Its public
+symbol has one input. The worker named inside `frame` also receives
+the recorded words. Ingestion requires the wrapper call, the worker's
+terminal call, the initial vector and the copy proof for the result.
+This binding observes the writer directly and supplies no decoder,
+caller or physical byte-buffer guarantee.
+
+An opt-in `writer_size` on the structural projection gives a
+natural-number equality for the entire result. If all recursive arms
+emit the same number of cells and all leaves have the same span, the
+size is `inputSpan * per_element + overhead`. Each input step consumes
+the immediate child. The overhead includes the initial prefix, terminal
+helper and any additional leaf cells. Deep copies contribute no new
+logical elements. A nonuniform traversal retains its original refinement
+without this equality.
+
+The compiler checks the equation by induction on the projected function
+and transfers it to the reference through the proved member equality.
+The model's byte adapter applies at this exact size. With `byte_fit`
+true the proof supplies `Ready`, including the range of every word. With
+`byte_fit` false it supplies only `Provides`, which requires byte fit
+before publishing. The destination still has to satisfy `Fits`.
+The count never wraps at a word or address boundary.
+
+A retained direct writer can carry the same size theorem as an
+additional conjunct of its existing binding. Ingestion checks the
+constructor equations for both spans and the output words, the selected
+member and reference, the coefficients and the precise adapter contract.
+The model theorem alone gives no target credit. The number of emitted
+cells does not bound the cost of intermediate copies or certify stores
+into caller memory.
+
+`ProcessWrapped` passes its
 exact output to `Processes` for the reader. This composition assumes
 that the caller selects those entries and preserves the intermediate
 image. If the source constructs a prefix directly in the caller,

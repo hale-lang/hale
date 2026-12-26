@@ -2,6 +2,11 @@
 //! whole printed word can be right even when a decoded input is wrong.
 use super::*;
 
+#[path = "wasm_structural/writers.rs"]
+mod writers;
+#[path = "wasm_structural/comparison.rs"]
+mod comparison;
+
 fn available() -> bool {
     // Match the compiler's lookup on distributions with only lld-18.
     lake().is_some()
@@ -459,6 +464,9 @@ fn literal_run_keeps_capacity_universal() {
     assert_eq!(b["initial_words"], serde_json::json!([0, 0]));
     assert_eq!(a["entries"][0]["arity"], 4);
     assert_eq!(b["capacity"], "c_0_capacity");
+    let peer = &b["reader_comparison"];
+    assert_eq!(peer["symbol"], "read");
+    assert_eq!(peer["initial_words"], serde_json::json!([0, 0]));
     audit_results(&dir, "app.wasm", &m, "checked", None);
     let mut altered = m.clone();
     altered["artifact"]["bindings"][0]["capacity"] = serde_json::json!("c_2_capacity");
@@ -724,6 +732,20 @@ fn main() {{
             let b = &m["artifact"]["bindings"][0];
             assert_eq!(b["symbol"], "packed");
             assert_eq!(b["initial_words"], serde_json::json!([0, 0, 0, 0]));
+            let bound = &m["structural_projections"][0]["reader_bound"];
+            assert_eq!(bound["input_per_output"], 4);
+            assert_eq!(bound["theorem"], "c_0_consumption");
+            assert_eq!(b["reader_bound"], bound["theorem"]);
+            let mut wrong = m.clone();
+            wrong["structural_projections"][0]["reader_bound"]["input_per_output"] =
+                serde_json::json!(5);
+            audit_results(
+                &dir,
+                "app.wasm",
+                &wrong,
+                "wrong_consumption",
+                Some("could not confirm linked reference or structural observations"),
+            );
             // This valid command never takes the corrupt branch. Change
             // only the worker's corrupt result to the truncated tag.
             let bytes = fs::read(dir.join("app.wasm")).unwrap();
@@ -906,6 +928,24 @@ fn main() {{
             // signature. Neither round-trip wrapper has a linked entry.
             observed_command(&dir, 24, 1, &[1], &[0]);
             retained_round_trip(&dir, "optimized");
+            let mut m = manifest(&dir);
+            let a = &m["artifact"];
+            assert_eq!(a["bindings"][0]["map_size"], "c_0_map_size");
+            let optimized = &a["partial_groups"][0]["members"][0];
+            assert_eq!(optimized["map_size"], "c_1_map_size");
+            let projections = &m["structural_projections"];
+            assert_eq!(projections[0]["map_size"]["overhead"], 0);
+            assert_eq!(projections[1]["map_size"]["overhead"], 1);
+            // Dropping the final end-of-block token leaves the same
+            // decoder, input, and command. Recheck the actual bound.
+            m["structural_projections"][1]["map_size"]["overhead"] = serde_json::json!(0);
+            audit_results(
+                &dir,
+                "app.wasm",
+                &m,
+                "dropped_marker",
+                Some("could not confirm linked reference or structural observations"),
+            );
             reject_swapped_image(&dir);
             let path = dir.join("app.wasm");
             let mut module = fs::read(&path).unwrap();
@@ -1328,6 +1368,22 @@ fn main() {{
     assert_eq!(stream["forwarded_words"], 2);
     assert_eq!(stream["state"]["arity"], 1);
     assert!(stream["state"].get("word").is_none());
+    // The linked reader sees the parser output, even for inputs where
+    // the outer delivery function selects a header error instead.
+    let transfer = &m["artifact"]["byte_transfers"][0];
+    assert_eq!(transfer["binding"], stream["theorem"]);
+    let uses = transfer["source_calls"].as_array().unwrap();
+    assert_eq!(uses.len(), 2);
+    assert!(uses.iter().all(|s| s["scope"] == "source"));
+    // The reader law still takes arbitrary plans. At these two uses
+    // the parser itself supplies the required literal invariant.
+    assert_eq!(transfer["requires"][0], "conditional_word_fit");
+    for site in uses {
+        assert_eq!(site["prepared"]["requires"], serde_json::json!(["address_and_room_fit"]));
+        assert_eq!(site["prepared"]["producer"], uses[0]["prepared"]["producer"]);
+        assert!(site["prepared"]["delivery"].is_string());
+    }
+    assert!(uses.iter().any(|s| s["path"].as_array().unwrap().len() == 2));
 
     // An empty-name custom section leaves execution unchanged. Count
     // all of its bytes, even though the proof never reads its payload.
@@ -2294,14 +2350,15 @@ fn wrong_state_update_fails_even_if_only_the_first_level_is_printed() {
     );
 }
 
+const WRITER_SUMS: [u8; 17] = [
+    0x42, 0xf1, 0xff, 3, 0x81, 0x22, 2, 0x20, 2, 0x20, 3, 0x7c, 0x42, 0xf1, 0xff, 3, 0x81,
+];
+
 // Check the writer separately from its composition with the reader.
 // A change invisible to the command can still alter the next registers.
 fn check_stored_writer(dir: &Path) {
     let path = dir.join("app.wasm");
     let original = fs::read(&path).unwrap();
-    let sums = [
-        0x42, 0xf1, 0xff, 3, 0x81, 0x22, 2, 0x20, 2, 0x20, 3, 0x7c, 0x42, 0xf1, 0xff, 3, 0x81,
-    ];
     let scan = [
         0x21, 5, 0x20, 0, 0x10, 0xa7, 0x80, 0x80, 0x80, 0, 0x20, 0, 0x20, 1, 0x42, 0, 0x42, 0,
         0x42, 0, 0x42, 1, 0x42, 0, 0x10,
@@ -2318,9 +2375,9 @@ fn check_stored_writer(dir: &Path) {
             10,
             0x51,
         ),
-        ("modulus", &sums, 1, 0xf0),
-        ("unsigned", &sums, 4, 0x82),
-        ("swap", &sums, 10, 2),
+        ("modulus", &WRITER_SUMS, 1, 0xf0),
+        ("unsigned", &WRITER_SUMS, 4, 0x82),
+        ("swap", &WRITER_SUMS, 10, 2),
         (
             "child",
             &[
@@ -2572,6 +2629,8 @@ fn stored_compositions_keep_all_original_laws_and_capacity_slots() {
     assert_eq!(a["coverage"]["whole_program"], false);
     let rows = a["bindings"].as_array().unwrap();
     assert_eq!(rows.len(), 4);
+    let transfers = a["byte_transfers"].as_array().unwrap();
+    assert_eq!(transfers.len(), 2);
     for (n, (name, arity)) in [("corrupt", 1), ("scan", 6), ("stream", 7), ("stream", 7)]
         .into_iter()
         .enumerate()
@@ -2580,6 +2639,10 @@ fn stored_compositions_keep_all_original_laws_and_capacity_slots() {
         assert_eq!(rows[n]["symbol"], name);
         assert_eq!(a["entries"][n]["arity"], arity);
         if n >= 2 {
+            let t = &transfers[n - 2];
+            assert_eq!(t["ordinal"], n);
+            assert_eq!(t["binding"], rows[n]["theorem"]);
+            assert_eq!(t["requires"], serde_json::json!(["address_and_room_fit"]));
             assert_eq!(rows[n]["capacity"], format!("c_{n}_capacity"));
             assert_eq!(rows[n]["initial_offset"], 0);
             assert_eq!(rows[n]["forwarded_words"], 1);
@@ -2739,6 +2802,10 @@ fn stored_reader_checks_checksum_and_trailing_capacity_for_arbitrary_streams() {
     assert_eq!(b["initial_offset"], 0);
     assert_eq!(b["initial_words"], serde_json::json!([0, 0, 0, 1, 0]));
     assert_eq!(b["capacity"], "c_0_capacity");
+    let peer = &b["reader_comparison"];
+    assert_eq!(peer["symbol"], "scan");
+    assert_eq!(peer["initial_words"], serde_json::json!([0, 0, 0, 1, 0]));
+    assert_ne!(peer["worker"], b["structural_worker"]);
     audit_results(&dir, "app.wasm", &m, "stored_checked", None);
     check_stored_writer(&dir);
 

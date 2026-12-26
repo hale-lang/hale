@@ -2,10 +2,14 @@
 //! main nor a closed source request is required or used as a premise.
 mod accumulator;
 mod builder;
+mod caller;
+mod delivery;
+mod comparison;
 mod component;
 mod framed;
 mod lookup;
 mod machine;
+mod publication;
 mod stream;
 mod update;
 use super::*;
@@ -196,6 +200,7 @@ fn candidate(bytes: &[u8], name: &str) -> bool {
 enum ProofPlan {
     Direct(Vec<Row>),
     Composed(spine::Composition),
+    Wrapped(spine::Framed),
     Initialized(spine::Machine),
     Accumulating(spine::Accumulator),
 }
@@ -220,7 +225,7 @@ impl ProofPlan {
                 }
             }
             if let spine::Producer::Framed(w) = &c.first {
-                if !framed::retained(p, &c, w, bytes) {
+                if !framed::retained(p, c.inner, w, bytes) {
                     return None;
                 }
             }
@@ -236,9 +241,20 @@ impl ProofPlan {
                     .then_some(Self::Accumulating(a));
             }
         }
-        let m = spine::machine(p, i)?;
-        candidate(bytes, &p.functions[m.worker].name).then_some(Self::Initialized(m))
+        if let Some(m) = spine::machine(p, i) {
+            return candidate(bytes, &p.functions[m.worker].name).then_some(Self::Initialized(m));
+        }
+        let w = spine::framed_writer(p, i)?;
+        framed::retained(p, i, &w, bytes).then_some(Self::Wrapped(w))
     }
+}
+
+fn frame_binding(p: &Program, w: &spine::Framed) -> serde_json::Value {
+    json!({
+        "worker":w.worker, "symbol":p.functions[w.worker].name,
+        "terminal":w.terminal, "terminal_symbol":p.functions[w.terminal].name,
+        "initial_words":w.initial
+    })
 }
 
 fn copier(p: &Program, j: usize) -> String {
@@ -259,6 +275,7 @@ fn images(text: &mut String, p: &Program, k: usize, j: usize, prior: bool) {
 
 #[derive(Default)]
 pub(in super::super::super) struct Components {
+    pub byte_transfers: Vec<serde_json::Value>,
     pub partial_groups: Vec<serde_json::Value>,
     pub words: Vec<serde_json::Value>,
     pub updates: Vec<serde_json::Value>,
@@ -266,7 +283,10 @@ pub(in super::super::super) struct Components {
 
 impl Components {
     pub fn is_empty(&self) -> bool {
-        self.words.is_empty() && self.updates.is_empty() && self.partial_groups.is_empty()
+        self.words.is_empty()
+            && self.updates.is_empty()
+            && self.partial_groups.is_empty()
+            && self.byte_transfers.is_empty()
     }
 }
 
@@ -403,6 +423,16 @@ pub(in super::super::super) fn emit(
                         }
                     }
                 }
+                ProofPlan::Wrapped(_) => {
+                    machine::library(text);
+                    framed::library(text);
+                    let ns = format!("LinkedMap{n}_{f}");
+                    (
+                        *i,
+                        1,
+                        format!("Wraps artifactBytes {ns}.entry {ns}.terminal {ns}.wrapper"),
+                    )
+                }
                 ProofPlan::Initialized(m) => {
                     machine::library(text);
                     (
@@ -455,11 +485,7 @@ pub(in super::super::super) fn emit(
                 }
                 binding["prior"] = json!({"structural_worker":c.inner,"symbol":program.functions[c.inner].name,"copier":self::copier(program,c.middle)});
                 if let spine::Producer::Framed(w) = &c.first {
-                    binding["prior"]["frame"] = json!({
-                        "worker":w.worker, "symbol":program.functions[w.worker].name,
-                        "terminal":w.terminal, "terminal_symbol":program.functions[w.terminal].name,
-                        "initial_words":w.initial
-                    });
+                    binding["prior"]["frame"] = frame_binding(program, w);
                     if w.inline {
                         binding["prior"]["frame"]["reader_symbol"] = json!(reader_name);
                     }
@@ -475,6 +501,10 @@ pub(in super::super::super) fn emit(
                 binding["observation"] = json!("accumulating-recursive-image");
                 binding["forwarded_words"] = json!(forwarded);
                 binding["query"] = json!({"index":a.query,"symbol":program.functions[a.query].name,"argument":a.key,"theorem":format!("{label}_query")});
+            }
+            if let ProofPlan::Wrapped(w) = &plan {
+                binding["observation"] = json!("wrapped-recursive-image");
+                binding["frame"] = frame_binding(program, w);
             }
             if let ProofPlan::Initialized(m) = &plan {
                 binding["observation"] = json!("initialized-recursive-image");
@@ -510,6 +540,38 @@ pub(in super::super::super) fn emit(
                 limit = format!(" ∧\n    span (f{reference} x{args}) ≤ x{}.toNat", c.budget);
                 establish = format!("  refine ⟨?_, {capacity}{suffix} x{args}⟩\n");
             }
+            if let Some(w) = proof.expansion.as_ref().filter(|w| {
+                w.member == *i && unbound.is_empty() && matches!(plan, ProofPlan::Wrapped(_))
+            }) {
+                let root = format!("c_{n}_size");
+                let contract = if w.bytes { "Ready" } else { "Provides" };
+                let size = format!("inputSpan x * {} + {}", w.stride, w.overhead());
+                binding["writer_size"] = json!(root);
+                limit = format!(" ∧\n    span (f{reference} x) = {size} ∧\n    HaleIR.Structural.Output.{contract} source (.r{i} x) stream (f{reference} x) ({size})");
+                establish = format!("  refine ⟨?_, {root} x⟩\n");
+            }
+            if let Some(c) = proof.consumption.as_ref().filter(|c| {
+                c.member == *i && unbound.is_empty() && matches!(plan, ProofPlan::Initialized(_))
+            }) {
+                let root = format!("c_{n}_consumption");
+                let size = format!("inputSpan x / {}", c.stride);
+                binding["reader_bound"] = json!(root);
+                limit = format!(" ∧\n    span (f{reference} x) ≤ {size} ∧\n    HaleIR.Structural.Output.Provides source (.r{i} x) stream (f{reference} x) ({size})");
+                establish = format!("  refine ⟨?_, {root} x⟩\n");
+            }
+            if let Some(m) = &proof.map_size {
+                let root = format!("c_{n}_map_size");
+                binding["map_size"] = json!(root);
+                let count = replay::map_count(&m.count, "inputSpan x");
+                limit = format!(" ∧\n    span (f{reference} x{args}) = {count}");
+                establish = format!("  refine ⟨?_, ({root} x{args}).1⟩\n");
+            }
+            let comparison = match (&plan, &proof.observed_reader) {
+                (ProofPlan::Initialized(m), Some(r)) if unbound.is_empty() => {
+                    comparison::bind(&mut binding, &label, program, m, r, bytes)
+                }
+                _ => None,
+            };
             let evidence = crate::verbs::lean_evidence::label("spine", &json!([binding, entry]));
             let member = ".2".repeat(position);
             writeln!(
@@ -544,7 +606,9 @@ pub(in super::super::super) fn emit(
                         self::worker(&before, text, program, k, c.inner, rs)
                     }
                     spine::Producer::Writer(w) => builder::emit(&before, text, program, k, c, w),
-                    spine::Producer::Framed(w) => framed::emit(&before, text, program, k, c, w),
+                    spine::Producer::Framed(w) => {
+                        framed::emit(&before, text, program, k, c.inner, w)
+                    }
                 }
                 writeln!(text, "end Prior").unwrap();
                 (c.middle, "Prior.")
@@ -552,9 +616,15 @@ pub(in super::super::super) fn emit(
                 (k, "")
             };
             images(text, program, start, j, !subject.is_empty());
+            // The public call is the wrapper. The entry in Wraps is
+            // the recursive worker, with its own register vector.
+            let (body, words) = match &plan {
+                ProofPlan::Wrapped(w) => (&program.functions[w.worker].name, w.initial.len()),
+                _ => (reader_name, control),
+            };
             let target_entry = format!(
-                "⟨{},{},{},{},{control}⟩",
-                lean_list(reader_name.as_bytes()),
+                "⟨{},{},{},{},{words}⟩",
+                lean_list(body.as_bytes()),
                 lean_list(copier.as_bytes()),
                 layout(program, start),
                 layout(program, j)
@@ -565,6 +635,7 @@ pub(in super::super::super) fn emit(
             match &plan {
                 ProofPlan::Accumulating(a) => accumulator::emit(&label, text, program, k, *i, a),
                 ProofPlan::Direct(rows) => self::worker(&label, text, program, k, *i, rows),
+                ProofPlan::Wrapped(w) => framed::emit(&label, text, program, k, *i, w),
                 ProofPlan::Composed(c) => {
                     let after = format!("{label}_last");
                     match &c.second {
@@ -633,19 +704,38 @@ pub(in super::super::super) fn emit(
             } else {
                 String::new()
             };
+            let run = format!("HaleWasm.Heap.Spine.{relation} ({ns}.{subject}Input.image x){held} ({ns}.Output.image (f{reference} x{args}))");
             writeln!(
                 text,
                 "end {ns}
 open HaleIR.Equations{n} {ns} in
 theorem {root} (x : D{k}){bind} :
-    HaleWasm.Heap.Spine.{relation} ({ns}.{subject}Input.image x){held} ({ns}.Output.image (f{reference} x{args})){limit} := by
+    {run}{limit} := by
 {establish}  have same : f{i} x{args} = f{reference} x{args} := c_{n}.2.2{member}.1 {input} trivial
   rw [← same]
   exact {label}_map x{args}"
             )
             .unwrap();
+            if let Some(r) = comparison {
+                comparison::emit(
+                    text,
+                    &mut decoded,
+                    program,
+                    k,
+                    j,
+                    n,
+                    &label,
+                    &ns,
+                    r,
+                    &relation,
+                );
+            }
             entries.push(entry);
             if unbound.is_empty() {
+                publication::emit(
+                    text, &mut helpers.byte_transfers, proof, n, position, &binding,
+                    &run,
+                );
                 bindings.push(binding);
             } else {
                 members.push(binding);

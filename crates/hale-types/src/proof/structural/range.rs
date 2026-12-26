@@ -111,6 +111,16 @@ fn exclusion(guards: &[Option<Guard<'_>>], v: &Value, k: i64) -> Option<Exclusio
     })
 }
 
+pub(super) fn simple(v: &Value) -> Option<Bound> {
+    use Value::*;
+    match v {
+        Lit(0..=255) => Some(Bound::Literal),
+        Binary(Op::BitAnd, _, b) if matches!(**b, Lit(0..=255)) => Some(Bound::MaskRight),
+        Binary(Op::BitAnd, a, _) if matches!(**a, Lit(0..=255)) => Some(Bound::MaskLeft),
+        _ => None,
+    }
+}
+
 fn primitive(
     v: &Value,
     proved: &Proved,
@@ -119,9 +129,6 @@ fn primitive(
 ) -> Option<Bound> {
     use Value::*;
     match v {
-        Lit(0..=255) => Some(Bound::Literal),
-        Binary(Op::BitAnd, _, b) if matches!(**b, Lit(0..=255)) => Some(Bound::MaskRight),
-        Binary(Op::BitAnd, a, _) if matches!(**a, Lit(0..=255)) => Some(Bound::MaskLeft),
         Apply(i, _) => {
             let Domain::Word { exception } = proved.get(i)?.0.domain else {
                 return None;
@@ -133,7 +140,7 @@ fn primitive(
             dependencies.insert(*i);
             Some(Bound::Helper(guard))
         }
-        _ => None,
+        _ => simple(v),
     }
 }
 
@@ -255,10 +262,65 @@ impl<'a> Context<'a> {
 }
 
 pub(super) fn discover(proof: &Proof<'_>) -> Option<Plan> {
+    prove(proof, &proof.order, proof.spec.1, None)
+}
+
+/// A producer may need a stronger invariant internally. Re-run the same
+/// field-demand analysis in its own scope. A result can discharge the
+/// reader's premise only when it requires no new inputs.
+pub fn producer(proof: &Proof<'_>, order: &[usize], entry: usize) -> Option<Plan> {
+    use indexed::Requirement;
+    let consumer = proof.bytes.as_ref()?.transport.as_ref()?;
+    let reference = proof.spec.1;
+    if consumer.inputs != [0]
+        || consumer.contracts.inputs.get(&(reference, 0)) != Some(&Requirement::Selected)
+        || !order.contains(&entry)
+        || proof.program.functions.get(entry)?.result != Sort::Data(proof.family)
+    {
+        return None;
+    }
+    let family = proof.family;
+    let exact = proof.capacity.as_ref()?.result == family;
+    if !exact {
+        // Only project recursive children and scalar fields. A nested
+        // consumer predicate would need its own implication proof.
+        for &(tag, j) in consumer.fields.get(&family)? {
+            let ty = proof.program.families[family].variants[tag].1[j];
+            if matches!(ty,Sort::Data(k) if k != family) {
+                return None;
+            }
+        }
+    }
+    let result = prove(proof, order, entry, Some(consumer))?;
+    if !result.unconditional() {
+        return None;
+    }
+    if !exact {
+        let supplied = result.transport.as_ref()?;
+        // Extra fields are harmless. Do not silently change an existing
+        // field from a byte to a bit or a signed range (or vice versa).
+        for &(tag, j) in consumer.fields.get(&family)? {
+            let key = (family, tag, j);
+            if supplied.bits.contains(&key) != consumer.bits.contains(&key)
+                || supplied.contracts.fields.get(&key) != consumer.contracts.fields.get(&key)
+            {
+                return None;
+            }
+        }
+    }
+    Some(result)
+}
+
+fn prove(
+    proof: &Proof<'_>,
+    order: &[usize],
+    reference: usize,
+    seed: Option<&Transport>,
+) -> Option<Plan> {
     let result = proof.capacity.as_ref()?.result;
     let cell = proof.capacity.as_ref()?.byte_output(proof.program)?;
     let mut proved = BTreeMap::new();
-    for &owner in &proof.order {
+    for &owner in order {
         let f = &proof.program.functions[owner];
         if f.result != Sort::Data(result) && f.result != Sort::Word {
             continue;
@@ -310,7 +372,6 @@ pub(super) fn discover(proof: &Proof<'_>) -> Option<Plan> {
             }
         }
     }
-    let reference = proof.spec.1;
     let (transport, mut selected) = if matches!(
         proved.get(&reference).map(|(summary, _)| summary.domain),
         Some(Domain::Stream {
@@ -319,13 +380,13 @@ pub(super) fn discover(proof: &Proof<'_>) -> Option<Plan> {
     ) {
         (None, BTreeSet::from([reference]))
     } else {
-        let (transfer, scalars) = transport::discover(proof, &proved)?;
+        let (transfer, scalars) = transport::discover(proof, &proved, order, reference, seed)?;
         (Some(transfer), scalars)
     };
     // Emit only summaries actually used by the result. Unrelated
     // helpers and calls buried in guards cannot affect this proof.
     let mut steps = Vec::new();
-    for i in proof.order.iter().rev() {
+    for i in order.iter().rev() {
         if !selected.contains(i) {
             continue;
         }
