@@ -451,6 +451,20 @@ structure FloatCell where
   slotReads : List Int
   writes : List (Int × Nat)
 
+/-- A word that is a number with its fraction dropped, where that number
+    is the code's sum of `count` draws' values, scaled and offset: the
+    scale, the offset, the tree of the sum and each draw's value as a
+    function of it. Each value added has to read one draw. -/
+def floatPrint (f : Floats) (word : Sym) (count : Nat) :
+    Option (Fv × Fv × HaleRaster.Float.Shape × List Fv) := do
+  let .fresh name := fold word | none
+  let printed ← f.dropped.lookup name
+  let .add (.mul total scale) offset := printed | none
+  guard (scale.draws.isEmpty && offset.draws.isEmpty)
+  let (sum, leaves) ← shapeOf total
+  let shades ← (List.range count).mapM fun k => leaves.lookup k
+  return (scale, offset, sum, shades)
+
 /-- Read the cell at `enter`, which ends in the print of a number with
     its fraction dropped: the code's sum of its draws' values, scaled
     and offset. Each value added has to read one draw. Which draws the
@@ -464,12 +478,7 @@ def floatCell (a : Arch) (im : Image) (draw : Int) (bound count : Nat)
   let .image format := fold (s.get a.first) | none
   guard (format ≥ 0 && im.formats.contains format.toNat && a.ready s && s.sp == depth)
   let word ← a.printed s
-  let .fresh name := fold word | none
-  let printed ← f.dropped.lookup name
-  let .add (.mul total scale) offset := printed | none
-  guard (scale.draws.isEmpty && offset.draws.isEmpty)
-  let (sum, leaves) ← shapeOf total
-  let shades ← (List.range count).mapM fun k => leaves.lookup k
+  let (scale, offset, sum, shades) ← floatPrint f word count
   let kept := a.keep.filter fun r => fold (s.get r) == initial.get r
   let floats := a.floatKeep.filter fun r =>
     (f.called a.floatKeep a.floatCount).read r == some (.entry r)

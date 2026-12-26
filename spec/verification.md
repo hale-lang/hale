@@ -2396,7 +2396,9 @@ kernel reads each from its bytes:
   counting the message, and printing the header and the cells at a count.
 * `crew_thread_i` compares a thread with its worker's task: the same
   cells, each answer used once, and for every answer below the bound the
-  reference's summand. `crew_collector` compares the handler with the
+  reference's summand. Of a crew whose code is integer arithmetic it is
+  `HaleRaster.Crew.WorksInteger`, which also has no cell compute in
+  binary64. `crew_collector` compares the handler with the
   source's. `HaleRaster.Crew.certified` concludes that every image these
   threads and this handler can print, in any order of their steps, is one
   the reference allows.
@@ -2842,6 +2844,95 @@ in the normal range, or zero. The linked binary64 reading uses
 `HaleRound.rndF` instead, which rounds a result below the normal range
 to a multiple of the least subnormal value and gives an overflow no
 value, and it follows the sign of a zero where the code makes one.
+
+**Workers that compute in binary64.** On macOS ARM64 and Linux x86-64 a
+worker's `run` may compute each message's total in binary64, as
+`Int(total * 10.0 + 0.5)` over a `Float` total does. The integer source
+is then verified against the linked file of a program that keeps its
+members and its crew and only shades its workers in `Float`
+(`tests/lean/verification/ray_crew_shaded.hl`). The row's `arithmetic`
+and its `code` say `binary64`, and `requires` adds that binary64
+arithmetic rounds each result to the nearest value, a tie to the even
+one, in the default floating-point environment. The audit finds the
+code again in the file, so a package cannot leave the premise out. The
+package names its arithmetic without the file as well: in a crew whose
+`code` is integer arithmetic, `crew_thread_i` is
+`HaleRaster.Crew.WorksInteger`, which also shows that no cell of the
+worker computes in binary64. In a binary64 crew it is
+`HaleRaster.Crew.Works`, and an audit of the package alone holds each
+worker's theorem to the row's arithmetic.
+
+- The worker is read with the floating-point side of the cell reader.
+  `run` starts with the caller's numbers in the registers a call keeps,
+  which its prologue saves in its frame. A call keeps only those
+  registers' low 64 bits, so their upper lanes are not known at `run`'s
+  entry, after a call, or at a cell's start, and a two-lane read of one
+  is refused until the code writes it. A cell starts with the numbers
+  the loop gives it: a constant that is the same at every cell (checked
+  at each one), or an input of the cell in a register a call keeps or in
+  a slot of the frame, whose number the code between cells computes from
+  the words and numbers of the cell before. A cell reads no other number.
+  A call, and a quiet call on one side of a test only, leaves only the
+  registers a call keeps. On the two sides of a test, a word that
+  differs is unknown after them.
+- The total of a message is a number with its fraction dropped: the
+  cell's sum of its draws' values, scaled and offset. The comparison of
+  a cell that computes in binary64 (`HaleRaster.Float.cellFit`) holds at
+  the coordinates the cell sends, so the total is the source's integer
+  total of the draws' contributions on every answer (`cell_printed`).
+  `crew_thread_i` is `HaleRaster.Crew.Works`, the integer crew's
+  without its last part, and `crew_collector` and `command_rendered` are
+  the integer crew's, so every image the workers can print, in any order,
+  is one the reference allows.
+- Wasm32 workers in binary64 are not read yet.
+
+**Several workers that shade in floating point.** A crew's package
+whose sweep has a checked visibility theorem also carries
+`HaleIR.Sampling.Fleet.Crew.Near`, the numerical form of the crew
+theorem, on every target. A binary64 worker as above is held to the
+reference word for word, because its rounding stays within half a level.
+`Crew.Near` is for a print whose rounding does not, and no reader
+supplies such a worker from linked code yet.
+
+- `Crew.Near` asks of each job that its word, as a signed integer, is
+  within the job's tolerance of the exact contribution of its answers
+  plus the job's shift, and at most the job's size. A shift is what a
+  job adds once, whatever its answers: the code's offset before it drops
+  the fraction, as `Int(t * 10 + 0.5)` adds a half. The sizes of the
+  jobs of a cell add up to less than 2^63, so the collector's additions
+  are those of the integers (`sum_toInt`) and their order does not
+  matter.
+- `near`: in every reachable state of the crew, under any order of
+  draws, sends and deliveries, nothing is printed yet, or one image is,
+  no work is left, every job was taken once, and each cell is within
+  the sum of its jobs' tolerances (`Crew.budget`) of the exact total of
+  the answers the workers took for it plus the shifts of its jobs
+  (`Crew.offset`). `near_image` gives the same over a valid tape of the
+  sweep.
+- A `Print` is how a job turns its answers' machine values into the
+  integer it sends: the function, its scale `g`, its shift `h` and its
+  slack. `Print.Close B` says the function is within `slack n` of
+  `g` times the exact sum plus `h`, for `n` values of size at most `B`.
+  The rounding model's sum, scaled with a rounding and its fraction
+  dropped, is one (`Print.rounded`, `rounded_close`), and `Print.plus`
+  adds a whole number to another.
+- `shaded`: a job that prints with such a `Print` the machine values of
+  its answers, each within `η` of the exact value, is within
+  `slack n + n·η·|g|` of `g` times the exact contribution plus `h`.
+- `rendered_near` puts these together with `Visibility.accurate`. If
+  the visibility contract holds at `η` (`Visibility.Errors`) and each
+  job prints with `p` the values it allows, then every image the crew
+  can print is, cell by cell, within its budget of the reference's
+  exact totals at scale `g`, plus `h` once for each of the cell's jobs,
+  over the answers the workers took. `nearB` decides the rest of the
+  premises by evaluation, and `rendered_shaded` concludes from it.
+
+A cell's budget is a sum over its jobs, because each job rounds its own
+sum and drops its own fraction. So a cell split between more workers
+may print a different number from one that is not split, and its
+budget is larger. Its target moves too: a cell split into `k` jobs has
+the shift `k` times. Overflow, values below the normal range, NaNs and
+signed zeros are outside the model, as for one cell.
 
 For repeated invocations, `c_N_sampling_i_frames` checks the signed
 lines of each frame in the ordered trace. The host state carries across

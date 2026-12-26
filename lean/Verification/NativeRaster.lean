@@ -550,9 +550,19 @@ def fjoined (closed : Bool) (l r : Fv) : Fv → Fv → Fv
 def joinFloat (a : Arch) (closed : Bool) (l r : Fv) (x : State) (fx : Floats) (y : State)
     (fy : Floats) : Option (State × Floats) := do
   guard (x.sp == y.sp && x.saved == y.saved && x.exposed == y.exposed)
-  guard ((List.range a.registers).all fun i => fold (x.get i) == fold (y.get i))
-  guard (x.frame.map (fun e => (e.1, e.2.1, fold e.2.2)) ==
-    y.frame.map (fun e => (e.1, e.2.1, fold e.2.2)))
+  -- A word that differs between the two sides is not known after them:
+  -- it gets a name of its own, so a reading that uses it later fails
+  -- instead of taking either side. The names are past those of draws
+  -- (64k+r), of quiet calls and of dropped words (2^40+i), and they are
+  -- numbered by the reading's own count, which each join moves on, so a
+  -- join the reading comes to again names its words anew. A slot of the
+  -- frame that differs is gone, so a later load of it is refused.
+  let same := fun (e : Int × Nat × Sym) =>
+    y.frame.any fun e' => e'.1 == e.1 && e'.2.1 == e.2.1 && fold e'.2.2 == fold e.2.2
+  let n := max x.site y.site
+  let x := {x with frame := x.frame.filter same, site := n + 1}
+  let x : State := (List.range a.registers).foldl (fun s i =>
+    if fold (s.get i) == fold (y.get i) then s else s.put i (.fresh (2^41 + 64*n + i))) x
   guard (fx.open_ == fy.open_ && fx.dropped == fy.dropped && fx.lanes == fy.lanes)
   -- A register that holds a number on both sides holds their join. One
   -- that has none on a side, a comparison's outcome there, has none
@@ -579,6 +589,45 @@ def joinFloat (a : Arch) (closed : Bool) (l r : Fv) (x : State) (fx : Floats) (y
                !(fx.regs.any (·.1 == i) && fy.regs.any (·.1 == i))).map (·.1)).eraseDups,
              lost := (fx.lost ++ fy.lost ++ gone).eraseDups,
              compared := if fx.compared == fy.compared then fx.compared else none})
+
+/-- The floating-point side after the two sides of a test on words:
+    what both have. A register or slot that holds one number on both
+    sides keeps it; one that differs, or that a side has lost, as after a
+    quiet call on one side only, has none after. -/
+def Floats.meet (x y : Floats) : Option Floats := do
+  guard (x.open_ == y.open_ && x.dropped == y.dropped && x.slots == y.slots)
+  -- The slots either side wrote, which only grow.
+  let wrote := y.wrote.foldl (fun w e => if w.contains e then w else e :: w) x.wrote
+  if x == y then return x
+  -- Comparison outcomes and vector lanes stay only where both sides have
+  -- the same.
+  let masks := if x.masks == y.masks then x.masks else []
+  let lanes := if x.lanes == y.lanes then x.lanes else []
+  let names := (x.regs.map (·.1) ++ y.regs.map (·.1) ++ x.masks.map (·.1) ++ y.masks.map (·.1) ++
+    x.lanes.map (·.1) ++ y.lanes.map (·.1) ++ x.lost ++ y.lost).eraseDups
+  -- A register with lanes on either side, where the lanes are not kept,
+  -- has no number after: read as a scalar, its upper lane would be zero.
+  let laned := if x.lanes == y.lanes then [] else x.lanes.map (·.1) ++ y.lanes.map (·.1)
+  let special := fun r => masks.any (·.1 == r) || lanes.any (·.1 == r)
+  let regs := names.filterMap fun r =>
+    if special r || laned.contains r then none else do
+      let u ← x.read r
+      let v ← y.read r
+      if u == v then some (r, u) else none
+  -- Every other register named on either side has no number: in an open
+  -- reading it would otherwise read as the number it was entered with.
+  let lost := names.filter fun r => !special r && !regs.any (·.1 == r)
+  let frame := x.frame.filter fun e => y.frame.contains e
+  let compared := if x.compared == y.compared then x.compared else none
+  -- A register whose upper lane is not known on either side is not known
+  -- after them.
+  -- A register kept here has a zero upper lane only where both sides
+  -- hold it as a scalar: one either side has only as the number it was
+  -- entered with has an upper lane not known.
+  let halves := (x.halves ++ y.halves ++ regs.filterMap fun (r, _) =>
+    if (x.regs.lookup r).isSome && (y.regs.lookup r).isSome then none else some r).eraseDups
+  return {x with regs := regs, frame := frame, lost := lost, masks := masks,
+                 compared := compared, lanes := lanes, wrote := wrote, halves := halves}
 
 /-- How a comparison of two literal numbers comes out. -/
 def decided (closed : Bool) : Fv → Fv → Option Bool
@@ -738,24 +787,26 @@ def reach (a : Arch) (guards : List (Nat × Nat)) (stop : Option Nat) :
       | some true => reach a guards stop fuel yes s' f top
       | some false => reach a guards stop fuel no s' f top
       | none =>
-        -- The two sides of a branch on words have to leave the
-        -- floating-point registers as they are on both.
+        -- After the two sides of a branch on words the floating-point
+        -- side is what both have.
         let met : Option (Nat × State × Floats × Nat) := do
           guard (pc < yes && pc < no)
           let (p, x, fx, u) ← reach a guards (some (max yes no)) fuel (min yes no) s' f top
           guard (p ≥ max yes no)
           let (q, y, fy, v) ← reach a guards (some p) fuel (max yes no) s' f top
-          guard (p == q && {fx with wrote := []} == {fy with wrote := []})
+          guard (p == q)
+          let fm ← Floats.meet fx fy
           -- `x` is the side that started lower.
           let s ← if yes ≤ no then join a c x y else join a c y x
-          return (p, s, fx.union fy, max u v)
+          return (p, s, fm, max u v)
         match met with
         | some (p, s, f, top) => reach a guards stop fuel p s f top
         | none =>
           match reach a guards stop fuel yes s' f top, reach a guards stop fuel no s' f top with
           | some (p, x, fx, u), some (q, y, fy, v) =>
-            if p == q && {fx with wrote := []} == {fy with wrote := []} then
-              (join a c x y).map fun s => (p, s, fx.union fy, max u v)
+            if p == q then do
+              let fm ← Floats.meet fx fy
+              (join a c x y).map fun s => (p, s, fm, max u v)
             else none
           | _, _ => none
     | _ => none

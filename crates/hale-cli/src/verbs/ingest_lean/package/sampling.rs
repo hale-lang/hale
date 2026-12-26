@@ -169,6 +169,14 @@ fn linked_crew(artifact: &Value, row: &Value, dump: &Dump) -> Result<(), String>
         .ok_or("missing linked crew target")?
         .starts_with("wasm32");
     let threads = if wasm { 0 } else { workers };
+    // Each worker's theorem names the crew's arithmetic: one whose code is
+    // integer arithmetic shows no cell of it computes in binary64, so a
+    // package whose workers do cannot leave the binary64 premise out.
+    let (works, other) = if command["code"]["arithmetic"] == "binary64" {
+        ("HaleRaster.Crew.Works", "HaleRaster.Crew.WorksInteger")
+    } else {
+        ("HaleRaster.Crew.WorksInteger", "HaleRaster.Crew.Works")
+    };
     let contract = crate::verbs::lean_evidence::sampling::linked_crew;
     if crew["status"] != "checked"
         || crew["threads"].as_u64() != Some(threads)
@@ -252,15 +260,10 @@ fn linked_crew(artifact: &Value, row: &Value, dump: &Dump) -> Result<(), String>
         good = good
             && root.type_uses.contains(&thread)
             && root.proof_uses.contains(&checked)
+            && !find(&checked, true)?.type_uses.contains(other)
             && holds(
                 &find(&checked, true)?.type_uses,
-                &[
-                    "HaleRaster.Crew.Works",
-                    &thread,
-                    &format!("{entry}_{i}"),
-                    sweep,
-                    output,
-                ],
+                &[works, &thread, &format!("{entry}_{i}"), sweep, output],
             )
             && holds(&find(&thread, false)?.proof_uses, reads);
     }

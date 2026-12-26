@@ -127,7 +127,14 @@ fn float_cell(main: &Window<'_>, arm: bool, cell: u64) -> bool {
     };
     let lo = cell as usize;
     let hi = ((end - main.address) as usize).min(main.bytes.len());
-    let b = &main.bytes[lo..hi];
+    binary64(&main.bytes[lo..hi], arm)
+}
+
+/// Whether code computes in binary64: scalar or two-lane additions,
+/// subtractions, multiplications or divisions, in ARM64's encodings or
+/// x86-64's VEX ones. A scan of x86-64 bytes can take the middle of an
+/// instruction for one of these: the reading decides.
+pub(super) fn binary64(b: &[u8], arm: bool) -> bool {
     if arm {
         b.chunks_exact(4).any(|w| {
             let w = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
@@ -150,18 +157,29 @@ fn float_cell(main: &Window<'_>, arm: bool, cell: u64) -> bool {
 }
 
 /// The native cell reader and all it is built on.
-/// The reader of cells without a native target.
-pub(super) fn shared(text: &mut String) {
-    session::events(text);
-    // The reader runs the floating-point instructions it reads on
-    // rounded numbers.
-    for lib in [native::CPU, SCRATCH, RASTER, ROUNDING, READER] {
+/// The rounding model and the numerical contract of a cell.
+pub(super) fn numeric(text: &mut String) {
+    for lib in [ROUNDING, NUMERIC] {
         if !text.contains(lib) {
             text.push_str(lib);
         }
     }
 }
 
+/// The reader of cells without a native target.
+pub(super) fn shared(text: &mut String) {
+    session::events(text);
+    // The reader runs the floating-point instructions it reads on
+    // rounded numbers. The crew reader states a worker's binary64 print
+    // with the native one's forms, on every target.
+    for lib in [native::CPU, SCRATCH, RASTER, ROUNDING, RASTER_FLOAT, READER, FLOAT] {
+        if !text.contains(lib) {
+            text.push_str(lib);
+        }
+    }
+}
+
+/// The native cell reader and all it is built on.
 pub(super) fn libraries(text: &mut String, target: TargetSpec, arm: bool) {
     machine(text, target);
     session::events(text);

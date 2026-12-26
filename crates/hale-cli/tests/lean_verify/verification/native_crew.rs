@@ -434,10 +434,210 @@ fn foreign(dir: &Path) {
     );
 }
 
+/// A crew whose sweep has a visibility theorem carries the statement for
+/// workers that shade in floating point. Both fixtures have one. The
+/// statement is the same on every target: the Wasm tests check it on
+/// shades written by hand.
+pub(super) fn shaded(dir: &Path) {
+    let m = manifest(dir);
+    let crewed = m["sampling"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["output"]["crew"]["status"] == "checked")
+        .unwrap();
+    assert_eq!(crewed["output"]["visibility"]["status"], "checked");
+    let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert!(artifact.contains("theorem rendered_shaded"));
+}
+
+/// The workers of `ray_crew.hl` shading each draw in binary64: the
+/// integer source is verified against the linked file of a program that
+/// keeps its members and its crew and computes each message's total in a
+/// Float, scaled back and rounded with a half. Each message is then the
+/// source's integer total of its draws, so the image is one the
+/// reference allows, as for integer workers.
+fn binary64() {
+    let dir = fixture("ray_crew.hl", "native-crew-binary64");
+    fs::copy(
+        repo().join("tests/lean/verification/ray_crew_shaded.hl"),
+        dir.join("shaded.hl"),
+    )
+    .unwrap();
+    let build = [
+        "build",
+        "shaded.hl",
+        "--lean-derive",
+        "--target-cpu",
+        "portable",
+        "-o",
+        "app",
+    ];
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let verify = [
+        "verify",
+        "main.hl",
+        "--lean-derive",
+        "--lean",
+        "pkg",
+        "--lean-artifact",
+        "app",
+        "--check-lean",
+        "pkg",
+    ];
+    let (code, out, err) = run(&verify, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let meta = manifest(&dir);
+    let command = &meta["artifact"]["command"];
+    assert_eq!(command["theorem"], "command_rendered", "{command}");
+    assert_eq!(command["arithmetic"], "binary64", "{command}");
+    assert_eq!(command["code"]["arithmetic"], "binary64", "{command}");
+    assert!(
+        command["requires"]
+            .to_string()
+            .contains("binary64 arithmetic rounds each result to the nearest value"),
+        "{command}"
+    );
+    let (status, text) = audit(&dir, "graph");
+    assert_eq!(status, 0, "{text}");
+    assert!(text.contains(" 0 flagged"), "{text}");
+    package_arithmetic(&dir);
+    shaded(&dir);
+    // The joins the worker's reading needs, on states written by hand.
+    check_examples(&dir, "native-raster-join");
+    // Changed instructions of the worker, each refused.
+    let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    let mut test = format!(
+        "import Artifact
+open HaleRaster.Crew
+def spec {{k : Nat}} {{d : HaleIR.Sampling.Sweep k}} {{s : HaleIR.Body k}}
+    (_ : HaleIR.Sampling.Rendered d s) := s
+def thread (runs : HaleCommand.Image) : Bool :=
+  ({}).any (·.matches sweep_0_0 (spec c_0_sampling_0_output) 2 sweep_0_0_crew_0)
+#guard thread crewRun_0
+",
+        value(&artifact, "crewThread_0").replace("crewRun_0", "runs"),
+    );
+    let bytes = self::code(&artifact, "crewRun_0");
+    let mut change = |part: &[u8], slot: usize, to: u8, kernel: bool, what: &str| {
+        let pos = bytes
+            .windows(part.len())
+            .rposition(|w| w == part)
+            .unwrap_or_else(|| panic!("no instruction for: {what}"))
+            + slot;
+        let mask = bytes[pos] ^ to;
+        assert_ne!(mask, 0);
+        let reading = format!(
+            "thread {{crewRun_0 with code := crewRun_0.code ^^^ ({mask} <<< {})}}",
+            pos * 8
+        );
+        writeln!(test, "-- {what}\n#guard !{reading}").unwrap();
+        if kernel {
+            writeln!(test, "example : {reading} = false := by decide +kernel").unwrap();
+        }
+    };
+    if cfg!(target_arch = "aarch64") {
+        // FMOV D1,#0.5 and FMOV D0,#10 before FCVTZS.
+        change(
+            &[1, 0x10, 0x6c, 0x1e],
+            2,
+            0x6a,
+            true,
+            "the print adds a quarter",
+        );
+        change(
+            &[0, 0x90, 0x64, 0x1e],
+            1,
+            0x50,
+            false,
+            "the print scales by nine",
+        );
+        // FADD D10,D10,D2: the running total.
+        change(
+            &[0x4a, 0x29, 0x62, 0x1e],
+            1,
+            0x39,
+            false,
+            "a draw's value is taken off",
+        );
+        // FMOV D11,#16: the near sphere's squared radius.
+        change(
+            &[0x0b, 0x10, 0x66, 0x1e],
+            1,
+            0x30,
+            false,
+            "the near sphere is larger",
+        );
+        // LDP D9,D8,[SP,#0x70] in the epilogue becomes LDP D1,D8: `run`
+        // returns with the caller's D9 not given back.
+        change(
+            &[0xe9, 0x23, 0x47, 0x6d],
+            0,
+            0xe1,
+            true,
+            "d9 is not given back to the caller",
+        );
+    } else {
+        // VMULSD and VADDSD of the print's constants, then VCVTTSD2SI.
+        change(
+            &[0xc5, 0xfb, 0x58, 0x05],
+            2,
+            0x5c,
+            true,
+            "the print takes the half off",
+        );
+        change(
+            &[0xc5, 0xfb, 0x59, 0x05],
+            2,
+            0x58,
+            false,
+            "the print adds ten",
+        );
+        // VADDSD %xmm2,%xmm0,%xmm0: the running total.
+        change(
+            &[0xc5, 0xfb, 0x58, 0xc2],
+            2,
+            0x5c,
+            false,
+            "a draw's value is taken off",
+        );
+        change(
+            &[0xc4, 0xe1, 0xfb, 0x2c],
+            3,
+            0x2d,
+            false,
+            "the print rounds instead of truncating",
+        );
+    }
+    fs::write(dir.join("Changes.lean"), test).unwrap();
+    let result = Command::new(lake().unwrap())
+        .args(["env", "lean", "-M", "9000", "-j1", "../Changes.lean"])
+        .current_dir(dir.join("pkg"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn threads_that_shade_in_binary64_print_only_allowed_images() {
+    if lake().is_some() {
+        binary64();
+    }
+}
+
 /// Two threads share the rows of an image.
 fn rows() {
     let dir = fixture("ray_crew.hl", "native-crew-rows");
     check(&dir, 2);
+    shaded(&dir);
     controls(&dir);
     foreign(&dir);
     fs::remove_dir_all(dir).unwrap();
@@ -448,6 +648,7 @@ fn rows() {
 fn draws() {
     let dir = fixture("claim_crew.hl", "native-crew-draws");
     check(&dir, 3);
+    shaded(&dir);
     let m = manifest(&dir);
     let code = &m["artifact"]["command"]["code"]["threads"][0];
     assert!(code["cells"].as_array().unwrap().len() > 1, "{code}");
@@ -476,4 +677,50 @@ fn threads_that_share_draws_print_only_allowed_images() {
 pub(super) fn linked() {
     rows();
     draws();
+    binary64();
+}
+
+/// The package alone names its arithmetic: audited without the linked
+/// file, a binary64 crew is accepted with its premise and refused as an
+/// integer one, whose workers' theorems would have to show that no cell
+/// computes in binary64.
+fn package_arithmetic(dir: &Path) {
+    let path = dir.join("pkg/MANIFEST.json");
+    let original = fs::read(&path).unwrap();
+    let bare = |name: &str| {
+        let args = [
+            "ingest-lean",
+            "--fold-imports",
+            "--package",
+            "pkg",
+            "-o",
+            name,
+        ];
+        let (code, out, err) = run(&args, dir);
+        (code, format!("{out} {err}"))
+    };
+    let (code, text) = bare("package-only");
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains(" 0 flagged"), "{text}");
+    let mut m = manifest(dir);
+    let command = &mut m["artifact"]["command"];
+    command.as_object_mut().unwrap().remove("arithmetic");
+    command["code"]
+        .as_object_mut()
+        .unwrap()
+        .remove("arithmetic");
+    let requires = command["requires"].as_array_mut().unwrap();
+    let before = requires.len();
+    requires.retain(|r| !r.to_string().contains("binary64 arithmetic rounds"));
+    assert_eq!(requires.len() + 1, before, "{command}");
+    fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
+    let (code, text) = bare("integer-package");
+    assert_ne!(code, 0, "{text}");
+    assert!(text.contains("linked crew dependency mismatch"), "{text}");
+    assert!(!dir.join("integer-package/coverage.json").exists());
+    // With the file, the code it was read from says binary64 as well.
+    let (code, text) = audit(dir, "integer-file");
+    assert_ne!(code, 0, "{text}");
+    assert!(text.contains("linked crew input mismatch"), "{text}");
+    fs::write(&path, original).unwrap();
 }
