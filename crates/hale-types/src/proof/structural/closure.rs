@@ -15,6 +15,8 @@ use crate::proof::closure::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+mod peer;
+
 struct Pair {
     entry: usize,
     reference: usize,
@@ -837,6 +839,12 @@ impl Scope {
             return to || self.reaches(ir, entry);
         };
         match &f.equations {
+            // A direct conditional contributes no application identity
+            // to saturation. When the signature frontier overflows, keep
+            // its comparison for a reachable entry or a shared peer.
+            Ok(Equations::Return(Value::Branch(..))) => {
+                return self.functions.contains(&entry) || self.functions.contains(&reference);
+            }
             // Replacing an entire recursive consumer by an unrelated
             // one can erase a pattern needed by a more specific rule.
             Ok(Equations::Cases(_)) => return to,
@@ -1140,6 +1148,18 @@ impl<'a> Plan<'a> {
     // Proofs include the dependency order of the current consumer.
     // Share the checked plan, never the consumer's private assumptions.
     pub(super) fn derive(
+        &self,
+        target: usize,
+        spec: usize,
+        order: &mut Vec<usize>,
+    ) -> Result<Option<Derivation>, ProofBudget> {
+        match self.known(target, spec, order)? {
+            Some(d) => Ok(Some(d)),
+            None => self.via_peer(target, spec, order, true),
+        }
+    }
+
+    fn known(
         &self,
         target: usize,
         spec: usize,

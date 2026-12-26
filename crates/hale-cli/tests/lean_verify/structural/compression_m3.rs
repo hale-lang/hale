@@ -3141,10 +3141,7 @@ fn fixed_octets_keep_the_ninth_bit_the_seven_remaining_bits_and_the_tail() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn a_window_adapter_does_not_displace_the_full_frame_comparisons() {
-    let dir = scratch("m3-fixed-window-frames");
-    copy_deflate(&dir);
+fn octet_readers() -> String {
     let base = repo().join("tests/lean/verification");
     // Put both callers beside the actual decoder, sharing the very same
     // bits, parser and continuation. Only rename colliding definitions.
@@ -3158,14 +3155,174 @@ fn a_window_adapter_does_not_displace_the_full_frame_comparisons() {
         .replace("windows, dispatch)", "windows, dispatchWindow)")
         .replace("five(", "fiveBits(")
         .replace("content:", "windowContent:");
-    let src = fixed_reader_program().replace("fn main()", &format!("{extra}fn main()"));
-    let all = (0..59).collect::<Vec<_>>();
-    for (program, trailer) in [(&src, 48usize), (&reverse_laws(&src), 10)] {
-        let m = project(&dir, program, true, 59, &all);
+    fixed_reader_program().replace("fn main()", &format!("{extra}fn main()"))
+}
+
+fn check_frame_comparisons(dir: &Path, src: &str, count: usize) {
+    copy_deflate(dir);
+    let all = (0..count).collect::<Vec<_>>();
+    for (program, trailer) in [(src, 48usize), (&reverse_laws(src)[..], count - 49)] {
+        let m = project(dir, program, true, count, &all);
         assert_eq!(m["theorems"][trailer]["name"], "arbitraryTrailer");
         assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
             b["ordinal"] == trailer && b["argument"] == 1 && b["word_fit"].is_object()
         }));
+    }
+}
+
+#[test]
+fn a_window_adapter_does_not_displace_the_full_frame_comparisons() {
+    let dir = scratch("m3-fixed-window-frames");
+    check_frame_comparisons(&dir, &octet_readers(), 59);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn fixed_block_dispatch_does_not_displace_independent_frame_comparisons() {
+    let dir = scratch("m3-fixed-block-frames");
+    let blocks = fs::read_to_string(repo().join("tests/lean/verification/fixed_blocks.hl")).unwrap();
+    let extra = blocks[blocks.find("fn restOfOctet").unwrap()..blocks.find("fn main()").unwrap()]
+        .replace("dispatch(", "dispatchWindow(")
+        .replace("readers", "blockReaders")
+        .replace("original", "baselineBlock")
+        .replace("contents:", "completeTape:");
+    let src = octet_readers()
+        .replacen("bits, one, finalBit", "bits, highTag, one, finalBit", 1)
+        .replace("fn main()", &format!("{extra}fn main()"));
+    check_frame_comparisons(&dir, &src, 64);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn fixed_blocks(dir: &Path) -> String {
+    fs::write(dir.join("fixed_octets.hl"), fixed_octets(dir)).unwrap();
+    fs::read_to_string(repo().join("tests/lean/verification/fixed_blocks.hl")).unwrap()
+}
+
+#[test]
+fn fixed_block_dispatch_checks_the_whole_plan_from_the_first_header_bit() {
+    let dir = scratch("m3-fixed-blocks");
+    let src = fixed_blocks(&dir);
+    project(&dir, &src, false, 9, &[0, 3, 7]);
+    project(
+        &dir,
+        &reverse_laws(&src),
+        true,
+        9,
+        &(0..9).collect::<Vec<_>>(),
+    );
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem c_2_projection"));
+    assert!(proof.contains("theorem c_4_projection"));
+    assert!(proof.contains("&&& (6#64)"));
+    audit_clean(&dir, "pkg", "audit", 9);
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn fixed_block_dispatch_preserves_the_test_fallback_and_forwarded_header() {
+    let dir = scratch("m3-fixed-blocks-negative");
+    let src = fixed_blocks(&dir);
+    for (from, to, verdict) in [
+        ("(code & 6) == 2", "(code & 6) != 2", "violated"),
+        ("(code & 6) == 2", "(code & 6) == 0", "violated"),
+        (
+            "else { splitAt(payloadBits(xs), code)",
+            "else { splitAt(payloadBits(xs), 0)",
+            "violated",
+        ),
+        (
+            "classifyPayload(xs, code & 1)",
+            "classifyPayload(xs, 1)",
+            "uncertified",
+        ),
+    ] {
+        let changed = src.replacen(from, to, 1);
+        let m = project(&dir, &changed, true, 9, &[0, 1, 3, 5, 6, 7, 8]);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], verdict);
+        }
+    }
+    let changed = src.replace("buffered(xs, headerOf(xs))", "buffered(xs, 3)");
+    let m = project(&dir, &changed, true, 9, &[0, 1, 2, 3, 5, 6, 7, 8]);
+    assert_eq!(m["not_emitted"][0]["name"], "entire");
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    let wrong_bit = src.replace("reverseByte(y) >> 4", "reverseByte(y) >> 5");
+    let m = project(&dir, &wrong_bit, true, 9, &[3, 5, 6, 7, 8]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    let lost_suffix = src.replace("bit(y >> 4,", "bit(y >> 5,");
+    project(&dir, &lost_suffix, true, 9, &[3, 5, 6, 7, 8]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn guarded_history_uses_a_composed_fact_in_the_else_branch_and_through_a_caller() {
+    let dir = scratch("m3-guarded-history");
+    let base =
+        fs::read_to_string(repo().join("tests/lean/verification/packet_formats.hl")).unwrap();
+    let src = base.replace(
+        "fn main()",
+        r#"fn appendTiny(xs: Feed, oldLog: Feed, enabled: Int) -> Feed {
+    return if enabled == 0 { oldLog } else { afterSmall(xs, oldLog) };
+}
+fn appendWide(xs: Feed, oldLog: Feed, enabled: Int) -> Feed {
+    return if enabled == 0 { oldLog } else { afterLarge(xs, oldLog) };
+}
+fn guarded(xs: Feed, oldLog: Feed) -> Feed {
+    return appendTiny(xs, oldLog, digits(xs) & 2);
+}
+fn reference(xs: Feed, oldLog: Feed) -> Feed {
+    return appendWide(xs, oldLog, digits(xs) & 2);
+}
+group stores = { appendTiny };
+group queries = { guarded };
+claims {
+    historyIf: require refines(all stores, appendWide);
+    conditional: require refines(all queries, reference);
+}
+fn main()"#,
+    );
+    project(&dir, &src, false, 6, &[2, 3]);
+    project(&dir, &reverse_laws(&src), true, 6, &[0, 1, 2, 3, 4, 5]);
+    check(&dir, &src);
+    audit_clean(&dir, "pkg", "audit", 6);
+
+    // Same input sorts as the actual guard. Only their resolved
+    // dependencies distinguish the irrelevant conditional comparisons.
+    let names: Vec<_> = (0..34).map(|i| format!("advance{i}")).collect();
+    let definitions = names
+        .iter()
+        .map(String::as_str)
+        .chain(["selectHistory"])
+        .map(|name| format!("fn {name}(x: Feed, y: Feed, enabled: Int) -> Feed {{ return if enabled < 0 {{ x }} else {{ y }}; }}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let choices = names.join(", ");
+    let many = src.replace(
+        "fn main()",
+        &format!("{definitions}\ngroup choices = {{ {choices} }};\nclaims {{ entry: require refines(all choices, selectHistory); }}\nfn main()"),
+    );
+    project(&dir, &many, true, 7, &[0, 1, 2, 3, 4, 5, 6]);
+    let changed = many.replacen("enabled < 0", "enabled <= 0", 1);
+    let m = project(&dir, &changed, true, 7, &[0, 1, 2, 3, 4, 5]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+
+    for (from, to, keep) in [
+        (
+            "afterSmall(xs, oldLog)",
+            "afterSmall(oldLog, xs)",
+            &[0, 1, 2, 3][..],
+        ),
+        ("enabled == 0", "enabled != 0", &[0, 1, 2, 3]),
+        ("{ oldLog } else", "{ xs } else", &[0, 1, 2, 3]),
+        ("digits(xs) & 2", "digits(xs) & 1", &[0, 1, 2, 3, 4]),
+        ("join(oldLog, small(xs))", "join(xs, small(xs))", &[1, 2, 3]),
+    ] {
+        let m = project(&dir, &src.replacen(from, to, 1), true, 6, keep);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], "violated");
+        }
     }
     fs::remove_dir_all(dir).unwrap();
 }
