@@ -48,6 +48,9 @@ fn linked(manifest: &Value, dump: &Dump) -> Result<(), String> {
     let wasm = artifact["target"]
         .as_str()
         .is_some_and(|t| t.starts_with("wasm32"));
+    // A native command whose cells compute in binary64 has its own row:
+    // its reader, its theorem and one more premise.
+    let float = !wasm && command["arithmetic"] == "binary64";
     let contract = if wasm {
         crate::verbs::lean_evidence::sampling::linked(index, row)
     } else {
@@ -56,12 +59,12 @@ fn linked(manifest: &Value, dump: &Dump) -> Result<(), String> {
                 .as_u64()
                 .ok_or("linked sampling contract mismatch")
         };
-        crate::verbs::lean_evidence::sampling::linked_native(
-            index,
-            row,
-            number("draw")?,
-            number("cell")?,
-        )
+        let row_of = if float {
+            crate::verbs::lean_evidence::sampling::linked_native_float
+        } else {
+            crate::verbs::lean_evidence::sampling::linked_native
+        };
+        row_of(index, row, number("draw")?, number("cell")?)
     };
     if source["status"] != "checked"
         || *command != contract
@@ -87,6 +90,17 @@ fn linked(manifest: &Value, dump: &Dump) -> Result<(), String> {
             "HaleWasm.Raster.Corresponds",
             "HaleWasm.Raster.certified",
             &["HaleWasm.Raster.readCommand", "artifactBytes"],
+        )
+    } else if float {
+        (
+            "HaleRaster.Float.Corresponds",
+            "HaleRaster.Float.certified",
+            &[
+                "HaleRaster.Native.readFloat",
+                "renderTarget",
+                "commandImage",
+                "renderData",
+            ],
         )
     } else {
         (
@@ -147,6 +161,14 @@ fn linked_crew(artifact: &Value, row: &Value, dump: &Dump) -> Result<(), String>
         .ok_or("missing linked crew target")?
         .starts_with("wasm32");
     let threads = if wasm { 0 } else { workers };
+    // Each worker's theorem names the crew's arithmetic: one whose code is
+    // integer arithmetic shows no cell of it computes in binary64, so a
+    // package whose workers do cannot leave the binary64 premise out.
+    let (works, other) = if command["code"]["arithmetic"] == "binary64" {
+        ("HaleRaster.Crew.Works", "HaleRaster.Crew.WorksInteger")
+    } else {
+        ("HaleRaster.Crew.WorksInteger", "HaleRaster.Crew.Works")
+    };
     let contract = crate::verbs::lean_evidence::sampling::linked_crew;
     if crew["status"] != "checked"
         || crew["threads"].as_u64() != Some(threads)
@@ -230,15 +252,10 @@ fn linked_crew(artifact: &Value, row: &Value, dump: &Dump) -> Result<(), String>
         good = good
             && root.type_uses.contains(&thread)
             && root.proof_uses.contains(&checked)
+            && !find(&checked, true)?.type_uses.contains(other)
             && holds(
                 &find(&checked, true)?.type_uses,
-                &[
-                    "HaleRaster.Crew.Works",
-                    &thread,
-                    &format!("{entry}_{i}"),
-                    sweep,
-                    output,
-                ],
+                &[works, &thread, &format!("{entry}_{i}"), sweep, output],
             )
             && holds(&find(&thread, false)?.proof_uses, reads);
     }
@@ -318,7 +335,10 @@ pub(super) fn native_input(manifest: &Value, file: &[u8]) -> Result<Option<Strin
     }
     let found = crate::verbs::check::lean::render_inputs(target, file)
         .map_err(|_| "linked sampling input mismatch")?;
-    if command["draw"] != found.draw || command["cell"] != found.cell {
+    if command["draw"] != found.draw
+        || command["cell"] != found.cell
+        || (command["arithmetic"] == "binary64") != found.float
+    {
         return Err("linked sampling input mismatch".into());
     }
     Ok(Some(format!(

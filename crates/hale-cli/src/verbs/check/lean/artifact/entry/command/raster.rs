@@ -9,13 +9,16 @@ use super::*;
 use crate::verbs::lean_evidence::sampling::RenderInputs;
 
 const RASTER: &str = include_str!("../../../../../../../../../lean/Verification/Raster.lean");
-// The numerical contract of a cell and the rounding it is stated with.
-// No reader discharges it yet: a package carries the definitions and
-// the decided check, for the examples and for the readers to come.
+// The numerical contract of a cell and the rounding it is stated with,
+// and the floating-point forms the native reader reads into it.
 const ROUNDING: &str =
     include_str!("../../../../../../../../../lean/Verification/Rounding.lean");
 const NUMERIC: &str =
     include_str!("../../../../../../../../../lean/Verification/RasterNumeric.lean");
+const FLOAT: &str =
+    include_str!("../../../../../../../../../lean/Verification/NativeRasterFloat.lean");
+const RASTER_FLOAT: &str =
+    include_str!("../../../../../../../../../lean/Verification/RasterFloat.lean");
 const READER: &str =
     include_str!("../../../../../../../../../lean/Verification/NativeRaster.lean");
 const ARM: &str =
@@ -105,6 +108,55 @@ fn cell_entry(main: &Window<'_>, arm: bool, draw: u64, print: &[u64]) -> Result<
         .ok_or_else(|| "no loop in `main` holds a draw and a printed line".to_owned())
 }
 
+/// Whether the loop that holds the cells, from `cell` to its branch
+/// back, computes in binary64: scalar or two-lane additions,
+/// subtractions, multiplications or divisions, in ARM64's encodings or
+/// x86-64's VEX ones. The reading of such a loop is the floating-point
+/// one. A scan of x86-64 bytes can take the middle of an instruction for
+/// one of these: the reading decides.
+fn float_cell(main: &Window<'_>, arm: bool, cell: u64) -> bool {
+    let (_, branches) = transfers(main, arm);
+    let start = main.address + cell;
+    let Some(end) = branches
+        .iter()
+        .filter(|(at, to)| *to == start && *at > start)
+        .map(|(at, _)| *at)
+        .max()
+    else {
+        return false;
+    };
+    let lo = cell as usize;
+    let hi = ((end - main.address) as usize).min(main.bytes.len());
+    binary64(&main.bytes[lo..hi], arm)
+}
+
+/// Whether code computes in binary64: scalar or two-lane additions,
+/// subtractions, multiplications or divisions, in ARM64's encodings or
+/// x86-64's VEX ones. A scan of x86-64 bytes can take the middle of an
+/// instruction for one of these: the reading decides.
+pub(super) fn binary64(b: &[u8], arm: bool) -> bool {
+    if arm {
+        b.chunks_exact(4).any(|w| {
+            let w = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+            matches!(
+                w & 0xffe0_fc00,
+                0x1e60_2800 | 0x1e60_3800 | 0x1e60_0800 | 0x1e60_1800
+                    | 0x4e60_d400 | 0x4ee0_d400 | 0x6e60_dc00 | 0x6e60_fc00
+            )
+        })
+    } else {
+        (0..b.len()).any(|i| {
+            let (op, pp) = match b[i] {
+                0xc5 if i + 2 < b.len() => (b[i + 2], b[i + 1] & 3),
+                0xc4 if i + 3 < b.len() && b[i + 1] & 0x1f == 1 => (b[i + 3], b[i + 2] & 3),
+                _ => return false,
+            };
+            matches!(op, 0x58 | 0x59 | 0x5c | 0x5e) && matches!(pp, 1 | 3)
+        })
+    }
+}
+
+/// The native cell reader and all it is built on.
 /// The rounding model and the numerical contract of a cell.
 pub(super) fn numeric(text: &mut String) {
     for lib in [ROUNDING, NUMERIC] {
@@ -117,7 +169,10 @@ pub(super) fn numeric(text: &mut String) {
 /// The reader of cells without a native target.
 pub(super) fn shared(text: &mut String) {
     session::events(text);
-    for lib in [native::CPU, SCRATCH, RASTER, READER] {
+    // The reader runs the floating-point instructions it reads on
+    // rounded numbers. The crew reader states a worker's binary64 print
+    // with the native one's forms, on every target.
+    for lib in [native::CPU, SCRATCH, RASTER, ROUNDING, RASTER_FLOAT, READER, FLOAT] {
         if !text.contains(lib) {
             text.push_str(lib);
         }
@@ -128,7 +183,18 @@ pub(super) fn shared(text: &mut String) {
 pub(super) fn libraries(text: &mut String, target: TargetSpec, arm: bool) {
     machine(text, target);
     session::events(text);
-    for lib in [SCRATCH, RASTER, READER, if arm { ARM } else { SYS }] {
+    // The reader keeps a cell's floating-point registers as rounded
+    // numbers, and the floating-point forms come after it.
+    for lib in [
+        SCRATCH,
+        RASTER,
+        ROUNDING,
+        NUMERIC,
+        RASTER_FLOAT,
+        READER,
+        FLOAT,
+        if arm { ARM } else { SYS },
+    ] {
         if !text.contains(lib) {
             text.push_str(lib);
         }
@@ -155,7 +221,7 @@ pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
         .to_owned();
     let main = window_size(target, bytes, "main", true, WINDOW)?;
     let file = object::File::parse(bytes).map_err(|e| e.to_string())?;
-    let data = program::constants(&file, &main, arm)?;
+    let data = program::float_constants(&file, &main, arm)?;
     let name = if arm { "_lotus_rand_next_int" } else { "lotus_rand_next_int" };
     let draw = file
         .symbols()
@@ -167,6 +233,7 @@ pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
         .filter_map(|(a, r)| (r == "print").then_some(a))
         .collect::<Vec<_>>();
     let cell = cell_entry(&main, arm, draw, &print)?;
+    let float = float_cell(&main, arm, cell);
     // The x86-64 runner is given the thread-pointer offsets the command
     // image was encoded with.
     let target = if arm {
@@ -175,7 +242,7 @@ pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
         let tls = run
             .strip_prefix("HaleCommand.sys commandImage ")
             .ok_or("unexpected command runner")?;
-        format!("HaleRaster.Native.sys {tls}")
+        format!("HaleRaster.Native.sys {tls} renderData")
     };
     Ok(RenderInputs {
         target,
@@ -183,6 +250,7 @@ pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
         data,
         draw,
         cell,
+        float,
     })
 }
 
@@ -229,32 +297,53 @@ pub(in crate::verbs::check::lean::artifact::entry) fn emit(
     let proof = row["theorem"].as_str().ok_or("missing sample proof")?;
 
     libraries(text, target, arm);
-    // The numerical contract is stated against the exact scene, which a
-    // package has where its visibility theorem is checked.
-    if out["visibility"]["status"] == "checked" {
-        numeric(text);
-    }
     let RenderInputs {
         target: reader,
         image,
         data,
         draw,
         cell: enter,
+        float,
     } = inputs(target, bytes)?;
     writeln!(text, "\ndef commandImage : HaleCommand.Image := {image}").unwrap();
-    let read = crate::verbs::lean_evidence::sampling::native_reader(
+    let (ordinal, slot) = (
         row["ordinal"].as_u64().ok_or("missing sampling ordinal")?,
         row["slot"].as_u64().ok_or("missing sampling slot")?,
-        draw,
-        enter,
     );
     writeln!(
         text,
         "
-def renderTarget : HaleRaster.Native.Target := {reader}
-
 def renderData : List (Nat × Nat × Nat) := {data}
 
+def renderTarget : HaleRaster.Native.Target := {reader}"
+    )
+    .unwrap();
+    // Cells that compute in binary64 are read as the floating-point
+    // numbers the code has, and held to the sweep's lines exactly.
+    if float {
+        let read =
+            crate::verbs::lean_evidence::sampling::native_float_reader(ordinal, slot, draw, enter);
+        writeln!(
+            text,
+            "
+def renderedMachine : Option HaleRaster.Float.Execution :=
+  {read}
+
+theorem command_rendered :
+    HaleRaster.Float.Corresponds {sweep}_source {sweep} {proof}_output renderedMachine :=
+  HaleRaster.Float.certified {proof}_command {proof}_output {proof}_trace renderedMachine
+    (by first | decide +kernel | fail \"the linked command was not read as the source's sweep in binary64, or a cell's rounding error is not below a half\")"
+        )
+        .unwrap();
+        checked.insert(index, "command_rendered".into());
+        return Ok(crate::verbs::lean_evidence::sampling::linked_native_float(
+            index, row, draw, enter,
+        ));
+    }
+    let read = crate::verbs::lean_evidence::sampling::native_reader(ordinal, slot, draw, enter);
+    writeln!(
+        text,
+        "
 def renderedMachine : Option HaleRaster.Execution :=
   {read}
 
