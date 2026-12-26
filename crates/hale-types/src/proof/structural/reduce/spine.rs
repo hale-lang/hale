@@ -246,6 +246,7 @@ pub struct Composition {
 pub enum Producer {
     Map(Vec<Row>),
     Writer(Writer),
+    Framed(Framed),
     Forwarded(Forward),
 }
 
@@ -307,7 +308,27 @@ pub fn composition(
         });
     }
     if ys != &[Slot(0)] || p.functions[*inner].inputs != f.inputs.get(..1)? {
-        return None;
+        // The caller may construct a prefix directly on the recursive
+        // result and pass it to a closed initializer. Do not invent
+        // a named producer for the intermediate value.
+        let [Sort::Data(input)] = f.inputs.as_slice() else {
+            return None;
+        };
+        let reader = machine(p, *outer)?;
+        if reader.forwarded != 0 || !retained(&f.name) {
+            return None;
+        }
+        let w = framed::project(p, *input, middle, &xs[0], true)?;
+        if !retained(&p.functions[w.worker].name) || !retained(&p.functions[w.terminal].name) {
+            return None;
+        }
+        return Some(Composition {
+            inner: member,
+            outer: *outer,
+            middle,
+            first: Producer::Framed(w),
+            second: Reader::Initialized(reader),
+        });
     }
     let second = if let Some(rs) = rows(p, *outer) {
         Reader::Map(rs)
@@ -317,7 +338,15 @@ pub fn composition(
     let first = if let Some(rs) = rows(p, *inner) {
         Producer::Map(rs)
     } else if matches!(second, Reader::Initialized(_)) {
-        Producer::Writer(builder::writer(p, *inner, &retained)?)
+        if let Some(writer) = builder::writer(p, *inner, &retained) {
+            Producer::Writer(writer)
+        } else {
+            let w = framed::writer(p, *inner)?;
+            if !retained(&p.functions[w.worker].name) || !retained(&p.functions[w.terminal].name) {
+                return None;
+            }
+            Producer::Framed(w)
+        }
     } else {
         return None;
     };
@@ -335,3 +364,6 @@ pub use history::{state_guard, Prepend, StateGuard};
 
 mod stream;
 pub use stream::{Stream, StreamArm};
+
+mod framed;
+pub use framed::{Frame, Framed, Terminal};

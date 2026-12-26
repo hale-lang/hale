@@ -119,7 +119,9 @@ pub(super) fn uses_algebra(ev: &Evidence<'_>) -> bool {
 
 // Retry without the global hint database when expansion of nonlinear
 // signed guards into remainders exhausts recursion before a case split.
-const SOLVE: &str = "by first | grind | grind [BitVec.eq_of_toInt_eq] | grind only";
+// Comparing a selected word can require more than the default nine
+// splits. Keep a bounded fallback for that proof on the original goal.
+const SOLVE: &str = "by first | grind | grind [BitVec.eq_of_toInt_eq] | grind only | grind (splits := 18) [BitVec.eq_of_toInt_eq]";
 
 fn control(p: &Condition<usize>) -> String {
     match p {

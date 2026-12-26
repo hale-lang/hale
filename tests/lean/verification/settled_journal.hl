@@ -1,0 +1,59 @@
+// Journal entries are recorded after the version, agency and currency.
+// The receipt carries the closing balance, number of entries, charge and total.
+type Journal { node: Line = Line::End; }
+type Line = enum { End, Delta(Int, Journal) };
+
+fn push(x: Int, xs: Journal) -> Journal { return Journal { node: Line::Delta(x, xs) }; }
+fn seal(balance: Int, count: Int, fee: Int) -> Journal {
+    return push(balance, push(count, push(fee, push(balance + fee, Journal { node: Line::End }))));
+}
+fn writeLines(xs: Journal, balance: Int, count: Int, fee: Int) -> Journal {
+    return match xs.node {
+        Line::End -> seal(balance, count, fee),
+        Line::Delta(x, rest) -> push(x, writeLines(rest, balance + x, count + 1, fee)),
+    };
+}
+fn archive(xs: Journal) -> Journal { return push(9, push(6, push(4, writeLines(xs, 11, 0, 7)))); }
+fn readLines(xs: Journal, phase: Int) -> Journal {
+    return match xs.node {
+        Line::End -> Journal { node: Line::End },
+        Line::Delta(x, rest) -> if phase == 0 { readLines(rest, 1) } else {
+            if phase == 1 { readLines(rest, 2) } else {
+                if phase == 2 { readLines(rest, 3) } else {
+                    Journal { node: Line::Delta(x, readLines(rest, 3)) }
+                }
+            }
+        },
+    };
+}
+fn unseal(xs: Journal) -> Journal { return readLines(xs, 0); }
+fn posted(xs: Journal) -> Journal { return unseal(archive(xs)); }
+
+fn ledger(xs: Journal, balance: Int, count: Int) -> Journal {
+    return match xs.node {
+        Line::End -> push(
+            balance,
+            push(count, push(7, push(balance + 7, Journal { node: Line::End }))),
+        ),
+        Line::Delta(x, rest) -> push(x, ledger(rest, balance + x, count + 1)),
+    };
+}
+fn reference(xs: Journal) -> Journal { return ledger(xs, 11, 0); }
+group entries = { posted };
+claims {
+    receipt: require refines(all entries, reference);
+}
+fn total(xs: Journal) -> Int {
+    return match xs.node {
+        Line::End -> 0,
+        Line::Delta(x, rest) -> x + total(rest),
+    };
+}
+fn main() {
+    let end = Journal { node: Line::End };
+    let sample = push(17, push(6, end));
+    println(
+        total(posted(sample)) + total(archive(end)) + total(writeLines(sample, 13, 2, 5))
+            + total(seal(9, 4, 3)),
+    );
+}
