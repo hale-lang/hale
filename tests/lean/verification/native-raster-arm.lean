@@ -162,3 +162,30 @@ example :
     ((joinFloat (arm.arch (image fcmp)) true (.lit 0) (.lit 1) {} {regs := [(3, .lit 1)]} {}
         {regs := [(3, .lit 2)]}).map fun (_, f) => (f.vread 3).isSome) = some true := by
   decide +kernel
+
+/-! A pair load into one register twice is unpredictable, and is read
+neither as a vector pair nor as `main`'s restore of the registers it
+keeps. A pair `main` restores is at addresses the command reader forms:
+one past the top of the stack is in no region and is not read. -/
+
+-- LDP Q0,Q0,[SP,#16], and LDP Q0,Q1,[SP,#16].
+example : (armFloat 0 0xad4083e0 {sp := depth} {}).isNone = true := by decide +kernel
+example : (armFloat 0 0xad4087e0 {sp := depth} {}).isSome = true := by decide +kernel
+
+/-- `armFrame` on one instruction word, with the stack pointer `sp` and
+    the caller's words for D8 and D9 at `at_` and eight bytes above. -/
+private def restore (w sp at_ : Nat) : Option (CPU × Floats) :=
+  armFrame (image (word w))
+    {pc := 4096, regs := [(31, sp)],
+     world := {memory := [⟨at_, 8, some (HaleCommand.saved 108)⟩, ⟨at_ + 8, 8, some (HaleCommand.saved 109)⟩]}}
+    {open_ := false}
+
+-- LDP D8,D9,[SP,#16], and LDP D8,D8,[SP,#16].
+example : ((restore 0x6d4127e8 (HaleCommand.stack - 64) (HaleCommand.stack - 48)).map
+    fun (_, f) => (f.read 8, f.read 9)) = some (some (.saved 8), some (.saved 9)) := by
+  decide +kernel
+example : (restore 0x6d4123e8 (HaleCommand.stack - 64) (HaleCommand.stack - 48)).isNone = true := by
+  decide +kernel
+-- LDP D8,D9,[SP,#32] with the stack pointer sixteen bytes below the top.
+example : (restore 0x6d4227e8 (HaleCommand.stack - 16) (HaleCommand.stack + 16)).isNone = true := by
+  decide +kernel

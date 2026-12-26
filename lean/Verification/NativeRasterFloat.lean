@@ -120,7 +120,10 @@ def armVector (pc w : Nat) (s : State) (f : Floats) : Option FStep := do
     let t2 := (w >>> 10) % 32
     let o := s.sp + 16 * HaleTrace.signed ((w >>> 15) % 128) 7
     if w &&& 0xffc00000 == 0xad000000 then return ← goes (← store (← store (s, f) rd o) t2 (o + 16))
-    else return ← goes (← load (← load (s, f) rd o) t2 (o + 16))
+    else
+      -- A pair load into one register twice is unpredictable.
+      guard (rd != t2)
+      return ← goes (← load (← load (s, f) rd o) t2 (o + 16))
   none
 
 /-- One ARM64 instruction on binary64 registers, given its word and its
