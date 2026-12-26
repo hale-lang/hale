@@ -2185,6 +2185,68 @@ fn linked_reservation_uses_the_private_core_and_rejects_a_changed_return() {
     assert!(!bad.join("MANIFEST.json").exists());
 }
 
+#[test]
+fn dense_group_members_preserve_the_last_chunk_and_exclusions() {
+    use std::fmt::Write;
+    let dir = scratch("dense_groups");
+    let mut src = String::new();
+    let mut names = Vec::new();
+    for i in 0..1027 {
+        let name = format!("leaf_{i:04}");
+        writeln!(src, "fn {name}() {{}}").unwrap();
+        names.push(name);
+    }
+    // Several large lists nested in just a few rows overflowed Model.lean.
+    // Only the largest group and its difference include the last leaf.
+    let mut claims = String::new();
+    for i in 0..7 {
+        let members = names[..names.len() - i].join(", ");
+        writeln!(src, "group route{i} = {{ {members} }};").unwrap();
+        writeln!(claims, "    safe{i}: forbid reaches(route{i}, target);").unwrap();
+    }
+    src.push_str("group tail = route0 except { route1 };\n");
+    src.push_str("fn sink() {}\ngroup target = { sink };\n");
+    writeln!(
+        src,
+        "claims {{\n{claims}    last: forbid reaches(tail, target);\n}}"
+    )
+    .unwrap();
+    src.push_str("fn main() {}\n");
+    let source = dir.join("main.hl");
+    std::fs::write(&source, &src).unwrap();
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out}\n{err}");
+    let model = std::fs::read_to_string(dir.join("pkg/Model.lean")).unwrap();
+    assert!(model.contains("def groupFns_0_4 : List Fn := [\n  1024,\n  1025,\n  1026,\n]"));
+    assert!(model.contains("def exceptFns_0_4 : List Fn := [\n  1024,\n  1025,\n]"));
+    let mut args = vec!["verify", "main.hl", "--lean-derive", "--lean-check", "pkg"];
+    if lake().is_some() {
+        args.extend(["--check-lean", "pkg"]);
+    }
+    let (code, out, err) = run(&args, &dir);
+    assert_eq!(code, 0, "{out}\n{err}");
+
+    let changed = src.replace("fn leaf_1026() {}", "fn leaf_1026() { sink(); }");
+    assert_ne!(changed, src);
+    std::fs::write(source, changed).unwrap();
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean-derive", "--lean", "changed"],
+        &dir,
+    );
+    assert_eq!(code, 1, "{out}\n{err}");
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("changed/MANIFEST.json")).unwrap()).unwrap();
+    let open = report["not_emitted"].as_array().unwrap();
+    assert_eq!(open.len(), 2, "{open:?}");
+    assert_eq!(open[0]["name"], "safe0");
+    assert_eq!(open[1]["name"], "last");
+    assert_eq!(report["theorems"].as_array().unwrap().len(), 6);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// The slice has a one-edge tail. The full table also includes main's call.
 /// Exercise both destinations, including an effect present outside the slice.
 #[test]
