@@ -231,7 +231,7 @@ pub use accumulator::{accumulator, lookup, Accumulator, Lookup, Scalar};
 mod builder;
 pub use builder::{Choice, Helper, Piece, Writer};
 mod machine;
-pub use machine::{machine, Forward, Machine, Step};
+pub use machine::{machine, register_pair, register_pass, Forward, Machine, RegisterPass, Step};
 
 /// A reference of the form observe(read(input), room). Only the
 /// reader runs as a second implementation. The observer is an
