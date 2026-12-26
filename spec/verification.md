@@ -3973,6 +3973,15 @@ value, missing argument or ambiguous binding cannot select an
 imported free body by its leaf name. The proof table carries the
 resolved function index separately from any display spelling.
 
+A checked stack of effect prohibitions on an `Int` function is
+transparent to word evaluation and sequenced call projection.
+This includes `@deterministic`, `@no_syscall`, `@no_block`, `@no_ffi`,
+`@no_publish`, `@no_spawn`, `@no_recursion` and `@effects(none: {...})`.
+The effect checker still checks the call graph. The evaluator gains
+no premises from these assertions and still requires a body for
+every call. Other decorators in the stack keep the call outside
+these projections.
+
 `HaleIR.Program.correct` proves by induction that substituting bindings
 and call arguments preserves execution. `HaleIR.Projects` checks the
 function identity and agreement with a separately projected expression.
@@ -4043,9 +4052,16 @@ and calls with checked bodies on an acyclic call path. A counted range
 with nonnegative literal endpoints admits up to 256 iterations of local
 assignments. Each iteration sees the preceding updates. A branch with
 only local assignments in its arms gets a conditional value for each
-changed local at the shared continuation. Each path must return a word.
-The projection
-bounds depth at 128 and charges a 4096-node execution budget. External
+changed local at the shared continuation. If substitution closes the
+test over constants, both arms must still project before the evaluator
+retains the selected state. Ordinary case splitting follows a nested
+decision shared with a result arm. For word contracts, `--lean-derive`
+can also follow a separate decision that produced a compared operand.
+A premise that decides the whole comparison takes priority.
+Lean checks the resulting value law on its full word expression. A
+bounded retry permits up to 18 case splits if the ordinary tactics
+fail. Each path must return a word. The projection bounds depth at
+128 and charges a 4096-node execution budget. External
 calls, unknown targets, unsupported effects and budget exhaustion leave
 the corresponding obligation open.
 
