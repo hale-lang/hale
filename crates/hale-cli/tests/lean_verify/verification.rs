@@ -20,6 +20,8 @@ mod device;
 mod interval;
 #[path = "verification/quantized_m4b.rs"]
 mod quantized_m4b;
+#[path = "verification/python_mapped_accelerator.rs"]
+mod python_mapped_accelerator;
 #[path = "verification/commands.rs"]
 mod commands;
 #[path = "verification/programs.rs"]

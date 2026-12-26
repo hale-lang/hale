@@ -24,6 +24,21 @@ def Term.hasMarker : Term → Bool
   | .pick _ _ a b t f => a.hasMarker || b.hasMarker || t.hasMarker || f.hasMarker
   | _ => false
 
+/-- Whether a term mentions a code or read-only image address (`.image _`). -/
+def Term.hasImage : Term → Bool
+  | .image _ => true
+  | .plus b _ => b.hasImage
+  | .add a b => a.hasImage || b.hasImage
+  | .sub a b => a.hasImage || b.hasImage
+  | .mul a b => a.hasImage || b.hasImage
+  | .band a b => a.hasImage || b.hasImage
+  | .bor a b => a.hasImage || b.hasImage
+  | .bxor a b => a.hasImage || b.hasImage
+  | .shl a _ => a.hasImage
+  | .shr a _ => a.hasImage
+  | .pick _ _ a b t f => a.hasImage || b.hasImage || t.hasImage || f.hasImage
+  | _ => false
+
 def Event.hasMarker : Event → Bool
   | .load addr _ => addr.hasMarker
   | .store addr _ val => addr.hasMarker || val.hasMarker
@@ -322,14 +337,29 @@ def State.rodataWord (s : State) (a : Term) (bytes : Nat) : Option Term := do
     | _ => none
   return .lit (← s.rodata.lookup addr)
 
+/-- Read `bytes` little-endian bytes (`1 ≤ bytes ≤ 8`) from a single
+    non-overlapping frame slot covering `[o, o + bytes)`, zero-extended to
+    64 bits. Sub-word reads refuse `.frame` and `.image` pointers. -/
+def State.frameSlice (s : State) (o : Int) (bytes : Nat) : Option Term := do
+  guard (1 ≤ bytes && bytes ≤ 8)
+  let (base, n, v) ← s.frame.find? fun (b, len, _) => b ≤ o && o + bytes ≤ b + len
+  let off := (o - base).toNat
+  if bytes == n && off == 0 then return v
+  guard (!v.hasFrame && !v.hasImage)
+  let shifted := if off == 0 then v else .shr v (8 * off)
+  if bytes == 4 then return shifted.low32
+  if bytes == 8 then return shifted
+  return match shifted with
+    | .lit k => .lit (k % 2^(8 * bytes))
+    | t => .band t (.lit (2^(8 * bytes) - 1))
+
 /-- A load. The frame answers from what this function stored there,
     direct image constants from verified `rodata`, and bounded table
     loads from `tables`. -/
 def State.load (s : State) (a : Term) (bytes r : Nat) (pc : Nat) : Option Next :=
   match a with
   | .frame o => do
-    let (n,v) ← s.frame.lookup o
-    guard (n == bytes)
+    let v ← s.frameSlice o bytes
     return .go pc (s.put r v)
   | a =>
     match s.rodataWord a bytes with
@@ -346,8 +376,7 @@ def State.fetch (s : State) (a : Term) (bytes : Nat) (f : State → Term → Sta
     Option Next :=
   match a with
   | .frame o => do
-    let (n,v) ← s.frame.lookup o
-    guard (n == bytes)
+    let v ← s.frameSlice o bytes
     return .go pc (f s v)
   | a =>
     match s.rodataWord a bytes with
