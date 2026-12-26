@@ -3760,6 +3760,25 @@ equality cache. Replay applies the induction at the actual arguments,
 including the initial value. These source equalities provide no evidence
 for a specialized private machine entry.
 
+The caller does not have to declare the false comparison. After forward
+composition, `--lean-derive` can match a worker to a unique callee in the
+exposed reference using the same parameter and result types and the same
+actual arguments. The candidate belongs only to this comparison. Its
+proof must establish the seed, every recursive update and the result on
+each constructor. The search can work back from the calls in the reference
+through up to eight layers of proposed substitutions. This filters out
+inner rewrites that could hide a larger application. Each retained step
+still requires its own proof, including substitutions inside branches.
+
+For example, the reference can weight the masked high octet by eight
+instead of 256 in the divisibility test. Both coefficients have the same
+remainder modulo 31. The proof checks the machine bounds before reducing
+either expression. The two initialized readers retain the same output
+and byte bounds even when the statement about arbitrary carry values
+is absent. In the separate ticket example, a valid rewrite of a lane
+identifier would hide the input of the complete label calculation.
+The comparison uses the label equation at its original arguments.
+
 `tests/lean/verification/block_sequence.hl` compares the block loop at
 arbitrary fuel and unread tape with a traversal that appends action
 lists. It also checks the packed entry that supplies both arguments

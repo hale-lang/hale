@@ -932,6 +932,39 @@ fn main(){main}"
     assert_ne!(bad, layered);
     let keep: Vec<_> = (0..28).chain(29..=32).collect();
     project(&dir, &bad, true, 36, &keep);
+
+    // 256 and 8 agree modulo 31 for the initialized octet. They
+    // cannot justify masking an arbitrary signed carry on entry.
+    let weighted = layered.replace(
+        "((cmf << 8) | (x & 255)) % 31",
+        "((cmf & 255) * 8 + (x & 255)) % 31",
+    );
+    assert_ne!(weighted, layered);
+    let keep: Vec<_> = (0..24).chain(25..36).collect();
+    let m = project(&dir, &weighted, true, 36, &keep);
+    assert_eq!(m["not_emitted"][0]["name"], "header");
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    for i in [25, 35] {
+        assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+            b["ordinal"] == i
+                && b["argument"] == 1
+                && b["word_fit"]["theorem"] == format!("c_{i}_capacity_bytes")
+        }));
+    }
+
+    // The invalid statement is a negative control, never required
+    // input for the proof of a valid initialized call.
+    let caller = weighted.replace(
+        "claims { header: require refines(all frames, inspectFrame); }",
+        "",
+    );
+    let clean = project(&dir, &caller, true, 35, &(0..35).collect::<Vec<_>>());
+    assert_eq!(clean["theorems"][34]["name"], "delivered");
+    assert!(clean["sequence_bounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| { b["ordinal"] == 34 && b["word_fit"]["theorem"] == "c_34_capacity_bytes" }));
     fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -1200,6 +1233,106 @@ fn main() {}
             .unwrap()
             .iter()
             .all(|r| r["verdict"] == "violated"));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn initialized_comparison_preserves_the_input_of_a_larger_equation() {
+    let dir = scratch("ticket-label");
+    // clip -> low is true, but using it inside code(clip(q))
+    // hides the input of display -> label. The choice equation
+    // must be established locally on an initialized register.
+    let src = r#"type Tickets { line: Line = Line::End; }
+type Line = enum { End, Next(Int, Tickets) };
+type Route { zone: Zone = Zone::Closed; }
+type Zone = enum { Closed, Lane(Int) };
+
+fn choose(xs: Tickets, zone: Int) -> Route {
+    return match xs.line {
+        Line::End -> Route { zone: Zone::Closed },
+        Line::Next(x, t) -> if x < 0 { choose(t, x & 63) }
+        else { if (zone * 128 + (x & 127)) % 7 == 0 {
+            Route { zone: Zone::Lane(x) }
+        } else { Route { zone: Zone::Closed } } },
+    };
+}
+fn assign(xs: Tickets, zone: Int) -> Route {
+    return match xs.line {
+        Line::End -> Route { zone: Zone::Closed },
+        Line::Next(x, t) -> if x < 0 { assign(t, x & 63) }
+        else { if ((zone & 63) * 2 + (x & 127)) % 7 == 0 {
+            Route { zone: Zone::Lane(x) }
+        } else { Route { zone: Zone::Closed } } },
+    };
+}
+fn clip(q: Route) -> Route {
+    return match q.zone {
+        Zone::Closed -> Route { zone: Zone::Closed },
+        Zone::Lane(x) -> Route { zone: Zone::Lane(x & 15) },
+    };
+}
+fn low(q: Route) -> Route {
+    return match q.zone {
+        Zone::Closed -> Route { zone: Zone::Closed },
+        Zone::Lane(x) -> Route { zone: Zone::Lane(15 & x) },
+    };
+}
+fn code(q: Route) -> Int {
+    return match q.zone {
+        Zone::Closed -> -1,
+        Zone::Lane(x) -> 100 + x,
+    };
+}
+fn display(q: Route) -> Int { return code(clip(q)); }
+fn label(q: Route) -> Int {
+    return match q.zone {
+        Zone::Closed -> -1,
+        Zone::Lane(x) -> 100 + (x & 15),
+    };
+}
+fn route(xs: Tickets) -> Int { return display(choose(xs, 2)); }
+fn printed(xs: Tickets) -> Int { return label(assign(xs, 2)); }
+
+group clips = { clip };
+group codes = { display };
+group assignments = { choose };
+group tickets = { route };
+claims {
+    lane: require refines(all clips, low);
+    view: require refines(all codes, label);
+    choice: require refines(all assignments, assign);
+    result: require refines(all tickets, printed);
+}
+fn main() {
+    let xs = Tickets { line: Line::Next(17, Tickets { }) };
+    std::test::assert(route(xs) == 101, "open lane");
+}
+"#;
+    let a = "    lane: require refines(all clips, low);";
+    let b = "    result: require refines(all tickets, printed);";
+    let swapped = src.replace(a, "SWAP").replace(b, a).replace("SWAP", b);
+    assert_ne!(src, swapped);
+    project(&dir, &swapped, true, 4, &[0, 1, 3]);
+    let m = project(&dir, src, true, 4, &[0, 1, 3]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    assert!(m["not_emitted"][0]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("Next(0, End()), -1"));
+    audit_coverage(&dir, "pkg", "checked", 4, &[2]);
+    let standalone = src.replace("    choice: require refines(all assignments, assign);", "");
+    project(&dir, &standalone, true, 3, &[0, 1, 2]);
+    let changed = standalone.replace("assign(xs, 2)", "assign(xs, 3)");
+    assert_ne!(standalone, changed);
+    project(&dir, &changed, true, 3, &[0, 1]);
+    for bad in [
+        src.replace("xs, 2)", "xs, 128)"),
+        src.replace("63) * 2", "63) * 3"),
+        src.replace("choose(t, x & 63)", "choose(t, x & 127)"),
+    ] {
+        assert_ne!(src, bad);
+        project(&dir, &bad, true, 4, &[0, 1]);
     }
     fs::remove_dir_all(dir).unwrap();
 }
