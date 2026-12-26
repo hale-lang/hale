@@ -3275,13 +3275,21 @@ fn fixed_block_dispatch_preserves_the_test_fallback_and_forwarded_header() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+// Insert complete declarations without making the fragment responsible
+// for the entry point or replacing any part of its signature.
+fn before_main(mut program: String, declarations: &str) -> String {
+    let index = program.find("fn main()").unwrap();
+    program.insert_str(index, declarations);
+    program
+}
+
 #[test]
 fn guarded_history_uses_a_composed_fact_in_the_else_branch_and_through_a_caller() {
     let dir = scratch("m3-guarded-history");
     let base =
         fs::read_to_string(repo().join("tests/lean/verification/packet_formats.hl")).unwrap();
-    let src = base.replace(
-        "fn main()",
+    let src = before_main(
+        base,
         r#"fn appendTiny(xs: Feed, oldLog: Feed, enabled: Int) -> Feed {
     return if enabled == 0 { oldLog } else { afterSmall(xs, oldLog) };
 }
@@ -3304,7 +3312,7 @@ fn reportSmall(xs: Feed, oldLog: Feed) -> Feed { return join(xs, guarded(xs, old
 fn reportWide(xs: Feed, oldLog: Feed) -> Feed { return join(xs, reference(xs, oldLog)); }
 group reports = { reportSmall };
 claims { checkedHistory: require refines(all reports, reportWide); }
-fn main()"#,
+"#,
     );
     project(&dir, &src, false, 7, &[2, 3]);
     project(&dir, &reverse_laws(&src), true, 7, &[0, 1, 2, 3, 4, 5, 6]);
@@ -3595,8 +3603,8 @@ fn mixed_blocks_keep_the_guard_each_argument_and_the_resumed_plan() {
 fn mixed_history() -> String {
     let base =
         fs::read_to_string(repo().join("tests/lean/verification/packet_formats.hl")).unwrap();
-    base.replace(
-        "fn main()",
+    before_main(
+        base,
         r#"fn rotated(xs: Feed, saved: Feed, mode: Int) -> Feed {
     return if mode < 0 { join(small(xs), saved) } else { afterSmall(xs, saved) };
 }
@@ -3605,7 +3613,7 @@ fn uncompressed(xs: Feed, saved: Feed, mode: Int) -> Feed {
 }
 group rotations = { rotated };
 claims { historyOrder: require refines(all rotations, uncompressed); }
-fn main()"#,
+"#,
     )
 }
 
@@ -3663,8 +3671,8 @@ fn mixed_frames_preserve_all_independent_reader_and_trailer_equations() {
 #[test]
 fn nested_packet_calls_preserve_the_actual_siblings_and_arguments() {
     let dir = scratch("m3-nested-history");
-    let src = mixed_history().replace(
-        "fn main()",
+    let src = before_main(
+        mixed_history(),
         r#"fn prepend(xs: Feed, saved: Feed, mode: Int) -> Feed {
     return join(xs, join(saved, rotated(xs, saved, mode)));
 }
@@ -3683,7 +3691,7 @@ claims {
     order: require refines(all ready, prependReadings);
     forwarded: require refines(all chooseFormat, original);
 }
-fn main()"#,
+"#,
     );
     project(&dir, &src, false, 7, &[2, 3]);
     project(&dir, &reverse_laws(&src), true, 7, &[0, 1, 2, 3, 4, 5, 6]);
@@ -3807,9 +3815,9 @@ claims {{
 {delivery}
     suppliedResult: require refines(all newReaders, expectedRead);
 }}
-fn main()"#
+"#
     );
-    let src = mixed_frames().replace("fn main()", &body);
+    let src = before_main(mixed_frames(), &body);
     let program = if reverse { reverse_laws(&src) } else { src };
     let m = project(&dir, &program, true, 81, &(0..81).collect::<Vec<_>>());
     let bounds = m["sequence_bounds"].as_array().unwrap();
