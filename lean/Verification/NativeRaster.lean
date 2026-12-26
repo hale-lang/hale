@@ -1131,32 +1131,6 @@ def Fv.literal : Fv → Option Rat
   | .bits (.lit w) => HaleRound.ofBits w
   | _ => none
 
-/-- A power of two, of any integer exponent. -/
-def pow2 (e : Int) : Rat := if e ≥ 0 then ((2 ^ e.toNat : Nat) : Rat) else 1 / ((2 ^ (-e).toNat : Nat) : Rat)
-
-/-- The bits of a binary64 value. A number that is not one has none, and
-    so has zero, whose sign the numbers here do not keep. The bits are
-    checked against the decoder. -/
-def bitsOf (v : Rat) : Option Nat := do
-  guard (v ≠ 0)
-  let a := if v < 0 then -v else v
-  let b ← do
-    -- The exponent: `2^e ≤ a < 2^(e+1)`.
-    let guess : Int := (Nat.log2 a.num.natAbs : Int) - (Nat.log2 a.den : Int)
-    let e := if pow2 guess ≤ a then guess else guess - 1
-    if e < -1022 then
-      let m := a * pow2 1074
-      guard (m.den == 1 && m.num < 2^52)
-      pure m.num.toNat
-    else
-      guard (e ≤ 1023)
-      let m := a * pow2 (52 - e)
-      guard (m.den == 1 && m.num ≥ 2^52 && m.num < 2^53)
-      pure ((e + 1023).toNat * 2^52 + (m.num.toNat - 2^52))
-  let bits := (if v < 0 then 2^63 else 0) + b
-  guard (HaleRound.ofBits bits == some v)
-  pure bits
-
 /-- The machine's memory with the numbers of `frame`, slots by offset
     above the stack pointer `sp`, stored as their bits: the bytes of a
     zero of either sign, or of a number that is no binary64 value, are
@@ -1166,7 +1140,7 @@ def storeNumbers (w : HaleCommand.World) (sp : Nat) (frame : List (Int × Fv)) :
     let at_ := HaleCommand.offset sp o
     let bits := match v with
       | .bits (.lit b) => if b < 2^64 then some b else none
-      | .lit x => bitsOf x
+      | .lit x => HaleRound.bitsOf x
       | _ => none
     match bits with
     | some b => w.write at_ 8 b

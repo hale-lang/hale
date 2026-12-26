@@ -2773,9 +2773,28 @@ the instructions of the linked file. It holds of a file built from
 another program that keeps the source's members, as
 `tests/lean/verification/rays-shaded.hl` keeps those of `rays.hl`: the
 source is verified against that program's file with `--lean-artifact`.
-Not read yet: Wasm32 cells that compute in binary64, the packed x86-64
-forms a build for a host with them selects, and a print whose scale or
-offset depends on a draw.
+Not read yet: the packed x86-64 forms a build for a host with them
+selects, Wasm32 SIMD, and a print whose scale or offset depends on a
+draw.
+
+On `wasm32` the same statement is made over
+`HaleWasm.RasterFloat.readCommand`, chosen where `main` keeps a binary64
+local: the integer reader refuses such a `main` outright. A local of
+type f64 holds the 64 bits of its number, as Wasm keeps it, so the
+locals at each cell are words, and a cell reads an f64 local as the
+binary64 value of its bits. The code between cells may make such a
+local from a constant (`f64.const`) or from a word
+(`f64.convert_i64_s`, positive zero for zero), both exact. In a cell the
+reader follows `f64.const`, `f64.add`, `f64.sub`, `f64.mul`, `f64.div`,
+`f64.convert_i64_s`, the four ordered comparisons, `select` on them, a
+`br_if` out of a block on them (each local the rest of the block wrote
+is the choice between its two values), and `i64.div_s` and `i64.shr_s`
+by a constant power of two. The line is the compiler's guarded
+conversion: the number kept in a local, its size tested against 2^63,
+`i64.trunc_f64_s` in range and the least word out of it. The reading
+has no line out of range, which the check rules out, so neither the
+trap nor the least word is ever printed by an accepted command. The
+audit finds the binary64 locals of `main` in the module again.
 
 **The numerical contract of a cell.** Where a package's visibility
 theorem is checked, a native package also carries `HaleRaster.Numeric`:

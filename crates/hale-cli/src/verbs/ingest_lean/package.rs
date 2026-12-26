@@ -1897,9 +1897,10 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
         .as_str()
         .is_some_and(|t| t.starts_with("wasm32"))
     {
-        // A Wasm32 crew's reader inputs come from its row alone, and its
-        // module is in the package: they are held to the row without the
-        // file.
+        // A Wasm32 command's module is in the package: how its cells
+        // compute is held to the row there. A crew's reader inputs come
+        // from its row alone and are held to it without the file.
+        sampling::wasm_arithmetic(&manifest, &embedded_module(dir)?)?;
         let crew = sampling::native_input(&manifest, &[])?.map(|check| {
             (
                 "CrewInput.lean",
@@ -1999,6 +2000,26 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     fs::write(path.join("main.hl"), src).map_err(io)?;
     fs::write(path.join("coverage.json"), format!("{coverage:#}\n")).map_err(io)?;
     Ok(())
+}
+
+/// The module a Wasm32 package states as `artifactBytes`: its size, then
+/// its bytes as one number, the last first, under a high 0x01. A
+/// package without one has no module here.
+fn embedded_module(dir: &Path) -> Result<Vec<u8>, String> {
+    let text = fs::read_to_string(dir.join("Artifact.lean")).map_err(|e| e.to_string())?;
+    let Some((_, rest)) = text.split_once("def artifactBytes : HaleWasm.Bytes := ⟨") else {
+        return Ok(Vec::new());
+    };
+    let (size, rest) = rest.split_once(',').ok_or("malformed artifactBytes")?;
+    let size: usize = size.trim().parse().map_err(|_| "malformed artifactBytes")?;
+    let hex = rest.trim_start().strip_prefix("0x01").ok_or("malformed artifactBytes")?;
+    let hex = hex.get(..2 * size).ok_or("malformed artifactBytes")?;
+    (0..size)
+        .map(|i| {
+            let at = 2 * (size - 1 - i);
+            u8::from_str_radix(&hex[at..at + 2], 16).map_err(|_| "malformed artifactBytes".into())
+        })
+        .collect()
 }
 
 // The manifest digest identifies the supplied file. Only an equality
