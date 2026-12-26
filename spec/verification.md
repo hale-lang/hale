@@ -4407,8 +4407,18 @@ before adding any suggested comparisons. It retains comparisons at
 the goal result type. At other result types it keeps only entries
 that occur in the dependency set or directly apply a function from
 that set. This preserves specializations such as a bounded lookup
-on a truncated history. The entire selection must now fit and contain
-the requested pair. No successful plan is displaced.
+on a truncated history.
+
+If that selection also overflows, the final retry keeps comparisons
+at the goal signature only when they share an endpoint with the goal.
+It still retains other result producers on the dependency path.
+For a suggested specialization at an intermediate result type, the
+first argument must lead back through nested calls to the wrapper's
+first input. Either the specialized operation or the reference must
+occur on the path. This lets a checksum implementation be compared
+with a reference used by the decoder, even when the decoder uses no
+such wrapper. The entire selection must fit and contain the requested
+pair. No successful selection is displaced.
 
 These filters select suggestions. The retry keeps model order and the
 32-pair limit. A plan is shared only for the same selection. Each

@@ -4302,3 +4302,48 @@ fn main() {}
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn packet_adapters_reading_another_input_do_not_displace_the_history() {
+    let dir = scratch("m3-packet-inputs");
+    // These adapters directly call the producer in the reader's dependency
+    // set, but their source is the second Feed. Each remains a real claim.
+    let names: Vec<_> = (0..34).map(|i| format!("audit{i}")).collect();
+    let mut adapters = String::new();
+    for name in std::iter::once("archive").chain(names.iter().map(String::as_str)) {
+        adapters.push_str(&format!(
+            "fn {name}(xs: Feed, saved: Feed, n: Int, p: Int) -> Log {{ return pack(saved, 3, n, p); }}\n"
+        ));
+    }
+    adapters.push_str(&format!(
+        "group calculations = {{ {} }};\nclaims {{ views: require refines(all calculations, archive); }}\n",
+        names.join(", ")
+    ));
+    let base = nested_packets();
+    let first = base.replace("group history", &format!("{adapters}group history"));
+    let last = before_main(base, &adapters);
+    project(&dir, &first, true, 8, &(0..8).collect::<Vec<_>>());
+    check(&dir, &last);
+    audit_clean(&dir, "pkg", "audit", 8);
+    for (from, to, kept) in [
+        (
+            "pack(saved, 3, n, p)",
+            "pack(xs, 3, n, p)",
+            (0..7).collect(),
+        ),
+        ("pack(xs, 3, 0, 0)", "pack(xs, 3, 1, 0)", vec![3, 7]),
+        (
+            "prepend(xs, saved, digits(saved))",
+            "prepend(xs, saved, digits(xs))",
+            vec![0, 1, 2, 3, 4, 5, 7],
+        ),
+    ] {
+        let changed = last.replacen(from, to, 1);
+        assert_ne!(last, changed);
+        let m = project(&dir, &changed, true, 8, &kept);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], "violated");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
