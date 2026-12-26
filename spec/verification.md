@@ -4337,6 +4337,13 @@ readers, block combination and bounded output routine. Agreement
 with those functions gives no independent proof of their conformance
 to RFC 1951 or of an implementation's physical memory accesses.
 
+Run `hale verify tests/lean/verification/unaligned_decoder.hl --lean-derive --lean proof --check-lean proof`
+to check the comparison through the zlib envelope. The two readers
+start at the same header state. The first block is read from octets
+and the later blocks start at the exact bit suffix. The comparison
+includes the bytes returned before a bad checksum or a full output
+buffer. The runtime example starts its second block at bit ten.
+
 **Composition of pure calls.** When the implementation
 and specification take the same intermediate input `p(x)` and pass
 the remaining arguments unchanged, the compiler first tries induction

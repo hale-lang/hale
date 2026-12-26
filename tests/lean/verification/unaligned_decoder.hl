@@ -1,0 +1,66 @@
+import "./deflate" as wire {
+    Octets, Envelope, Tape, Bit, Plan, Action, Output, bits, joinBlocks, suffix,
+    framedBlock, compressed, allowance, deliver, trailer, prefix, inflate,
+    wrap, adler, status, put, totalBytes
+};
+import "./mixed_blocks" as first { begin };
+import "./unaligned_widths" as following { rest };
+import "./resumed_blocks" as previous { resume };
+import "./sliding_window" as scalar {
+    checkedWindowed, readBytesSinglePass, inflateSinglePass, frameSpec
+};
+
+// Read the first block directly from octets. Later blocks must use
+// the exact bit position left by the preceding plan.
+fn continued(fuel: Tape, p: Plan) -> Plan {
+    return match fuel.node {
+        Bit::End -> Plan { node: Action::Short },
+        Bit::Next(x, t) -> if x == 1 { p }
+        else { joinBlocks(p, rest(t, suffix(p)), 0) },
+    };
+}
+fn complete(xs: Octets) -> Plan { return continued(bits(xs), begin(xs)); }
+
+fn readEnvelope(p: Envelope, n: Int) -> Output {
+    return deliver(
+        p,
+        checkedWindowed(complete(compressed(p)), n, allowance(p), trailer(p)),
+    );
+}
+fn unaligned(xs: Octets, n: Int) -> Output {
+    return readEnvelope(prefix(xs, 0, 0), n);
+}
+
+group continuations = { continued };
+group plans = { complete };
+group deliveries = { readEnvelope };
+group frames = { unaligned };
+group streams = { inflateSinglePass };
+claims {
+    continuation: require refines(all continuations, resume);
+    blockSequence: require refines(all plans, framedBlock);
+    envelope: require refines(all deliveries, readBytesSinglePass);
+    streaming: require refines(all frames, inflateSinglePass);
+    window: require refines(all frames, frameSpec);
+    scalarResult: require refines(all frames, inflate);
+    scalarStreaming: require refines(all streams, inflate);
+}
+
+fn main() {
+    let end = Octets { };
+    // An empty fixed block followed by a dynamic block at bit ten.
+    let input = put(2, put(52, put(0, put(223, put(54, put(0,
+        put(0, put(48, put(12, put(195, put(110, put(227,
+            put(255, put(79, put(73, put(180, put(0, end)))))))))))))))));
+    let plain = put(65, put(65, put(65, put(65, end))));
+    let frame = wrap(input, adler(plain, 1, 0));
+    std::test::assert(status(unaligned(frame, 4)) == 0, "unaligned stream");
+    std::test::assert(totalBytes(unaligned(frame, 4)) == 260, "AAAA");
+    std::test::assert(status(unaligned(frame, 3)) == 5, "output full");
+    std::test::assert(totalBytes(unaligned(frame, 3)) == 195, "partial AAA");
+    let damaged = wrap(input, 0);
+    std::test::assert(status(unaligned(damaged, 4)) == 6, "trailer mismatch");
+    std::test::assert(totalBytes(unaligned(damaged, 4)) == 260, "output before failure");
+    std::test::assert(status(unaligned(damaged, 3)) == 5, "capacity before trailer");
+    std::test::assert(status(unaligned(wrap(put(7, end), 0), 4)) == 2, "reserved block");
+}
