@@ -4858,6 +4858,20 @@ fn direct_frame_and_unaligned_reader_preserve_every_imported_comparison() {
     let functions = projection["functions"].as_array().unwrap();
     assert!(functions.len() > 244);
     assert_eq!(requests.matches("def Request.r").count(), functions.len());
+    // The source's local options end with its namespace. The projection
+    // must still elaborate the conjunction over the entire family.
+    let (before, projection) = result.split_once("theorem c_2_projection : ").unwrap();
+    let (_, scope) = before.rsplit_once("end HaleIR.Equations2\n").unwrap();
+    assert!(scope.contains("set_option maxRecDepth 4096 in"));
+    assert_eq!(
+        projection
+            .lines()
+            .next()
+            .unwrap()
+            .matches("Projects source ")
+            .count(),
+        functions.len()
+    );
     if let Some(lake) = lake() {
         let declarations = format!("{types}\ninductive RequestPart0{requests}");
         fs::write(dir.join("Requests.lean"), declarations).unwrap();
