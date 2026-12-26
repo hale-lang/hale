@@ -24,7 +24,7 @@ private def checkMap (claim reference : Name) (members : List (Nat × Name)) : M
 -- Recover the full image from the constructor types, independent of
 -- the producer's definitions. Check open field variables, including
 -- field order and the recursive edge, even for unobserved outputs.
-private def checkImage (image entry projection : Name) : MetaM Unit := do
+private def imageLayout (image : Name) (children : List Name) : MetaM (List (List Bool)) := do
   let f := mkConst image
   let some family := (← getConstInfo image).type.bindingDomain!.constName?
     | throwError "expected inductive family for {image}"
@@ -40,6 +40,11 @@ private def checkImage (image entry projection : Name) : MetaM Unit := do
         if t.isConstOf family then
           flags := true :: flags
           images := mkApp (mkConst `HaleWasm.Heap.Image.ref) (mkApp f x) :: images
+        else if let some child ← children.findSomeM? fun child => do
+            let dom := (← getConstInfo child).type.bindingDomain!
+            return if t == dom then some child else none then
+          flags := true :: flags
+          images := mkApp (mkConst `HaleWasm.Heap.Image.ref) (mkApp (mkConst child) x) :: images
         else
           unless Kernel.isDefEqGuarded env {} t (mkApp (mkConst `BitVec) (toExpr (64 : Nat))) do
             throwError "unexpected field of {ctor}"
@@ -52,6 +57,15 @@ private def checkImage (image entry projection : Name) : MetaM Unit := do
         throwError "incorrect recursive image for {ctor}"
       return flags.reverse
     layout := fields :: layout
+  return layout.reverse
+
+-- Terminal arms can carry an unused value of another family. Validate
+-- the entire child image on open terms even though the worker ignores it.
+private def checkImage (image entry projection : Name) (children : List Name := []) : MetaM Unit := do
+  for child in children do
+    discard <| imageLayout child []
+  let layout ← imageLayout image children
+  let env ← getEnv
   let actual := mkApp (mkConst projection) (mkConst entry)
-  unless Kernel.isDefEqGuarded env {} actual (toExpr layout.reverse) do
+  unless Kernel.isDefEqGuarded env {} actual (toExpr layout) do
     throwError "incorrect recursive layout for {image}"

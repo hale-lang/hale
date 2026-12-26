@@ -72,6 +72,14 @@ private def scalarOp (b : Bytes) (op : Nat) (s : Activation) : Option Activation
   wordOp b op s
 
 
+-- Natural alignment exponent for unsigned loads returning an i64.
+-- The block scanner and the array executor must agree on these widths.
+private def narrowLoadLog : Nat → Option Nat
+  | 0x31 => some 0
+  | 0x33 => some 1
+  | 0x35 => some 2
+  | _ => none
+
 -- Locate the continuation of an empty block, parsing immediates
 -- even for instructions skipped by a taken branch.
 private def afterBlock (b : Bytes) (p stop depth : Nat) : Nat → Option Nat
@@ -88,9 +96,9 @@ private def afterBlock (b : Bytes) (p stop depth : Nat) : Nat → Option Nat
     let q ← if [0x0c,0x0d,0x10,0x20,0x21,0x22,0x23,0x41].contains op then do
         pure (← read b (p+1)).2
       else if op == 0x42 then do pure (← leb b (p+1) 10).2
-      else if op == 0x29 || op == 0x37 then do
+      else if op == 0x29 || op == 0x37 || (narrowLoadLog op).isSome then do
         let (align,r) ← read b (p+1)
-        guard (align ≤ 3)
+        guard (align ≤ (narrowLoadLog op).getD 3)
         pure (← read b r).2
       else do
         guard ((signedCmp op).isSome || (order op).isSome ||

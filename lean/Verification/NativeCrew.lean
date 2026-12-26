@@ -420,7 +420,7 @@ def once (a : Arch) (f : Forms) (im : Image) (c : Calls) (l : Loop) (enter : Nat
     Option (Stop State) := do
   -- A worker's cell starts with no floating-point number known: one it
   -- reads before it writes it is refused.
-  let (p,s,_,_) ← Native.drawn a im c.draw c.bound c.draws [] (· == c.send) (c.draws+1) 0 enter
+  let (p,s,_,_) ← Native.drawn a im c.draw c.bound c.draws [] (· == c.send) l.state.sp (c.draws+1) 0 enter
     l.state {open_ := false} 0
   let (_,next) ← a.call p
   let argument := fun i => fold (s.get (f.arguments.getD i 99))

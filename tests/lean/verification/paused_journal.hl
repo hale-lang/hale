@@ -1,0 +1,41 @@
+// During a pause the recorder drops its log on each input.
+type Feed { next: Reading = Reading::End; }
+type Reading = enum { End, Tick(Int, Feed) };
+type Journal { lines: Line = Line::None; }
+type Line = enum { None, Note(Int, Journal) };
+
+fn record(mode: Int, value: Int, old: Journal) -> Journal {
+    return if mode == 17 { Journal { lines: Line::None } } else {
+        Journal { lines: Line::Note(value + 1, old) }
+    };
+}
+
+fn scan(feed: Feed, mode: Int, old: Journal) -> Journal {
+    return match feed.next {
+        Reading::End -> old,
+        Reading::Tick(x, rest) -> scan(rest, mode, record(mode, x, old)),
+    };
+}
+fn journal(feed: Feed, mode: Int) -> Journal {
+    return scan(feed, mode, Journal { lines: Line::None });
+}
+fn collect(feed: Feed, mode: Int, old: Journal) -> Journal {
+    return match feed.next {
+        Reading::End -> old,
+        Reading::Tick(x, rest) -> collect(rest, mode, if mode == 17 {
+            Journal { lines: Line::None }
+        } else {
+            Journal { lines: Line::Note(x + 1, old) }
+        }),
+    };
+}
+fn reference(feed: Feed, mode: Int) -> Journal {
+    return collect(feed, mode, Journal { lines: Line::None });
+}
+group scans = { journal };
+claims { readings: require refines(all scans, reference); }
+fn main() {
+    let batch = Feed { next: Reading::Tick(12, Feed { next: Reading::End }) };
+    let written = journal(batch, 3);
+    println(match written.lines { Line::None -> 0, Line::Note(x, rest) -> x, });
+}
