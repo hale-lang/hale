@@ -1,5 +1,6 @@
 //! Check universal structural bindings against the imported group.
 //! A projection, copy theorem or closed command cannot occupy a member slot.
+mod framed;
 mod stream;
 mod update;
 mod word;
@@ -55,6 +56,10 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.ProcessBoth")
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.ProcessAfter")
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.ProcessWrites")
+            && !uses
+                .type_uses
+                .contains("HaleWasm.Heap.Spine.ProcessWrapped")
+            && !uses.type_uses.contains("HaleWasm.Heap.Spine.Pipes")
             && row["observation"] != "composed-recursive-image"
         {
             continue;
@@ -103,6 +108,11 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         let adapter = row.get("structural_adapter");
         let writer = row["prior"].get("helpers").is_some();
         let shared = row["prior"].get("forwarded_words").is_some();
+        let frame = row["prior"].get("frame");
+        let inline = frame.is_some_and(|fr| fr.get("reader_symbol").is_some());
+        if frame.is_some() && (!composed || writer || shared || adapter.is_none()) {
+            return Err(format!("invalid framed composition for {root}"));
+        }
         if shared
             && (!composed
                 || adapter.is_some()
@@ -330,6 +340,8 @@ example : ∀ h k, HaleWasm.Heap.Spine.Reads artifactBytes {ns}.entry {ns}.query
                 worker,
                 induction,
             )
+        } else if frame.is_some() {
+            framed::checks(&mut tests, ds, row, projected, &vars, control)?
         } else if composed {
             let prior = &row["prior"];
             let inner = prior["structural_worker"]
@@ -522,6 +534,10 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
             "HaleWasm.Heap.Spine.Accumulates"
         } else if shared {
             "HaleWasm.Heap.Spine.ProcessBoth"
+        } else if inline {
+            "HaleWasm.Heap.Spine.Pipes"
+        } else if frame.is_some() {
+            "HaleWasm.Heap.Spine.ProcessWrapped"
         } else if writer {
             "HaleWasm.Heap.Spine.ProcessWrites"
         } else if adapter.is_some() {
@@ -605,6 +621,11 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
             input.clone()
         };
         let output = format!("{ns}.Output.image");
+        let entry_name = if inline {
+            format!("{ns}.Prior.wrapper")
+        } else {
+            format!("{ns}.entry.name")
+        };
         let run = format!("HaleWasm.Heap.Spine.Runs artifactBytes {ns}.entry");
         writeln!(
             tests,
@@ -612,7 +633,7 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkImage `{input} `{ns}.entry `HaleWasm.Heap.Spine.Entry.input{children}
   checkImage `{output} `{ns}.entry `HaleWasm.Heap.Spine.Entry.output
-example : {ns}.entry.name = {} := rfl
+example : {entry_name} = {} := rfl
 example : {ns}.entry.copier = {} := rfl
 example : ∀ x, {run} .copy ({output} x) ({output} x) := @{refinement}
 example : ∀ x{extra}, HaleWasm.Heap.Spine.{relation} ({subject} x){state} ({output} ({source}.f{i} x{extra})) := @{exec}

@@ -4170,6 +4170,15 @@ value, missing argument or ambiguous binding cannot select an
 imported free body by its leaf name. The proof table carries the
 resolved function index separately from any display spelling.
 
+A checked stack of effect prohibitions on an `Int` function is
+transparent to word evaluation and sequenced call projection.
+This includes `@deterministic`, `@no_syscall`, `@no_block`, `@no_ffi`,
+`@no_publish`, `@no_spawn`, `@no_recursion` and `@effects(none: {...})`.
+The effect checker still checks the call graph. The evaluator gains
+no premises from these assertions and still requires a body for
+every call. Other decorators in the stack keep the call outside
+these projections.
+
 `HaleIR.Program.correct` proves by induction that substituting bindings
 and call arguments preserves execution. `HaleIR.Projects` checks the
 function identity and agreement with a separately projected expression.
@@ -4240,9 +4249,16 @@ and calls with checked bodies on an acyclic call path. A counted range
 with nonnegative literal endpoints admits up to 256 iterations of local
 assignments. Each iteration sees the preceding updates. A branch with
 only local assignments in its arms gets a conditional value for each
-changed local at the shared continuation. Each path must return a word.
-The projection
-bounds depth at 128 and charges a 4096-node execution budget. External
+changed local at the shared continuation. If substitution closes the
+test over constants, both arms must still project before the evaluator
+retains the selected state. Ordinary case splitting follows a nested
+decision shared with a result arm. For word contracts, `--lean-derive`
+can also follow a separate decision that produced a compared operand.
+A premise that decides the whole comparison takes priority.
+Lean checks the resulting value law on its full word expression. A
+bounded retry permits up to 18 case splits if the ordinary tactics
+fail. Each path must return a word. The projection bounds depth at
+128 and charges a 4096-node execution budget. External
 calls, unknown targets, unsupported effects and budget exhaustion leave
 the corresponding obligation open.
 
@@ -7936,6 +7952,35 @@ stage signatures. A missing helper or an unverified operation supplies
 no universal binding. All intermediate images must stay live and
 immutable while used.
 
+A writer that carries words through recursion records a `prior.frame`.
+It identifies the projected worker and terminal helper, their retained
+symbols and the complete vector of initial words. The worker consumes
+the immediate child and supplies its full successor vector. Each leaf
+calls the terminal helper on the projected arguments. A register stays
+fixed at its initial value only if every recursive branch forwards
+that same position. Induction quantifies over the input and the
+remaining registers. In particular, specializing an initialized flag
+provides no theorem for arbitrary flags at a private entry.
+
+`Seeds` and `Folds` connect the emitted words, their order, the whole
+suffix and every intermediate and final copy to the decoded functions.
+`Wraps` checks a retained writer initializer. `ProcessWrapped` passes its
+exact output to `Processes` for the reader. This composition assumes
+that the caller selects those entries and preserves the intermediate
+image. If the source constructs a prefix directly in the caller,
+`prior.frame.reader_symbol` identifies the reader and the binding's
+symbol identifies the caller. `Pipes` checks the actual writer call,
+prefix operations, reader arguments and copies through the caller's
+return. No separate entry is attributed to the inlined prefix.
+
+The importer checks the worker and terminal against the original
+source dependency edges, retypes the initialization and both stage
+proofs, and checks the images, layouts, copy proofs and ordered words.
+A closed decoding equation may be reused within one module for
+identical entry data and identical stages. Lean checks the equality at
+each use. The inductions and reference comparisons remain specific to
+each projected law.
+
 The emitter proposes closed transition plans by reduction. The kernel
 checks up to 16 plans in one list equality so the transitions share
 the work of decoding the linked body. Each transition projects its
@@ -8726,9 +8771,18 @@ and operations and by those that broadcast a word, permute the four or
 move one half in or out. An AVX instruction on 128 bits clears the upper
 half, as `VZEROUPPER` does for every register, and an SSE instruction
 leaves it. An aligned move of 32 bytes to or from memory is not
-followed, since nothing is known of an address modulo 32. Operations on
-narrower lanes, vector multiplication and shifts, constants loaded from
-beside the code, and EVEX instructions are not followed.
+followed, since nothing is known of an address modulo 32. On 64-bit
+lanes the readers also follow low-half and sign-extended 32-to-64-bit
+products (`PMULUDQ`/`VPMULUDQ` and `PMULDQ`/`VPMULDQ` on x86-64),
+immediate and per-lane logical and arithmetic shifts (`PSLLQ`, `PSRLQ`,
+`VPSLLVQ` and `VPSRLVQ` on x86-64; `SHL`, `USHR`, `SSHR`, `USRA` and
+`SSRA` on ARM64 `Vd.2D`), 64-bit lane comparisons and lane-mask selects
+(`PCMPEQQ`, `PCMPGTQ`, `BLENDVPD` and `VBLENDVPD` on x86-64; `CMEQ`,
+`CMGT`, `CMGE`, `CMHI`, `CMHS`, `BSL`, `BIT`, `BIF` and `MOVI Vd.2D` on
+ARM64), verified immutable 8-byte `.rodata` constant loads (`rodata`),
+and bounded intra-image private helper calls (`helpers`, up to depth 4).
+Operations on narrower lanes, unverified image data, and EVEX
+instructions are not followed.
 
 A store that a later one overwrites, and a store of the word that is
 there already, make no difference to the comparison, so the compiler may
@@ -8746,7 +8800,7 @@ no base. On ARM64 they follow CSINC, CSINV and CSNEG. Any other SBB is
 not followed.
 
 An `open` row gives the reason: an argument on the stack, a function
-with no entry of its own in the file, an entry of 1024 bytes or more,
+with no entry of its own in the file, an entry of 4096 bytes or more,
 or an entry that uses vector registers in a way the reader does not
 follow. Any other instruction the
 reader does not follow makes Lean refuse the package. A package whose
@@ -8762,6 +8816,50 @@ it under `instruction_semantics`. A function whose ordered routine is
 open has no row. Hale does not check a fixed array's subscript at run time. For such a
 function `bounds_F`, where the package has it, speaks of the source
 alone, and nothing is shown of the entry.
+
+### Linked quantized transfers, mapped weights, and pipelines
+
+When `--lean-artifact` verifies `carries_F` for a written quantized
+buffer stage and its instruction tree satisfies output-port write
+confinement (`HaleTrace.Quantized.storesOnly`, ruling out even
+value-preserving writes to read-only input or mapped-weight ports), the
+package instantiates a target-neutral `HaleTrace.Quantized.LinkedRun`
+(`linked_run_F`) and emits linked component theorems in `Artifact.lean`:
+
+- `artifact.quantized_transfers[]` records `linked_transfer_buffer_F`
+  (`linkedWordTransfer` or `linkedScatterTransfer`), carrying every
+  written output component's signed error interval against the
+  full-precision reference and the outer byte frame to actual linked
+  execution, plus `linked_trajectory_F` for multi-call error
+  accumulation when `trajectory_F` is present.
+- `artifact.mapped_weights[]` records `linked_mapped_transfer_buffer_F`
+  (`linkedMappedWordTransfer` or `linkedMappedScatterTransfer`) and,
+  when dispatches are present, `linked_mapped_dispatch_O_E_F`
+  (`linkedDispatchedMapped`). Read-only memory-mapped weight spans
+  (such as `PROT_READ` / `mmap.ACCESS_READ` pages passed across C or
+  Python `ctypes` bindings) require only `Fits` and disjointness from
+  the writable output port (`output_port_unmapped`), never Hale arena
+  ownership, and `storesOnly` guarantees the linked entry performs zero
+  stores to mapped ports.
+- `artifact.buffer_pipelines[]` records `linked_pipeline_P`
+  (`linkedComposed`) when both stages are linked, and
+  `linked_pipeline_accel_P` (`linkedAcceleratedStage1`) when Stage 2 is
+  linked and Stage 1 is a status-checked `@ffi("c")` accelerator
+  dispatch whose fallback stage is linked. Under Stage 1's external
+  write-frame premise alone (`Device.Frame`), linked Stage-2 execution
+  preserves unconditional output saturation ranges (`output_ranges`),
+  read-only mapped weights, and the outer byte frame even on adversarial
+  intermediate heap contents; nonzero device status executes the linked
+  fallback entry and recovers the exact two-stage full-precision error
+  intervals (`end_to_end`).
+
+These linked component theorems do not claim linked coverage for
+`model_only_ordinals`. `hale ingest-lean --artifact` resolves every
+entry, private helper window, and `.rodata` word directly from the
+supplied binary image, verifies definitional equality of each stage's
+`LinkedRun` placement and `MeetsRW` execution premises in Lean, and
+checks every linked quantized, mapped-weight, dispatch, and pipeline
+root in the dependency graph.
 
 ### Wasm32 array entries
 

@@ -1,0 +1,171 @@
+// Two-stage hydrophone acoustic beamformer and 4-band SIMD sonar alert detector
+// with external C accelerator dispatch, nonzero-status fallback recovery,
+// read-only memory-mapped steering and sub-band gain tables, and unconditional
+// 4-lane [0, 127] Stage-2 output saturation across untrusted intermediate heaps.
+
+@ffi("c") fn sonar_accel_beamform(handle: Int, s0: Int, s1: Int, w0: Int, w1: Int) -> Int;
+
+fn sat_u7(x: Int) -> Int {
+    return if x < 0 { 0 } else if x > 127 { 127 } else { x };
+}
+
+fn full_hydro(v: Int) -> Int {
+    return (v & 63) - 32;
+}
+
+fn quant_hydro(v: Int) -> Int {
+    return (v & 62) - 32;
+}
+
+fn full_steer(w: Int) -> Int {
+    return (w & 31) - 16;
+}
+
+fn round_steer(w: Int) -> Int {
+    return (full_steer(w) + 1) & -2;
+}
+
+fn rescale_beam(acc: Int) -> Int {
+    return (acc + 16 + 1024) >> 5;
+}
+
+fn stage1_beam_fallback(
+    hydrophones: [Int; 2],
+    steering_weights: [Int; 2],
+    beams: [Int; 2]
+) -> Int {
+    let s0 = hydrophones[0];
+    let s1 = hydrophones[1];
+    let w0 = steering_weights[0];
+    let w1 = steering_weights[1];
+    let ref0 = rescale_beam(full_hydro(s0) * full_steer(w0) + full_hydro(s1) * full_steer(w1));
+    let ref1 = rescale_beam(full_hydro(s0) * full_steer(w1) - full_hydro(s1) * full_steer(w0));
+    let q0 = rescale_beam(quant_hydro(s0) * round_steer(w0) + quant_hydro(s1) * round_steer(w1));
+    let q1 = rescale_beam(quant_hydro(s0) * round_steer(w1) - quant_hydro(s1) * round_steer(w0));
+    beams[0] = sat_u7(q0);
+    beams[1] = sat_u7(q1);
+    return (ref0 - beams[0]) + (ref1 - beams[1]);
+}
+
+fn stage1_beam_dispatch(
+    hydrophones: [Int; 2],
+    steering_weights: [Int; 2],
+    beams: [Int; 2],
+    handle: Int
+) -> Int {
+    let status = sonar_accel_beamform(
+        handle,
+        hydrophones[0],
+        hydrophones[1],
+        steering_weights[0],
+        steering_weights[1]
+    );
+    if status != 0 {
+        stage1_beam_fallback(hydrophones, steering_weights, beams);
+    }
+    return status;
+}
+
+fn ref_band_alert(beam: Int, gain: Int) -> Int {
+    return sat_u7(((beam & 127) * (gain & 31) + 16) >> 5);
+}
+
+fn quant_band_alert(beam: Int, gain: Int) -> Int {
+    return sat_u7(((beam & 127) * (gain & 30) + 16) >> 5);
+}
+
+fn stage2_band_alerts(
+    beams: [Int; 2],
+    band_gains: [Int; 4],
+    alerts: [Int; 4]
+) -> Int {
+    let b0 = beams[0];
+    let b1 = beams[1];
+    let g0 = band_gains[0];
+    let g1 = band_gains[1];
+    let g2 = band_gains[2];
+    let g3 = band_gains[3];
+    let r0 = ref_band_alert(b0, g0);
+    let r1 = ref_band_alert(b1, g1);
+    let r2 = ref_band_alert(b0, g2);
+    let r3 = ref_band_alert(b1, g3);
+    alerts[0] = quant_band_alert(b0, g0);
+    alerts[1] = quant_band_alert(b1, g1);
+    alerts[2] = quant_band_alert(b0, g2);
+    alerts[3] = quant_band_alert(b1, g3);
+    return (r0 - alerts[0]) + (r1 - alerts[1]) + (r2 - alerts[2]) + (r3 - alerts[3]);
+}
+
+fn full_beam0(hydrophones: [Int; 2], steering_weights: [Int; 2]) -> Int {
+    return rescale_beam(
+        full_hydro(hydrophones[0]) * full_steer(steering_weights[0])
+            + full_hydro(hydrophones[1]) * full_steer(steering_weights[1])
+    );
+}
+
+fn full_beam1(hydrophones: [Int; 2], steering_weights: [Int; 2]) -> Int {
+    return rescale_beam(
+        full_hydro(hydrophones[0]) * full_steer(steering_weights[1])
+            - full_hydro(hydrophones[1]) * full_steer(steering_weights[0])
+    );
+}
+
+fn detect_sonar_local(
+    hydrophones: [Int; 2],
+    steering_weights: [Int; 2],
+    beams: [Int; 2],
+    band_gains: [Int; 4],
+    alerts: [Int; 4]
+) -> Int {
+    let fb0 = full_beam0(hydrophones, steering_weights);
+    let fb1 = full_beam1(hydrophones, steering_weights);
+    let r0 = ref_band_alert(fb0, band_gains[0]);
+    let r1 = ref_band_alert(fb1, band_gains[1]);
+    let r2 = ref_band_alert(fb0, band_gains[2]);
+    let r3 = ref_band_alert(fb1, band_gains[3]);
+    stage1_beam_fallback(hydrophones, steering_weights, beams);
+    stage2_band_alerts(beams, band_gains, alerts);
+    return (r0 - alerts[0]) + (r1 - alerts[1]) + (r2 - alerts[2]) + (r3 - alerts[3]);
+}
+
+fn detect_sonar_accelerated(
+    hydrophones: [Int; 2],
+    steering_weights: [Int; 2],
+    beams: [Int; 2],
+    band_gains: [Int; 4],
+    alerts: [Int; 4],
+    handle: Int
+) -> Int {
+    let fb0 = full_beam0(hydrophones, steering_weights);
+    let fb1 = full_beam1(hydrophones, steering_weights);
+    let r0 = ref_band_alert(fb0, band_gains[0]);
+    let r1 = ref_band_alert(fb1, band_gains[1]);
+    let r2 = ref_band_alert(fb0, band_gains[2]);
+    let r3 = ref_band_alert(fb1, band_gains[3]);
+    stage1_beam_dispatch(hydrophones, steering_weights, beams, handle);
+    stage2_band_alerts(beams, band_gains, alerts);
+    return (r0 - alerts[0]) + (r1 - alerts[1]) + (r2 - alerts[2]) + (r3 - alerts[3]);
+}
+
+group beam_fallback_stage = { stage1_beam_fallback };
+group band_alert_stage = { stage2_band_alerts };
+
+claims {
+    beam_bound: require ensures(all beam_fallback_stage, result >= -8 && result <= 8);
+    band_bound: require ensures(all band_alert_stage, result >= 0 && result <= 16);
+}
+
+fn main() {
+    let hydrophones = [57, 14];
+    let steering_weights = [29, 7];
+    let band_gains = [31, 19, 25, 11];
+    let mut beams = [-1, -1];
+    let mut alerts = [999, 999, 999, 999];
+    let err = detect_sonar_local(hydrophones, steering_weights, beams, band_gains, alerts);
+    std::test::assert(err >= -16 && err <= 32, "two-stage sonar detector bound");
+    for i in 0..4 {
+        std::test::assert(alerts[i] >= 0 && alerts[i] <= 127, "u7 alert saturation");
+    }
+    std::test::assert(steering_weights[0] == 29 && steering_weights[1] == 7, "mapped steer intact");
+    std::test::assert(band_gains[0] == 31 && band_gains[3] == 11, "mapped gains intact");
+}
