@@ -440,3 +440,67 @@ fn unsupported_cycles_changed_context_and_missing_edges_stay_local() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn reuse_an_equivalent_producer_before_a_consumer_duplicates_its_input() {
+    let dir = scratch("packet-archive");
+    let source = example();
+    let (library, _) = source.split_once("fn afterSmall").unwrap();
+    let operations = r#"fn archive(xs: Feed, old: Feed) -> Feed {
+    return join(old, join(xs, join(xs, join(xs, old))));
+}
+fn brief(xs: Feed, old: Feed) -> Feed { return archive(small(xs), old); }
+fn detailed(xs: Feed, old: Feed) -> Feed { return archive(large(xs), old); }
+fn recorded(xs: Feed, old: Feed) -> Feed {
+    return join(old, join(large(xs), join(large(xs), join(large(xs), old))));
+}
+group formats = { brief, detailed };
+group compact = { small };
+group wide = { large };
+"#;
+    let report = "report: require refines(all formats, recorded);";
+    let compact = "compact_readings: require refines(all compact, readings);";
+    let wide = "wide_readings: require refines(all wide, readings);";
+    let program = |rows: [&str; 3]| {
+        format!(
+            "{library}{operations}claims {{\n    {}\n}}\nfn main() {{}}\n",
+            rows.join("\n    ")
+        )
+    };
+    let src = program([report, compact, wide]);
+    let proof = check(&dir, &src);
+    assert_eq!(manifest(&dir)["term_proofs"], json!([0, 1, 2]));
+    assert!(proof.contains("theorem c_0_projection"));
+    let project = |input: &str, expected: i32| {
+        fs::write(dir.join("main.hl"), input).unwrap();
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean-derive", "--lean", "pkg"],
+            &dir,
+        );
+        assert_eq!(code, expected, "{out} {err}");
+        manifest(&dir)
+    };
+    let reversed = project(&program([wide, compact, report]), 0);
+    assert_eq!(reversed["term_proofs"], json!([0, 1, 2]));
+    assert_eq!(reversed["theorems"][2]["name"], "report");
+    // Neither lower equation is an assumption. Both have to replay.
+    for edge in [wide, compact] {
+        let m = project(&src.replace(edge, ""), 1);
+        assert_eq!(m["term_proofs"], json!([1]));
+        assert_eq!(m["not_emitted"][0]["name"], "report");
+        assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    }
+    for change in [
+        "archive(small(old), old)",
+        "archive(small(xs), xs)",
+        "archive(small(old), xs)",
+    ] {
+        let bad = src.replace("archive(small(xs), old)", change);
+        assert_ne!(bad, src);
+        let m = project(&bad, 1);
+        assert_eq!(m["term_proofs"], json!([1, 2]));
+        assert_eq!(m["not_emitted"][0]["name"], "report");
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

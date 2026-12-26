@@ -154,6 +154,8 @@ Claim [2331..2337] claim `result` uncertified (product): `priced`: induction did
 --- crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#13 ---
 Claim [1858..1864] claim `choice` violated (product): on Next(0, End()), -1 `choose` returns Closed(), `assign` returns Lane(0)
 Claim [1912..1918] claim `result` uncertified (product): `route`: no structural lemma within the discovery budget. First unresolved obligation `route refines printed (code(clip(choose(Line::Next(x1, x2), 2))) == label(assign(Line::Next(x1, x2), 2)))`. Assuming code(clip(choose(x2, 2))) == label(assign(x2, 2)).
+--- crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#17 ---
+Claim [1766..1774] claim `complete` uncertified (product): `send`: no generalizable application context. First unresolved obligation `send refines expected (Queue::Task(x2, Queue::Task(x1, emit(Queue::Task(x3, x4), x1, countFrom(Queue::Task(x3, x4), 0)))) == Queue::Task(x2, Queue::Task(x1, finish(label(Queue::Task(x3, x4), x1), ticketCount(Queue::Task(x3, x4))))))`. Assuming for all x1, x2, Queue::Task(x2, Queue::Task(x1, emit(x4, x1, countFrom(x4, 0)))) == Queue::Task(x2, Queue::Task(x1, finish(label(x4, x1), ticketCount(x4)))).
 --- crates/hale-cli/tests/lean_verify/structural/fold.rs#0 ---
 Claim [1912..1918] claim `result` uncertified (product): `handle`: induction did not establish the complete returned value. First unresolved obligation `handle refines report (handle(Request::Edit(x1)) == report(Request::Edit(x1)))`. No local assumptions.
 --- crates/hale-cli/tests/lean_verify/structural/fold.rs#1 ---

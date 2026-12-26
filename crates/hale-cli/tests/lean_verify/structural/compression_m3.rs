@@ -2171,10 +2171,7 @@ fn main() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn one_writer_round_trips_through_both_readers_with_all_decoder_laws() {
-    let dir = scratch("m3-framed-writer");
-    copy_deflate(&dir);
+fn writer_roundtrip_source() -> String {
     let [.., routed] = decoder_programs();
     let (base, _) = routed.split_once("fn main()").unwrap();
     let base = base
@@ -2184,7 +2181,7 @@ fn one_writer_round_trips_through_both_readers_with_all_decoder_laws() {
             "    totalBytes, padded, unpacked, relative, tokens, restored, payload, observed, openFrame, contents, stamped, original, compress, exchange\n};");
     let zlib = deflate_entry("zlib");
     let (writer, _) = zlib.split_once("group clipped").unwrap();
-    let src = format!(
+    format!(
         r#"{base}{writer}claims {{ stamp: require refines(all sums, original); }}
 fn replayStream(xs: Octets, n: Int) -> Output {{
     return inflateSinglePass(compress(xs), n);
@@ -2197,19 +2194,14 @@ fn main() {{
     std::test::assert(status(replayStream(input, 3)) == 5, "room");
 }}
 "#
-    );
-    let all = (0..42).collect::<Vec<_>>();
-    let m = project(&dir, &src, true, 42, &all);
-    assert_eq!(m["theorems"][41]["name"], "roundtrip");
-    assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
-        b["ordinal"] == 41
-            && b["argument"] == 1
-            && b["word_fit"]["theorem"] == "c_41_capacity_bytes"
-    }));
+    )
+}
+
+fn reverse_laws(src: &str) -> String {
     // Move all laws together and put the dependent claim first.
     let mut rows = Vec::new();
     let mut body = String::new();
-    let mut rest = src.as_str();
+    let mut rest = src;
     while let Some((prefix, tail)) = rest.split_once("claims {") {
         body.push_str(prefix);
         let (claims, suffix) = tail.split_once('}').unwrap();
@@ -2218,10 +2210,26 @@ fn main() {{
     }
     body.push_str(rest);
     rows.reverse();
-    let reversed = body.replace(
+    body.replace(
         "fn main()",
         &format!("claims {{\n    {};\n}}\nfn main()", rows.join(";\n    ")),
-    );
+    )
+}
+
+#[test]
+fn one_writer_round_trips_through_both_readers_with_all_decoder_laws() {
+    let dir = scratch("m3-framed-writer");
+    copy_deflate(&dir);
+    let src = writer_roundtrip_source();
+    let all = (0..42).collect::<Vec<_>>();
+    let m = project(&dir, &src, true, 42, &all);
+    assert_eq!(m["theorems"][41]["name"], "roundtrip");
+    assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+        b["ordinal"] == 41
+            && b["argument"] == 1
+            && b["word_fit"]["theorem"] == "c_41_capacity_bytes"
+    }));
+    let reversed = reverse_laws(&src);
     let m = project(&dir, &reversed, true, 42, &all);
     assert_eq!(m["theorems"][0]["name"], "roundtrip");
     // First change only the second caller, then only the shared writer.
@@ -2248,5 +2256,285 @@ fn main() {{
     assert_ne!(original, changed);
     fs::write(path, changed).unwrap();
     reject(&src);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn fused_writer() -> &'static str {
+    r#"fn trailerBytes(w: Int) -> Octets {
+    return put((w >> 24) & 255, put((w >> 16) & 255, put((w >> 8) & 255,
+        put(w & 255, Octets { node: Item::End }))));
+}
+
+// Keep the partial octet until the end. Fill the final cell before
+// attaching the four checksum octets, never emit an empty extra cell.
+fn serialize(xs: Tape, used: Int, cell: Int, check: Int) -> Octets {
+    return match xs.node {
+        Bit::End -> if used == 0 { trailerBytes(check) }
+            else { put(cell, trailerBytes(check)) },
+        Bit::Next(x, t) -> if used == 7 {
+            put(cell | ((x & 1) << 7), serialize(t, 0, 0, check))
+        } else { serialize(t, used + 1, cell | place(used, x & 1), check) },
+    };
+}
+fn separate(xs: Tape, used: Int, cell: Int, check: Int) -> Octets {
+    return annex(pack(xs, used, cell), check);
+}
+fn writeFrame(xs: Octets) -> Octets {
+    return put(120, put(1, serialize(frame(xs), 0, 0, adler(xs, 1, 0))));
+}
+group serializers = { serialize };
+claims { adjacent: require refines(all serializers, separate); }
+"#
+}
+
+#[test]
+fn the_packed_writer_and_fused_writer_share_the_complete_frame_specification() {
+    let dir = scratch("m3-fused-frame");
+    copy_deflate(&dir);
+    let checksum = fs::read_to_string(repo().join("tests/lean/verification/checksum.hl")).unwrap();
+    let (before, main) = checksum.split_once("fn main() {").unwrap();
+    let before = before
+        .replace(
+            "Octets, Item, put,",
+            "Octets, Item, put, Tape, Bit, frame, place, annex, pack, inflate,",
+        )
+        .replace(
+            "group frames = { compress };",
+            "group frames = { compress, writeFrame };",
+        );
+    // Use the same independent weighted trailer, including the exact
+    // header and final partial cell. The helper quantifies all four inputs.
+    let writer = fused_writer();
+    let src = format!(
+        r#"{before}{writer}fn main() {{
+    let x = put(0, put(144, put(7, put(210, put(255, Octets {{ }})))));
+    std::test::assert(status(inflate(writeFrame(x), 5)) == 0, "write");
+    std::test::assert(totalBytes(inflate(writeFrame(x), 5)) == 616, "bytes");{main}"#
+    );
+    let others = &[0, 1, 2, 4, 5, 6];
+    let m = project(&dir, &src, false, 7, others);
+    assert_eq!(m["not_emitted"][0]["name"], "written");
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem c_3_projection"));
+    assert!(proof.contains("theorem c_6_projection"));
+
+    for (from, to) in [
+        (
+            "frame(xs), 0, 0, adler(xs, 1, 0)",
+            "frame(xs), 0, 0, adler(xs, 0, 0)",
+        ),
+        ("put(120, put(1, serialize", "put(120, put(2, serialize"),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        let m = project(&dir, &src.replace(from, to), true, 7, others);
+        assert_eq!(m["not_emitted"][0]["name"], "written");
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    }
+    for (from, to) in [
+        ("put((w >> 24) & 255", "put((w >> 16) & 255"),
+        (
+            "else { put(cell, trailerBytes(check)) }",
+            "else { trailerBytes(check) }",
+        ),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        let m = project(&dir, &src.replace(from, to), true, 7, &[0, 1, 2, 4, 5]);
+        assert_eq!(m["not_emitted"][0]["name"], "written");
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+        assert_eq!(m["not_emitted"][1]["name"], "adjacent");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn queued_tasks_check_both_markers_and_the_final_count_after_substitution() {
+    let dir = scratch("m3-marked-queue");
+    let src = r#"type Jobs { node: Queue = Queue::End; }
+type Queue = enum { End, Task(Int, Jobs) };
+fn task(k: Int, rest: Jobs) -> Jobs { return Jobs { node: Queue::Task(k, rest) }; }
+fn label(xs: Jobs, by: Int) -> Jobs {
+    return match xs.node {
+        Queue::End -> Jobs { node: Queue::End },
+        Queue::Task(k, rest) -> task(k + by, label(rest, by)),
+    };
+}
+fn finish(xs: Jobs, mark: Int) -> Jobs {
+    return match xs.node {
+        Queue::End -> task(mark, Jobs { node: Queue::End }),
+        Queue::Task(k, rest) -> task(k, finish(rest, mark)),
+    };
+}
+fn batch(xs: Jobs, by: Int, mark: Int) -> Jobs {
+    return finish(label(xs, by), mark);
+}
+fn emit(xs: Jobs, by: Int, mark: Int) -> Jobs {
+    return match xs.node {
+        Queue::End -> task(mark, Jobs { node: Queue::End }),
+        Queue::Task(k, rest) -> task(k + by, emit(rest, by, mark)),
+    };
+}
+fn ticketCount(xs: Jobs) -> Int {
+    return match xs.node {
+        Queue::End -> 0,
+        Queue::Task(k, rest) -> 1 + ticketCount(rest),
+    };
+}
+fn countFrom(xs: Jobs, n: Int) -> Int {
+    return match xs.node {
+        Queue::End -> n,
+        Queue::Task(k, rest) -> countFrom(rest, n + 1),
+    };
+}
+fn count(xs: Jobs) -> Int { return countFrom(xs, 0); }
+fn send(xs: Jobs, by: Int, mark: Int) -> Jobs {
+    return task(mark, task(by, emit(xs, by, countFrom(xs, 0))));
+}
+fn seal(xs: Jobs, by: Int, mark: Int, n: Int) -> Jobs {
+    return task(mark, task(by, finish(xs, n)));
+}
+fn stamped(xs: Jobs, by: Int) -> Jobs { return label(xs, by); }
+fn expected(xs: Jobs, by: Int, mark: Int) -> Jobs {
+    return seal(stamped(xs, by), by, mark, ticketCount(xs));
+}
+group finalizers = { emit };
+group queues = { send };
+group totals = { count };
+claims {
+    counts: require refines(all totals, ticketCount);
+    complete: require refines(all queues, expected);
+    marked: require refines(all finalizers, batch);
+}
+fn first(xs: Jobs) -> Int {
+    return match xs.node {
+        Queue::End -> -1,
+        Queue::Task(k, rest) -> k,
+    };
+}
+fn main() {
+    let jobs = task(9, task(3, Jobs { }));
+    std::test::assert(first(send(jobs, 2, 7)) == 7, "marker");
+}
+"#;
+    project(&dir, src, false, 3, &[0, 2]);
+    let proof = check(&dir, src);
+    assert!(proof.contains("theorem c_1_projection"));
+    for (from, to) in [
+        (
+            "seal(stamped(xs, by), by, mark",
+            "seal(stamped(xs, by), mark, by",
+        ),
+        (
+            "emit(xs, by, countFrom(xs, 0))",
+            "emit(xs, by, countFrom(xs, 1))",
+        ),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        let m = project(&dir, &src.replace(from, to), true, 3, &[0, 2]);
+        assert_eq!(m["not_emitted"][0]["name"], "complete");
+    }
+    let wrong = src.replace("task(k + by, emit(rest", "task(k - by, emit(rest");
+    assert_ne!(wrong, src);
+    let m = project(&dir, &wrong, true, 3, &[0]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    assert_eq!(m["not_emitted"][1]["verdict"], "violated");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn paired_roundtrip_source() -> String {
+    let program = writer_roundtrip_source();
+    let (before, _) = program.split_once("fn main()").unwrap();
+    // Disambiguate the envelope operation from bit placement, and
+    // the checksum over input octets from the one over output bytes.
+    let before = before.replace("place(", "placeField(").replace(
+        "original, compress, exchange",
+        "original, compress, exchange, annex, pack, frame, encode, adler, wrap, place",
+    );
+    let checksum = deflate_entry("checksum");
+    let (checksum, _) = checksum.split_once("// Classify an arbitrary").unwrap();
+    let mut checksum = checksum.to_string();
+    for name in [
+        "weightedTrailer",
+        "lengthResidue",
+        "weightedSum",
+        "octetSum",
+        "halves",
+        "combined",
+    ] {
+        let distinct = format!("input{}{}", name[..1].to_uppercase(), &name[1..]);
+        checksum = checksum.replace(name, &distinct);
+    }
+    let writer = fused_writer();
+    format!(
+        r#"{before}{checksum}group checksums = {{ trailerValue }};
+claims {{ residue: require refines(all checksums, inputWeightedTrailer); }}
+{writer}group encoders = {{ writeFrame, compress }};
+claims {{ written: require refines(all encoders, expectedFrame); }}
+
+fn scalarWritten(xs: Octets, n: Int) -> Output {{
+    return inflate(writeFrame(xs), n);
+}}
+fn streamedWritten(xs: Octets, n: Int) -> Output {{
+    return inflateSinglePass(writeFrame(xs), n);
+}}
+group writtenStreams = {{ scalarWritten, streamedWritten }};
+claims {{ receive: require refines(all writtenStreams, observed); }}
+fn main() {{
+    let x = put(0, put(144, put(7, put(210, put(255, Octets {{ }})))));
+    std::test::assert(status(scalarWritten(x, 5)) == 0, "ordinary");
+    std::test::assert(totalBytes(streamedWritten(x, 5)) == 616, "streamed");
+    std::test::assert(status(streamedWritten(x, 4)) == 5, "room");
+}}
+"#
+    )
+}
+
+#[test]
+fn both_writers_round_trip_through_both_readers_in_either_claim_order() {
+    let dir = scratch("m3-paired-writers");
+    copy_deflate(&dir);
+    let src = paired_roundtrip_source();
+    let all = (0..46).collect::<Vec<_>>();
+    for (program, ordinal) in [(&src, 45usize), (&reverse_laws(&src), 0)] {
+        let m = project(&dir, program, true, 46, &all);
+        assert_eq!(m["theorems"][ordinal]["name"], "receive");
+        let bound = format!("c_{ordinal}_capacity_bytes");
+        assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+            b["ordinal"] == ordinal && b["argument"] == 1 && b["word_fit"]["theorem"] == bound
+        }));
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        assert!(proof.contains(&format!("theorem c_{ordinal}_projection :")));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_changed_caller_or_writer_invalidates_only_dependent_round_trips() {
+    let dir = scratch("m3-paired-writer-mutations");
+    copy_deflate(&dir);
+    let src = paired_roundtrip_source();
+    let all = (0..46).collect::<Vec<_>>();
+    for (from, to, unaffected, failures) in [
+        (
+            "inflateSinglePass(writeFrame(xs), n);",
+            "inflateSinglePass(writeFrame(xs), n + 1);",
+            45,
+            &["receive"][..],
+        ),
+        (
+            "frame(xs), 0, 0, adler(xs, 1, 0)",
+            "frame(xs), 0, 0, adler(xs, 0, 0)",
+            44,
+            &["written", "receive"][..],
+        ),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        let m = project(&dir, &src.replace(from, to), true, 46, &all[..unaffected]);
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        for (i, name) in failures.iter().enumerate() {
+            assert_eq!(m["not_emitted"][i]["name"], *name);
+            assert_eq!(m["not_emitted"][i]["verdict"], "violated");
+            assert!(!proof.contains(&format!("theorem c_{} :", unaffected + i)));
+        }
+    }
     fs::remove_dir_all(dir).unwrap();
 }
