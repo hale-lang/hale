@@ -87,6 +87,22 @@ pub(super) fn render_inputs(
     command::raster::inputs(target, bytes)
 }
 
+/// The same for a command with workers: the definitions of its package
+/// and the names of the functions they were read from.
+pub(in crate::verbs::check::lean) fn crew_inputs(
+    target: TargetSpec,
+    bytes: &[u8],
+    row: &serde_json::Value,
+) -> Result<
+    (
+        Vec<crate::verbs::lean_evidence::sampling::CrewInput>,
+        serde_json::Value,
+    ),
+    String,
+> {
+    command::crew::inputs(target, bytes, row)
+}
+
 fn window<'a>(
     target: TargetSpec,
     bytes: &'a [u8],

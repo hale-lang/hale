@@ -2373,10 +2373,57 @@ image as a function of the answers. Its assumptions about the runtime
 are that each worker runs once, successful draws are below the bound, a
 message reaches the handler unchanged and at most once, and the handler
 takes one message at a time. That every message is delivered, and hence
-that an image is printed at all, is not claimed. Linked code of a command
-with workers is not read. A `wasm32` module has one thread and refuses
-`pinned`; the same workers without the placement have the same theorem.
-This projection stops at 4,096 messages and three coordinates.
+that an image is printed at all, is not claimed. A `wasm32` module has one
+thread and refuses `pinned`; the same workers without the placement have
+the same theorem. This projection stops at 4,096 messages and three
+coordinates.
+
+With a linked file for macOS ARM64 or Linux x86-64, `command_rendered` is
+about the code of such a command, where every worker is `pinned`. Its type
+is `HaleRaster.Crew.Corresponds`, and `artifact.command.observation` is
+`any_schedule_sampled_image`. The compiler finds the threads' entries,
+the workers' `run` and the collector's handler by their symbols, and the
+kernel reads each from its bytes:
+
+* The entry of a thread stores the worker's fields and calls `run`. `run`
+  is read with those fields. A cell is read with the answers of its draws
+  as inputs, from each place where cells start: one for a loop, more where
+  the compiler unrolled it. The code after a send is read as tests on the
+  loop's words. This gives the messages of the thread, in order, each
+  word as an expression over the answers. Each send has the topic's name
+  and one subject number, by which the runtime finds the subscribers.
+* The handler is read as adding one word of a message to one cell,
+  counting the message, and printing the header and the cells at a count.
+* `crew_thread_i` compares a thread with its worker's task: the same
+  cells, each answer used once, and for every answer below the bound the
+  reference's summand. `crew_collector` compares the handler with the
+  source's. `HaleRaster.Crew.certified` concludes that every image these
+  threads and this handler can print, in any order of their steps, is one
+  the reference allows.
+
+`artifact.command.code` names the functions that were read, the places
+where cells start and the subject number. An audit with `--artifact`
+finds the code, the data and this row again in the file. `requires` lists
+what is assumed of the rest of the program:
+
+* `main` starts each of these threads once, on its own locus, and
+  registers this handler alone under that subject number, on a collector
+  that is zero.
+* The send service delivers a message at most once and unchanged, with
+  the queue, serializer and flags the code gives it. Those arguments are
+  not compared with anything. The handler takes one message at a time.
+* The runtime services around these steps, with the arguments they are
+  given, leave the words of a worker and of the handler alone.
+* The process is not asked to drain before the image is printed. A worker
+  tests the runtime's draining flag between draws. If it is set in the
+  middle of a cell, the worker sends the draws it has added so far and
+  stops, and when that was its last cell the printed image can be one the
+  reference does not allow.
+
+The code that starts the threads, what a thread does after its last
+message, and the delivery of every message are in `open`. Code the readers
+do not follow leaves the command open with a reason. That includes workers
+without a thread of their own, and `wasm32`.
 
 For each coordinate, a fixed population consists of the integers from
 zero up to the exclusive bound. The reference maps each integer and
