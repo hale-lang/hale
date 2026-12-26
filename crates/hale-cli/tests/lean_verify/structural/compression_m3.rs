@@ -177,6 +177,10 @@ fn sliding_window_and_single_pass_decoder_preserve_bounds_and_malformed_preceden
     }
     assert!(proof.contains("theorem c_18_capacity_bytes"));
     assert!(proof.contains("theorem c_19_capacity_bytes"));
+    // A body, including an empty body, requires one flag and the
+    // complete four-byte trailer even with arbitrary parser registers.
+    assert!(proof.contains("theorem c_16_payload_size"));
+    assert!(proof.contains("inputSpan ys + 5 ≤ inputSpan x0"));
     audit_clean(&dir, "pkg", "audit", 20);
 
     let (run_code, run_out, run_err) = run(&["run", "--lean-derive", "main.hl"], &dir);
@@ -1309,4 +1313,110 @@ fn main() {}
     let wrong = src.replacen("batch(xs, 9)", "batch(xs, 10)", 1);
     let rejected = project(&dir, &wrong, true, 1, &[]);
     assert_eq!(rejected["not_emitted"][0]["verdict"], "violated");
+}
+
+#[test]
+fn nested_payloads_account_for_short_inputs_and_the_success_tag() {
+    let dir = scratch("m3-scheduled-tasks");
+    // Task precedes the word in the list cell and follows it in the result.
+    // Two trailing records and at least one start marker are consumed.
+    let src = r#"type Tasks { node: Step = Step::Done; }
+type Step = enum { More(Tasks, Int), Done };
+type Inbox { status: State = State::Empty; }
+type State = enum { Ready(Int, Tasks), Empty, Held(Int), Rejected };
+fn push(t: Tasks, x: Int) -> Tasks {
+    return Tasks { node: Step::More(t, x) };
+}
+fn file(p: Inbox, x: Int) -> Inbox {
+    return match p.status {
+        State::Empty -> Inbox { status: State::Held(x) },
+        State::Held(n) -> Inbox { status: State::Ready(n, Tasks { node: Step::Done }) },
+        State::Rejected -> Inbox { status: State::Rejected },
+        State::Ready(n, xs) -> Inbox { status: State::Ready(n, push(xs, x)) },
+    };
+}
+fn pending(xs: Tasks) -> Inbox {
+    return match xs.node {
+        Step::Done -> Inbox { status: State::Empty },
+        Step::More(t, x) -> file(pending(t), x),
+    };
+}
+fn schedule(xs: Tasks, start: Int) -> Inbox {
+    return match xs.node {
+        Step::Done -> Inbox { status: State::Empty },
+        Step::More(t, x) -> if x < start { schedule(t, start) } else { pending(t) },
+    };
+}
+fn ordered(xs: Tasks, start: Int) -> Inbox {
+    return match xs.node {
+        Step::Done -> Inbox { status: State::Empty },
+        Step::More(t, x) -> if x >= start { pending(t) } else { ordered(t, start) },
+    };
+}
+group planners = { ordered };
+claims { available: require refines(all planners, schedule); }
+fn main() {}
+"#;
+    let plain = project(&dir, src, false, 1, &[0]);
+    assert!(plain["structural_projections"][0]
+        .get("payload_size")
+        .is_none());
+    let m = project(&dir, src, true, 1, &[0]);
+    let payload = &m["structural_projections"][0]["payload_size"];
+    assert_eq!(payload["tag"], 0);
+    assert_eq!(payload["field"], 1);
+    assert_eq!(payload["minimum_overhead"], 3);
+    assert_eq!(payload["scope"], "model");
+    audit_clean(&dir, "pkg", "audit", 1);
+    if lake().is_some() {
+        for (key, value) in [("field", 0), ("tag", 2), ("minimum_overhead", 4)] {
+            let mut wrong = m.clone();
+            wrong["structural_projections"][0]["payload_size"][key] = json!(value);
+            fs::write(dir.join("pkg/MANIFEST.json"), wrong.to_string()).unwrap();
+            let (code, out, err) = run(
+                &[
+                    "ingest-lean",
+                    "--fold-imports",
+                    "--package",
+                    "pkg",
+                    "-o",
+                    key,
+                ],
+                &dir,
+            );
+            assert_ne!(code, 0, "{out} {err}");
+            assert!(
+                format!("{out} {err}").contains("could not confirm capacity"),
+                "{out} {err}"
+            );
+            assert!(!dir.join(key).join("coverage.json").exists());
+        }
+    }
+    let early = src.replace(
+        "State::Held(x) }",
+        "State::Ready(x, Tasks { node: Step::Done }) }",
+    );
+    let revised = project(&dir, &early, true, 1, &[0]);
+    assert_eq!(
+        revised["structural_projections"][0]["payload_size"]["minimum_overhead"],
+        2
+    );
+    for changed in [
+        src.replace("push(xs, x)", "push(push(xs, x), x)"),
+        src.replace("Held(Int), Rejected", "Held(Int), Rejected, Hidden(Tasks)")
+            .replace(
+                "State::Rejected ->",
+                "State::Hidden(t) -> Inbox { status: State::Rejected }, State::Rejected ->",
+            ),
+    ] {
+        // Both planners agree. Growth by two, or a second possible data
+        // field, blocks only the extra observation.
+        let same = project(&dir, &changed, true, 1, &[0]);
+        assert!(same["structural_projections"][0]
+            .get("payload_size")
+            .is_none());
+    }
+    let false_guard = src.replace("x >= start", "x > start");
+    let bad = project(&dir, &false_guard, true, 1, &[]);
+    assert_eq!(bad["not_emitted"][0]["verdict"], "violated");
 }

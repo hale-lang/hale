@@ -109,3 +109,27 @@ private def checkWriterSpan (span : Name) (words : Option Name)
         if let some read := words then
           check read (← mkAppM ``List.cons #[xs[0]!, mkApp (mkConst read) tail])
       | _ => throwError "unexpected recursive fields of {ctor}"
+
+-- The tag and field are observations, not names for the checker to
+-- trust. A non-payload arm must return none, including every failure.
+private def checkPayload (view span : Name) (tag field : Nat) : MetaM Unit := do
+  let some result := (← getConstInfo view).type.bindingDomain!.constName?
+    | throwError "expected a tagged result for {view}"
+  let seq := (← getConstInfo span).type.bindingDomain!
+  let info ← getConstInfoInduct result
+  let env ← getEnv
+  let word := mkApp (mkConst ``BitVec) (toExpr (64 : Nat))
+  unless tag < info.ctors.length do throwError "unknown payload tag"
+  for ctor in info.ctors, i in [:info.ctors.length] do
+    forallTelescope (← getConstInfo ctor).type fun xs _ => do
+      if i == tag && field >= xs.size then throwError "unknown payload field"
+      for x in xs, j in [:xs.size] do
+        let expected := if i == tag && j == field then seq else word
+        unless Kernel.isDefEqGuarded env {} (← inferType x) expected do
+          throwError "unexpected payload type for {ctor}"
+      let actual := mkApp (mkConst view) (mkAppN (mkConst ctor) xs)
+      let expected := if i == tag then mkApp2 (mkConst ``Option.some [.zero]) seq xs[field]!
+                      else mkApp (mkConst ``Option.none [.zero]) seq
+      unless Kernel.isDefEqGuarded env {} (← mkLambdaFVars xs actual)
+          (← mkLambdaFVars xs expected) do
+        throwError "incorrect payload observation for {ctor}"

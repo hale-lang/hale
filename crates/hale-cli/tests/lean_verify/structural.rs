@@ -672,6 +672,8 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
     assert_eq!(sizes[1]["map_size"]["overhead"], 0);
     assert_eq!(sizes[2]["map_size"]["round_to"], 8);
     assert!(proof.contains("theorem c_2_map_size"));
+    assert_eq!(sizes[3]["payload_size"]["preserves_input"], true);
+    assert!(proof.contains("theorem c_3_payload_size"));
     let functions = rows["structural_projections"][0]["functions"]
         .as_array()
         .unwrap();

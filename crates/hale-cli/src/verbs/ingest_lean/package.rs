@@ -353,8 +353,7 @@ fn inventory_with_origins<'a>(
             {
                 return Err(format!("invalid structural projection for claim {id}"));
             }
-            if let Some(map) = row.get("map_size") {
-                let size = byte_output::map_size(map, id)?;
+            if let Some(size) = byte_output::projected_size(row, id)? {
                 if !indices.contains(&size.reference)
                     || !size.members.iter().all(|i| indices.contains(i))
                     || !roots.insert(size.theorem)
@@ -669,6 +668,9 @@ fn inventory_with_origins<'a>(
         }
         for binding in rows(a, "bindings")? {
             let id = ordinal(binding)?;
+            if binding.get("payload_size").is_some() {
+                return Err(format!("model payload observation on a linked binding for {id}"));
+            }
             let row = claims
                 .get_mut(&id)
                 .filter(|r| r["model"].is_string())
@@ -736,6 +738,9 @@ fn inventory_with_origins<'a>(
                     ));
                 }
                 for member in members {
+                    if member.get("payload_size").is_some() {
+                        return Err(format!("model payload observation on a partial member for {id}"));
+                    }
                     let root = origins.member(member, id)?;
                     if !roots.insert(root) {
                         return Err(format!("duplicate partial group member {root}"));
@@ -2655,6 +2660,22 @@ mod tests {
         assert_eq!(summary["linked_claims"], 0);
         manifest["artifact"]["command"]["prints"] = Value::Null;
         assert!(inventory(&manifest).unwrap_err().contains("invalid prints"));
+    }
+
+    #[test]
+    fn payload_observations_do_not_grant_a_target_result() {
+        let member = json!({"ordinal": 1, "theorem": "linked", "payload_size": "c_1_payload_size"});
+        let mut m = json!({
+            "files": {"Artifact.lean": "digest"},
+            "theorems": [{"ordinal": 1, "theorem": "c_1"}], "not_emitted": [],
+            "artifact": {"bindings": [member], "entries": []}
+        });
+        assert!(inventory(&m).unwrap_err().contains("model payload observation"));
+        m["artifact"]["bindings"] = json!([]);
+        m["artifact"]["partial_groups"] = json!([{
+            "ordinal": 1, "members": [member], "unbound": [3]
+        }]);
+        assert!(inventory(&m).unwrap_err().contains("model payload observation"));
     }
 
     #[test]

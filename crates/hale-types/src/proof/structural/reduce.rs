@@ -5,6 +5,7 @@ use Value::*;
 
 mod balance;
 pub mod count;
+pub mod payload;
 mod guarded;
 mod masked;
 pub mod spine;

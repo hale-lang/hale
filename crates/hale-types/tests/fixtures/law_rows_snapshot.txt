@@ -99,6 +99,7 @@ crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#5	reading	require
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#6	total	require refines(all meters, expected)	Holds	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#7	complete	require refines(all loggers, expected)	Holds	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#8	packets	require refines(all senders, reference)	Holds	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#9	available	require refines(all planners, schedule)	Holds	None
 crates/hale-cli/tests/lean_verify/verification.rs#0	growing	require preserves(all gauges, (probe.peak >= old(probe.peak)))	Holds	None
 crates/hale-cli/tests/lean_verify/verification.rs#0	ordered	require invariant(all gauges, (observed <= probe.peak))	Holds	None
 crates/hale-cli/tests/lean_verify/verification.rs#0	warm	require invariant(all gauges, observed >= 0)	Holds	None

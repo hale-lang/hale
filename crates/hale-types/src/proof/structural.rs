@@ -6,6 +6,7 @@ pub use consumption::Consumption;
 mod expansion;
 pub use expansion::{Expansion, Segment};
 pub use reduce::count::{MapCount, MapSize};
+pub use reduce::payload::{Payload, PayloadProof};
 pub use observation::Observation;
 mod project;
 pub(super) use project::project;
@@ -468,6 +469,8 @@ pub struct Proof<'a> {
     pub consumption: Option<Consumption>,
     /// Exact nonterminal count for a fixed expansion or an aligned sequence.
     pub map_size: Option<MapSize>,
+    /// Sequence inside a tagged result, including the empty-success case.
+    pub payload: Option<Payload>,
 }
 
 /// A position in the result type contributing one element to its
@@ -916,6 +919,7 @@ pub(super) fn try_refinement<'a>(
         expansion: None,
         consumption: None,
         map_size: None,
+        payload: None,
     };
     Some((|| {
         use Refusal::{Invalid, Missing};
@@ -992,6 +996,9 @@ pub(super) fn try_refinement<'a>(
             }
             if proof.capacity.is_none() && proof.expansion.is_none() && proof.consumption.is_none() {
                 proof.map_size = MapSize::discover(ir, spec);
+                if proof.map_size.is_none() {
+                    proof.payload = Payload::discover(ir, spec);
+                }
             }
             for &(_, member, _) in &proof.entries {
                 if let Some(guard) = spine::remainder(ir, member) {
