@@ -696,38 +696,81 @@ struct Use {
 // When the canonical batch overflows, an open comparison can try a
 // selection restricted to the data and functions used by its peers.
 // This only filters suggestions. Never reuse a checked goal as a premise.
-#[derive(Default)]
 pub(super) struct Scope {
+    target: Option<usize>,
     functions: BTreeSet<usize>,
     sorts: BTreeSet<Sort>,
 }
 
 impl Scope {
+    fn include(&mut self, ir: &Program, i: usize) {
+        if self.functions.contains(&i) {
+            return;
+        }
+        let mut deps = Vec::new();
+        if visit(ir, i, &mut deps, &mut BTreeSet::new()).is_ok() {
+            self.functions.extend(deps);
+        }
+    }
+
+    // Look through forwarding calls. Keep terminals, conditions and
+    // unresolved heads conservatively. A case split stops forwarding.
+    fn reaches(&self, ir: &Program, mut i: usize) -> bool {
+        for _ in 0..64 {
+            if self.functions.contains(&i) {
+                return true;
+            }
+            match &ir.functions[i].equations {
+                Ok(Equations::Return(Value::Apply(h, _))) => i = *h,
+                Ok(Equations::Cases(_)) => return false,
+                _ => return true,
+            }
+        }
+        true
+    }
+
     pub(super) fn admits(&self, ir: &Program, entry: usize, reference: usize) -> bool {
-        if ir.functions[entry]
-            .inputs
-            .iter()
-            .any(|s| !self.sorts.contains(s))
-        {
+        let f = &ir.functions[entry];
+        if f.inputs.iter().any(|s| !self.sorts.contains(s)) {
             return false;
         }
-        // Look through forwarding calls. Keep terminals, conditions,
-        // and unresolved heads conservatively. The usual projection
-        // and independent proof checks still apply to both endpoints.
-        let relevant = |mut i: usize| {
-            for _ in 0..64 {
-                if self.functions.contains(&i) {
-                    return true;
+        let to = self.reaches(ir, reference);
+        let Some(target) = self.target else {
+            return to || self.reaches(ir, entry);
+        };
+        let goal = &ir.functions[target];
+        match &f.equations {
+            // Replacing an entire recursive consumer by an unrelated
+            // one can erase a pattern needed by a more specific rule.
+            Ok(Equations::Cases(_)) => return to,
+            Ok(Equations::Return(Value::Apply(_, args))) => {
+                // Two pipelines may share a consumer, yet apply it to
+                // different producers. Retain a common case definition
+                // as a possible bridge even when neither side calls it.
+                if f.inputs == goal.inputs
+                    && f.result == goal.result
+                    && matches!(
+                        ir.functions[reference].equations,
+                        Ok(Equations::Return(Value::Apply(..)))
+                    )
+                    && !self.functions.contains(&reference)
+                {
+                    return false;
                 }
-                match &ir.functions[i].equations {
-                    Ok(Equations::Return(Value::Apply(h, _))) => i = *h,
-                    Ok(Equations::Cases(_)) => return false,
-                    _ => return true,
+                // A law for read(write(xs)) needs the producer as well
+                // as the reader. Keep direct dependencies unconditionally.
+                if !self.functions.contains(&entry)
+                    && !self.functions.contains(&reference)
+                    && args
+                        .iter()
+                        .any(|x| matches!(x, Value::Apply(h, _) if !self.functions.contains(h)))
+                {
+                    return false;
                 }
             }
-            true
-        };
-        relevant(entry) || relevant(reference)
+            _ => {}
+        }
+        to || self.reaches(ir, entry)
     }
 }
 
@@ -819,36 +862,75 @@ impl<'a> Plan<'a> {
         })
     }
 
-    pub(super) fn scope(&self, target: usize, spec: usize) -> Option<Scope> {
+    pub(super) fn focused_pairs(
+        &self,
+        target: usize,
+        spec: usize,
+        select: impl Fn(&Scope) -> Vec<(usize, usize)>,
+    ) -> Option<Vec<(usize, usize)>> {
         self.last_selected?;
         let ir = self.selection.ir;
+        // Preserve the original selection and proof rounds whenever
+        // the signature-based frontier fits. No proof search runs here.
+        let collect = |peers: &BTreeSet<usize>, narrow: bool| {
+            let mut scope = Scope {
+                target: narrow.then_some(target),
+                functions: BTreeSet::new(),
+                sorts: BTreeSet::from([Sort::Word]),
+            };
+            for &i in peers {
+                scope.include(ir, i);
+            }
+            for &i in &scope.functions {
+                let g = &ir.functions[i];
+                scope.sorts.extend(g.inputs.iter().copied());
+                scope.sorts.insert(g.result);
+            }
+            scope
+        };
         let f = &ir.functions[target];
-        let mut scope = Scope::default();
-        scope.sorts.insert(Sort::Word);
-        // Include both sides of the requested equation and siblings
-        // with the same signature. An intermediate implementation may
-        // use helpers that neither of the two endpoints calls directly.
-        for &(a, b) in self.selection.candidates.iter().chain([&(target, spec)]) {
+        let mut peers = BTreeSet::from([target, spec]);
+        for &(a, b) in &self.selection.candidates {
             let g = &ir.functions[a];
-            if g.inputs != f.inputs || g.result != f.result {
-                continue;
-            }
-            for i in [a, b] {
-                if scope.functions.contains(&i) {
-                    continue;
-                }
-                let mut deps = Vec::new();
-                if visit(ir, i, &mut deps, &mut BTreeSet::new()).is_ok() {
-                    scope.functions.extend(deps);
-                }
+            if g.inputs == f.inputs && g.result == f.result {
+                peers.extend([a, b]);
             }
         }
-        for &i in &scope.functions {
-            let g = &ir.functions[i];
-            scope.sorts.extend(g.inputs.iter().copied());
-            scope.sorts.insert(g.result);
+        let initial = select(&collect(&peers, false));
+        if initial.len() <= MAX_PAIRS {
+            return Some(initial);
         }
-        Some(scope)
+        // Two pipelines can share a signature. For an overflowing
+        // frontier follow only comparisons sharing an endpoint.
+        let mut peers = BTreeSet::from([target, spec]);
+        for _ in 0..self.selection.candidates.len() {
+            let before = peers.len();
+            for &(a, b) in &self.selection.candidates {
+                if peers.contains(&a) || peers.contains(&b) {
+                    peers.extend([a, b]);
+                }
+            }
+            if peers.len() == before {
+                break;
+            }
+        }
+        let mut scope = collect(&peers, true);
+        // An intermediate equation can expose another producer. Close
+        // over the original bounded list only, keeping the input sorts
+        // fixed. This selects hints, never facts or additional premises.
+        for _ in 0..self.selection.candidates.len() {
+            let before = scope.functions.len();
+            for &(a, b) in &self.selection.candidates {
+                if scope.admits(ir, a, b) {
+                    scope.include(ir, a);
+                    scope.include(ir, b);
+                }
+            }
+            if scope.functions.len() == before {
+                break;
+            }
+        }
+        Some(select(&scope))
     }
 
     pub(super) fn same_frontier(&self, pairs: &[(usize, usize)]) -> bool {

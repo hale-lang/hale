@@ -997,8 +997,9 @@ pub(super) fn try_refinement<'a>(
                                     })
                             };
                             derive(plan).or_else(|| {
-                                let scope = plan.scope(f, spec)?;
-                                let pairs = hints(model, table, ir, true, Some(&scope));
+                                let pairs = plan.focused_pairs(f, spec, |scope| {
+                                    hints(model, table, ir, true, Some(scope))
+                                })?;
                                 if plan.same_frontier(&pairs) {
                                     return None;
                                 }

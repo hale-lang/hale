@@ -347,6 +347,55 @@ fn only_typed_structural_pairs_spend_the_same_selection_in_either_order() {
 }
 
 #[test]
+fn a_shared_consumer_does_not_require_the_other_producer() {
+    use std::fmt::Write;
+    let dir = scratch("packet-producers");
+    let mut src = String::from("fn buffered(xs: Feed) -> Log { return pack(xs, 5, 0, 0); }\n");
+    // These comparisons fill the first batch. Their signature and
+    // reader match the real goal, but only they call buffered.
+    for i in 0..35 {
+        writeln!(
+            src,
+            "fn aaa{i}(xs: Feed) -> Feed {{ return readLog(buffered(xs)); }}"
+        )
+        .unwrap();
+    }
+    let names = (0..34)
+        .map(|i| format!("aaa{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    writeln!(src, "group cached = {{ {names} }};").unwrap();
+    src += &example().replace(
+        "claims {\n",
+        "claims {\n    bufferedRead: require refines(all cached, aaa34);\n",
+    );
+    fs::write(dir.join("main.hl"), &src).unwrap();
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean-derive", "--lean", "pkg"],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    assert_eq!(
+        manifest(&dir)["term_proofs"],
+        serde_json::json!([0, 1, 2, 3, 4])
+    );
+
+    let changed = src.replace("join(oldLog, large(xs))", "join(xs, large(xs))");
+    assert_ne!(src, changed);
+    fs::write(dir.join("main.hl"), changed).unwrap();
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean-derive", "--lean", "pkg"],
+        &dir,
+    );
+    assert_eq!(code, 1, "{out} {err}");
+    let m = manifest(&dir);
+    assert_eq!(m["term_proofs"], serde_json::json!([0, 2, 3, 4]));
+    assert_eq!(m["not_emitted"][0]["name"], "retain");
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn unsupported_cycles_changed_context_and_missing_edges_stay_local() {
     let dir = scratch("packet-negatives");
     let source = example();
