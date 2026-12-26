@@ -8281,6 +8281,19 @@ therefore reads exactly the operand positions that its own plan uses.
 Ingestion checks the source projection, direct call evidence, symbol,
 signature, metadata and full result proposition in the owning package.
 
+A recursive worker reserves slot zero for its input field, including
+on a nullary constructor. Only a known phase is omitted from the word
+vector. Signed remainder instructions append temporaries after all
+live words. A zero divisor or an unsigned remainder cannot stand in
+for a signed step. The reader checks each terminal tag and branch
+separately, including masked comparisons on shifted fields.
+
+An inlined helper may create a child of the current active scratch
+arena. The child inherits the setting and must be released before its
+parent. A nested creation without a setting is allowed only when the
+next event releases that exact unused handle. These checks rely on
+the same noninterference assumption as other arena operations.
+
 The guarantee assumes a validated module with faithful private names,
 a live arena, sufficient resources and successful noninterfering scratch
 operations. No source call site is credited by this inventory. A claim

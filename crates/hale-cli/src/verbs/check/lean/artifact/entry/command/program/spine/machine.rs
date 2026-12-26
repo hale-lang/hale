@@ -227,6 +227,12 @@ theorem step{tag}{bind}{guard} :
         };
         let mut extra = "moveXor";
         let mut discharge = "";
+        // A terminal test can compare a packed word after the compiler
+        // distributes a mask over its fields and removes known zero bits.
+        if state.is_none() && !has_word && matches!(step, Step::Test(..)) {
+            extra = "moveXor, BitVec.and_or_distrib_right, BitVec.and_assoc, clearShiftedMask";
+            discharge = "(disch := decide) ";
+        }
         if !m.choices.is_empty() {
             extra = "BitVec.and_assoc, maskedDifference, maskedEqual, BitVec.xor_eq_zero_iff, liftedMask, disjointAdd";
             discharge = "(disch := decide) ";
@@ -576,7 +582,32 @@ pub(super) fn induction(
     flow: &spine::Forward,
     guarded: bool,
 ) {
-    let m = &flow.machine;
+    registers(
+        label,
+        copy_label,
+        out,
+        p,
+        k,
+        &flow.machine,
+        &flow.steps,
+        guarded.then_some(flow),
+    );
+}
+
+// An unrestricted pass can have many distinct terminals. Only a
+// guarded pass can use a producer's single excluded-value invariant.
+pub(super) fn registers(
+    label: &str,
+    copy_label: &str,
+    out: &mut String,
+    p: &Program,
+    k: usize,
+    m: &Machine,
+    steps: &[Step],
+    guard: Option<&spine::Forward>,
+) {
+    let terminal = |tag: usize| p.families[k].variants[tag].1.is_empty();
+    let guarded = guard.is_some();
     let i = m.worker;
     let Sort::Data(data) = p.functions[i].result else {
         unreachable!()
@@ -584,13 +615,13 @@ pub(super) fn induction(
     let args = params(m.forwarded);
     let words = lean_list(&args);
     let vars = args.join(" ");
-    let stages = (0..flow.steps.len())
+    let stages = (0..steps.len())
         .map(|j| format!("forwardedStage artifactBytes entry {j}"))
         .collect::<Vec<_>>();
-    let n = flow.slot;
-    let end = flow.terminal;
-    let bound = term(&Value::Lit(flow.value));
-    let inv = if guarded {
+    let inv = if let Some(flow) = guard {
+        let end = flow.terminal;
+        let n = flow.slot;
+        let bound = term(&Value::Lit(flow.value));
         format!("(x{n} = {bound} → x = D{k}.c{end}) → ")
     } else {
         String::new()
@@ -601,9 +632,9 @@ pub(super) fn induction(
     )
     .unwrap();
     known_stages(out, &stages);
-    for (tag, step) in flow.steps.iter().enumerate() {
-        let excluded = (guarded && tag != end).then_some((n, flow.value));
-        transition(out, m, tag, tag != end, None, step, tag, excluded);
+    for (tag, step) in steps.iter().enumerate() {
+        let excluded = guard.filter(|_| !terminal(tag)).map(|g| (g.slot, g.value));
+        transition(out, m, tag, !terminal(tag), None, step, tag, excluded);
     }
     let all = if guarded {
         format!("{label}_all")
@@ -619,8 +650,8 @@ pub(super) fn induction(
     .unwrap();
     let word = m.forwarded + 1;
     let tail = word + 1;
-    for (tag, step) in flow.steps.iter().enumerate() {
-        let leaf = tag == end;
+    for (tag, step) in steps.iter().enumerate() {
+        let leaf = terminal(tag);
         let (frame, bind, head) = if leaf {
             (
                 format!("(r := ⟨{tag},[]⟩) (x := .word 0)"),
@@ -640,7 +671,9 @@ pub(super) fn induction(
             if guarded { " valid" } else { "" }
         )
         .unwrap();
-        let ne = if guarded && !leaf {
+        let ne = if let Some(flow) = guard.filter(|_| !leaf) {
+            let n = flow.slot;
+            let bound = term(&Value::Lit(flow.value));
             writeln!(
                 out,
                 "    have ne : x{n} ≠ {bound} := fun e => by cases valid e"
