@@ -114,3 +114,20 @@ example :
       fun (p, _, f, _) => (p, f.frame.isEmpty, f.wrote.contains (depth + 16, 8))) =
       some (12, true, true) := by
   decide +kernel
+
+/-! After a call, a register the call keeps still has no number where it
+had none before it: one lost, one holding a comparison's outcome, one
+whose low lane is no number. In an open reading it does not read as the
+number it was entered with. A register the call keeps and the reading
+never wrote does. -/
+
+example : ((({lost := [8]} : Floats).called [8, 9] 32).read 8) = none := by decide +kernel
+example : ((({masks := [(8, true, .lit 0, .lit 1)]} : Floats).called [8] 32).read 8) = none := by
+  decide +kernel
+example :
+    ((({lanes := [(9, .mask true (.lit 0) (.lit 1), .word (.lit 0))]} : Floats).called [9] 32).read 9) =
+      none := by
+  decide +kernel
+example : ((({regs := [(8, .lit 2)]} : Floats).called [8] 32).read 8) = some (.lit 2) := by
+  decide +kernel
+example : ((({} : Floats).called [8] 32).read 8) = some (.entry 8) := by decide +kernel
