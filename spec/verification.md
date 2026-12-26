@@ -4285,6 +4285,32 @@ Lean could check it. The pass keeps the eight-packing limit and runs after
 the existing mask comparisons. At a matching pair of constructors, a
 masked comparison still checks every field and continuation.
 
+In `tests/lean/verification/fixed_lookahead.hl`, `prefix` compares
+the imported fixed reader on nine supplied bits with one descending
+classification of the low nine bits. This separate equation quantifies
+over every suffix, input word and final-block word. The reference puts
+unused bits back on the front of the tape in wire order. At a length
+code those bits can already contribute to the following fields. The
+result compares the complete plan, including boundary, reserved and
+short results. It reuses the length helpers and the parser for the
+continuation. The equation requires nine available bits and starts
+inside a fixed block.
+
+If the two sides test a packed field in different orders, the opt-in
+search can partition the proposed values of one mask through the two
+decision trees. This attempt uses at most 1024 values and 131072
+condition-node visits. Each split keeps the original guard. An empty
+partition contributes indicator zero. The compiler independently checks
+that the whole indicator is always one using a dominating bit mask, and
+Lean rechecks the table and both original results. A read of a higher
+bit cannot be dropped on the strength of the proposed partition.
+For example, a queue rule differing only at input 8192 can agree on
+every byte value and still fail this check.
+
+Use `hale run --lean-derive tests/lean/verification/fixed_lookahead.hl`
+for the boundary examples. The proof is over the typed source equations.
+It provides no universal binding to a specialized decoder entry.
+
 In `tests/lean/verification/distance_writer.hl` a pending suffix of
 zero to three equal input words becomes one literal and a length-three
 copy at distance one on the fourth identical word. A mismatch flushes
@@ -4424,6 +4450,17 @@ a pair with the goal signature, it also drops an uncollected caller
 that passes another call as an argument. A shared specification alone
 can attract unrelated pipelines. The filter runs before the same
 bounded retry and leaves fitting selections unchanged.
+
+When both selections still overflow, the compiler also looks at the
+first structural argument in specializations such as `read(make(x), 4)`.
+It follows first arguments through the nested calls. It prefers a path
+starting at the original structural input over one starting at another
+parameter or a constant. An endpoint in the original peer dependencies
+is exempt from this filter. The compiler tries this filter on the
+narrowed selection, then together with the forwarding filter if needed.
+This keeps separate tests of individual parser states from displacing
+writer and decoder comparisons in a large package. The selection limit
+stays at 32. Every retained equation still needs an independent proof.
 
 A forwarding wrapper can have a different signature from its
 consumer. For example, `read(xs, n, w)` may pass `supplied(xs, w)`

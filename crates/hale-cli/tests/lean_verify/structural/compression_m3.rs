@@ -2872,3 +2872,125 @@ fn main() {}
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn masked_lookahead_replays_the_complete_plan_through_the_fixed_reader() {
+    let dir = scratch("m3-full-lookahead");
+    copy_deflate(&dir);
+    let src = fs::read_to_string(repo().join("tests/lean/verification/fixed_lookahead.hl")).unwrap();
+    project(&dir, &src, false, 1, &[]);
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem c_0_projection"));
+    assert!(proof.contains("HaleIR.Bits.masked"));
+    audit_clean(&dir, "pkg", "audit", 1);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn masked_lookahead_retains_the_terminal_flag_and_every_unread_bit() {
+    let dir = scratch("m3-full-lookahead-negative");
+    copy_deflate(&dir);
+    let src = fs::read_to_string(repo().join("tests/lean/verification/fixed_lookahead.hl")).unwrap();
+    for (from, to) in [
+        (">= 396", ">= 397"),
+        ("bit(x >> 1, bit(x, t))) }, last", "bit(x, bit(x, t))) }, last"),
+        (">= 4 {", ">= 5 {"),
+        ("x & 511) - 256", "x & 511) - 255"),
+        ("x & 511) >> 1) - 48", "x & 511) >> 1) - 47"),
+        ("bit(x, t))) }, last", "bit(x, t))) }, 1"),
+        ("parse(bit(x, t), 1", "parse(t, 1"),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        project(&dir, &src.replace(from, to), true, 1, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn masked_queue_rules_prove_reordered_branches_and_reject_an_outside_read() {
+    let dir = scratch("m3-range-priority");
+    let src = r#"
+type Queue { item: Packet = Packet::Empty; }
+type Packet = enum { Empty, Held, Continue(Int, Queue), Fault, Split(Queue), Expired };
+fn channel(x: Int) -> Int {
+    return (((0 + ((x >> 6) & 3)) * 4 + ((x >> 4) & 3)) * 4 + ((x >> 2) & 3)) * 4 + (x & 3);
+}
+fn route(q: Queue, x: Int, closed: Int) -> Queue {
+    return if channel(x) == 0 { if closed == 0 { q } else { Queue { item: Packet::Held } } }
+    else { if channel(x) < 19 { Queue { item: Packet::Split(q) } }
+        else { if channel(x) < 70 { Queue { item: Packet::Expired } }
+            else { if channel(x) < 251 { Queue { item: Packet::Continue(channel(x), q) } }
+                else { Queue { item: Packet::Fault } } } } };
+}
+fn direct(q: Queue, x: Int, closed: Int) -> Queue {
+    return if (x & 255) >= 251 { Queue { item: Packet::Fault } }
+    else { if (x & 255) >= 70 { Queue { item: Packet::Continue(x & 255, q) } }
+        else { if (x & 255) >= 19 { Queue { item: Packet::Expired } }
+            else { if (x & 255) >= 1 { Queue { item: Packet::Split(q) } }
+                else { if closed == 0 { q } else { Queue { item: Packet::Held } } } } } };
+}
+group routes = { route };
+claims { order: require refines(all routes, direct); }
+fn main() {}
+"#;
+    project(&dir, src, false, 1, &[]);
+    check(&dir, src);
+    audit_clean(&dir, "pkg", "audit", 1);
+    for (from, to) in [
+        (">= 251", ">= 252"),
+        ("x & 255, q", "x & 255, Queue { }"),
+        ("closed == 0", "closed == -1"),
+    ] {
+        project(&dir, &src.replacen(from, to, 1), true, 1, &[]);
+    }
+
+    // The original key sees only a byte. Values 0..255 all give
+    // the same answer in this mutant, yet 8192 has a different result.
+    let outside = src
+        .replace(
+            "return if (x & 255) >= 251",
+            "return if x == 8192 { Queue { item: Packet::Fault } } else { if (x & 255) >= 251",
+        )
+        .replace("Packet::Held } } } } } };", "Packet::Held } } } } } } };");
+    let m = project(&dir, &outside, true, 1, &[]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert!(!proof.contains("theorem c_0 :"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn fixed_reader_comparisons_coexist_with_both_complete_framed_paths() {
+    fn definitions(src: &str) -> &str {
+        let (_, body) = src.split_once("};").unwrap();
+        body.split_once("fn main()").unwrap().0
+    }
+    let dir = scratch("m3-fixed-all-readers");
+    copy_deflate(&dir);
+    let framed = supplied_trailer_source().replacen(
+        "    Octets,",
+        "    Octets, seven, eight, nine, lengthBase, extra, distanceBase, distanceExtra, copies, fused,",
+        1,
+    );
+    let (base, main) = framed.split_once("fn main()").unwrap();
+    let distance = definitions(FIXED_FIELDS).replace("offset:", "checkedDistance:");
+    let lookahead =
+        fs::read_to_string(repo().join("tests/lean/verification/fixed_lookahead.hl")).unwrap();
+    let symbols = definitions(&lookahead)
+        .replace("readers", "symbolReaders")
+        .replace("prefix:", "symbolPrefix:");
+    // The whole reader and the individual stages share the same continuation.
+    let widths = definitions(FIXED_WIDTHS).replace("finalBit", "ninthBit");
+    let (stages, rest) = widths.split_once("fn more(").unwrap();
+    let (_, laws) = rest.split_once("group atSeven").unwrap();
+    let src = format!("{base}{distance}{symbols}{stages}group atSeven{laws}fn main(){main}");
+    let all = (0..56).collect::<Vec<_>>();
+    for (program, trailer) in [(&src, 48usize), (&reverse_laws(&src), 7)] {
+        let m = project(&dir, program, true, 56, &all);
+        assert_eq!(m["theorems"][trailer]["name"], "arbitraryTrailer");
+        assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+            b["ordinal"] == trailer && b["argument"] == 1 && b["word_fit"].is_object()
+        }));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

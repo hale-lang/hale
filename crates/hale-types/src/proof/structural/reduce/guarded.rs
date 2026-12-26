@@ -62,7 +62,28 @@ pub(super) fn entry(ir: &Program, target: usize, spec: usize) -> Option<Derivati
     if steps.is_empty() {
         return None;
     }
-    let mut proof = compare_results(&a, &b, &params, &[], &mut fuel, true)?;
+    let mut proof = compare_results(&a, &b, &params, &[], &mut fuel, true).or_else(|| {
+        // Opposite branch orders can make the structural comparison
+        // visit the full cross product. Try one shared field after its
+        // packing proof, keeping the original order on each side.
+        let masks = masked::windows(&a, &b, &mut fuel)?;
+        let [Binary(Op::BitAnd, source, mask)] = masks.as_slice() else {
+            return None;
+        };
+        let (Slot(slot), Lit(top)) = (&**source, &**mask) else {
+            return None;
+        };
+        let values = (0..=*top).collect::<Vec<_>>();
+        compare_using(
+            &a,
+            &b,
+            &params,
+            &[],
+            &mut fuel,
+            true,
+            Some((*slot, &values)),
+        )
+    })?;
     proof.recovery = Some(Recovery::Fields(left, right, steps));
     Some(Derivation::Guard(Box::new(proof)))
 }
@@ -128,8 +149,7 @@ fn compare(
         }
         (Apply(f, a), Apply(g, b)) if f == g && a.len() == b.len() => return arguments(a, b),
         (Binary(f, a0, a1), Binary(g, b0, b1))
-            if f == g
-                && (word(x, &mut vec![]).is_none() || word(y, &mut vec![]).is_none()) =>
+            if f == g && (word(x, &mut vec![]).is_none() || word(y, &mut vec![]).is_none()) =>
         {
             return arguments(
                 &[(**a0).clone(), (**a1).clone()],
@@ -143,8 +163,7 @@ fn compare(
     // every input. The extended pass can first prove two remainder
     // operands equal. Otherwise use ordinary path analysis.
     if let (Branch(op, args, a, b), Branch(other, tests, c, d)) = (x, y) {
-        let opaque =
-            word(&args[0], &mut vec![]).is_none() || word(&args[1], &mut vec![]).is_none();
+        let opaque = word(&args[0], &mut vec![]).is_none() || word(&args[1], &mut vec![]).is_none();
         let aligned = if paired && extended && op == other && args != tests {
             (0..2).find_map(|i| {
                 if args[1 - i] != tests[1 - i] {
@@ -353,6 +372,74 @@ fn compare_results(
     fuel: &mut usize,
     extended: bool,
 ) -> Option<Guarded> {
+    compare_using(left, right, params, fields, fuel, extended, None)
+}
+
+// Partition only to propose a proof tree. An empty bucket earns
+// indicator zero, just like mismatching constructors. The word checker
+// must still exclude every such branch under the actual conditions.
+fn partition(
+    x: &Value,
+    y: &Value,
+    names: &mut Vec<usize>,
+    slot: usize,
+    values: &[i64],
+    fuel: &mut usize,
+    work: &mut usize,
+) -> Option<(Term, Comparison)> {
+    use Comparison as C;
+    spend(fuel, 1).ok()?;
+    if values.is_empty() {
+        return Some((Term::Lit(0), C::Impossible));
+    }
+    if x == y {
+        return Some((Term::Lit(1), C::Same));
+    }
+    for (side, other, left) in [(x, y, true), (y, x, false)] {
+        let Branch(op, args, yes, no) = side else {
+            continue;
+        };
+        let mut inputs = names.clone();
+        let Some((a, b)) = word(&args[0], &mut inputs).zip(word(&args[1], &mut inputs)) else {
+            continue;
+        };
+        if inputs.as_slice() != [slot] {
+            continue;
+        }
+        let cost = a.nodes() + b.nodes() + 1;
+        spend(fuel, cost).ok()?;
+        *work = work.checked_sub(cost.checked_mul(values.len())?)?;
+        *names = inputs;
+        let test = Condition::Compare(*op, a, b);
+        let (taken, skipped): (Vec<_>, Vec<_>) =
+            values.iter().copied().partition(|i| test.eval(&|_| *i));
+        let mut child = |arm, group: &[i64]| {
+            if left {
+                partition(arm, other, names, slot, group, fuel, work)
+            } else {
+                partition(other, arm, names, slot, group, fuel, work)
+            }
+        };
+        let (a, t) = child(yes, &taken)?;
+        let (b, f) = child(no, &skipped)?;
+        let rule = if left { C::Left } else { C::Right };
+        return Some((
+            Term::If(test.into(), a.into(), b.into()),
+            rule(t.into(), f.into()),
+        ));
+    }
+    compare(x, y, names, true, true, fuel)
+}
+
+fn compare_using(
+    left: &Value,
+    right: &Value,
+    params: &[(Sort, Value)],
+    fields: &[Sort],
+    fuel: &mut usize,
+    extended: bool,
+    restricted: Option<(usize, &[i64])>,
+) -> Option<Guarded> {
     let sort = |i: usize| {
         let pos = i.checked_sub(1)?;
         if pos < params.len() {
@@ -363,10 +450,20 @@ fn compare_results(
     };
     // Try the original rule first. A standalone branch may be invalid
     // when its enclosing condition excludes all the bad inputs.
-    let (indicator, structure, names, offsets) = [false, true].into_iter().find_map(|paired| {
+    let attempts: &[bool] = if restricted.is_some() {
+        &[true]
+    } else {
+        &[false, true]
+    };
+    let (indicator, structure, names, offsets) = attempts.iter().find_map(|&paired| {
         let mut names = vec![];
         let mut room = crate::proof::diagnostic::NODES.min(*fuel);
-        let (indicator, structure) = compare(left, right, &mut names, paired, extended, &mut room)?;
+        let (indicator, structure) = if let Some((slot, values)) = restricted {
+            let mut work = NORMALIZATION;
+            partition(left, right, &mut names, slot, values, &mut room, &mut work)?
+        } else {
+            compare(left, right, &mut names, paired, extended, &mut room)?
+        };
         let nodes = indicator.nodes();
         if nodes > crate::proof::diagnostic::NODES
             || names.iter().any(|&i| sort(i) != Some(Sort::Word))
@@ -377,6 +474,12 @@ fn compare_results(
         // A full-width equality can discharge a constructor comparison
         // without a finite mask. Reuse the word checker on the complete
         // indicator, with no assumptions outside this equation.
+        if restricted.is_some() {
+            // Check coverage over all original inputs independently
+            // of the trial values, including reads outside this mask.
+            crate::proof::bits::window(&indicator, &Term::Lit(1))?;
+            return Some((indicator, structure, names, vec![]));
+        }
         let goal = Condition::Compare(Compare::Eq, indicator.clone(), Term::Lit(1));
         let used = if crate::proof::bits::certifies(&indicator, &Term::Lit(1))
             || crate::proof::decide::follows(&goal, &[], names.len())
