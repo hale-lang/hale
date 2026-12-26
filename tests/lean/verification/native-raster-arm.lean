@@ -131,3 +131,18 @@ example :
 example : ((({regs := [(8, .lit 2)]} : Floats).called [8] 32).read 8) = some (.lit 2) := by
   decide +kernel
 example : ((({} : Floats).called [8] 32).read 8) = some (.entry 8) := by decide +kernel
+
+/-! A call keeps only the low half of a kept vector register (ARM64 keeps
+the low 64 bits of V8-V15). After it the register has no two lanes to
+read, though its low lane is kept; a scalar write gives it both again,
+the upper lane zero. -/
+
+example : (({regs := [(8, .lit 1)]} : Floats).vread 8) = some (.num (.lit 1), .word (.lit 0)) := by
+  decide +kernel
+example : ((({regs := [(8, .lit 1)]} : Floats).called [8] 32).vread 8) = none := by decide +kernel
+example : ((({regs := [(8, .lit 1)]} : Floats).called [8] 32).read 8) = some (.lit 1) := by
+  decide +kernel
+example :
+    (((({regs := [(8, .lit 1)]} : Floats).called [8] 32).set 8 (.lit 2)).vread 8) =
+      some (.num (.lit 2), .word (.lit 0)) := by
+  decide +kernel
