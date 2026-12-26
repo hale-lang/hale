@@ -191,11 +191,12 @@ crates/hale-cli/tests/lean_verify.rs#2 8f23bea741f2db19
 crates/hale-cli/tests/lean_verify.rs#3 795f3b6b6db0f13e
 crates/hale-cli/tests/lean_verify.rs#4 d5ee5c29eaa589fc
 crates/hale-cli/tests/lean_verify.rs#5 3cfb004f7161afe7
-crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#3 6ae09927aa0bb15c
-crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#6 013e6de07b7e9003
-crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#7 86cb023c4e2659b9
-crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#8 c382addd363acecc
-crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#9 c08800252fcef532
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#0 4ab41fd0eb2580f2
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#10 c382addd363acecc
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#11 c08800252fcef532
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#5 6ae09927aa0bb15c
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#8 013e6de07b7e9003
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#9 86cb023c4e2659b9
 crates/hale-cli/tests/lean_verify/verification.rs#0 e9ce7d3687045310
 crates/hale-cli/tests/lean_verify/verification/buffer_calls.rs#0 317bff5defce6970
 crates/hale-cli/tests/lean_verify/verification/wasm_structural.rs#5 cab9f73b91e9e531
