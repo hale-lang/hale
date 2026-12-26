@@ -290,7 +290,7 @@ pub(super) fn contract<'a>(
             "quantity contract needs same-unit comparisons and additive operations".into(),
         ));
     }
-    match decide::projected(name, body, term, spec)? {
+    match decide::projected(name, body, term, spec, false)? {
         Evidence::Universal { goal, inputs, interval: None } => Ok(Evidence::Measured {
             domain,
             goal,

@@ -3951,8 +3951,10 @@ assignments. Each iteration sees the preceding updates. A branch with
 only local assignments in its arms gets a conditional value for each
 changed local at the shared continuation. If substitution closes the
 test over constants, both arms must still project before the evaluator
-retains the selected state. When a comparison tests a selected word,
-proof search splits on the decision that produced that operand first.
+retains the selected state. Ordinary case splitting follows a nested
+decision shared with a result arm. For word contracts, `--lean-derive`
+can also follow a separate decision that produced a compared operand.
+A premise that decides the whole comparison takes priority.
 Lean checks the resulting value law on its full word expression. A
 bounded retry permits up to 18 case splits if the ordinary tactics
 fail. Each path must return a word. The projection bounds depth at

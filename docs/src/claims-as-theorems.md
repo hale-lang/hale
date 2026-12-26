@@ -110,7 +110,7 @@ hale verify tests/lean/verification/routines.hl --lean target/routines --lean-de
 
 - **Words, bits, algebra & quantities:** `Proofs.lean` states un-normalized `BitVec 64` obligations (`HaleIR.Refines`, Boolean `HaleIR.Bits.checked` / `HaleIR.Bits.masked` bit-field proofs in `lengths.hl`, `fixed_codes.hl`, `tariff.hl`, and `HaleIR.Algebra` ring/no-underflow/odd-multiplier/loop-accumulation `HaleControl.repeatAdd` proofs in `diagnostics.hl`, `clipping.hl`, `escrow_settlement.hl`, `spatial_telemetry.hl`, `denominations.hl`).
 - **Mathematical indices (`Nat` & `Fin n`):** `positions.hl` and `finite_positions.hl` prove unbounded buffer-index bounds and mirror symmetries (`Fin.rev`) over `Nat` without wrapping overflow.
-- **Checked imported helpers.** An integer helper can carry `@deterministic @no_syscall`. If the caller branches on its returned status, Hale follows the decision inside the imported body to prove bounds on the result. Effects are checked separately. An unsupported operation in either branch blocks that projection even for a constant flag.
+- **Checked imported helpers.** An integer helper can carry `@deterministic @no_syscall`. If the caller branches on its returned status, `--lean-derive` follows the decision inside the imported body to prove bounds on the result. Effects are checked separately. An unsupported operation in either branch blocks that projection even for a constant flag.
 - **Inlined routine projections:** `routines.hl` and `qualified_calls/main.hl` emit `projection_`, `execution_`, `substitution_`, `replaces_` (`inCaller`), and `--lean-derive` `calls_` theorems tying multi-call pure routines to resolved caller–callee edges.
 
 <a id="inferring-supporting-invariants"></a>

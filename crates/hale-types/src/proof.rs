@@ -1319,7 +1319,7 @@ fn evaluate_row<'a>(batch: &Evaluation<'a, '_>, q: &Goal) -> Result<Vec<Evidence
                     let fast = if facts.measured.contains_key(&id) {
                         quantity::contract(facts, id, name, b, spec)
                     } else {
-                        function(&q.predicate, name, b)
+                        decide::contract(name, b, spec, search)
                     };
                     match fast {
                         Ok(ev) => evidence.push(ev),
@@ -1462,7 +1462,6 @@ fn function<'a>(property: &Predicate, name: &str, b: &'a Body) -> Result<Evidenc
     use Predicate::*;
     let inputs = b.inputs.len();
     match property {
-        Contract(spec) => decide::contract(name, b, spec),
         Ensures(arg, k) => {
             let i = argument(name, b, arg)?;
             let actual = value(name, b)?;

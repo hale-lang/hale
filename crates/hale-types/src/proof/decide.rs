@@ -14,8 +14,9 @@ pub(super) fn contract<'a>(
     name: &str,
     b: &'a Body,
     spec: &Formula,
+    search: bool,
 ) -> Result<Evidence<'a>, Refusal> {
-    projected(name, b, value(name, b)?, spec)
+    projected(name, b, value(name, b)?, spec, search)
 }
 
 pub(super) fn projected<'a>(
@@ -23,6 +24,7 @@ pub(super) fn projected<'a>(
     b: &Body,
     term: &Term,
     spec: &Formula,
+    search: bool,
 ) -> Result<Evidence<'a>, Refusal> {
     if b.inputs
         .iter()
@@ -62,7 +64,7 @@ pub(super) fn projected<'a>(
         .chain(&spec.binders)
         .map(String::as_str)
         .collect();
-    checked(name, inputs, goal, &names)
+    checked(name, inputs, goal, &names, search)
 }
 
 pub(super) fn buffer<'a>(
@@ -99,7 +101,7 @@ pub(super) fn buffer<'a>(
         Some(j) => format!("{}[{j}]", b.inputs[*p]),
     }).collect();
     let names: Vec<_> = slots.iter().map(String::as_str).collect();
-    let scalar = match checked(name, names.len(), goal.clone(), &names) {
+    let scalar = match checked(name, names.len(), goal.clone(), &names, false) {
         Ok(ev) => ev,
         Err(open_err @ Refusal::Open(_)) if search && b.projection_issue.is_none() => {
             use hale_model::proof::algebra::{InputDomain, Limits};
@@ -140,7 +142,7 @@ pub(super) fn buffer<'a>(
 }
 
 pub(super) fn check<'a>(name: &str, inputs: usize, goal: Goal) -> Result<Evidence<'a>, Refusal> {
-    checked(name, inputs, goal, &[])
+    checked(name, inputs, goal, &[], false)
 }
 
 fn checked<'a>(
@@ -148,6 +150,7 @@ fn checked<'a>(
     inputs: usize,
     goal: Goal,
     names: &[&str],
+    split_operands: bool,
 ) -> Result<Evidence<'a>, Refusal> {
     if inputs > INPUTS || goal.nodes() > NODES {
         let b = if inputs > INPUTS {
@@ -162,6 +165,7 @@ fn checked<'a>(
         ));
     }
     let mut search = Search::new(true);
+    search.split_operands = split_operands;
     let mut window_limit = None;
     if let Goal::Compare(Compare::Eq, x, y) = &goal {
         use super::bits::{self, Outcome};
@@ -507,47 +511,56 @@ fn simple(
     false
 }
 
-fn split(t: &Term, facts: &[(Goal, bool)]) -> Option<Goal> {
+fn split(t: &Term, facts: &[(Goal, bool)], split_operands: bool) -> Option<Goal> {
+    let child = |x: &Term| split(x, facts, split_operands);
     match t {
-        Term::If(p, ..) => {
+        Term::If(p, x, y) => {
             if let Goal::Compare(op, a, b) = p.as_ref() {
                 // A premise may already decide the comparison on the
                 // whole selected word, e.g. a positive truncated length.
                 // Splitting its operands first would rewrite the guard
                 // but leave that premise about the original expression.
-                if facts.iter().any(|(fact, _)| {
-                    let Goal::Compare(c, x, y) = fact else {
-                        return false;
-                    };
-                    let cmp = if (a, b) == (x, y) {
-                        *c
-                    } else if (a, b) == (y, x) {
-                        c.reverse()
-                    } else {
-                        return false;
-                    };
-                    *op == cmp || *op == cmp.negate()
-                }) {
+                if split_operands
+                    && facts.iter().any(|(fact, _)| {
+                        let Goal::Compare(c, x, y) = fact else {
+                            return false;
+                        };
+                        let cmp = if (a, b) == (x, y) {
+                            *c
+                        } else if (a, b) == (y, x) {
+                            c.reverse()
+                        } else {
+                            return false;
+                        };
+                        *op == cmp || *op == cmp.negate()
+                    })
+                {
                     return Some((**p).clone());
                 }
-                // Otherwise resolve the dependency first so all uses
-                // of a selected word, including flags, agree.
+                // The ordinary path only follows a decision shared
+                // with a result arm. Opt-in contract search can also
+                // follow the producer of a separate status word.
                 for t in [a, b] {
-                    if matches!(t, Term::If(..)) {
-                        return split(t, facts);
+                    let Term::If(test, ..) = t else { continue };
+                    if split_operands
+                        || [x.as_ref(), y.as_ref()]
+                            .iter()
+                            .any(|arm| matches!(arm, Term::If(other, ..) if other == test))
+                    {
+                        return child(t);
                     }
                 }
             }
             Some(*p.clone())
         }
         Term::Repeat(n, ..) => Some(Goal::Compare(Compare::Gt, *n.clone(), Term::Lit(0))),
-        Term::Neg(x) | Term::BitNot(x) | Term::Shl(x, _) | Term::Shr(x, _) => split(x, facts),
-        Term::BitAnd(x, y) | Term::BitOr(x, y) | Term::BitXor(x, y) => {
-            split(x, facts).or_else(|| split(y, facts))
-        }
-        Term::Add(x, y) | Term::Sub(x, y) | Term::Mul(x, y) => {
-            split(x, facts).or_else(|| split(y, facts))
-        }
+        Term::Neg(x) | Term::BitNot(x) | Term::Shl(x, _) | Term::Shr(x, _) => child(x),
+        Term::BitAnd(x, y)
+        | Term::BitOr(x, y)
+        | Term::BitXor(x, y)
+        | Term::Add(x, y)
+        | Term::Sub(x, y)
+        | Term::Mul(x, y) => child(x).or_else(|| child(y)),
         _ => None,
     }
 }
@@ -690,7 +703,10 @@ fn attempt(
             }
             const MAX_SPLIT_NODES: usize = 2048;
             let Some(guard) = (a.nodes() + b.nodes() <= MAX_SPLIT_NODES)
-                .then(|| split(a, facts).or_else(|| split(b, facts)))
+                .then(|| {
+                    split(a, facts, fuel.split_operands)
+                        .or_else(|| split(b, facts, fuel.split_operands))
+                })
                 .flatten()
             else {
                 return fuel.fail(goal, positive, facts, limits);
@@ -726,11 +742,22 @@ mod tests {
         );
         let present = Goal::Compare(Compare::Gt, clamped.clone(), zero.clone());
         let absent = Goal::Compare(Compare::Le, clamped.clone(), zero.clone());
+        let tested = Goal::Compare(Compare::Lt, zero.clone(), clamped);
         let selected = Term::If(
-            Goal::Compare(Compare::Lt, zero.clone(), clamped).into(),
+            tested.clone().into(),
             Term::Arg(1).into(),
             zero.clone().into(),
         );
+        // Only opt-in search follows a separate selector. A known
+        // guard still takes priority in either comparison direction.
+        assert_eq!(split(&selected, &[], false), Some(tested.clone()));
+        assert_ne!(split(&selected, &[], true), Some(tested.clone()));
+        for fact in [&present, &absent] {
+            assert_eq!(
+                split(&selected, &[(fact.clone(), true)], true),
+                Some(tested.clone())
+            );
+        }
         let retained = Goal::Compare(Compare::Eq, selected.clone(), Term::Arg(1));
         let empty = Goal::Compare(Compare::Eq, selected, zero);
         assert!(follows(&retained, &[present], 2));
