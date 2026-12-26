@@ -3576,6 +3576,32 @@ This evidence has model scope. It supplies no linked entry, byte range,
 physical store or allocation guarantee. If an observation cannot be
 proved, independent refinement evidence remains available.
 
+For two right folds, `--lean-derive` can strengthen the induction
+hypothesis with an invariant on the result of the shared suffix. Each
+fold matches a word sequence with a nullary end and one recursive cell.
+Both must recurse on the same child with the same unchanged word
+parameters. Their steps can select different operands and call different
+helpers. The common initial result must be a nullary constructor.
+
+Discovery keeps partial results as terms over fresh words. At each
+step it proves equality of the complete results and constructs evidence
+for the next state. It can generalize a result tag to arbitrary fields
+only if the two steps still agree for all fields and return that same
+tag. The search considers up to 16 transitions before generalizing.
+The theorem quantifies over all finite inputs. Lean checks the initial
+case, the transitions and the final closed case on the actual equations.
+A caller can reuse only the resulting unconditional fold equality.
+
+In `trailer_reader.hl`, the reference multiplies each low octet by
+its positional weight and adds it to the partial value. The imported
+reader shifts and combines bits. Their steps can disagree on arbitrary
+partial values with overlapping bits. The invariant proves equality
+on all reachable values, including the exact pending count and word
+for a truncated suffix. Once the result contains a body, every earlier
+word is preserved. The header comparison still shares the window
+conversion and the signed divisibility rule. These source equalities
+provide no evidence for a specialized private machine entry.
+
 `tests/lean/verification/block_sequence.hl` compares the block loop at
 arbitrary fuel and unread tape with a traversal that appends action
 lists. It also checks the packed entry that supplies both arguments

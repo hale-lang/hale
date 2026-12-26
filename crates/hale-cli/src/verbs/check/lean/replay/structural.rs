@@ -19,6 +19,7 @@ mod measure;
 mod output;
 pub(in crate::verbs::check::lean) use output::prefix_lemma;
 mod staged;
+mod reachable;
 mod transport;
 mod supply;
 
@@ -619,6 +620,20 @@ fn collect_derivation_seeds(derivation: &Derivation, seeds: &mut BTreeSet<usize>
                 collect_value_fns(&step.right, seeds);
             }
         }
+        Derivation::FoldResults(plan) => {
+            for step in &plan.steps {
+                collect_value_fns(step, seeds);
+            }
+            for state in &plan.states {
+                collect_value_fns(&state.result, seeds);
+                if let Some(guard) = &state.equality {
+                    collect_guarded_fns(guard, seeds);
+                }
+                for v in &state.witnesses {
+                    collect_value_fns(v, seeds);
+                }
+            }
+        }
         Derivation::Staged(plan) => {
             collect_value_fns(&plan.left, seeds);
             collect_value_fns(&plan.right, seeds);
@@ -953,6 +968,7 @@ end {ns}"
                 let args = induction(out, &i.to_string(), family, outer, stage, &rules, guards);
                 format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
             }
+            Derivation::FoldResults(plan) => reachable::emit(out, self.program, i, reference, plan),
             Derivation::Staged(plan) => {
                 let scoped = Replay {
                     program: self.program,

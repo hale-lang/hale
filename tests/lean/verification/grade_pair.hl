@@ -1,0 +1,46 @@
+type Grades { chain: Events = Events::Done; }
+type Events = enum { Mark(Grades, Int), Done };
+type Report { phase: Progress = Progress::Empty; }
+type Progress = enum { Final(Int, Int), Waiting(Int), Empty };
+
+// Keep the last two grades in one word and count all older entries.
+// Waiting contains only the final three-bit mark.
+fn record(p: Report, m: Int) -> Report {
+    return match p.phase {
+        Progress::Empty -> Report { phase: Progress::Waiting(m & 7) },
+        Progress::Waiting(w) -> Report { phase: Progress::Final(w | ((m & 31) << 3), 0) },
+        Progress::Final(pair, n) -> Report { phase: Progress::Final(pair, n + 1) },
+    };
+}
+fn score(xs: Grades) -> Report {
+    return match xs.chain {
+        Events::Done -> Report { phase: Progress::Empty },
+        Events::Mark(t, x) -> record(score(t), x),
+    };
+}
+fn summarize(p: Report, x: Int) -> Report {
+    return match p.phase {
+        Progress::Empty -> Report { phase: Progress::Waiting(x & 7) },
+        Progress::Waiting(w) -> Report { phase: Progress::Final(w + (x & 31) * 8, 0) },
+        Progress::Final(pair, n) -> Report { phase: Progress::Final(pair, n + 1) },
+    };
+}
+fn expected(xs: Grades) -> Report {
+    return match xs.chain {
+        Events::Done -> Report { phase: Progress::Empty },
+        Events::Mark(t, x) -> summarize(expected(t), x),
+    };
+}
+group scores = { score };
+claims { recordPair: require refines(all scores, expected); }
+
+fn main() {
+    let last = Grades { chain: Events::Mark(Grades { }, 15) };
+    let pair = Grades { chain: Events::Mark(last, 13) };
+    let report = score(Grades { chain: Events::Mark(pair, 5) });
+    let ok = match report.phase {
+        Progress::Final(p, n) -> p == 111 && n == 1,
+        _ -> false,
+    };
+    std::test::assert(ok, "last pair and count");
+}

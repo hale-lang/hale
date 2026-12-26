@@ -6,6 +6,7 @@ use Value::*;
 mod balance;
 pub mod count;
 pub mod payload;
+pub mod reachable;
 mod guarded;
 mod masked;
 pub mod spine;
@@ -784,9 +785,12 @@ pub(super) fn discover_with_search(
             .or_else(|| prefix::search(ir, target, spec).map(Derivation::Prefixes))
             .or_else(|| staged::discover(ir, target, spec).map(Derivation::Staged))
             .or_else(|| {
-                search
-                    .then(|| under_constructors(ir, target, spec, dependencies))
-                    .flatten()
+                if !search {
+                    return None;
+                }
+                under_constructors(ir, target, spec, dependencies).or_else(|| {
+                    reachable::discover(ir, target, spec).map(|p| Derivation::FoldResults(Box::new(p)))
+                })
             })
             .ok_or(why),
     }

@@ -1508,3 +1508,85 @@ fn a_shared_splitter_that_changes_words_retains_only_the_payload_bound() {
     audit_clean(&dir, "pkg", "changed", 3);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn trailer_layout_replays_inside_the_header_in_both_orders() {
+    let dir = scratch("m3-fold-trailer");
+    copy_deflate(&dir);
+    let src = fs::read_to_string(repo().join("tests/lean/verification/trailer_reader.hl")).unwrap();
+    let ordinary = project(&dir, &src, false, 2, &[]);
+    assert!(ordinary["not_emitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["verdict"] == "uncertified"));
+    let layout = "claims { layout: require refines(all readers, specification); }";
+    let caller = "claims { header: require refines(all frames, inspectFrame); }";
+    let reversed = src
+        .replace(layout, "")
+        .replace(caller, &format!("{caller}\n{layout}"));
+    assert_ne!(src, reversed);
+    for (text, id) in [(&src, 1), (&reversed, 0)] {
+        let m = project(&dir, text, true, 2, &[0, 1]);
+        assert_eq!(m["theorems"][id]["name"], "header");
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        assert_eq!(proof.matches("inductive Ready :").count(), 2);
+        assert!(proof.contains(&format!("theorem c_{id}_payload_slice")));
+        audit_clean(&dir, "pkg", "checked", 2);
+    }
+
+    // An error in the caller leaves the independent suffix proof intact.
+    let wrong_header = src.replace("(x & 255) & 15", "(x & 255) & 31");
+    project(&dir, &wrong_header, true, 2, &[0]);
+    // Mutate only the imported implementation. Check a partial result,
+    // the last transition to Body, and an arbitrarily long continuation.
+    let file = dir.join("deflate/envelope.hl");
+    let original = fs::read_to_string(&file).unwrap();
+    for changed in [
+        original.replace("Pending(1, x & 255)", "Pending(1, x & 127)"),
+        original.replace("((x & 255) << 24)", "((x & 255) << 23)"),
+        original.replace("Body(put(x, xs)", "Body(put(x + 1, xs)"),
+    ] {
+        assert_ne!(original, changed);
+        fs::write(&file, changed).unwrap();
+        project(&dir, &src, true, 2, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn reachable_grades_preserve_the_pair_and_the_count_of_earlier_marks() {
+    let dir = scratch("m3-fold-grades");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/grade_pair.hl")).unwrap();
+    project(&dir, &src, false, 1, &[]);
+    let proof = check(&dir, &src);
+    assert!(proof.contains("inductive Ready :"));
+    audit_clean(&dir, "pkg", "checked", 1);
+    if let Some(lake) = lake() {
+        // Keep the word equality intact but forge the next state's witness.
+        let wrong = proof.replace("Ready.s2 x2 (x3 +", "Ready.s2 (0#64) (x3 +");
+        assert_ne!(proof, wrong);
+        fs::write(dir.join("Wrong.lean"), wrong).unwrap();
+        let result = Command::new(lake)
+            .current_dir(dir.join("pkg"))
+            .args(["env", "lean", "../Wrong.lean"])
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+    }
+    // Both calculations now admit bit 3 of the last grade. Addition
+    // and bitwise union can disagree when that bit is already set.
+    let overlap = src
+        .replace("Waiting(m & 7)", "Waiting(m & 15)")
+        .replace("Waiting(x & 7)", "Waiting(x & 15)");
+    let bad = project(&dir, &overlap, true, 1, &[]);
+    assert_eq!(bad["not_emitted"][0]["verdict"], "violated");
+    for changed in [
+        src.replacen("pair, n + 1", "pair, n + 2", 1),
+        src.replace("score(t), x", "score(t), x + 1"),
+        src.replacen("Progress::Empty }", "Progress::Waiting(0) }", 1),
+    ] {
+        project(&dir, &changed, true, 1, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

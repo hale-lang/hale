@@ -224,6 +224,22 @@ fn attempt(
                 outer: Box::new(outer),
             });
         }
+        // The outer induction already closed with this exact rewrite.
+        // Its helper may need a stronger hypothesis on the result of
+        // the recursive call. Preserve that proof in the usual step.
+        if let Some(plan) = reachable::discover(ir, entry, reference) {
+            *order = deps;
+            return Some(Derivation::FoldSteps {
+                steps: vec![FoldStep {
+                    entry,
+                    reference,
+                    left: helper.left,
+                    right: helper.right,
+                    proof: Derivation::FoldResults(Box::new(plan)),
+                }],
+                outer: Box::new(outer),
+            });
+        }
     }
     None
 }
