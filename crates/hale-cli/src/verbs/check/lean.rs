@@ -3457,7 +3457,15 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                                 });
                                 match m.proof {
                                     PayloadProof::Identity => measure["preserves_input"] = true.into(),
-                                    PayloadProof::Parse { delay, .. } => measure["minimum_overhead"] = (delay + 1).into(),
+                                    PayloadProof::Parse { delay, copied, .. } => {
+                                        measure["minimum_overhead"] = (delay + 1).into();
+                                        if copied.is_some() {
+                                            measure["slice"] = serde_json::json!({
+                                                "theorem": format!("c_{}_payload_slice",row.ordinal),
+                                                "trailing":delay
+                                            });
+                                        }
+                                    }
                                 }
                                 projection["payload_size"] = measure;
                             }

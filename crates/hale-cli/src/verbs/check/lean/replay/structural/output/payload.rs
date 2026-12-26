@@ -1,5 +1,7 @@
 //! Prove the measured payload bound on every return, even for short or
 //! invalid inputs. An empty payload still incurs the entire framing cost.
+mod slice;
+
 use super::super::{sort, span, term, Equations, Proof, Value};
 use hale_types::proof::structural::{Payload, PayloadProof};
 use std::fmt::Write;
@@ -33,12 +35,12 @@ fn fields(start: usize, n: usize) -> String {
 
 // Each leaf was checked on open fields. Lean reconstructs the branch
 // condition from the actual equation, including its word semantics.
-fn branches(v: &Value, leaf: &impl Fn(&Value) -> String) -> String {
+fn branches(v: &Value, rule: &str, leaf: &impl Fn(&Value) -> String) -> String {
     match v {
         Value::Branch(_, _, yes, no) => format!(
-            "(branchCost {} {})",
-            branches(yes, leaf),
-            branches(no, leaf)
+            "({rule} {} {})",
+            branches(yes, rule, leaf),
+            branches(no, rule, leaf)
         ),
         _ => leaf(v),
     }
@@ -86,7 +88,7 @@ theorem consume {{n room : Nat}} {{r : D{result}}} (h : occupied n r ≤ room) :
     .unwrap();
     for (t, v) in steps.iter().enumerate() {
         let names = fields(count, p.program.families[result].variants[t].1.len());
-        let expr = branches(v, &|v| match v {
+        let expr = branches(v, "branchCost", &|v| match v {
             Value::Construct(_, i, _) if *i != m.tag => "(Nat.zero_le _)".into(),
             Value::Construct(_, _, xs) if matches!(&xs[m.field],Value::Construct(_,j,_) if *j==end) => {
                 "(Nat.le_max_left _ _)".into()
@@ -160,7 +162,7 @@ theorem consume {{n room : Nat}} {{r : D{result}}} (h : occupied n r ≤ room) :
     let Equations::Cases(arms) = fs[reference].equations.as_ref().unwrap() else {
         unreachable!()
     };
-    let expr = branches(&arms[tag], &|v| match v {
+    let expr = branches(&arms[tag], "branchCost", &|v| match v {
         Value::Apply(i, args) if *i == fold => {
             format!("(consume (foldCost {}{}))", term(&args[0]), arguments(args))
         }
@@ -214,6 +216,7 @@ pub(super) fn emit(out: &mut String, n: u32, p: &Proof<'_>, ns: &str, m: &Payloa
             advance,
             delay,
             steps,
+            ..
         } => parser(out, p, m, *fold, *advance, *delay, steps),
     }
     let cond = |v: &str| match m.proof {
@@ -223,21 +226,36 @@ pub(super) fn emit(out: &mut String, n: u32, p: &Proof<'_>, ns: &str, m: &Payloa
             delay + 1
         ),
     };
+    writeln!(out, "end {ns}").unwrap();
+    transfer(out, n, p, ns, "size", "payloadBound", cond);
+    slice::emit(out, n, p, ns, m);
+}
+
+fn transfer(
+    out: &mut String,
+    n: u32,
+    p: &Proof<'_>,
+    ns: &str,
+    suffix: &str,
+    lemma: &str,
+    cond: impl Fn(&str) -> String,
+) {
+    let r = p.spec.1;
+    let (bind, rest, _) = parameters(p, r);
     let mut goals = vec![cond(&format!("(f{r} x0{rest})"))];
-    let mut proofs = vec![format!("payloadBound x0{rest}")];
+    let mut proofs = vec![format!("{lemma} x0{rest}")];
     let tuple = format!("x0{rest}").replace(" ", ", ");
     for &(_, i, _) in &p.entries {
         goals.push(format!(
             "(∀ y, Runs source (.call (.r{i} x0{rest})) y → {})",
             cond("y")
         ));
-        proofs.push(format!("(fun y run => by rw [(run.unique (run_{i} x0{rest})).trans (returns_{i} ({tuple}) trivial)]; exact payloadBound x0{rest})"));
+        proofs.push(format!("(fun y run => by rw [(run.unique (run_{i} x0{rest})).trans (returns_{i} ({tuple}) trivial)]; exact {lemma} x0{rest})"));
     }
     writeln!(
         out,
-        "end {ns}
-open {ns} HaleIR.Structural in
-theorem c_{n}_payload_size{bind} :
+        "open {ns} HaleIR.Structural in
+theorem c_{n}_payload_{suffix}{bind} :
     ({}) := by
   exact ⟨{}⟩",
         goals

@@ -21,6 +21,9 @@ pub enum PayloadProof {
         advance: usize,
         delay: usize,
         steps: Vec<Value>,
+        /// The advance argument that prepends the unmodified input word.
+        /// Only present when the first successful payload is empty.
+        copied: Option<usize>,
     },
 }
 
@@ -106,10 +109,10 @@ impl Payload {
         })?;
         let fold = fold?;
         let rows = words(p, fold, input)?;
-        let Apply(advance, args) = &rows[cell.tag] else {
+        let Apply(advance, step_args) = &rows[cell.tag] else {
             return None;
         };
-        let Some(Apply(i, call)) = args.first() else {
+        let Some(Apply(i, call)) = step_args.first() else {
             return None;
         };
         let arity = p.functions[fold].inputs.len();
@@ -153,15 +156,39 @@ impl Payload {
             xs = Construct(input, cell.tag, more);
             let mut args = vec![xs.clone()];
             args.extend((1..arity).map(Slot));
-            let Construct(_, result, _) = convert(Apply(fold, args))? else {
+            let Construct(_, result, fields) = convert(Apply(fold, args))? else {
                 return None;
             };
             if result == tag {
+                // The count also permits replacing words or resetting the
+                // accumulator. A slice needs an exact copy on every success
+                // step and the current cell as the source of that word.
+                let copied = (|| {
+                    let Construct(_, initial, _) = &fields[field] else {
+                        return None;
+                    };
+                    let Construct(_, next, values) = &steps[tag] else {
+                        return None;
+                    };
+                    if *initial != end || *next != tag {
+                        return None;
+                    }
+                    let Construct(_, more, output) = &values[field] else {
+                        return None;
+                    };
+                    let word = 1 - cell.tail;
+                    if *more != cell.tag {
+                        return None;
+                    }
+                    let Slot(j) = output[word] else { return None };
+                    (step_args.get(j) == Some(&Slot(arity + word))).then_some(j)
+                })();
                 proof.proof = PayloadProof::Parse {
                     fold,
                     advance: *advance,
                     delay,
                     steps,
+                    copied,
                 };
                 return Some(proof);
             }

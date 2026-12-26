@@ -3556,13 +3556,25 @@ reader and its fold. In `header.hl`, `k = 5` accounts for the flag
 and four trailer bytes, including entry with the first byte already
 supplied. The bound does not imply successful parsing.
 
+When the fold starts with an empty payload at length `k - 1` and
+each earlier step prepends its own input word to the previous payload,
+`payload_size.slice` also records `trailing = k - 1`. On every successful
+return the theorem `c_N_payload_slice` gives a nonempty prefix `front`
+and a suffix `back` of exactly that length such that
+`words(xs) = front ++ words(ys) ++ back`. Here `words` reads every
+64-bit word in order. The prefix length can vary with the reader's
+branches. The proof checks the word passed to the step as well as the
+field the step stores. Changing or discarding a word can leave the
+size bound intact while preventing this proof.
+
 A projection with `preserves_input = true` instead proves that the
-result projects to `some xs` for every input. Both forms cover the
-reference and every source execution of every group member. Ingestion
-checks the projection on every constructor and the corresponding
-theorem type. This evidence has model scope. It supplies no linked
-entry, byte range, physical store or allocation guarantee. If the observation cannot
-be proved, independent refinement evidence remains available.
+result projects to `some xs` for every input. All these theorems cover
+the reference and every source execution of every group member.
+Ingestion checks the observations on every constructor, including
+the word and tail positions for slices, and checks the theorem types.
+This evidence has model scope. It supplies no linked entry, byte range,
+physical store or allocation guarantee. If an observation cannot be
+proved, independent refinement evidence remains available.
 
 `tests/lean/verification/block_sequence.hl` compares the block loop at
 arbitrary fuel and unread tape with a traversal that appends action

@@ -24,6 +24,7 @@ pub(super) fn validate<'a>(row: &'a Value, capacity: &str, id: u64) -> Result<&'
 
 pub(super) struct MapSize<'a> {
     pub theorem: &'a str,
+    pub slice: Option<&'a str>,
     pub reference: u64,
     pub members: Vec<u64>,
     pub arguments: u64,
@@ -108,6 +109,20 @@ fn parse_count(row: &Value, id: u64, payload: bool) -> Result<MapSize<'_>, Strin
         expected["overhead"] = suffix.into();
         Count::Fixed(stride, suffix)
     };
+    let slice = match (&count, row.get("slice")) {
+        (
+            Count::Payload {
+                overhead: Some(n), ..
+            },
+            Some(data),
+        ) => {
+            expected["slice"] = json!({
+                "theorem": format!("c_{id}_payload_slice"), "trailing": n - 1
+            });
+            Some(theorem(data, "theorem")?)
+        }
+        _ => None,
+    };
     if members.is_empty()
         || members.iter().collect::<BTreeSet<_>>().len() != members.len()
         || !(1..=8).contains(&arguments)
@@ -117,6 +132,7 @@ fn parse_count(row: &Value, id: u64, payload: bool) -> Result<MapSize<'_>, Strin
     }
     Ok(MapSize {
         theorem: name,
+        slice,
         reference,
         members,
         arguments,
@@ -150,6 +166,7 @@ impl MapSize<'_> {
         ns: &str,
         claim: &Decl,
         size: &Decl,
+        slice: Option<&Decl>,
     ) -> Result<(), String> {
         let members = self.members.iter().copied().collect::<BTreeSet<_>>();
         let uses = |d: &Decl, key: &str| indices(d.proof_uses.iter(), &format!("{ns}.{key}"));
@@ -158,25 +175,30 @@ impl MapSize<'_> {
         } else {
             "mapSpan"
         };
-        if uses(claim, "returns_") != members
-            || uses(size, "returns_") != members
-            || uses(size, "run_") != members
-            || !size.proof_uses.contains(&format!("{ns}.{lemma}"))
-            || indices(size.type_uses.iter(), &format!("{ns}.Request.r")) != members
-            || indices(size.type_uses.iter(), &format!("{ns}.f"))
-                != BTreeSet::from([self.reference])
-        {
+        let matches = |root: &Decl, helper: &str| {
+            uses(root, "returns_") == members
+                && uses(root, "run_") == members
+                && root.proof_uses.contains(&format!("{ns}.{helper}"))
+                && indices(root.type_uses.iter(), &format!("{ns}.Request.r")) == members
+                && indices(root.type_uses.iter(), &format!("{ns}.f"))
+                    == BTreeSet::from([self.reference])
+        };
+        if uses(claim, "returns_") != members || !matches(size, lemma) {
             return Err(format!("map size dependency mismatch for {}", self.theorem));
         }
         let args = (0..self.arguments)
             .map(|i| format!("x{i}"))
             .collect::<Vec<_>>()
             .join(" ");
-        let mut goal = self.result(ns, "x0", &args);
-        let obs = self.observation(ns, "x0", "y");
-        for member in &self.members {
-            write!(goal," ∧ (∀ y, HaleIR.Structural.Runs {ns}.source (.call (.r{member} {args})) y → {obs})").unwrap();
-        }
+        let statement = |observation: &dyn Fn(&str) -> String| {
+            let mut goal = observation(&format!("({ns}.f{} {args})", self.reference));
+            let obs = observation("y");
+            for member in &self.members {
+                write!(goal," ∧ (∀ y, HaleIR.Structural.Runs {ns}.source (.call (.r{member} {args})) y → {obs})").unwrap();
+            }
+            goal
+        };
+        let goal = statement(&|result| self.observation(ns, "x0", result));
         let check = match self.count {
             Count::Payload { tag, field, .. } => {
                 format!("checkPayload `{ns}.payload `{ns}.inputSpan {tag} {field}")
@@ -193,6 +215,33 @@ example : ∀ {args}, {goal} := @{}",
             self.theorem
         )
         .unwrap();
+        if let Some(root) = self.slice {
+            let Count::Payload {
+                overhead: Some(n), ..
+            } = self.count
+            else {
+                return Err(format!("unexpected slice for {root}"));
+            };
+            if !slice.is_some_and(|s| matches(s, "payloadSlice")) {
+                return Err(format!("slice dependency mismatch for {root}"));
+            }
+            let goal = statement(&|result| {
+                format!(
+                    "(∀ ys, {ns}.payload {result} = some ys → ∃ front back : List (BitVec 64), \
+                     front ≠ [] ∧ back.length = {} ∧ \
+                     {ns}.payloadWords x0 = front ++ ({ns}.payloadWords ys ++ back))",
+                    n - 1
+                )
+            });
+            writeln!(
+                checks,
+                "
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkWriterSpan `{ns}.inputSpan (some `{ns}.payloadWords) (payloadView := true)
+example : ∀ {args}, {goal} := @{root}"
+            )
+            .unwrap();
+        }
         Ok(())
     }
 }
@@ -376,7 +425,13 @@ pub(super) fn dependencies(
         let id = ordinal(projection)?;
         if let Some(m) = projected_size(projection, id)? {
             let ns = format!("HaleIR.Equations{id}");
-            m.check(&mut checks, &ns, get(&format!("c_{id}"))?, get(m.theorem)?)?;
+            m.check(
+                &mut checks,
+                &ns,
+                get(&format!("c_{id}"))?,
+                get(m.theorem)?,
+                m.slice.map(&get).transpose()?,
+            )?;
         }
         let Some(w) = size(projection, id)? else {
             continue;
@@ -668,6 +723,23 @@ mod tests {
             wrong["payload_size"][key] = value;
             assert!(projected_size(&wrong, 9).is_err(), "{key}");
         }
+        let mut verified = projection.clone();
+        let slice = json!({"theorem":"c_9_payload_slice","trailing":4});
+        verified["payload_size"]["slice"] = slice.clone();
+        assert_eq!(
+            projected_size(&verified, 9).unwrap().unwrap().slice,
+            Some("c_9_payload_slice")
+        );
+        for (key, value) in [
+            ("theorem", json!("c_8_payload_slice")),
+            ("theorem", json!("c_9_payload_size")),
+            ("trailing", json!(5)),
+            ("scope", json!("linked")),
+        ] {
+            let mut wrong = verified.clone();
+            wrong["payload_size"]["slice"][key] = value;
+            assert!(projected_size(&wrong, 9).is_err(), "{key}");
+        }
         let mut same = projection;
         same["payload_size"]
             .as_object_mut()
@@ -679,6 +751,8 @@ mod tests {
             exact.result("P", "x0", "x0 x1"),
             "P.payload (P.f3 x0 x1) = some x0"
         );
+        same["payload_size"]["slice"] = slice;
+        assert!(projected_size(&same, 9).is_err());
     }
 
     #[test]

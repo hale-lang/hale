@@ -180,6 +180,7 @@ fn sliding_window_and_single_pass_decoder_preserve_bounds_and_malformed_preceden
     // A body, including an empty body, requires one flag and the
     // complete four-byte trailer even with arbitrary parser registers.
     assert!(proof.contains("theorem c_16_payload_size"));
+    assert!(proof.contains("theorem c_16_payload_slice"));
     assert!(proof.contains("inputSpan ys + 5 ≤ inputSpan x0"));
     audit_clean(&dir, "pkg", "audit", 20);
 
@@ -1366,12 +1367,22 @@ fn main() {}
     assert_eq!(payload["tag"], 0);
     assert_eq!(payload["field"], 1);
     assert_eq!(payload["minimum_overhead"], 3);
+    assert_eq!(
+        payload["slice"],
+        json!({"theorem":"c_0_payload_slice","trailing":2})
+    );
     assert_eq!(payload["scope"], "model");
     audit_clean(&dir, "pkg", "audit", 1);
     if lake().is_some() {
         for (key, value) in [("field", 0), ("tag", 2), ("minimum_overhead", 4)] {
             let mut wrong = m.clone();
             wrong["structural_projections"][0]["payload_size"][key] = json!(value);
+            // Keep the forged counts internally consistent so that the
+            // independent check actually compares them with the proof.
+            if key == "minimum_overhead" {
+                wrong["structural_projections"][0]["payload_size"]["slice"]["trailing"] =
+                    json!(value - 1);
+            }
             fs::write(dir.join("pkg/MANIFEST.json"), wrong.to_string()).unwrap();
             let (code, out, err) = run(
                 &[
@@ -1391,6 +1402,46 @@ fn main() {}
             );
             assert!(!dir.join(key).join("coverage.json").exists());
         }
+        // A projection that maps every word to zero still proves the
+        // resulting equality in Lean. Reject its constructor semantics
+        // even when the package digest and theorem name are consistent.
+        let path = dir.join("pkg/Proofs.lean");
+        let original = fs::read_to_string(&path).unwrap();
+        let zeros = original
+            .replace("=> w :: payloadWords t", "=> (0#64) :: payloadWords t")
+            .replace("List.cons x2) kept", "List.cons (0#64)) kept")
+            .replace("(readSlice x3 ", "(readSlice (0#64) ")
+            .replace("(skipWord x3 ", "(skipWord (0#64) ");
+        assert_ne!(original, zeros);
+        let mut forged = m.clone();
+        let digest: String = openssl::sha::sha256(zeros.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        forged["files"]["Proofs.lean"] = json!(digest);
+        fs::write(path, zeros).unwrap();
+        fs::write(dir.join("pkg/MANIFEST.json"), forged.to_string()).unwrap();
+        let (code, out, err) = run(
+            &["ingest-lean", "--fold-imports", "--package", "pkg", "-o", "zeros"],
+            &dir,
+        );
+        assert_ne!(code, 0);
+        assert!(format!("{out} {err}").contains("incorrect sequence observation"), "{out} {err}");
+        assert!(!dir.join("zeros/coverage.json").exists());
+    }
+    // Changing a copied task, including inside the caller, affects
+    // neither agreement nor the bound. Only the content proof is lost.
+    for changed in [
+        src.replace("push(xs, x)", "push(xs, n)"),
+        src.replace("file(pending(t), x)", "file(pending(t), x + 1)"),
+    ] {
+        let same = project(&dir, &changed, true, 1, &[0]);
+        let size = &same["structural_projections"][0]["payload_size"];
+        assert_eq!(size["minimum_overhead"], 3);
+        assert!(size.get("slice").is_none());
+        assert!(!fs::read_to_string(dir.join("pkg/Proofs.lean"))
+            .unwrap()
+            .contains("theorem c_0_payload_slice"));
     }
     let early = src.replace(
         "State::Held(x) }",
@@ -1400,6 +1451,10 @@ fn main() {}
     assert_eq!(
         revised["structural_projections"][0]["payload_size"]["minimum_overhead"],
         2
+    );
+    assert_eq!(
+        revised["structural_projections"][0]["payload_size"]["slice"]["trailing"],
+        1
     );
     for changed in [
         src.replace("push(xs, x)", "push(push(xs, x), x)"),
@@ -1419,4 +1474,37 @@ fn main() {}
     let false_guard = src.replace("x >= start", "x > start");
     let bad = project(&dir, &false_guard, true, 1, &[]);
     assert_eq!(bad["not_emitted"][0]["verdict"], "violated");
+}
+
+#[test]
+fn a_shared_splitter_that_changes_words_retains_only_the_payload_bound() {
+    let dir = scratch("m3-shared-body");
+    copy_deflate(&dir);
+    let src = fs::read_to_string(repo().join("tests/lean/verification/header.hl")).unwrap();
+    let claims = [0, 1, 2];
+    let exact = project(&dir, &src, true, 3, &claims);
+    let library = dir.join("deflate/envelope.hl");
+    let original = fs::read_to_string(&library).unwrap();
+    let changed = original.replace("Field::Body(put(x, xs)", "Field::Body(put(x + 1, xs)");
+    assert_ne!(original, changed);
+    fs::write(library, changed).unwrap();
+    let altered = project(&dir, &src, true, 3, &claims);
+    fn bound(m: &Value, ordinal: u64) -> &Value {
+        let row = m["structural_projections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["ordinal"] == ordinal)
+            .unwrap();
+        &row["payload_size"]
+    }
+    for ordinal in [0, 2] {
+        let size = bound(&exact, ordinal);
+        assert_eq!(size["slice"]["trailing"], 4);
+        let changed = bound(&altered, ordinal);
+        assert_eq!(changed["minimum_overhead"], 5);
+        assert!(changed.get("slice").is_none());
+    }
+    audit_clean(&dir, "pkg", "changed", 3);
+    fs::remove_dir_all(dir).unwrap();
 }

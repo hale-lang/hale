@@ -79,14 +79,19 @@ private def checkOutput (kind root ref source view : Name) (budget : Nat)
 -- keeps a discarded payload or an altered recursive count from changing
 -- the meaning of a byte or capacity certificate.
 private def checkWriterSpan (span : Name) (words : Option Name)
-    (singleWord : Bool := true) : MetaM Unit := do
+    (singleWord : Bool := true) (payloadView : Bool := false) : MetaM Unit := do
   let some family := (← getConstInfo span).type.bindingDomain!.constName?
     | throwError "expected a sequence for {span}"
   let info ← getConstInfoInduct family
+  -- Slices read a lossless list. Its single cell can place the tail
+  -- first or last. Existing byte adapters require a leading word.
+  if payloadView && (info.ctors.length != 2 || words.isNone) then
+    throwError "unexpected payload sequence for {span}"
   let env ← getEnv
   let word := mkApp (mkConst ``BitVec) (toExpr (64 : Nat))
+  let mut cells := 0
   for ctor in info.ctors do
-    forallTelescope (← getConstInfo ctor).type fun xs _ => do
+    let arity ← forallTelescope (← getConstInfo ctor).type fun xs _ => do
       let value := mkAppN (mkConst ctor) xs
       let check (f : Name) (expected : Expr) := do
         let actual := mkApp (mkConst f) value
@@ -96,19 +101,25 @@ private def checkWriterSpan (span : Name) (words : Option Name)
       let children ← xs.filterM fun x => do return (← inferType x).isConstOf family
       match children.toList with
       | [] =>
+        if payloadView && !xs.isEmpty then throwError "payload terminal has fields"
         check span (toExpr (0 : Nat))
         if let some read := words then check read (← mkListLit word [])
       | [tail] =>
         -- An element count can include records with several fields.
         -- Keep the exact layout check for every word or byte observation.
-        if singleWord || words.isSome then
-          unless xs.size == 2 && xs[1]! == tail &&
-              Kernel.isDefEqGuarded env {} (← inferType xs[0]!) word do
-            throwError "unexpected recursive payload of {ctor}"
         check span (mkApp (mkConst ``Nat.succ) (mkApp (mkConst span) tail))
-        if let some read := words then
-          check read (← mkAppM ``List.cons #[xs[0]!, mkApp (mkConst read) tail])
+        if singleWord || words.isSome then
+          unless xs.size == 2 && (payloadView || xs[1]! == tail) do
+            throwError "unexpected recursive payload of {ctor}"
+          let w := if xs[1]! == tail then xs[0]! else xs[1]!
+          unless Kernel.isDefEqGuarded env {} (← inferType w) word do
+            throwError "unexpected word type for {ctor}"
+          if let some read := words then
+            check read (← mkAppM ``List.cons #[w, mkApp (mkConst read) tail])
       | _ => throwError "unexpected recursive fields of {ctor}"
+      return children.size
+    cells := cells + arity
+  if payloadView && cells != 1 then throwError "expected one recursive payload cell"
 
 -- The tag and field are observations, not names for the checker to
 -- trust. A non-payload arm must return none, including every failure.

@@ -226,7 +226,11 @@ For the fixed-code reader in `fixed_stream.hl`, each prefix produces one token w
 
 Some parsers return a sequence inside a tagged result. In `header.hl`, a successful `Body(xs, w, window)` needs at least one flag byte plus four trailer bytes in addition to `xs`. The theorem `c_N_payload_size` gives `length(xs) + 5 ≤ length(input)` even when `xs` is empty. A caller that already supplied the first byte can enter at the flag. The theorem holds for arbitrary input registers. Errors and incomplete results have no payload. The original refinement still distinguishes their exact tags.
 
-With `--lean-derive`, `payload_size` records the zero-based tag and field of the returned sequence. The compiler checks every shorter input shape and proves the growth bound on each fold step. On `zlib.hl` the `envelope` and `carried` references return the original sequence itself, so `preserves_input` records the stronger field equality. These are source results. They give no physical layout or linked-entry guarantee.
+With `--lean-derive`, `payload_size` records the zero-based tag and field of the returned sequence. The compiler checks every shorter input shape and proves the growth bound on each fold step.
+
+A length bound alone would allow two readers to share a splitter that adds one to every word. In `header.hl`, look for `payload_size.slice` and `c_N_payload_slice`. When the result is `Body`, the returned words are an unchanged, contiguous part of the input ending exactly four words before the end. At least one word precedes them. The proof checks the whole 64-bit value of each word, even if it lies outside the byte range.
+
+On `zlib.hl` the `envelope` and `carried` references return the original sequence itself, so `preserves_input` records the stronger field equality. These are source results. They give no physical layout or linked-entry guarantee.
 
 For `padding` in `zlib.hl`, the compiler follows the bit position from the initial call and proves the number of fill bits at every reachable position. The projection records `round_to: 8`. Packing and unpacking `n` bits returns exactly `((n + 7) / 8) * 8` bits using natural-number division. Empty input stays empty and a whole octet needs no fill. The same induction finds a group size of three for the five-bit readings in `triples.hl`. The length theorem accompanies the existing content proof, which still checks the value of every fill bit.
 
