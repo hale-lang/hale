@@ -67,6 +67,8 @@ struct Steps<'a> {
     facts: Vec<String>,
 }
 
+const CHOICES: &str = "↓HaleIR.Bits.Choice.if_eq, ↓HaleIR.Bits.Choice.if_ne, ↓HaleIR.Bits.Choice.if_lt, ↓HaleIR.Bits.Choice.if_le, HaleIR.eval";
+
 impl Steps<'_> {
     fn check(&self, x: &Term, y: &Term) -> String {
         if x == y {
@@ -77,9 +79,9 @@ impl Steps<'_> {
         // A finite table first substitutes its checked mask. Preserve the
         // source comparison even for choices nested inside arithmetic.
         let reduce = if matches!(x, Term::If(..)) || matches!(y, Term::If(..)) {
-            "simp only [HaleIR.subst] at h; simp only [↓HaleIR.Bits.Choice.if_eq, ↓HaleIR.Bits.Choice.if_ne, ↓HaleIR.Bits.Choice.if_lt, ↓HaleIR.Bits.Choice.if_le, HaleIR.eval] at h"
+            format!("simp only [HaleIR.subst] at h; simp only [{CHOICES}] at h")
         } else {
-            "simp only [HaleIR.eval] at h"
+            "simp only [HaleIR.eval] at h".into()
         };
         format!(
             "(by have h := {proof} (fun i => ([{}] : List (BitVec 64)).get i); {reduce}; exact h)",
@@ -186,6 +188,10 @@ fn proof(c: &Comparison, steps: &mut Steps<'_>) -> String {
 }
 
 pub(super) fn emit(out: &mut String, name: &str, law: &Guarded) {
+    emit_with(out, name, law, false)
+}
+
+pub(super) fn emit_with(out: &mut String, name: &str, law: &Guarded, retained: bool) {
     let binders = law
         .slots
         .iter()
@@ -233,10 +239,18 @@ pub(super) fn emit(out: &mut String, name: &str, law: &Guarded) {
         writeln!(out, "{fact}").unwrap();
     }
     if let Some(verdict) = verdict {
+        // Retained calls can carry large computed word arguments. As
+        // in Steps::check, expose choices before reducing arithmetic
+        // so conversion need not unfold the entire evaluator at once.
+        let rules = if retained {
+            CHOICES
+        } else {
+            "HaleIR.Bits.Choice.if_eq, HaleIR.Bits.Choice.if_ne, HaleIR.Bits.Choice.if_lt, HaleIR.Bits.Choice.if_le"
+        };
         writeln!(out, "  have checked := {verdict} (fun i => ([{args}] : List (BitVec 64)).get i)
   have valid : {signal} = 1#64 := by
     simp only [HaleIR.subst] at checked
-    simp only [HaleIR.Bits.Choice.if_eq, HaleIR.Bits.Choice.if_ne, HaleIR.Bits.Choice.if_lt, HaleIR.Bits.Choice.if_le] at checked
+    simp only [{rules}] at checked
     exact checked").unwrap();
     } else if !law.offsets.is_empty() {
         use hale_types::proof::structural::Offset;

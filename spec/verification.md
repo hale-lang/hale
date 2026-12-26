@@ -3953,6 +3953,18 @@ original predicate and both results. A conditional wrapper can use a
 separately rediscovered induction in its result arms. Its guard stays
 in the equation. No branch condition becomes a premise for the helper.
 
+For an opt-in comparison of conditional results, expanding an
+application that builds a sequence can duplicate its suffix at each
+step. If expansion of either endpoint fails, the compiler can retry
+with the same 131072-node and depth-96 limits, retaining applications
+of forwarding functions that consume and return the result family.
+The comparison checks the resolved function and all argument
+equalities on each reachable branch. An incompatible result requires
+a proof that the branch cannot occur. The builder remains in the
+projected definitions. Lean checks the equality against the original
+calls by conversion, with no hypothesis about the builder. When the
+original expansion fits, that comparison keeps its remaining budget.
+
 For opt-in structural saturation, a failed seed can retry the existing
 rewrite search while keeping applications that occur identically in
 the required result. Identity requires the same resolved function and
@@ -4100,6 +4112,16 @@ the same bounded-horizon ring and single-pass rolling modular seal rules
 in an unrelated sensor telemetry domain, and `rfc_tables.hl` checks the
 shared RFC 1951 §3.2.5 length/distance helpers and single-word packed
 lookup tables against explicit specification tables.
+
+The fixed-reader field tests in `compression_m3.rs` call the imported
+`parse` on arbitrary suffixes. The two reserved literal/length symbols
+286 and 287 and the two reserved distance codes 30 and 31 must produce
+`Reserved`. The five-bit comparison covers all 32 distance codes. It
+compares the full plan, including the immediate copy or the transition
+that reads extra bits, its length, base, weight, final-block flag and
+remaining tape. Both sides reuse the distance helpers and the parser
+continuation. These entry equations leave the enclosing header and
+the rest of the symbol language to separate proofs.
 
 In `tests/lean/verification/distance_writer.hl` a pending suffix of
 zero to three equal input words becomes one literal and a length-three

@@ -2632,3 +2632,130 @@ fn supplied_trailer_keeps_the_input_word_and_capacity_distinct() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+// Use the actual fixed reader and keep the continuation of the plan
+// observable, including unread bits and every argument to the next stage.
+const FIXED_FIELDS: &str = r#"
+import "./deflate" as wire {
+    Plan, Action, Tape, bit, eight, parse, distanceBase, distanceExtra, copies, fused, status
+};
+
+// The reserved literal/length codes and distance codes must reject
+// without inspecting a suffix. The low bit selects either member.
+fn badLength(t: Tape, x: Int, last: Int) -> Plan {
+    return parse(eight(198 | (x & 1), t), 1, 0, 0, 0, 1, 1, last);
+}
+fn invalid(t: Tape, x: Int, last: Int) -> Plan { return Plan { node: Action::Reserved }; }
+fn five(x: Int, t: Tape) -> Tape {
+    return bit(x >> 4, bit(x >> 3, bit(x >> 2, bit(x >> 1, bit(x, t)))));
+}
+fn badDistance(t: Tape, x: Int, len: Int, last: Int) -> Plan {
+    return parse(five(30 | (x & 1), t), 3, 0, 0, len, 1, 1, last);
+}
+fn invalidDistance(t: Tape, x: Int, len: Int, last: Int) -> Plan {
+    return Plan { node: Action::Reserved };
+}
+group badLengths = { badLength };
+group badDistances = { badDistance };
+claims {
+    reservedLength: require refines(all badLengths, invalid);
+    reservedDistance: require refines(all badDistances, invalidDistance);
+}
+fn readDistance(t: Tape, x: Int, len: Int, last: Int) -> Plan {
+    return parse(five(x, t), 3, 0, 0, len, 1, 1, last);
+}
+fn distance(t: Tape, x: Int, len: Int, last: Int) -> Plan {
+    return if (x & 31) < 4 {
+        copies(len, (x & 31) + 1, parse(t, 1, 0, 0, 0, 1, 1, last))
+    } else { if (x & 31) < 30 {
+        parse(t, 4, distanceExtra(x & 31), distanceBase(x & 31), len, 1, 1, last)
+    } else { Plan { node: Action::Reserved } } };
+}
+group distances = { readDistance };
+claims {
+    offset: require refines(all distances, distance);
+}
+fn main() {
+    let end = Tape { };
+    std::test::assert(status(fused(badLength(end, -1, 1), 1)) == 3, "reserved symbol");
+    std::test::assert(status(fused(badDistance(end, 0, 3, 0), 1)) == 3, "reserved distance");
+}
+"#;
+
+#[test]
+fn guarded_distance_fields_check_the_whole_plan_and_both_reserved_pairs() {
+    let dir = scratch("m3-fixed-fields");
+    copy_deflate(&dir);
+    project(&dir, FIXED_FIELDS, false, 3, &[0]);
+    let proof = check(&dir, FIXED_FIELDS);
+    assert!(proof.contains("theorem c_2_projection"));
+    audit_clean(&dir, "pkg", "audit", 3);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn guarded_distance_fields_preserve_the_bits_count_and_unread_suffix() {
+    let dir = scratch("m3-fixed-fields-negative");
+    copy_deflate(&dir);
+    for (from, to, remaining, verdict) in [
+        ("198 |", "197 |", [1, 2], "violated"),
+        ("30 |", "28 |", [0, 2], "violated"),
+        ("(x & 31) + 1", "(x & 31) + 2", [0, 1], "violated"),
+        (
+            "distanceBase(x & 31), len",
+            "distanceBase(x & 31), len + 1",
+            [0, 1],
+            "uncertified",
+        ),
+        ("parse(t, 4", "parse(Tape { }, 4", [0, 1], "uncertified"),
+        ("x >> 4", "x >> 3", [0, 1], "uncertified"),
+    ] {
+        assert_eq!(FIXED_FIELDS.matches(from).count(), 1);
+        let src = FIXED_FIELDS.replace(from, to);
+        let m = project(&dir, &src, true, 3, &remaining);
+        let missing = &m["not_emitted"][0];
+        assert_eq!(missing["verdict"], verdict);
+        let ordinal = missing["ordinal"].as_u64().unwrap();
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        assert!(!proof.contains(&format!("theorem c_{ordinal} :")));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn guarded_log_delivery_requires_every_argument_of_the_retained_call() {
+    let src = r#"
+type Log { node: Item = Item::End; }
+type Item = enum { End, Error, Event(Int, Log) };
+fn retain(n: Int, t: Log) -> Log {
+    return if n < 0 { t } else { Log { node: Item::Event(n, t) } };
+}
+fn batch(n: Int, t: Log) -> Log {
+    return retain(n, retain(n, retain(n, retain(n, retain(n, retain(n,
+        retain(n, retain(n, retain(n, retain(n, retain(n, retain(n, t))))))))))));
+}
+fn route(t: Log, n: Int, x: Int) -> Log {
+    return if (x & 15) > 14 { Log { node: Item::Error } } else { batch(n, t) };
+}
+fn expected(t: Log, n: Int, x: Int) -> Log {
+    return if (x & 15) == 15 { Log { node: Item::Error } } else { batch(n, t) };
+}
+group deliveries = { route };
+claims { routed: require refines(all deliveries, expected); }
+fn main() {}
+"#;
+    let dir = scratch("m3-log-delivery");
+    project(&dir, src, false, 1, &[]);
+    check(&dir, src);
+    audit_clean(&dir, "pkg", "audit", 1);
+    for (from, to) in [
+        ("batch(n, t) };", "batch(n + 1, t) };"),
+        ("batch(n, t) };", "batch(n, Log { }) };"),
+        ("> 14", "> 13"),
+    ] {
+        let changed = src.replacen(from, to, 1);
+        assert_ne!(src, changed);
+        project(&dir, &changed, true, 1, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

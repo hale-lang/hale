@@ -13,13 +13,22 @@ pub(super) fn entry(ir: &Program, target: usize, spec: usize) -> Option<Derivati
         .enumerate()
         .map(|(i, &t)| (t, Slot(i + 1)))
         .collect::<Vec<_>>();
-    let mut fuel = NORMALIZATION;
-    let mut endpoint = |f| {
-        let call = Apply(f, (1..=inputs.len()).map(Slot).collect());
-        reduce_with(Reduction::Conversion, ir, call, None, DEPTH, &mut fuel).ok()
+    let endpoints = |mode| {
+        let mut fuel = NORMALIZATION;
+        let mut endpoint = |f| {
+            let call = Apply(f, (1..=inputs.len()).map(Slot).collect());
+            reduce_with(mode, ir, call, None, DEPTH, &mut fuel).ok()
+        };
+        Some((endpoint(target)?, endpoint(spec)?, fuel))
     };
-    let left = endpoint(target)?;
-    let right = endpoint(spec)?;
+    // Only retry failed expansion. If both endpoints fit, retain the
+    // original comparison and its remaining normalization allowance.
+    let (left, right, mut fuel) = endpoints(Reduction::Conversion).or_else(|| {
+        let output @ Sort::Data(_) = ir.functions[target].result else {
+            return None;
+        };
+        endpoints(Reduction::KeepBuilders(output))
+    })?;
     if !matches!((&left, &right), (Branch(..), _) | (_, Branch(..))) {
         return None;
     }
