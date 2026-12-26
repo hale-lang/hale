@@ -19,9 +19,11 @@ pub(super) fn arguments(types: &[Sort]) -> (String, String) {
 
 pub(super) fn emit(
     out: &mut String,
+    bytes: &[u8],
     p: &Proof<'_>,
     n: u32,
     member: usize,
+    id: usize,
     label: &str,
 ) -> Vec<serde_json::Value> {
     let mut uses = vec![];
@@ -64,6 +66,9 @@ theorem {root}{bind} :
                 observation["prepared"] = json!({"theorem":format!("{root}_prepared"),"producer":index,"requires":["address_and_room_fit"]});
                 if let Some(delivered) = delivery::emit(out, p, n, &site, &root) {
                     observation["prepared"]["delivery"] = json!(delivered);
+                    if let Some(stage) = retained::emit(out, bytes, p, n, id, &site, &root) {
+                        observation["prepared"]["stage"] = stage;
+                    }
                 }
             }
         }

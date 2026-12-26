@@ -236,7 +236,7 @@ theorem {root} (x : D{k}) ({vars} : BitVec 64) :
   rw [← same]
   exact {prefix}_map x {vars}",regs[0],a.state,a.empty,regs[1..].join(" ")).unwrap();
         publication::emit(
-            out, &mut components.byte_transfers, proof, n, position, &binding,
+            out, bytes, &mut components.byte_transfers, proof, n, position, &binding,
             &format!("{call} {result}"),
         );
         entries.push(entry);

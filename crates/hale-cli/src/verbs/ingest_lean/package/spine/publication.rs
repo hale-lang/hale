@@ -72,6 +72,7 @@ pub(super) fn check(
             return Err(format!("missing reader dependencies for {term}"));
         }
         let mut producer = "none".to_string();
+        let mut stage = "none".to_string();
         if let Some(prepared) = site.get("prepared") {
             let proof = theorem(prepared, "theorem")?;
             let j = prepared["producer"]
@@ -108,6 +109,9 @@ pub(super) fn check(
                 {
                     return Err(format!("missing delivery dependency for {delivery}"));
                 }
+                if let Some(pass) = prepared.get("stage") {
+                    stage = super::retained::check(tests, ds, projected, row, term, delivery, pass)?;
+                }
                 format!("some (`{delivery}, `{ns}.words)")
             } else {
                 "none".to_owned()
@@ -122,7 +126,7 @@ pub(super) fn check(
         writeln!(
             tests,
             "\nrun_cmd Lean.Elab.Command.liftTermElabM do
-  checkReaderUse `{term} `{root} `{run_name} `{ns}.source `{ns}.Request.r{caller} `{ns}.Request.r{i} `{ns}.f{i} `{ns}.f{r} [{names}] {producer}"
+  checkReaderUse `{term} `{root} `{run_name} `{ns}.source `{ns}.Request.r{caller} `{ns}.Request.r{i} `{ns}.f{i} `{ns}.f{r} [{names}] {producer} {stage}"
         )
         .unwrap();
     }

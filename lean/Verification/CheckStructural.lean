@@ -51,7 +51,8 @@ private def readerBody (f : Name) (args : Array Expr) : MetaM Expr := do
   return (d.value.beta args).consumeMData
 
 private def checkReaderUse (proof publication run source outer request member reference : Name)
-    (path : List Name) (prepared : Option (Name × Name × Name × Option (Name × Name))) : MetaM Unit := do
+    (path : List Name) (prepared : Option (Name × Name × Name × Option (Name × Name)))
+    (stage : Option (Name × Name × Name)) : MetaM Unit := do
   let caller :: rest := path | throwError "empty reader path"
   let types := (← getConstInfo caller).type
   let statement := (← getConstInfo proof).type
@@ -119,3 +120,16 @@ private def checkReaderUse (proof publication run source outer request member re
         unless write != rest && Kernel.isDefEqGuarded env {}
             (← getConstInfo finalName).type (← mkForallFVars xs both) do
           throwError "wrong final observation for {finalName}"
+        if let some (through, worker, induction) := stage then
+          -- Recover the immediate consumer before unfolding. Preserve all
+          -- its other operands and specialize only the nested reader.
+          let some step := body.find? (fun e =>
+            e.isAppOf worker && e.getAppArgs[0]? == some call) |
+            throwError "missing retained step for {through}"
+          let operands := step.getAppArgs.set! 0 raw
+          let pass ← inferType (mkAppN (mkConst induction) operands)
+          let downstream := mkApp2 (mkConst ``And) pass both
+          let combined := mkApp2 (mkConst ``And) published.appFn!.appArg! downstream
+          unless Kernel.isDefEqGuarded env {}
+              (← getConstInfo through).type (← mkForallFVars xs combined) do
+            throwError "wrong retained observation for {through}"

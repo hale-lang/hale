@@ -10,6 +10,7 @@ mod framed;
 mod lookup;
 mod machine;
 mod publication;
+mod retained;
 mod stream;
 mod update;
 use super::*;
@@ -767,7 +768,7 @@ theorem {root} (x : D{k}){bind} :
             entries.push(entry);
             if unbound.is_empty() {
                 publication::emit(
-                    text, &mut helpers.byte_transfers, proof, n, position, &binding,
+                    text, bytes, &mut helpers.byte_transfers, proof, n, position, &binding,
                     &run,
                 );
                 bindings.push(binding);

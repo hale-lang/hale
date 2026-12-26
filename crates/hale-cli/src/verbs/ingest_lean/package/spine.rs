@@ -3,6 +3,7 @@
 mod comparison;
 mod framed;
 mod publication;
+mod retained;
 mod stream;
 mod update;
 mod word;
