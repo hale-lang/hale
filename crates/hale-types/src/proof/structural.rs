@@ -6,6 +6,8 @@ pub use consumption::Consumption;
 mod expansion;
 pub use expansion::{Expansion, Segment};
 pub use reduce::count::{MapCount, MapSize};
+pub use reduce::payload::{Payload, PayloadProof};
+pub use reduce::reachable::FoldResults;
 pub use observation::Observation;
 mod project;
 pub(super) use project::project;
@@ -228,6 +230,7 @@ pub enum Derivation {
         cases: Vec<Prefix>,
     },
     Staged(Staged),
+    FoldResults(Box<FoldResults>),
     /// Prove equality on *every* intermediate input, then apply it to
     /// the common producer at the actual arguments of the claim.
     Precompose {
@@ -253,6 +256,7 @@ impl Derivation {
             // precede the induction comparing the two allowances.
             Self::Supply(plan) => plan.summaries.len() + 2,
             Self::Staged(plan) => plan.lemmas.len(),
+            Self::FoldResults(plan) => plan.states.len(),
             Self::Measure(plan) => plan.steps.len(),
             Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => steps
                 .iter()
@@ -281,6 +285,11 @@ impl Derivation {
             Self::FoldPrefixes { helper, cases, .. } => uses(helper) || prefixes(cases),
             Self::Prefixes(cs) => prefixes(cs),
             Self::Guard(g) => !g.offsets.is_empty(),
+            Self::FoldResults(p) => p
+                .states
+                .iter()
+                .filter_map(|s| s.equality.as_ref())
+                .any(|g| !g.offsets.is_empty()),
             Self::Direct(l) | Self::Congruence { lemma: l, .. } | Self::Split { lemma: l, .. } => {
                 uses(l)
             }
@@ -325,6 +334,7 @@ impl Derivation {
             Self::FoldPrefixes { helper, cases, .. } => uses(helper) || prefixes(cases),
             Self::Prefixes(cs) => prefixes(cs),
             Self::Staged(p) => p.lemmas.iter().any(uses),
+            Self::FoldResults(p) => p.states.iter().any(|s| s.equality.is_some()),
         }
     }
 }
@@ -468,6 +478,8 @@ pub struct Proof<'a> {
     pub consumption: Option<Consumption>,
     /// Exact nonterminal count for a fixed expansion or an aligned sequence.
     pub map_size: Option<MapSize>,
+    /// Sequence inside a tagged result, including the empty-success case.
+    pub payload: Option<Payload>,
 }
 
 /// A position in the result type contributing one element to its
@@ -916,6 +928,7 @@ pub(super) fn try_refinement<'a>(
         expansion: None,
         consumption: None,
         map_size: None,
+        payload: None,
     };
     Some((|| {
         use Refusal::{Invalid, Missing};
@@ -992,6 +1005,9 @@ pub(super) fn try_refinement<'a>(
             }
             if proof.capacity.is_none() && proof.expansion.is_none() && proof.consumption.is_none() {
                 proof.map_size = MapSize::discover(ir, spec);
+                if proof.map_size.is_none() {
+                    proof.payload = Payload::discover(ir, spec);
+                }
             }
             for &(_, member, _) in &proof.entries {
                 if let Some(guard) = spine::remainder(ir, member) {

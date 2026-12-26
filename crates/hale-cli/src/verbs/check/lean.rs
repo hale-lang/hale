@@ -3445,6 +3445,30 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                                     "byte_fit": w.bytes
                                 });
                             }
+                            if let Some(m) = &p.payload {
+                                use hale_types::proof::structural::PayloadProof;
+                                let mut measure = serde_json::json!({
+                                    "theorem": format!("c_{}_payload_size",row.ordinal),
+                                    "reference": p.spec.1,
+                                    "members": p.entries.iter().map(|(_,i,_)| i).collect::<Vec<_>>(),
+                                    "arguments": p.program.functions[p.spec.1].inputs.len(),
+                                    "scope": "model", "unit": "nonterminal_constructor",
+                                    "tag": m.tag, "field": m.field
+                                });
+                                match m.proof {
+                                    PayloadProof::Identity => measure["preserves_input"] = true.into(),
+                                    PayloadProof::Parse { delay, copied, .. } => {
+                                        measure["minimum_overhead"] = (delay + 1).into();
+                                        if copied.is_some() {
+                                            measure["slice"] = serde_json::json!({
+                                                "theorem": format!("c_{}_payload_slice",row.ordinal),
+                                                "trailing":delay
+                                            });
+                                        }
+                                    }
+                                }
+                                projection["payload_size"] = measure;
+                            }
                             if let Some(m) = &p.map_size {
                                 projection["map_size"] = serde_json::json!({
                                     "theorem": format!("c_{}_map_size",row.ordinal),

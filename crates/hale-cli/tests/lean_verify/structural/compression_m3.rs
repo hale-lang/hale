@@ -177,6 +177,11 @@ fn sliding_window_and_single_pass_decoder_preserve_bounds_and_malformed_preceden
     }
     assert!(proof.contains("theorem c_18_capacity_bytes"));
     assert!(proof.contains("theorem c_19_capacity_bytes"));
+    // A body, including an empty body, requires one flag and the
+    // complete four-byte trailer even with arbitrary parser registers.
+    assert!(proof.contains("theorem c_16_payload_size"));
+    assert!(proof.contains("theorem c_16_payload_slice"));
+    assert!(proof.contains("inputSpan ys + 5 ≤ inputSpan x0"));
     audit_clean(&dir, "pkg", "audit", 20);
 
     let (run_code, run_out, run_err) = run(&["run", "--lean-derive", "main.hl"], &dir);
@@ -1309,4 +1314,279 @@ fn main() {}
     let wrong = src.replacen("batch(xs, 9)", "batch(xs, 10)", 1);
     let rejected = project(&dir, &wrong, true, 1, &[]);
     assert_eq!(rejected["not_emitted"][0]["verdict"], "violated");
+}
+
+#[test]
+fn nested_payloads_account_for_short_inputs_and_the_success_tag() {
+    let dir = scratch("m3-scheduled-tasks");
+    // Task precedes the word in the list cell and follows it in the result.
+    // Two trailing records and at least one start marker are consumed.
+    let src = r#"type Tasks { node: Step = Step::Done; }
+type Step = enum { More(Tasks, Int), Done };
+type Inbox { status: State = State::Empty; }
+type State = enum { Ready(Int, Tasks), Empty, Held(Int), Rejected };
+fn push(t: Tasks, x: Int) -> Tasks {
+    return Tasks { node: Step::More(t, x) };
+}
+fn file(p: Inbox, x: Int) -> Inbox {
+    return match p.status {
+        State::Empty -> Inbox { status: State::Held(x) },
+        State::Held(n) -> Inbox { status: State::Ready(n, Tasks { node: Step::Done }) },
+        State::Rejected -> Inbox { status: State::Rejected },
+        State::Ready(n, xs) -> Inbox { status: State::Ready(n, push(xs, x)) },
+    };
+}
+fn pending(xs: Tasks) -> Inbox {
+    return match xs.node {
+        Step::Done -> Inbox { status: State::Empty },
+        Step::More(t, x) -> file(pending(t), x),
+    };
+}
+fn schedule(xs: Tasks, start: Int) -> Inbox {
+    return match xs.node {
+        Step::Done -> Inbox { status: State::Empty },
+        Step::More(t, x) -> if x < start { schedule(t, start) } else { pending(t) },
+    };
+}
+fn ordered(xs: Tasks, start: Int) -> Inbox {
+    return match xs.node {
+        Step::Done -> Inbox { status: State::Empty },
+        Step::More(t, x) -> if x >= start { pending(t) } else { ordered(t, start) },
+    };
+}
+group planners = { ordered };
+claims { available: require refines(all planners, schedule); }
+fn main() {}
+"#;
+    let plain = project(&dir, src, false, 1, &[0]);
+    assert!(plain["structural_projections"][0]
+        .get("payload_size")
+        .is_none());
+    let m = project(&dir, src, true, 1, &[0]);
+    let payload = &m["structural_projections"][0]["payload_size"];
+    assert_eq!(payload["tag"], 0);
+    assert_eq!(payload["field"], 1);
+    assert_eq!(payload["minimum_overhead"], 3);
+    assert_eq!(
+        payload["slice"],
+        json!({"theorem":"c_0_payload_slice","trailing":2})
+    );
+    assert_eq!(payload["scope"], "model");
+    audit_clean(&dir, "pkg", "audit", 1);
+    if lake().is_some() {
+        for (key, value) in [("field", 0), ("tag", 2), ("minimum_overhead", 4)] {
+            let mut wrong = m.clone();
+            wrong["structural_projections"][0]["payload_size"][key] = json!(value);
+            // Keep the forged counts internally consistent so that the
+            // independent check actually compares them with the proof.
+            if key == "minimum_overhead" {
+                wrong["structural_projections"][0]["payload_size"]["slice"]["trailing"] =
+                    json!(value - 1);
+            }
+            fs::write(dir.join("pkg/MANIFEST.json"), wrong.to_string()).unwrap();
+            let (code, out, err) = run(
+                &[
+                    "ingest-lean",
+                    "--fold-imports",
+                    "--package",
+                    "pkg",
+                    "-o",
+                    key,
+                ],
+                &dir,
+            );
+            assert_ne!(code, 0, "{out} {err}");
+            assert!(
+                format!("{out} {err}").contains("could not confirm capacity"),
+                "{out} {err}"
+            );
+            assert!(!dir.join(key).join("coverage.json").exists());
+        }
+        // A projection that maps every word to zero still proves the
+        // resulting equality in Lean. Reject its constructor semantics
+        // even when the package digest and theorem name are consistent.
+        let path = dir.join("pkg/Proofs.lean");
+        let original = fs::read_to_string(&path).unwrap();
+        let zeros = original
+            .replace("=> w :: payloadWords t", "=> (0#64) :: payloadWords t")
+            .replace("List.cons x2) kept", "List.cons (0#64)) kept")
+            .replace("(readSlice x3 ", "(readSlice (0#64) ")
+            .replace("(skipWord x3 ", "(skipWord (0#64) ");
+        assert_ne!(original, zeros);
+        let mut forged = m.clone();
+        let digest: String = openssl::sha::sha256(zeros.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        forged["files"]["Proofs.lean"] = json!(digest);
+        fs::write(path, zeros).unwrap();
+        fs::write(dir.join("pkg/MANIFEST.json"), forged.to_string()).unwrap();
+        let (code, out, err) = run(
+            &["ingest-lean", "--fold-imports", "--package", "pkg", "-o", "zeros"],
+            &dir,
+        );
+        assert_ne!(code, 0);
+        assert!(format!("{out} {err}").contains("incorrect sequence observation"), "{out} {err}");
+        assert!(!dir.join("zeros/coverage.json").exists());
+    }
+    // Changing a copied task, including inside the caller, affects
+    // neither agreement nor the bound. Only the content proof is lost.
+    for changed in [
+        src.replace("push(xs, x)", "push(xs, n)"),
+        src.replace("file(pending(t), x)", "file(pending(t), x + 1)"),
+    ] {
+        let same = project(&dir, &changed, true, 1, &[0]);
+        let size = &same["structural_projections"][0]["payload_size"];
+        assert_eq!(size["minimum_overhead"], 3);
+        assert!(size.get("slice").is_none());
+        assert!(!fs::read_to_string(dir.join("pkg/Proofs.lean"))
+            .unwrap()
+            .contains("theorem c_0_payload_slice"));
+    }
+    let early = src.replace(
+        "State::Held(x) }",
+        "State::Ready(x, Tasks { node: Step::Done }) }",
+    );
+    let revised = project(&dir, &early, true, 1, &[0]);
+    assert_eq!(
+        revised["structural_projections"][0]["payload_size"]["minimum_overhead"],
+        2
+    );
+    assert_eq!(
+        revised["structural_projections"][0]["payload_size"]["slice"]["trailing"],
+        1
+    );
+    for changed in [
+        src.replace("push(xs, x)", "push(push(xs, x), x)"),
+        src.replace("Held(Int), Rejected", "Held(Int), Rejected, Hidden(Tasks)")
+            .replace(
+                "State::Rejected ->",
+                "State::Hidden(t) -> Inbox { status: State::Rejected }, State::Rejected ->",
+            ),
+    ] {
+        // Both planners agree. Growth by two, or a second possible data
+        // field, blocks only the extra observation.
+        let same = project(&dir, &changed, true, 1, &[0]);
+        assert!(same["structural_projections"][0]
+            .get("payload_size")
+            .is_none());
+    }
+    let false_guard = src.replace("x >= start", "x > start");
+    let bad = project(&dir, &false_guard, true, 1, &[]);
+    assert_eq!(bad["not_emitted"][0]["verdict"], "violated");
+}
+
+#[test]
+fn a_shared_splitter_that_changes_words_retains_only_the_payload_bound() {
+    let dir = scratch("m3-shared-body");
+    copy_deflate(&dir);
+    let src = fs::read_to_string(repo().join("tests/lean/verification/header.hl")).unwrap();
+    let claims = [0, 1, 2];
+    let exact = project(&dir, &src, true, 3, &claims);
+    let library = dir.join("deflate/envelope.hl");
+    let original = fs::read_to_string(&library).unwrap();
+    let changed = original.replace("Field::Body(put(x, xs)", "Field::Body(put(x + 1, xs)");
+    assert_ne!(original, changed);
+    fs::write(library, changed).unwrap();
+    let altered = project(&dir, &src, true, 3, &claims);
+    fn bound(m: &Value, ordinal: u64) -> &Value {
+        let row = m["structural_projections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["ordinal"] == ordinal)
+            .unwrap();
+        &row["payload_size"]
+    }
+    for ordinal in [0, 2] {
+        let size = bound(&exact, ordinal);
+        assert_eq!(size["slice"]["trailing"], 4);
+        let changed = bound(&altered, ordinal);
+        assert_eq!(changed["minimum_overhead"], 5);
+        assert!(changed.get("slice").is_none());
+    }
+    audit_clean(&dir, "pkg", "changed", 3);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn trailer_layout_replays_inside_the_header_in_both_orders() {
+    let dir = scratch("m3-fold-trailer");
+    copy_deflate(&dir);
+    let src = fs::read_to_string(repo().join("tests/lean/verification/trailer_reader.hl")).unwrap();
+    let ordinary = project(&dir, &src, false, 2, &[]);
+    assert!(ordinary["not_emitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["verdict"] == "uncertified"));
+    let layout = "claims { layout: require refines(all readers, specification); }";
+    let caller = "claims { header: require refines(all frames, inspectFrame); }";
+    let reversed = src
+        .replace(layout, "")
+        .replace(caller, &format!("{caller}\n{layout}"));
+    assert_ne!(src, reversed);
+    for (text, id) in [(&src, 1), (&reversed, 0)] {
+        let m = project(&dir, text, true, 2, &[0, 1]);
+        assert_eq!(m["theorems"][id]["name"], "header");
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        assert_eq!(proof.matches("inductive Ready :").count(), 2);
+        assert!(proof.contains(&format!("theorem c_{id}_payload_slice")));
+        audit_clean(&dir, "pkg", "checked", 2);
+    }
+
+    // An error in the caller leaves the independent suffix proof intact.
+    let wrong_header = src.replace("(x & 255) & 15", "(x & 255) & 31");
+    project(&dir, &wrong_header, true, 2, &[0]);
+    // Mutate only the imported implementation. Check a partial result,
+    // the last transition to Body, and an arbitrarily long continuation.
+    let file = dir.join("deflate/envelope.hl");
+    let original = fs::read_to_string(&file).unwrap();
+    for changed in [
+        original.replace("Pending(1, x & 255)", "Pending(1, x & 127)"),
+        original.replace("((x & 255) << 24)", "((x & 255) << 23)"),
+        original.replace("Body(put(x, xs)", "Body(put(x + 1, xs)"),
+    ] {
+        assert_ne!(original, changed);
+        fs::write(&file, changed).unwrap();
+        project(&dir, &src, true, 2, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn reachable_grades_preserve_the_pair_and_the_count_of_earlier_marks() {
+    let dir = scratch("m3-fold-grades");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/grade_pair.hl")).unwrap();
+    project(&dir, &src, false, 1, &[]);
+    let proof = check(&dir, &src);
+    assert!(proof.contains("inductive Ready :"));
+    audit_clean(&dir, "pkg", "checked", 1);
+    if let Some(lake) = lake() {
+        // Keep the word equality intact but forge the next state's witness.
+        let wrong = proof.replace("Ready.s2 x2 (x3 +", "Ready.s2 (0#64) (x3 +");
+        assert_ne!(proof, wrong);
+        fs::write(dir.join("Wrong.lean"), wrong).unwrap();
+        let result = Command::new(lake)
+            .current_dir(dir.join("pkg"))
+            .args(["env", "lean", "../Wrong.lean"])
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+    }
+    // Both calculations now admit bit 3 of the last grade. Addition
+    // and bitwise union can disagree when that bit is already set.
+    let overlap = src
+        .replace("Waiting(m & 7)", "Waiting(m & 15)")
+        .replace("Waiting(x & 7)", "Waiting(x & 15)");
+    let bad = project(&dir, &overlap, true, 1, &[]);
+    assert_eq!(bad["not_emitted"][0]["verdict"], "violated");
+    for changed in [
+        src.replacen("pair, n + 1", "pair, n + 2", 1),
+        src.replace("score(t), x", "score(t), x + 1"),
+        src.replacen("Progress::Empty }", "Progress::Waiting(0) }", 1),
+    ] {
+        project(&dir, &changed, true, 1, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
 }

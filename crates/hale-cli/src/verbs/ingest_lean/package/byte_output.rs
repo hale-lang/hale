@@ -24,6 +24,7 @@ pub(super) fn validate<'a>(row: &'a Value, capacity: &str, id: u64) -> Result<&'
 
 pub(super) struct MapSize<'a> {
     pub theorem: &'a str,
+    pub slice: Option<&'a str>,
     pub reference: u64,
     pub members: Vec<u64>,
     pub arguments: u64,
@@ -33,9 +34,27 @@ pub(super) struct MapSize<'a> {
 enum Count {
     Fixed(u64, u64),
     Aligned(u64),
+    Payload {
+        tag: u64,
+        field: u64,
+        overhead: Option<u64>,
+    },
 }
 
 pub(super) fn map_size(row: &Value, id: u64) -> Result<MapSize<'_>, String> {
+    parse_count(row, id, false)
+}
+
+pub(super) fn projected_size(row: &Value, id: u64) -> Result<Option<MapSize<'_>>, String> {
+    match (row.get("map_size"), row.get("payload_size")) {
+        (None, None) => Ok(None),
+        (Some(r), None) => map_size(r, id).map(Some),
+        (None, Some(r)) => parse_count(r, id, true).map(Some),
+        _ => Err(format!("conflicting output observations for claim {id}")),
+    }
+}
+
+fn parse_count(row: &Value, id: u64, payload: bool) -> Result<MapSize<'_>, String> {
     let name = theorem(row, "theorem")?;
     let number = |key: &str| {
         row[key]
@@ -51,7 +70,29 @@ pub(super) fn map_size(row: &Value, id: u64) -> Result<MapSize<'_>, String> {
     let mut expected = json!({"theorem":format!("c_{id}_map_size"),"scope":"model",
         "unit":"nonterminal_constructor","members":members,"reference":reference,
         "arguments":arguments});
-    let count = if row.get("round_to").is_some() {
+    let count = if payload {
+        let tag = number("tag")?;
+        let field = number("field")?;
+        expected["theorem"] = format!("c_{id}_payload_size").into();
+        expected["tag"] = tag.into();
+        expected["field"] = field.into();
+        let overhead = if row.get("minimum_overhead").is_some() {
+            let n = number("minimum_overhead")?;
+            if n < 2 {
+                return Err("invalid payload overhead".into());
+            }
+            expected["minimum_overhead"] = n.into();
+            Some(n)
+        } else {
+            expected["preserves_input"] = true.into();
+            None
+        };
+        Count::Payload {
+            tag,
+            field,
+            overhead,
+        }
+    } else if row.get("round_to").is_some() {
         let width = number("round_to")?;
         if width < 2 {
             return Err("invalid alignment".into());
@@ -68,6 +109,20 @@ pub(super) fn map_size(row: &Value, id: u64) -> Result<MapSize<'_>, String> {
         expected["overhead"] = suffix.into();
         Count::Fixed(stride, suffix)
     };
+    let slice = match (&count, row.get("slice")) {
+        (
+            Count::Payload {
+                overhead: Some(n), ..
+            },
+            Some(data),
+        ) => {
+            expected["slice"] = json!({
+                "theorem": format!("c_{id}_payload_slice"), "trailing": n - 1
+            });
+            Some(theorem(data, "theorem")?)
+        }
+        _ => None,
+    };
     if members.is_empty()
         || members.iter().collect::<BTreeSet<_>>().len() != members.len()
         || !(1..=8).contains(&arguments)
@@ -77,6 +132,7 @@ pub(super) fn map_size(row: &Value, id: u64) -> Result<MapSize<'_>, String> {
     }
     Ok(MapSize {
         theorem: name,
+        slice,
         reference,
         members,
         arguments,
@@ -85,22 +141,23 @@ pub(super) fn map_size(row: &Value, id: u64) -> Result<MapSize<'_>, String> {
 }
 
 impl MapSize<'_> {
-    fn cells(&self, ns: &str, input: &str) -> String {
+    fn observation(&self, ns: &str, input: &str, result: &str) -> String {
         match self.count {
-            Count::Fixed(stride, suffix) => format!("{ns}.inputSpan {input} * {stride} + {suffix}"),
+            Count::Payload {overhead:None,..} => format!("{ns}.payload {result} = some {input}"),
+            Count::Payload {overhead:Some(n),..} => format!(
+                "(∀ ys, {ns}.payload {result} = some ys → {ns}.inputSpan ys + {n} ≤ {ns}.inputSpan {input})"
+            ),
+            Count::Fixed(stride,suffix) => format!(
+                "{ns}.span {result} = {ns}.inputSpan {input} * {stride} + {suffix}"
+            ),
             Count::Aligned(width) => format!(
-                "({ns}.inputSpan {input} + {}) / {width} * {width}",
-                width - 1
+                "{ns}.span {result} = ({ns}.inputSpan {input} + {}) / {width} * {width}",width-1
             ),
         }
     }
 
     pub(super) fn result(&self, ns: &str, input: &str, args: &str) -> String {
-        format!(
-            "{ns}.span ({ns}.f{} {args}) = {}",
-            self.reference,
-            self.cells(ns, input)
-        )
+        self.observation(ns, input, &format!("({ns}.f{} {args})", self.reference))
     }
 
     fn check(
@@ -109,37 +166,82 @@ impl MapSize<'_> {
         ns: &str,
         claim: &Decl,
         size: &Decl,
+        slice: Option<&Decl>,
     ) -> Result<(), String> {
         let members = self.members.iter().copied().collect::<BTreeSet<_>>();
         let uses = |d: &Decl, key: &str| indices(d.proof_uses.iter(), &format!("{ns}.{key}"));
-        if uses(claim, "returns_") != members
-            || uses(size, "returns_") != members
-            || uses(size, "run_") != members
-            || !size.proof_uses.contains(&format!("{ns}.mapSpan"))
-            || indices(size.type_uses.iter(), &format!("{ns}.Request.r")) != members
-            || indices(size.type_uses.iter(), &format!("{ns}.f"))
-                != BTreeSet::from([self.reference])
-        {
+        let lemma = if matches!(self.count, Count::Payload { .. }) {
+            "payloadBound"
+        } else {
+            "mapSpan"
+        };
+        let matches = |root: &Decl, helper: &str| {
+            uses(root, "returns_") == members
+                && uses(root, "run_") == members
+                && root.proof_uses.contains(&format!("{ns}.{helper}"))
+                && indices(root.type_uses.iter(), &format!("{ns}.Request.r")) == members
+                && indices(root.type_uses.iter(), &format!("{ns}.f"))
+                    == BTreeSet::from([self.reference])
+        };
+        if uses(claim, "returns_") != members || !matches(size, lemma) {
             return Err(format!("map size dependency mismatch for {}", self.theorem));
         }
         let args = (0..self.arguments)
             .map(|i| format!("x{i}"))
             .collect::<Vec<_>>()
             .join(" ");
-        let mut goal = self.result(ns, "x0", &args);
-        for member in &self.members {
-            write!(goal," ∧ (∀ y, HaleIR.Structural.Runs {ns}.source (.call (.r{member} {args})) y → {ns}.span y = {})",self.cells(ns,"x0")).unwrap();
-        }
+        let statement = |observation: &dyn Fn(&str) -> String| {
+            let mut goal = observation(&format!("({ns}.f{} {args})", self.reference));
+            let obs = observation("y");
+            for member in &self.members {
+                write!(goal," ∧ (∀ y, HaleIR.Structural.Runs {ns}.source (.call (.r{member} {args})) y → {obs})").unwrap();
+            }
+            goal
+        };
+        let goal = statement(&|result| self.observation(ns, "x0", result));
+        let check = match self.count {
+            Count::Payload { tag, field, .. } => {
+                format!("checkPayload `{ns}.payload `{ns}.inputSpan {tag} {field}")
+            }
+            _ => format!("checkWriterSpan `{ns}.span none false"),
+        };
         writeln!(
             checks,
             "
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkWriterSpan `{ns}.inputSpan none false
-  checkWriterSpan `{ns}.span none false
+  {check}
 example : ∀ {args}, {goal} := @{}",
             self.theorem
         )
         .unwrap();
+        if let Some(root) = self.slice {
+            let Count::Payload {
+                overhead: Some(n), ..
+            } = self.count
+            else {
+                return Err(format!("unexpected slice for {root}"));
+            };
+            if !slice.is_some_and(|s| matches(s, "payloadSlice")) {
+                return Err(format!("slice dependency mismatch for {root}"));
+            }
+            let goal = statement(&|result| {
+                format!(
+                    "(∀ ys, {ns}.payload {result} = some ys → ∃ front back : List (BitVec 64), \
+                     front ≠ [] ∧ back.length = {} ∧ \
+                     {ns}.payloadWords x0 = front ++ ({ns}.payloadWords ys ++ back))",
+                    n - 1
+                )
+            });
+            writeln!(
+                checks,
+                "
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkWriterSpan `{ns}.inputSpan (some `{ns}.payloadWords) (payloadView := true)
+example : ∀ {args}, {goal} := @{root}"
+            )
+            .unwrap();
+        }
         Ok(())
     }
 }
@@ -321,10 +423,15 @@ pub(super) fn dependencies(
     };
     for projection in m["structural_projections"].as_array().into_iter().flatten() {
         let id = ordinal(projection)?;
-        if let Some(row) = projection.get("map_size") {
-            let m = map_size(row, id)?;
+        if let Some(m) = projected_size(projection, id)? {
             let ns = format!("HaleIR.Equations{id}");
-            m.check(&mut checks, &ns, get(&format!("c_{id}"))?, get(m.theorem)?)?;
+            m.check(
+                &mut checks,
+                &ns,
+                get(&format!("c_{id}"))?,
+                get(m.theorem)?,
+                m.slice.map(&get).transpose()?,
+            )?;
         }
         let Some(w) = size(projection, id)? else {
             continue;
@@ -545,6 +652,7 @@ example : ∀ x, {} := @{}",
 #[cfg(test)]
 mod tests {
     use super::super::inventory;
+    use super::{map_size, projected_size};
     use serde_json::json;
 
     #[test]
@@ -588,6 +696,63 @@ mod tests {
             bad["structural_projections"][0][key] = row.clone();
             assert!(inventory(&bad).is_err());
         }
+    }
+
+    #[test]
+    fn payload_counts_have_a_distinct_result_and_fail_closed_on_mixed_metadata() {
+        let row = json!({
+            "theorem":"c_9_payload_size","scope":"model","unit":"nonterminal_constructor",
+            "tag":2,"field":0,"arguments":2,"members":[1],"reference":3,"minimum_overhead":5
+        });
+        let projection = json!({"payload_size":row});
+        let bound = projected_size(&projection, 9).unwrap().unwrap();
+        assert!(bound
+            .result("P", "x0", "x0 x1")
+            .contains("P.inputSpan ys + 5 ≤ P.inputSpan x0"));
+        assert!(map_size(&row, 9).is_err());
+        assert!(projected_size(&json!({"payload_size":row,"map_size":row}), 9).is_err());
+        for (key, value) in [
+            ("scope", json!("linked")),
+            ("preserves_input", json!(true)),
+            ("field", json!(-1)),
+            ("tag", json!("2")),
+            ("minimum_overhead", json!(0)),
+            ("unit", json!("byte")),
+        ] {
+            let mut wrong = projection.clone();
+            wrong["payload_size"][key] = value;
+            assert!(projected_size(&wrong, 9).is_err(), "{key}");
+        }
+        let mut verified = projection.clone();
+        let slice = json!({"theorem":"c_9_payload_slice","trailing":4});
+        verified["payload_size"]["slice"] = slice.clone();
+        assert_eq!(
+            projected_size(&verified, 9).unwrap().unwrap().slice,
+            Some("c_9_payload_slice")
+        );
+        for (key, value) in [
+            ("theorem", json!("c_8_payload_slice")),
+            ("theorem", json!("c_9_payload_size")),
+            ("trailing", json!(5)),
+            ("scope", json!("linked")),
+        ] {
+            let mut wrong = verified.clone();
+            wrong["payload_size"]["slice"][key] = value;
+            assert!(projected_size(&wrong, 9).is_err(), "{key}");
+        }
+        let mut same = projection;
+        same["payload_size"]
+            .as_object_mut()
+            .unwrap()
+            .remove("minimum_overhead");
+        same["payload_size"]["preserves_input"] = true.into();
+        let exact = projected_size(&same, 9).unwrap().unwrap();
+        assert_eq!(
+            exact.result("P", "x0", "x0 x1"),
+            "P.payload (P.f3 x0 x1) = some x0"
+        );
+        same["payload_size"]["slice"] = slice;
+        assert!(projected_size(&same, 9).is_err());
     }
 
     #[test]

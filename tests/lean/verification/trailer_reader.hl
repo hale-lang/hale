@@ -1,0 +1,68 @@
+import "./deflate" as wire {
+    Octets,
+    Item,
+    Field,
+    Envelope,
+    split,
+    prefix,
+    distanceLimit,
+    put,
+    trailer
+};
+
+// Read the low octets of the final four words as a big-endian value.
+// The complete result includes partial trailer state for short input.
+fn place(p: Envelope, x: Int, window: Int) -> Envelope {
+    return match p.node {
+        Field::Missing -> Envelope { node: Field::Pending(1, x & 255) },
+        Field::Pending(n, w) -> if n == 3 {
+            Envelope {
+                node: Field::Body(Octets { node: Item::End }, w + (x & 255) * 16777216, window),
+            }
+        } else { if n == 2 {
+            Envelope { node: Field::Pending(n + 1, w + (x & 255) * 65536) }
+        } else {
+            Envelope { node: Field::Pending(n + 1, w + (x & 255) * 256) }
+        } },
+        Field::Invalid -> Envelope { node: Field::Invalid },
+        Field::Preset -> Envelope { node: Field::Preset },
+        Field::Body(xs, w, size) -> Envelope {
+            node: Field::Body(Octets { node: Item::More(x, xs) }, w, size),
+        },
+    };
+}
+fn specification(xs: Octets, window: Int) -> Envelope {
+    return match xs.node {
+        Item::End -> Envelope { node: Field::Missing },
+        Item::More(x, t) -> place(specification(t, window), x, window),
+    };
+}
+group readers = { split };
+claims { layout: require refines(all readers, specification); }
+
+// Check method, size and dictionary choices separately. The frame
+// reference uses the positional calculation above instead of split.
+fn inspectFrame(xs: Octets, phase: Int, cmf: Int) -> Envelope {
+    return match xs.node {
+        Item::End -> Envelope { node: Field::Missing },
+        Item::More(x, t) -> if phase == 0 {
+            if ((x & 255) & 15) != 8 { Envelope { node: Field::Invalid } }
+            else { if ((x & 255) >> 4) > 7 { Envelope { node: Field::Invalid } }
+                else { inspectFrame(t, 1, x & 255) } }
+        } else { if (cmf * 256 + (x & 255)) % 31 == 0 {
+            if (((x & 255) >> 5) & 1) == 1 { Envelope { node: Field::Preset } }
+            else { specification(t, distanceLimit(cmf)) }
+        } else { Envelope { node: Field::Invalid } } },
+    };
+}
+
+group frames = { prefix };
+claims { header: require refines(all frames, inspectFrame); }
+
+fn main() {
+    let end = Octets { };
+    let bytes = put(1, put(2, put(3, put(4, end))));
+    let packet = put(120, put(1, bytes));
+    std::test::assert(trailer(prefix(packet, 0, 0)) == 16909060, "empty body");
+    std::test::assert(trailer(split(put(99, bytes), 256)) == 16909060, "preceding data");
+}

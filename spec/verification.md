@@ -3748,6 +3748,69 @@ functions reject copies beyond that distance even if earlier blocks
 supplied enough bytes. An invalid distance reports `Distance` before
 checking for room to emit the next byte. An earlier `Full` still wins.
 
+With `--lean-derive`, a structural projection can carry a
+`payload_size` observation for a tagged result with exactly one
+field of the input sequence type and only word fields otherwise.
+The zero-based `tag` and `field` select that field. Its value is
+`some ys` even for an empty sequence. Every other variant projects
+to `none`. The full refinement still compares the original variants
+and all their fields.
+
+With `minimum_overhead = k`, the theorem `c_N_payload_size` proves
+`span(ys) + k ≤ span(xs)` whenever the projection returns `some ys`
+on input `xs`. Here `span` counts nonterminal constructors in the
+natural numbers. The compiler checks shorter input shapes with
+arbitrary words and proves the bound by induction over the recursive
+reader and its fold. In `header.hl`, `k = 5` accounts for the flag
+and four trailer bytes, including entry with the first byte already
+supplied. The bound does not imply successful parsing.
+
+When the fold starts with an empty payload at length `k - 1` and
+each earlier step prepends its own input word to the previous payload,
+`payload_size.slice` also records `trailing = k - 1`. On every successful
+return the theorem `c_N_payload_slice` gives a nonempty prefix `front`
+and a suffix `back` of exactly that length such that
+`words(xs) = front ++ words(ys) ++ back`. Here `words` reads every
+64-bit word in order. The prefix length can vary with the reader's
+branches. The proof checks the word passed to the step as well as the
+field the step stores. Changing or discarding a word can leave the
+size bound intact while preventing this proof.
+
+A projection with `preserves_input = true` instead proves that the
+result projects to `some xs` for every input. All these theorems cover
+the reference and every source execution of every group member.
+Ingestion checks the observations on every constructor, including
+the word and tail positions for slices, and checks the theorem types.
+This evidence has model scope. It supplies no linked entry, byte range,
+physical store or allocation guarantee. If an observation cannot be
+proved, independent refinement evidence remains available.
+
+For two right folds, `--lean-derive` can strengthen the induction
+hypothesis with an invariant on the result of the shared suffix. Each
+fold matches a word sequence with a nullary end and one recursive cell.
+Both must recurse on the same child with the same unchanged word
+parameters. Their steps can select different operands and call different
+helpers. The common initial result must be a nullary constructor.
+
+Discovery keeps partial results as terms over fresh words. At each
+step it proves equality of the complete results and constructs evidence
+for the next state. It can generalize a result tag to arbitrary fields
+only if the two steps still agree for all fields and return that same
+tag. The search considers up to 16 transitions before generalizing.
+The theorem quantifies over all finite inputs. Lean checks the initial
+case, the transitions and the final closed case on the actual equations.
+A caller can reuse only the resulting unconditional fold equality.
+
+In `trailer_reader.hl`, the reference multiplies each low octet by
+its positional weight and adds it to the partial value. The imported
+reader shifts and combines bits. Their steps can disagree on arbitrary
+partial values with overlapping bits. The invariant proves equality
+on all reachable values, including the exact pending count and word
+for a truncated suffix. Once the result contains a body, every earlier
+word is preserved. The header comparison still shares the window
+conversion and the signed divisibility rule. These source equalities
+provide no evidence for a specialized private machine entry.
+
 `tests/lean/verification/block_sequence.hl` compares the block loop at
 arbitrary fuel and unread tape with a traversal that appends action
 lists. It also checks the packed entry that supplies both arguments
