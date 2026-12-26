@@ -3963,6 +3963,24 @@ The proof still replays each substitution and the underlying inductions.
 A common application contributes no independent fact. The ordinary
 verification path skips this retry.
 
+After a substitution through a case, the implementation can reach
+a constructor whose fields have already reduced as far as possible.
+The specification may still have a wrapper inside the same constructor.
+If no further rule applies, the opt-in search can reduce the expected
+value once under the remaining budget. The family, tag and **every**
+field must agree after conversion. The final Lean equality still has
+both original endpoints. This step supplies no new rewrite rules.
+
+The compression regression extends `checksum.hl` with a writer that
+appends the trailer while packing the last cell. For arbitrary bit
+sequences, partial cells, positions and trailer words, it compares
+the result with `annex(pack(xs, used, cell), check)`. At the frame
+boundary both writers must produce `wrap(encode(xs), weightedTrailer(xs))`
+on every input. This checks the prefix and the partial cell in addition
+to the independent checksum. The literal encoder and bit placement
+are shared. These comparisons concern finite source values and supply
+no evidence about target buffers or the linked implementations.
+
 If both direct rewriting and definitional reduction have stalled,
 the opt-in search can use an equation inside a constructor induction.
 It generalizes the pending state in the helper, finds a typed match

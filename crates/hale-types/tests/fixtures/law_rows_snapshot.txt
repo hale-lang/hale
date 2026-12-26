@@ -97,6 +97,9 @@ crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#13	choice	require
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#13	lane	require refines(all clips, low)	Holds	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#13	result	require refines(all tickets, printed)	Uncertified	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#13	view	require refines(all codes, label)	Holds	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#17	complete	require refines(all queues, expected)	Uncertified	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#17	counts	require refines(all totals, ticketCount)	Holds	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#17	marked	require refines(all finalizers, batch)	Holds	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#3	ringBound	require refines(all ringSlices, ringBytesSpec)	Invalid	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#3	sameReadings	require refines(all readings, expected)	Uncertified	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#4	headerLaw	require refines(all parsers, fields)	Invalid	None

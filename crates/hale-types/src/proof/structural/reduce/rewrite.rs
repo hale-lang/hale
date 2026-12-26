@@ -494,7 +494,27 @@ fn attempt(
             // A known constructor can reveal the next intermediate.
             // The kernel must convert the adjacent endpoints too.
             if allow_fold {
-                return None;
+                // The current term is stable under conversion. A
+                // constructor on the other side can still hide a
+                // wrapper in one of its fields. Check that endpoint
+                // once, without rewriting it or assuming any equation.
+                let same_constructor = matches!(
+                    (&current, &expected),
+                    (Construct(t, k, _), Construct(u, j, _)) if t == u && k == j
+                );
+                if !words || steps.is_empty() || !same_constructor {
+                    return None;
+                }
+                let rhs =
+                    reduce_with(Reduction::Conversion, ir, expected, None, 96, &mut fuel).ok()?;
+                if current != rhs {
+                    return None;
+                }
+                *order = deps;
+                return Some(Derivation::Rewrite {
+                    steps,
+                    through_cases: true,
+                });
             }
             let next = if words && reveals < MAX_REVEALS {
                 front(ir, &current, &mut fuel)

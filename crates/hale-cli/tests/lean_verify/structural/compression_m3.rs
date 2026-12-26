@@ -2250,3 +2250,180 @@ fn main() {{
     reject(&src);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn the_packed_writer_and_fused_writer_share_the_complete_frame_specification() {
+    let dir = scratch("m3-fused-frame");
+    copy_deflate(&dir);
+    let checksum = fs::read_to_string(repo().join("tests/lean/verification/checksum.hl")).unwrap();
+    let (before, main) = checksum.split_once("fn main() {").unwrap();
+    let before = before
+        .replace(
+            "Octets, Item, put,",
+            "Octets, Item, put, Tape, Bit, frame, place, annex, pack, inflate,",
+        )
+        .replace(
+            "group frames = { compress };",
+            "group frames = { compress, writeFrame };",
+        );
+    // Use the same independent weighted trailer, including the exact
+    // header and final partial cell. The helper quantifies all four inputs.
+    let writer = r#"fn trailerBytes(w: Int) -> Octets {
+    return put((w >> 24) & 255, put((w >> 16) & 255, put((w >> 8) & 255,
+        put(w & 255, Octets { node: Item::End }))));
+}
+
+// Keep the partial octet until the end. Fill the final cell before
+// attaching the four checksum octets, never emit an empty extra cell.
+fn serialize(xs: Tape, used: Int, cell: Int, check: Int) -> Octets {
+    return match xs.node {
+        Bit::End -> if used == 0 { trailerBytes(check) }
+            else { put(cell, trailerBytes(check)) },
+        Bit::Next(x, t) -> if used == 7 {
+            put(cell | ((x & 1) << 7), serialize(t, 0, 0, check))
+        } else { serialize(t, used + 1, cell | place(used, x & 1), check) },
+    };
+}
+fn separate(xs: Tape, used: Int, cell: Int, check: Int) -> Octets {
+    return annex(pack(xs, used, cell), check);
+}
+fn writeFrame(xs: Octets) -> Octets {
+    return put(120, put(1, serialize(frame(xs), 0, 0, adler(xs, 1, 0))));
+}
+group serializers = { serialize };
+claims { adjacent: require refines(all serializers, separate); }
+"#;
+    let src = format!(
+        r#"{before}{writer}fn main() {{
+    let x = put(0, put(144, put(7, put(210, put(255, Octets {{ }})))));
+    std::test::assert(status(inflate(writeFrame(x), 5)) == 0, "write");
+    std::test::assert(totalBytes(inflate(writeFrame(x), 5)) == 616, "bytes");{main}"#
+    );
+    let others = &[0, 1, 2, 4, 5, 6];
+    let m = project(&dir, &src, false, 7, others);
+    assert_eq!(m["not_emitted"][0]["name"], "written");
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem c_3_projection"));
+    assert!(proof.contains("theorem c_6_projection"));
+
+    for (from, to) in [
+        (
+            "frame(xs), 0, 0, adler(xs, 1, 0)",
+            "frame(xs), 0, 0, adler(xs, 0, 0)",
+        ),
+        ("put(120, put(1, serialize", "put(120, put(2, serialize"),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        let m = project(&dir, &src.replace(from, to), true, 7, others);
+        assert_eq!(m["not_emitted"][0]["name"], "written");
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    }
+    for (from, to) in [
+        ("put((w >> 24) & 255", "put((w >> 16) & 255"),
+        (
+            "else { put(cell, trailerBytes(check)) }",
+            "else { trailerBytes(check) }",
+        ),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        let m = project(&dir, &src.replace(from, to), true, 7, &[0, 1, 2, 4, 5]);
+        assert_eq!(m["not_emitted"][0]["name"], "written");
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+        assert_eq!(m["not_emitted"][1]["name"], "adjacent");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn queued_tasks_check_both_markers_and_the_final_count_after_substitution() {
+    let dir = scratch("m3-marked-queue");
+    let src = r#"type Jobs { node: Queue = Queue::End; }
+type Queue = enum { End, Task(Int, Jobs) };
+fn task(k: Int, rest: Jobs) -> Jobs { return Jobs { node: Queue::Task(k, rest) }; }
+fn label(xs: Jobs, by: Int) -> Jobs {
+    return match xs.node {
+        Queue::End -> Jobs { node: Queue::End },
+        Queue::Task(k, rest) -> task(k + by, label(rest, by)),
+    };
+}
+fn finish(xs: Jobs, mark: Int) -> Jobs {
+    return match xs.node {
+        Queue::End -> task(mark, Jobs { node: Queue::End }),
+        Queue::Task(k, rest) -> task(k, finish(rest, mark)),
+    };
+}
+fn batch(xs: Jobs, by: Int, mark: Int) -> Jobs {
+    return finish(label(xs, by), mark);
+}
+fn emit(xs: Jobs, by: Int, mark: Int) -> Jobs {
+    return match xs.node {
+        Queue::End -> task(mark, Jobs { node: Queue::End }),
+        Queue::Task(k, rest) -> task(k + by, emit(rest, by, mark)),
+    };
+}
+fn ticketCount(xs: Jobs) -> Int {
+    return match xs.node {
+        Queue::End -> 0,
+        Queue::Task(k, rest) -> 1 + ticketCount(rest),
+    };
+}
+fn countFrom(xs: Jobs, n: Int) -> Int {
+    return match xs.node {
+        Queue::End -> n,
+        Queue::Task(k, rest) -> countFrom(rest, n + 1),
+    };
+}
+fn count(xs: Jobs) -> Int { return countFrom(xs, 0); }
+fn send(xs: Jobs, by: Int, mark: Int) -> Jobs {
+    return task(mark, task(by, emit(xs, by, countFrom(xs, 0))));
+}
+fn seal(xs: Jobs, by: Int, mark: Int, n: Int) -> Jobs {
+    return task(mark, task(by, finish(xs, n)));
+}
+fn stamped(xs: Jobs, by: Int) -> Jobs { return label(xs, by); }
+fn expected(xs: Jobs, by: Int, mark: Int) -> Jobs {
+    return seal(stamped(xs, by), by, mark, ticketCount(xs));
+}
+group finalizers = { emit };
+group queues = { send };
+group totals = { count };
+claims {
+    counts: require refines(all totals, ticketCount);
+    complete: require refines(all queues, expected);
+    marked: require refines(all finalizers, batch);
+}
+fn first(xs: Jobs) -> Int {
+    return match xs.node {
+        Queue::End -> -1,
+        Queue::Task(k, rest) -> k,
+    };
+}
+fn main() {
+    let jobs = task(9, task(3, Jobs { }));
+    std::test::assert(first(send(jobs, 2, 7)) == 7, "marker");
+}
+"#;
+    project(&dir, src, false, 3, &[0, 2]);
+    let proof = check(&dir, src);
+    assert!(proof.contains("theorem c_1_projection"));
+    for (from, to) in [
+        (
+            "seal(stamped(xs, by), by, mark",
+            "seal(stamped(xs, by), mark, by",
+        ),
+        (
+            "emit(xs, by, countFrom(xs, 0))",
+            "emit(xs, by, countFrom(xs, 1))",
+        ),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        let m = project(&dir, &src.replace(from, to), true, 3, &[0, 2]);
+        assert_eq!(m["not_emitted"][0]["name"], "complete");
+    }
+    let wrong = src.replace("task(k + by, emit(rest", "task(k - by, emit(rest");
+    assert_ne!(wrong, src);
+    let m = project(&dir, &wrong, true, 3, &[0]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    assert_eq!(m["not_emitted"][1]["verdict"], "violated");
+    fs::remove_dir_all(dir).unwrap();
+}
