@@ -370,8 +370,15 @@ def Floats.called (f : Floats) (keep : List Nat) (count : Nat) : Floats :=
   -- A kept vector register keeps its low lane only, as a scalar.
   let low := f.lanes.filterMap fun (r, l, _) =>
     if keep.contains r then l.number.map fun v => (r, v) else none
+  -- A kept register that had no number before the call has none after
+  -- it: one already lost, one holding a comparison's outcome, and one
+  -- whose low lane is no number. In an open reading it would otherwise
+  -- read as the number it was entered with.
+  let still := keep.filter fun r =>
+    f.lost.contains r || f.masks.any (·.1 == r) ||
+      f.lanes.any fun (q, l, _) => q == r && l.number.isNone
   {f with regs := low ++ f.regs.filter (fun e => keep.contains e.1),
-          lost := (List.range count).filter (fun r => !keep.contains r),
+          lost := (List.range count).filter (fun r => !keep.contains r) ++ still,
           compared := none, masks := [], lanes := []}
 
 /-- One floating-point instruction: the place after it, or a branch on
@@ -600,6 +607,11 @@ def Floats.load (f : Floats) (s : State) (o : Int) : Option Fv := do
     | none =>
       guard (clear o s.frame false && (f.open_ || f.slots))
       guard (f.frame.all fun e => o + 8 ≤ e.1 || e.1 + 8 ≤ o)
+      -- The number a slot held when the reading began is only that of a
+      -- slot at or above where it began, which the reading has not
+      -- written since: a slot it wrote and then lost, at a raise of the
+      -- stack pointer or a join, holds no number known here.
+      guard (o ≥ depth && f.wrote.all fun e => o + 8 ≤ e.1 || e.1 + e.2 ≤ o)
       pure (.slot (o - depth))
 
 /-- The floating-point side after an integer instruction.
@@ -614,9 +626,13 @@ def Floats.load (f : Floats) (s : State) (o : Int) : Option Fv := do
     - Every slot the integer side holds is counted as written, so what a
       cell changed is still known after a later store or a raise of the
       stack pointer takes the slot away. The registers it saved to the
-      stack (a push, a pair store) are such slots, eight bytes each. -/
+      stack (a push, a pair store) are such slots, eight bytes each.
+    - With the stack pointer above where the cell began, the bytes in
+      between are below it, where anything may write: they are counted
+      as written too. -/
 def Floats.written (f : Floats) (s' : State) : Floats :=
-  let held := (s'.frame.map fun e => (e.1, e.2.1)) ++ s'.saved.map fun e => (e.1, 8)
+  let exposed := if s'.sp > depth then [(depth, (s'.sp - depth).toNat)] else []
+  let held := (s'.frame.map fun e => (e.1, e.2.1)) ++ (s'.saved.map fun e => (e.1, 8)) ++ exposed
   let wrote := held.foldl (fun w e => if w.contains e then w else e :: w) f.wrote
   {f with compared := none, wrote,
           frame := f.frame.filter fun (o, _) =>
@@ -1102,7 +1118,9 @@ def floatOn (stack : Nat) (a : Arch) (im : Image) (s : CPU) (fl : Floats) :
     {sp := depth,
      regs := (List.range a.registers).filterMap fun r =>
       ((s.get r).bind wordOf).map fun v => (r, v)}
-  let fl := {fl with frame := [], slots := true}
+  -- One instruction on the machine reads the memory as it is: what
+  -- earlier ones wrote is in it.
+  let fl := {fl with frame := [], slots := true, wrote := []}
   match ← a.float (s.pc - im.start) st fl with
   | .go next st' fl' =>
     -- Each word written from a number is that number, its fraction
@@ -1121,14 +1139,15 @@ def floatOn (stack : Nat) (a : Arch) (im : Image) (s : CPU) (fl : Floats) :
     -- A comparison of numbers writes the flags the integer side reads:
     -- no comparison of words is known after it.
     let s := if fl''.compared.isSome then {s with order := none, equalityOnly := false} else s
-    return (s, {fl'' with frame := [], slots := false})
+    return (s, {fl'' with frame := [], slots := false, wrote := []})
   | .fork closed l r taken fall _ fl' =>
     let x ← l.number stack s fl
     let y ← r.number stack s fl
     let go := if closed then decide (x ≤ y) else decide (x < y)
     let fl'' ← Floats.settle stack s fl fl'
     guard fl''.frame.isEmpty
-    return ({s with pc := im.start + (if go then taken else fall)}, {fl'' with slots := false})
+    return ({s with pc := im.start + (if go then taken else fall)},
+      {fl'' with slots := false, wrote := []})
 
 /-- One integer instruction on numbers that the command reader does not
     run, read by the trace reader with the machine's words as literals.

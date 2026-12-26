@@ -186,3 +186,41 @@ example :
       (tidy ((sys []).arch (image pushed)) {sp := depth}) {} 0).map
       fun (p, _, f, _) => (p, f.wrote.contains (depth + 8, 8))) = some (5, true) := by
   decide +kernel
+
+/-! A slot's number from before the cell is read only where the cell has
+not written the slot. A number stored, left below a raised stack pointer
+and then read back after the pointer is lowered again is not read as
+the slot's number from before; nor is a slot below where the cell
+began. The bytes a raise leaves below the stack pointer count as
+written. A slot the cell never wrote reads as its number from before. -/
+
+-- VMOVSD [RSP+8],XMM0; ADD RSP,16; SUB RSP,16; VMOVSD XMM1,[RSP+8]; CALL
+private def reread : List Nat :=
+  [0xc5, 0xfb, 0x11, 0x44, 0x24, 0x08, 0x48, 0x83, 0xc4, 0x10, 0x48, 0x83, 0xec, 0x10,
+   0xc5, 0xfb, 0x10, 0x4c, 0x24, 0x08, 0xe8, 0, 0, 0, 0]
+-- SUB RSP,16; VMOVSD XMM1,[RSP]; CALL
+private def under : List Nat :=
+  [0x48, 0x83, 0xec, 0x10, 0xc5, 0xfb, 0x10, 0x4c, 0x24, 0x00, 0xe8, 0, 0, 0, 0]
+-- VMOVSD XMM1,[RSP+8]; CALL
+private def given : List Nat := [0xc5, 0xfb, 0x10, 0x4c, 0x24, 0x08, 0xe8, 0, 0, 0, 0]
+-- ADD RSP,16; CALL
+private def uncovered : List Nat := [0x48, 0x83, 0xc4, 0x10, 0xe8, 0, 0, 0, 0]
+
+example :
+    (reach ((sys []).arch (image reread)) [] none 32 0
+      (tidy ((sys []).arch (image reread)) {sp := depth}) {} 0).isNone = true := by
+  decide +kernel
+example :
+    (reach ((sys []).arch (image under)) [] none 16 0
+      (tidy ((sys []).arch (image under)) {sp := depth}) {} 0).isNone = true := by
+  decide +kernel
+example :
+    ((reach ((sys []).arch (image given)) [] none 16 0
+      (tidy ((sys []).arch (image given)) {sp := depth}) {} 0).map
+      fun (p, _, f, _) => (p, f.read 1)) = some (6, some (.slot 8)) := by
+  decide +kernel
+example :
+    ((reach ((sys []).arch (image uncovered)) [] none 16 0
+      (tidy ((sys []).arch (image uncovered)) {sp := depth}) {} 0).map
+      fun (p, _, f, _) => (p, f.wrote.contains (depth, 16))) = some (4, true) := by
+  decide +kernel
