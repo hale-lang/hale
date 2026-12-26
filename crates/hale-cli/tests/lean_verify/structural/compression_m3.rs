@@ -2961,14 +2961,11 @@ fn masked_queue_rules_prove_reordered_branches_and_reject_an_outside_read() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn fixed_reader_comparisons_coexist_with_both_complete_framed_paths() {
+fn fixed_reader_program() -> String {
     fn definitions(src: &str) -> &str {
         let (_, body) = src.split_once("};").unwrap();
         body.split_once("fn main()").unwrap().0
     }
-    let dir = scratch("m3-fixed-all-readers");
-    copy_deflate(&dir);
     let framed = supplied_trailer_source().replacen(
         "    Octets,",
         "    Octets, seven, eight, nine, lengthBase, extra, distanceBase, distanceExtra, copies, fused,",
@@ -2985,7 +2982,14 @@ fn fixed_reader_comparisons_coexist_with_both_complete_framed_paths() {
     let widths = definitions(FIXED_WIDTHS).replace("finalBit", "ninthBit");
     let (stages, rest) = widths.split_once("fn more(").unwrap();
     let (_, laws) = rest.split_once("group atSeven").unwrap();
-    let src = format!("{base}{distance}{symbols}{stages}group atSeven{laws}fn main(){main}");
+    format!("{base}{distance}{symbols}{stages}group atSeven{laws}fn main(){main}")
+}
+
+#[test]
+fn fixed_reader_comparisons_coexist_with_both_complete_framed_paths() {
+    let dir = scratch("m3-fixed-all-readers");
+    copy_deflate(&dir);
+    let src = fixed_reader_program();
     let all = (0..56).collect::<Vec<_>>();
     for (program, trailer) in [(&src, 48usize), (&reverse_laws(&src), 7)] {
         let m = project(&dir, program, true, 56, &all);
@@ -3134,5 +3138,34 @@ fn fixed_octets_keep_the_ninth_bit_the_seven_remaining_bits_and_the_tail() {
     let m = project(&dir, &wrong_flag, true, 4, &[0, 2, 3]);
     assert_eq!(m["not_emitted"][0]["name"], "boundary");
     assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_window_adapter_does_not_displace_the_full_frame_comparisons() {
+    let dir = scratch("m3-fixed-window-frames");
+    copy_deflate(&dir);
+    let base = repo().join("tests/lean/verification");
+    // Put both callers beside the actual decoder, sharing the very same
+    // bits, parser and continuation. Only rename colliding definitions.
+    let prefixes = fs::read_to_string(base.join("fixed_prefixes.hl")).unwrap();
+    let octets = fs::read_to_string(base.join("fixed_octets.hl")).unwrap();
+    let window =
+        &prefixes[prefixes.find("type Window").unwrap()..prefixes.find("fn outcome").unwrap()];
+    let caller = &octets[octets.find("fn reverseByte").unwrap()..octets.find("fn main()").unwrap()];
+    let extra = format!("{window}{caller}")
+        .replace("dispatch(", "dispatchWindow(")
+        .replace("windows, dispatch)", "windows, dispatchWindow)")
+        .replace("five(", "fiveBits(")
+        .replace("content:", "windowContent:");
+    let src = fixed_reader_program().replace("fn main()", &format!("{extra}fn main()"));
+    let all = (0..59).collect::<Vec<_>>();
+    for (program, trailer) in [(&src, 48usize), (&reverse_laws(&src), 10)] {
+        let m = project(&dir, program, true, 59, &all);
+        assert_eq!(m["theorems"][trailer]["name"], "arbitraryTrailer");
+        assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+            b["ordinal"] == trailer && b["argument"] == 1 && b["word_fit"].is_object()
+        }));
+    }
     fs::remove_dir_all(dir).unwrap();
 }
