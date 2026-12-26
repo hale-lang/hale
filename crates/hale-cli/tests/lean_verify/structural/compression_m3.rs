@@ -2906,10 +2906,7 @@ fn masked_lookahead_retains_the_terminal_flag_and_every_unread_bit() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn masked_queue_rules_prove_reordered_branches_and_reject_an_outside_read() {
-    let dir = scratch("m3-range-priority");
-    let src = r#"
+const PRIORITY_QUEUE: &str = r#"
 type Queue { item: Packet = Packet::Empty; }
 type Packet = enum { Empty, Held, Continue(Int, Queue), Fault, Split(Queue), Expired };
 fn channel(x: Int) -> Int {
@@ -2933,6 +2930,11 @@ group routes = { route };
 claims { order: require refines(all routes, direct); }
 fn main() {}
 "#;
+
+#[test]
+fn masked_queue_rules_prove_reordered_branches_and_reject_an_outside_read() {
+    let dir = scratch("m3-range-priority");
+    let src = PRIORITY_QUEUE;
     project(&dir, src, false, 1, &[]);
     check(&dir, src);
     audit_clean(&dir, "pkg", "audit", 1);
@@ -2991,6 +2993,97 @@ fn fixed_reader_comparisons_coexist_with_both_complete_framed_paths() {
         assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
             b["ordinal"] == trailer && b["argument"] == 1 && b["word_fit"].is_object()
         }));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn fixed_prefixes(dir: &Path) -> String {
+    copy_deflate(dir);
+    let base = repo().join("tests/lean/verification");
+    fs::copy(
+        base.join("fixed_lookahead.hl"),
+        dir.join("fixed_lookahead.hl"),
+    )
+    .unwrap();
+    fs::read_to_string(base.join("fixed_prefixes.hl")).unwrap()
+}
+
+#[test]
+fn supplied_bit_counts_include_an_arbitrary_suffix_and_every_shorter_input() {
+    let dir = scratch("m3-supplied-bits");
+    let src = fixed_prefixes(&dir);
+    project(&dir, &src, false, 2, &[]);
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem c_0_projection"));
+    assert!(proof.contains("theorem c_1_projection"));
+    assert!(proof.contains("theorem induction_"));
+    audit_clean(&dir, "pkg", "audit", 2);
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn supplied_bit_counts_do_not_let_short_or_reserved_codes_consume_more_input() {
+    let dir = scratch("m3-supplied-bits-negative");
+    let src = fixed_prefixes(&dir);
+    for (from, to) in [
+        ("readBits(six(x,", "readBits(seven(x,"),
+        ("(x & 127) == 0", "(x & 63) == 0"),
+        ("Boundary(bit(x,", "Boundary(bit(x >> 1,"),
+        ("(x & 255) < 48", "(x & 255) < 49"),
+        (">> 1) == 99", ">> 1) == 98"),
+        ("classify(t, x, last)", "classify(t, x, 1)"),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        let m = project(&dir, &src.replace(from, to), true, 2, &[1]);
+        assert_eq!(m["not_emitted"][0]["name"], "available");
+        assert_eq!(m["theorems"][0]["name"], "symbols::prefix");
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        assert!(!proof.contains("theorem c_0 :"));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn masked_queue_jobs_keep_distinct_packed_fields_and_the_original_queue() {
+    let dir = scratch("m3-packed-queue-jobs");
+    let (routes, main) = PRIORITY_QUEUE.split_once("fn main()").unwrap();
+    let jobs = r#"
+type Job { task: Change = Change::None; }
+type Change = enum { None, Inbound(Int, Int, Queue), Pair(Int, Int, Queue) };
+fn update(j: Job) -> Queue {
+    return match j.task {
+        Change::None -> Queue { item: Packet::Empty },
+        Change::Inbound(x, c, q) -> route(q, x, c),
+        Change::Pair(x, y, q) -> Queue {
+            item: Packet::Continue(channel(x), Queue { item: Packet::Continue(channel(y), q) }),
+        },
+    };
+}
+fn expect(j: Job) -> Queue {
+    return match j.task {
+        Change::None -> Queue { item: Packet::Empty },
+        Change::Inbound(x, c, q) -> direct(q, x, c),
+        Change::Pair(x, y, q) -> Queue {
+            item: Packet::Continue(x & 255, Queue { item: Packet::Continue(y & 255, q) }),
+        },
+    };
+}
+group jobs = { update };
+claims { orderJobs: require refines(all jobs, expect); }
+"#;
+    let src = format!("{routes}{jobs}fn main(){main}");
+    project(&dir, &src, false, 2, &[]);
+    check(&dir, &src);
+    audit_clean(&dir, "pkg", "audit", 2);
+    for (from, to) in [
+        ("y & 255, q", "x & 255, q"),
+        ("channel(y), q", "channel(y), Queue { item: Packet::Empty }"),
+        ("direct(q, x, c)", "direct(q, x, 1)"),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        project(&dir, &src.replace(from, to), true, 2, &[0]);
     }
     fs::remove_dir_all(dir).unwrap();
 }

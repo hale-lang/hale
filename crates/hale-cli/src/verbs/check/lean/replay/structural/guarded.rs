@@ -189,7 +189,10 @@ fn proof(c: &Comparison, steps: &mut Steps<'_>) -> String {
 }
 
 pub(super) fn emit(out: &mut String, name: &str, law: &Guarded) {
-    emit_with(out, name, law, false)
+    // Constructor fields can carry a whole assembled word through a
+    // branch. Expose each choice before asking conversion to check it.
+    let staged = matches!(law.recovery, Some(Recovery::Fields(..)));
+    emit_with(out, name, law, staged)
 }
 
 pub(super) fn emit_with(out: &mut String, name: &str, law: &Guarded, staged: bool) {
