@@ -104,6 +104,11 @@ theorem {name}_crew : HaleIR.Sampling.Fleet.Renders ({entry}.crew {}) {sweep} {r
     serde_json::json!({
         "status":"checked", "theorem":format!("{name}_crew"), "sums":format!("{name}_sums"),
         "entry":entry, "workers":c.tasks.len(), "threads":c.threads,
-        "messages":c.expect, "cells":c.size
+        "messages":c.expect, "cells":c.size,
+        "collector":c.collector, "handler":c.handler, "topic":c.topic,
+        "payload":c.payload, "counter":c.counter,
+        "tasks":c.tasks.iter().map(|t| serde_json::json!({
+            "locus":t.locus, "fields":t.fields, "draws":t.draws
+        })).collect::<Vec<_>>()
     })
 }

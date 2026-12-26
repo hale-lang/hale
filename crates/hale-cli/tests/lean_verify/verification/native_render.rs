@@ -371,4 +371,6 @@ fn a_linked_render_is_read_cell_by_cell_and_held_to_the_source_sweep() {
     read_and_audited();
     changed();
     payouts();
+    // The commands with workers hold about 3 GB each.
+    super::native_crew::linked();
 }

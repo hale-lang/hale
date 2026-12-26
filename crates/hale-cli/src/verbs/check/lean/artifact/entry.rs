@@ -87,6 +87,22 @@ pub(super) fn render_inputs(
     command::raster::inputs(target, bytes)
 }
 
+/// The same for a command with workers: the definitions of its package
+/// and the names of the functions they were read from.
+pub(in crate::verbs::check::lean) fn crew_inputs(
+    target: TargetSpec,
+    bytes: &[u8],
+    row: &serde_json::Value,
+) -> Result<
+    (
+        Vec<crate::verbs::lean_evidence::sampling::CrewInput>,
+        serde_json::Value,
+    ),
+    String,
+> {
+    command::crew::inputs(target, bytes, row)
+}
+
 fn window<'a>(
     target: TargetSpec,
     bytes: &'a [u8],
@@ -1567,18 +1583,20 @@ theorem {label}_bytes : noHost linked_{f} ∧
             &mut text,
         )?
     };
-    if recursive {
+    let components = if recursive {
         command::program::spine::emit(
             checks, table, theorems, &bytes, &mut text, &mut entries, &mut bindings,
-        );
-    }
+        )
+    } else {
+        Default::default()
+    };
     // Methods that are all open leave nothing to check on the linked
     // file. With no bound claim either, there is no artifact proof to
     // write, as when the program has no such method at all.
     let unbound =
         entries.is_empty() && bindings.is_empty() && sessions.is_empty() && strings.is_empty();
     let followed = buffers.iter().any(|b| b["status"] == "linked");
-    if unbound && program.is_none() && !followed {
+    if unbound && program.is_none() && !followed && components.is_empty() {
         if let Some(row) = buffers.first() {
             return Err(format!(
                 "`{}` has no linked proof: {}",
@@ -1640,7 +1658,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
                     text = proof;
                     Some(info)
                 }
-                Err(reason) if unbound && !followed => {
+                Err(reason) if unbound && !followed && components.is_empty() => {
                     return Err(format!("the linked command has no proof: {reason}"))
                 }
                 Err(reason) => {
@@ -1676,9 +1694,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
         }
         (command, _) => command,
     };
-    let profile = if unbound && command.is_none() {
+    let profile = if unbound && command.is_none() && components.is_empty() {
         "hale-buffer-v1"
-    } else if unbound {
+    } else if unbound && command.is_some() {
         "hale-command-v1"
     } else if !strings.is_empty() {
         if only_text {
@@ -1717,6 +1735,17 @@ theorem {label}_bytes : noHost linked_{f} ∧
         coverage["open_command"] = json!(reason);
     }
     let mut meta = json!({"profile":profile,"target":target.triple,"size":bytes.len(),"sha256":digest,"entries":entries,"bindings":bindings,"coverage":coverage});
+    // A structural helper may also be a separately claimed public
+    // entry. It does not select any caller or add a claim binding.
+    if !components.partial_groups.is_empty() {
+        meta["partial_groups"] = json!(components.partial_groups);
+    }
+    if !components.words.is_empty() {
+        meta["word_helpers"] = json!(components.words);
+    }
+    if !components.updates.is_empty() {
+        meta["state_updates"] = json!(components.updates);
+    }
     if let Some(info) = command {
         meta["command"] = info;
     }

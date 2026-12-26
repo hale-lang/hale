@@ -671,6 +671,28 @@ fn initialized_reader_checks_control_and_carried_values() {
     }
 }
 
+fn retained_round_trip(dir: &Path, reader: &str) {
+    let m = manifest(dir);
+    let group = &m["artifact"]["partial_groups"][0];
+    assert_eq!(group["ordinal"], 1);
+    assert_eq!(group["members"].as_array().unwrap().len(), 1);
+    assert_eq!(group["unbound"].as_array().unwrap().len(), 1);
+    let row = &group["members"][0];
+    assert_eq!(row["symbol"], reader);
+    assert_eq!(row["prior"]["symbol"], "encode");
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("graph/coverage.json")).unwrap()).unwrap();
+    assert_eq!(report["package"]["claim_rows"][1]["partial_group"], *group);
+    assert_eq!(
+        report["package"]["claim_rows"][1]["bindings"],
+        serde_json::json!([])
+    );
+    assert!(report["roots"]
+        .as_array()
+        .unwrap()
+        .contains(&row["theorem"]));
+}
+
 #[test]
 fn wasm_follows_both_stored_length_readers_and_a_discarded_word() {
     if !available() {
@@ -694,8 +716,10 @@ fn main() {{
         fs::write(&path, &src).unwrap();
         if reader == "direct" {
             returned_command(&dir, 12817, 1, &[0, 1]);
+            retained_round_trip(&dir, "scalar");
         } else {
             observed_command(&dir, 12817, 1, &[1], &[0]);
+            retained_round_trip(&dir, "packed");
             let m = manifest(&dir);
             let b = &m["artifact"]["bindings"][0];
             assert_eq!(b["symbol"], "packed");
@@ -881,6 +905,7 @@ fn main() {{
             // The optimized member and its copy survive with the full
             // signature. Neither round-trip wrapper has a linked entry.
             observed_command(&dir, 24, 1, &[1], &[0]);
+            retained_round_trip(&dir, "optimized");
             reject_swapped_image(&dir);
             let path = dir.join("app.wasm");
             let mut module = fs::read(&path).unwrap();
@@ -919,8 +944,81 @@ fn main() {{
             rejects_returned(&dir);
         } else {
             returned_command(&dir, 24, 1, &[0, 1]);
+            retained_round_trip(&dir, "read");
         }
     }
+}
+
+#[test]
+fn routed_fields_keep_full_words_and_ignored_channels() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("sensor_channels.hl", "wasm-sensor-channels");
+    build(&dir);
+    execute(&dir, 2, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    let [row] = a["bindings"].as_array().unwrap().as_slice() else {
+        panic!("expected one binding: {a}");
+    };
+    assert_eq!(row["observation"], "recursive-image");
+    assert_eq!(row["symbol"], "collect");
+    audit_results(&dir, "app.wasm", &m, "channels", None);
+
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    // The observer only counts records. Replace XOR by OR in the
+    // second field, then separately delete a bit of the first field.
+    mutate_word(&dir, &bytes, &[0x85, 0x37, 0, 0], 0, 0x84);
+    execute(&dir, 2, 0);
+    rejects(&dir);
+    mutate_word(&dir, &bytes, &[0x42, 0xff, 1, 0x83, 0x84, 0x37], 1, 0xfe);
+    execute(&dir, 2, 0);
+    rejects(&dir);
+}
+
+#[test]
+fn aligned_header_checks_include_arbitrary_malformed_pairs() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("split_headers.hl", "wasm-split-headers");
+    build(&dir);
+    check_export(&dir, "0\n");
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    let [bad, length, accepted] = a["bindings"].as_array().unwrap().as_slice() else {
+        panic!("expected three bindings: {a}");
+    };
+    assert_eq!(bad["observation"], "recursive-image");
+    assert_eq!(bad["symbol"], "mismatches");
+    assert_eq!(length["symbol"], "extract");
+    assert_eq!(accepted["symbol"], "mismatches");
+    for row in [length, accepted] {
+        assert_eq!(row["observation"], "composed-recursive-image");
+        assert_eq!(row["prior"]["symbol"], "encode");
+    }
+    audit_results(&dir, "app.wasm", &m, "headers", None);
+
+    // XOR and OR agree on every complementary pair, and even on the
+    // malformed example in main. Two high bytes with a shared set bit
+    // distinguish them, so the arbitrary reader proof must fail.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(
+        &dir,
+        &bytes,
+        &[0x85, 0x42, 8, 0x86, 0x42, 0x80, 0xfe, 3],
+        0,
+        0x84,
+    );
+    check_export(&dir, "0\n");
+    rejects(&dir);
 }
 
 #[test]
@@ -1149,9 +1247,16 @@ fn main() {{
         ),
     )
     .unwrap();
-    // This command observes an invalid header. Only the window-size
-    // calculation also has an independent all-input binding.
-    observed_command(&dir, 2, 8, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12], &[10]);
+    // The invalid header never reaches a copy. Expansion and the
+    // window-size calculation have separate all-input bindings.
+    observed_command(&dir, 2, 8, &[0, 1, 2, 3, 4, 5, 6, 8, 9, 11, 12], &[10, 7]);
+    let m = manifest(&dir);
+    let stream = &m["artifact"]["bindings"][1];
+    assert_eq!(stream["observation"], "stateful-recursive-image");
+    assert_eq!(stream["capacity"], "c_7_capacity");
+    assert_eq!(stream["forwarded_words"], 2);
+    assert_eq!(stream["state"]["arity"], 1);
+    assert!(stream["state"].get("word").is_none());
 
     // An empty-name custom section leaves execution unchanged. Count
     // all of its bytes, even though the proof never reads its payload.
@@ -1211,6 +1316,67 @@ fn fixed_stream_links_both_round_trips_and_requires_both_members() {
     let last = rows.iter().rposition(|b| b["ordinal"] == 1).unwrap();
     rows.remove(last);
     audit_results(&dir, "app.wasm", &missing, "dropped", Some("linked group"));
+}
+
+#[test]
+fn a_missing_first_member_does_not_hide_the_second_or_complete_the_group() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("ranked_scores.hl", "wasm-one-score");
+    let path = dir.join("main.hl");
+    let src = fs::read_to_string(&path).unwrap().replace(
+        "group submissions = { grade };",
+        "fn alternate(xs: Scores) -> Results { return expected(xs); }\n\
+         group submissions = { alternate, grade };",
+    );
+    fs::write(path, src).unwrap();
+    build(&dir);
+    execute(&dir, 3, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["bindings"], serde_json::json!([]));
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([0]));
+    let g = &a["partial_groups"][0];
+    assert_eq!(g["ordinal"], 0);
+    let row = &g["members"][0];
+    assert_eq!(row["prior"]["symbol"], "classify");
+    assert_eq!(row["symbol"], "award");
+    audit_results(&dir, "app.wasm", &m, "only_grade", None);
+
+    let mut promoted = m.clone();
+    promoted["artifact"]["bindings"] = g["members"].clone();
+    promoted["artifact"]
+        .as_object_mut()
+        .unwrap()
+        .remove("partial_groups");
+    audit_results(
+        &dir,
+        "app.wasm",
+        &promoted,
+        "promoted",
+        Some("partial group proof"),
+    );
+
+    // Keep the checked member exactly as emitted. A fabricated missing
+    // identity must still fail against the actual imported ReturnsLike.
+    let mut forged = m.clone();
+    forged["artifact"]["partial_groups"][0]["unbound"][0]["function"] = serde_json::json!(99999);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &forged,
+        "forged",
+        Some("incorrect function identity"),
+    );
+
+    // A different footer still prints the same number of ranks.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x42, 25, 0x37, 0, 4], 1, 26);
+    execute(&dir, 3, 0);
+    rejects(&dir);
 }
 
 #[test]
@@ -1342,16 +1508,7 @@ fn composed_roster_checks_even_the_unobserved_team_member() {
     );
 }
 
-// Exercise the scalar reader directly, independently of which laws
-// the emitter can compose. Reuse the checked history package's reader
-// on a second, unmodified program with two recursive registers.
-fn check_scalar_query(pkg: &Path) {
-    let dir = window_modules("wasm-scalar-query");
-    fs::copy(
-        repo().join("tests/lean/verification/sliding_window.hl"),
-        dir.join("main.hl"),
-    )
-    .unwrap();
+fn build_derived(dir: &Path) {
     let (code, out, err) = run(
         &[
             "build",
@@ -1362,9 +1519,46 @@ fn check_scalar_query(pkg: &Path) {
             "-o",
             "app.wasm",
         ],
-        &dir,
+        dir,
     );
     assert_eq!(code, 0, "{out} {err}");
+}
+
+fn build_window(dir: &Path) -> (String, String, String) {
+    build_derived(dir);
+    // Use the compiler's own import identity for the private checksum
+    // helper. Its three i64 words have no constructor field before them.
+    let Ok((_, _, _, renames, _, _, _)) = hale_frontend::frontend::collect_checkable(
+        &dir.join("main.hl"),
+        &hale_frontend::source::Disk,
+    ) else {
+        panic!("the sliding window must load");
+    };
+    let symbol = |name: &str| {
+        &renames
+            .iter()
+            .find(|(path, _)| path.join("::") == name)
+            .expect("imported window symbol")
+            .1
+    };
+    (
+        symbol("wire::bStep").clone(),
+        format!("__hale_deep_copy.{}.shared", symbol("wire::Octets")),
+        format!("__hale_deep_copy.{}.shared", symbol("wire::Output")),
+    )
+}
+
+// Exercise the scalar reader directly, independently of which laws
+// the emitter can compose. Reuse the checked history package's reader
+// on a second, unmodified program with two recursive registers.
+fn check_scalar_query(pkg: &Path) {
+    let dir = window_modules("wasm-scalar-query");
+    fs::copy(
+        repo().join("tests/lean/verification/sliding_window.hl"),
+        dir.join("main.hl"),
+    )
+    .unwrap();
+    let (symbol, copier, output) = build_window(&dir);
     let path = dir.join("app.wasm");
     let bytes = fs::read(&path).unwrap();
     // Change only the source of the second recursive argument, so it
@@ -1389,29 +1583,116 @@ fn check_scalar_query(pkg: &Path) {
     );
     fs::rename(&path, dir.join("child.wasm")).unwrap();
 
-    // Use the compiler's own import identity for the private checksum
-    // helper. Its three i64 words have no constructor field before them.
-    let Ok((_, _, _, renames, _, _, _)) = hale_frontend::frontend::collect_checkable(
-        &dir.join("main.hl"),
-        &hale_frontend::source::Disk,
-    ) else {
-        panic!("the sliding window must load");
-    };
-    let (_, symbol) = renames
-        .into_iter()
-        .find(|(path, _)| path.join("::") == "wire::bStep")
-        .expect("imported checksum helper");
     let operations = [
         0x20, 3, 0x42, 0xff, 1, 0x83, 0x20, 2, 0x7c, 0x42, 0xf1, 0xff, 3, 0x81, 0x20, 1, 0x7c,
         0x42, 0xf1, 0xff, 3, 0x81,
     ];
     // Unsigned rem in the inner call. Keep the outer signed operation.
     mutate_word(&dir, &bytes, &operations, 13, 0x82);
+    fs::rename(&path, dir.join("unsigned.wasm")).unwrap();
+    // Store the window word instead of the incoming sample.
+    mutate_word(
+        &dir,
+        &bytes,
+        &[0x22, 2, 0x20, 1, 0x37, 0, 4, 0x20, 2, 0x41, 1, 0x36, 2, 0],
+        3,
+        3,
+    );
+    fs::rename(&path, dir.join("head.wasm")).unwrap();
+    // Substitute a fresh wrapper for the actual worker result. Then
+    // separately copy just the worker result, leaving the head behind.
+    let tail = [
+        0x20, 2, 0x41, 12, 0x6a, 0x20, 4, 0x36, 0, 0, 0x20, 6, 0x20, 0, 0x10,
+    ];
+    mutate_word(&dir, &bytes, &tail, 6, 6);
+    fs::rename(&path, dir.join("tail.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &tail, 11, 4);
+    fs::rename(&path, dir.join("skipped.wasm")).unwrap();
+
+    // Only the recursive copy path changes. Pass the old history, query
+    // the updated one, change the key, or change the checksum operand.
+    let recurse = [
+        0x20, 10, 0x20, 2, 0x42, 0x7f, 0x7c, 0x20, 9, 0x20, 4, 0x20, 5, 0x20, 13,
+    ];
+    let query = [0x20, 7, 0x20, 6, 0x20, 0, 0x20, 3, 0x20, 11, 0x20, 4, 0x10];
+    let store = [0x20, 12, 0x37, 0, 4, 0x20, 9, 0x41, 10];
+    for (file, pattern, at, value) in [
+        ("stale", &recurse[..], 8, 3),
+        ("newHistory", &query[..], 7, 9),
+        ("key", &query[..], 9, 4),
+        ("checksum", &query[..], 1, 6),
+        ("emitted", &store[..], 1, 11),
+    ] {
+        mutate_word(&dir, &bytes, pattern, at, value);
+        fs::rename(&path, dir.join(format!("{file}.wasm"))).unwrap();
+    }
     fs::write(dir.join("window.wasm"), bytes).unwrap();
+
+    // A different worker prepends one reading to the original history
+    // and carries a quota and a horizon. Keep both i64 arguments live.
+    let sensor = fixture("ring_telemetry.hl", "wasm-history-prepend");
+    let source = fs::read_to_string(sensor.join("main.hl")).unwrap();
+    let (prefix, _) = source.split_once("    let s1 = sealStep").unwrap();
     fs::write(
-        dir.join("ReadScalar.lean"),
-        r#"import Main
-open HaleWasm.Heap.Spine
+        sensor.join("main.hl"),
+        format!(
+            "{prefix}    println(traceDigest(unboundedReplay(ev0, 4, 2)));
+    println(traceDigest(unboundedReplay(ev0, 2, 1)));
+}}
+"
+        ),
+    )
+    .unwrap();
+    build_derived(&sensor);
+    check_export(&sensor, "430\n322\n0\n");
+    let path = sensor.join("app.wasm");
+    let original = fs::read(&path).unwrap();
+    // The echo is last and its lag equals the horizon. Neither dropping
+    // the new head nor using the horizon for the final lookup is visible.
+    let copy = [0x41, 12, 0x6a, 0x20, 2, 0x36, 0, 0, 0x20, 4, 0x20, 0, 0x10];
+    let read_key = [0x20, 0, 0x20, 0, 0x20, 3, 0x20, 8, 0x10];
+    for (file, pattern, at, value) in [("old", &copy[..], 9, 2), ("horizon", &read_key[..], 7, 4)] {
+        mutate_word(&sensor, &original, pattern, at, value);
+        check_export(&sensor, "430\n322\n0\n");
+        fs::rename(&path, sensor.join(format!("{file}.wasm"))).unwrap();
+    }
+    // For an inlined reading the stored row, its copier and release
+    // are all visible in the caller. Keep these corrupt frames under
+    // the reader only. Some contain invalid pointers at execution.
+    let link = [
+        0x20, 6, 0x41, 12, 0x6a, 0x20, 3, 0x36, 0, 0, 0x20, 10, 0x20, 0, 0x10,
+    ];
+    let resume = [0x20, 7, 0x20, 2, 0x42, 0x7f, 0x7c, 0x20, 6, 0x20, 4, 0x10];
+    let release = [0x21, 6, 0x20, 9, 0x10];
+    for (file, pattern, at, value) in [
+        ("oldLink", &link[..], 6, 7),
+        ("wrongSlot", &link[..], 3, 4),
+        ("skipRow", &link[..], 11, 3),
+        ("release", &release[..], 3, 5),
+        ("staleHistory", &resume[..], 8, 3),
+        ("badRegister", &resume[..], 10, 2),
+    ] {
+        mutate_word(&sensor, &original, pattern, at, value);
+        fs::rename(&path, sensor.join(format!("{file}.wasm"))).unwrap();
+    }
+    // Both observed readings are even, hiding the lost low bit.
+    let mask = [0x20, 8, 0x42, 0xff, 1, 0x83, 0x22, 8, 0x37, 0, 4];
+    mutate_word(&sensor, &original, &mask, 3, 0xfe);
+    check_export(&sensor, "430\n322\n0\n");
+    fs::rename(&path, sensor.join("mask.wasm")).unwrap();
+    fs::write(&path, original).unwrap();
+
+    // The stream reader uses the same private frame as the accumulator.
+    // Compile them in one module, without changing the checked package
+    // or requiring its source to have a stream claim.
+    let library =
+        |file: &str| fs::read_to_string(repo().join("lean/Verification").join(file)).unwrap();
+    let artifact = fs::read_to_string(pkg.join("Artifact.lean")).unwrap();
+    let accumulator = library("StructuralAccumulator.lean");
+    let (support, _) = artifact.split_once(&accumulator).unwrap();
+    let read = library("StructuralRead.lean");
+    let stream = library("StructuralStream.lean");
+    let checks = r#"open HaleWasm.Heap.Spine
 
 def readBytes (file : String) : IO HaleWasm.Bytes := do
   let b ← IO.FS.readBinFile file
@@ -1421,20 +1702,34 @@ def expect (label : String) (ok : Bool) : IO Unit := do
   unless ok do throw (IO.userError label)
 
 def main (args : List String) : IO Unit := do
-  let [original, changed, badChild, unsignedRem, helper] := args
-    | throw (IO.userError "expected four modules and a helper name")
+  let [original, changed, badChild, unsignedRem, helper, copy, head, tail, skipped,
+       output, stale, newHistory, key, checksum, emitted, sensor] := args
+    | throw (IO.userError "expected twelve modules, three names and a directory")
   let b ← readBytes original
   let sym := helper.toList.map Char.toNat
-  let some step := readWords b sym 3 | throw (IO.userError "missing checksum step")
+  let some checksumPlan := readWords b sym 3 | throw (IO.userError "missing checksum step")
   expect "helper arity" (readWords b sym 2).isNone
-  expect "signed remainders" (act [-65525, -65528, 261] step == some (.stop ⟨0, [some (-6)]⟩))
-  expect "ordered words" (act [-4, 65522, 257] step == some (.stop ⟨0, [some (-2)]⟩))
-  expect "swapped words" (act [65522, -4, 257] step == some (.stop ⟨0, [some 65519]⟩))
+  expect "signed remainders" (act [-65525, -65528, 261] checksumPlan == some (.stop ⟨0, [some (-6)]⟩))
+  expect "ordered words" (act [-4, 65522, 257] checksumPlan == some (.stop ⟨0, [some (-2)]⟩))
+  expect "swapped words" (act [65522, -4, 257] checksumPlan == some (.stop ⟨0, [some 65519]⟩))
   let some bad := readWords (← readBytes unsignedRem) sym 3
     | throw (IO.userError "missing mutated helper")
   expect "unsigned rem" (act [-65525, -65528, 261] bad).isNone
   let name := "windowLoad".toList.map Char.toNat
   let layout := [[], [false, true]]
+  let worker : HaleWasm.Heap.Spine.Entry := ⟨"trimStep".toList.map Char.toNat, copy.toList.map Char.toNat,
+    layout, layout, 1⟩
+  let update := fun data => readUpdate data ("pushBounded".toList.map Char.toNat) worker
+  let some originalUpdate := update b | throw (IO.userError "missing state update")
+  expect "empty result" (act [41, 0] originalUpdate == some (.stop ⟨0, []⟩))
+  expect "copied result" (act [41, 9] originalUpdate ==
+    some (.resume [9] (some ⟨1, [some 41, none]⟩)))
+  let some different := update (← readBytes head) | throw (IO.userError "missing changed head")
+  expect "changed head" (act [41, 9] different == some (.resume [9] (some ⟨1, [some 9, none]⟩)))
+  for file in [tail, skipped] do
+    let some invalid := update (← readBytes file) | throw (IO.userError "missing changed tail")
+    expect "unaffected empty result" (act [41, 0] invalid == some (.stop ⟨0, []⟩))
+    expect "tail and copy" (act [41, 9] invalid).isNone
   let some p := readScalar b name layout 2 1 | throw (IO.userError "missing scalar body")
   let some q := readScalar (← readBytes changed) name layout 2 1
     | throw (IO.userError "missing mutated body")
@@ -1448,7 +1743,78 @@ def main (args : List String) : IO Unit := do
   expect "signed remaining" (act [300, 1, -2] p == some (.stop ⟨0, [some 256]⟩))
   expect "recursive arguments" (act [300, 3, 8] p == some (.resume [2, 7] none))
   expect "mutated arguments" (act [300, 3, 8] q == some (.resume [2, 2] none))
-"#,
+  let input := [[],[],[],[],[],[],[true],[false,true],[false,true]]
+  let result := List.replicate 10 [] ++ [[false,true]]
+  let entry : HaleWasm.Heap.Spine.Entry :=
+    ⟨"streamCheckedWindow".toList.map Char.toNat,output.toList.map Char.toNat,input,result,5⟩
+  let s : HaleWasm.Heap.Spine.Stream :=
+    ⟨entry,worker,⟨name,2⟩,"pushBounded".toList.map Char.toNat,⟨sym,3⟩⟩
+  expect "helper signature" (readStream b {s with word := ⟨sym,2⟩} 8).isNone
+  for tag in [0,6] do
+    let terminal := streamPlan b s tag
+    expect "trailer" (evalStream [0,0,7,65539,3,1,0,0] terminal == some ([],.stop ⟨0,[]⟩))
+    expect "checksum" (evalStream [0,0,7,65540,3,1,0,0] terminal == some ([],.stop ⟨6,[]⟩))
+  let literal := streamPlan b s 7
+  expect "full" (evalStream [261,0,7,10,65520,5,0,0] literal == some ([],.stop ⟨5,[]⟩))
+  expect "literal" (evalStream [261,3,7,10,65520,5,0,9] literal ==
+    some ([.update [261,7],.word [5,65520,261]],.resume [2,7,10,4,9] (some ⟨10,[some 261,none]⟩)))
+  let query : StreamCall (BitVec 64) := .query [2,7]
+  let copyPlan := streamPlan b s 8
+  for d in [0,-1,8] do
+    expect "distance" (evalStream [d,3,7,10,65520,5,5,9] copyPlan == some ([],.stop ⟨4,[]⟩))
+  expect "unavailable" (evalStream [2,0,7,10,65520,5,256,0] copyPlan ==
+    some ([query],.stop ⟨4,[]⟩))
+  expect "full after query" (evalStream [2,0,7,10,65520,5,5,0] copyPlan ==
+    some ([query],.stop ⟨5,[]⟩))
+  let run := evalStream [2,3,7,10,65520,5,5,9]
+  let expected := fun (high value : BitVec 64) =>
+    some ([query,query,query,.update [5,7],query,query,.word [high,65520,5]],
+      Action.resume [2,7,10,4,9] (some ⟨10,[some value,none]⟩))
+  expect "overlap" (run copyPlan == expected 5 5)
+  for path in [stale,newHistory,key] do
+    let changed := streamPlan (← readBytes path) s 8
+    expect "wrong history or key" (run changed).isNone
+    expect "unaffected branch" (evalStream [2,0,7,10,65520,5,5,0] changed ==
+      some ([query],.stop ⟨5,[]⟩))
+  expect "checksum operand" (run (streamPlan (← readBytes checksum) s 8) == expected 65520 5)
+  expect "returned byte" (run (streamPlan (← readBytes emitted) s 8) == expected 5 2)
+  let symbol := fun (s : String) => s.toList.map Char.toNat
+  let shape : Layout := [[],[false,true]]
+  let update := symbol "pushReading"
+  let readings : HaleWasm.Heap.Spine.Entry :=
+    ⟨update, symbol "__hale_deep_copy.Readings.shared", shape, shape, 0⟩
+  let replay : HaleWasm.Heap.Spine.Entry :=
+    ⟨symbol "streamUnbounded", symbol "__hale_deep_copy.Trace.shared",
+     [[],[],[false,true],[false,true]], List.replicate 5 [] ++ [[false,true]], 2⟩
+  let plain : HaleWasm.Heap.Spine.Stream :=
+    ⟨replay, readings, ⟨symbol "readingAt",1⟩, update, ⟨[],0⟩⟩
+  let sensorBytes := fun (name : String) => readBytes (sensor ++ "/" ++ name ++ ".wasm")
+  let data ← sensorBytes "app"
+  let record := fun b => evalStream [517,4,9,0,0] (streamPlan b plain 2)
+  let action := fun (w h : BitVec 64) =>
+    some ([StreamCall.prepend 1 w],Action.resume [3,h] (some ⟨5,[some w,none]⟩))
+  expect "stored head and recursive registers" (record data == action 5 9)
+  expect "empty quota"
+    (evalStream [517,0,9,0,0] (streamPlan data plain 2) == some ([],.stop ⟨3,[]⟩))
+  expect "changed mask" (record (← sensorBytes "mask") == action 4 9)
+  expect "forwarded quota as horizon" (record (← sensorBytes "badRegister") == action 5 4)
+  for file in ["oldLink","wrongSlot","skipRow","release","staleHistory"] do
+    expect file (record (← sensorBytes file)).isNone
+  let prepend := fun b => act [517] ((readPrepend b update readings).getD .reject)
+  expect "new reading" (prepend data == some (.resume [] (some ⟨1,[some 517,none]⟩)))
+  expect "copy of the previous history" (prepend (← sensorBytes "old")).isNone
+  expect "absent word helper" (readStream data {plain with word := ⟨[],1⟩} 3).isNone
+  let echo := fun b => evalStream [2,4,9,17,0] (streamPlan b plain 3)
+  expect "ordered echo"
+    (echo data == some ([.query [2],.query [2],.query [2],.update [17]],
+      .resume [3,9] (some ⟨5,[some 17,none]⟩)))
+  expect "inconsistent lag" (echo (← sensorBytes "horizon")).isNone
+  expect "stale before full"
+    (evalStream [2,0,1,17,0] (streamPlan data plain 3) == some ([],.stop ⟨2,[]⟩))
+"#;
+    fs::write(
+        dir.join("ReadScalar.lean"),
+        format!("{support}{accumulator}\n{read}\n{stream}\n{checks}"),
     )
     .unwrap();
     let result = std::process::Command::new(lake().unwrap())
@@ -1458,8 +1824,19 @@ def main (args : List String) : IO Unit := do
         .arg(dir.join("window.wasm"))
         .arg(dir.join("changed.wasm"))
         .arg(dir.join("child.wasm"))
-        .arg(path)
+        .arg(dir.join("unsigned.wasm"))
         .arg(symbol)
+        .arg(copier)
+        .arg(dir.join("head.wasm"))
+        .arg(dir.join("tail.wasm"))
+        .arg(dir.join("skipped.wasm"))
+        .arg(output)
+        .arg(dir.join("stale.wasm"))
+        .arg(dir.join("newHistory.wasm"))
+        .arg(dir.join("key.wasm"))
+        .arg(dir.join("checksum.wasm"))
+        .arg(dir.join("emitted.wasm"))
+        .arg(sensor)
         .output()
         .unwrap();
     assert!(
@@ -1467,6 +1844,291 @@ def main (args : List String) : IO Unit := do
         "{}{}",
         String::from_utf8_lossy(&result.stdout),
         String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
+fn retained_stream_binds_the_exact_query_update_and_word_helper() {
+    if !available() {
+        return;
+    }
+    // Exercise the constructor-returning command profile on the same
+    // decoder equations. The full assertion suite is a different command.
+    let dir = window_modules("wasm-retained-words");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/sliding_window.hl")).unwrap();
+    let (definitions, _) = src.split_once("fn main()").unwrap();
+    fs::write(
+        dir.join("main.hl"),
+        format!(
+            "{definitions}fn main() {{
+    let end = Octets {{ node: Item::End }};
+    println(status(inflateSinglePass(put(136, end), 2)));
+}}
+"
+        ),
+    )
+    .unwrap();
+    let (symbol, copier, _) = build_window(&dir);
+    execute(&dir, 2, 0);
+    // This checks the projected inventory. Only the kernel can accept
+    // the actual plan and the stream induction over arbitrary inputs.
+    let (code, out, err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--lean-derive",
+            "--target",
+            "wasm32",
+            "--lean-artifact",
+            "app.wasm",
+            "--lean",
+            "pkg",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    let helper = a["word_helpers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["ordinal"] == 14 && h["symbol"] == symbol)
+        .unwrap();
+    assert_eq!(helper["arity"], 3);
+    let update = a["state_updates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["ordinal"] == 14 && e["symbol"] == "pushBounded")
+        .unwrap();
+    assert_eq!(update["pass_symbol"], "trimStep");
+    assert_eq!(update["copier"], copier);
+    assert_eq!(update["structural_worker"], helper["structural_worker"]);
+    let trimmed = a["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["ordinal"] == 1)
+        .unwrap();
+    assert_eq!(trimmed["symbol"], "trimStep");
+    assert_eq!(trimmed["capacity"], "c_1_capacity");
+    let stream = a["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["ordinal"] == 14)
+        .unwrap();
+    assert_eq!(stream["observation"], "stateful-recursive-image");
+    assert_eq!(stream["symbol"], "streamCheckedWindow");
+    assert_eq!(stream["capacity"], "c_14_capacity");
+    assert_eq!(stream["initial_words"], serde_json::json!([1, 0]));
+    assert_eq!(stream["forwarded_words"], 3);
+    assert_eq!(stream["state"]["word"], helper["word_execution"]);
+    assert_eq!(stream["state"]["update"], update["update_execution"]);
+    assert_eq!(stream["state"]["symbol"], "windowLoad");
+    assert_eq!(stream["state"]["arity"], 2);
+    let open = a["coverage"]["model_only_ordinals"].as_array().unwrap();
+    assert!(!open.contains(&serde_json::json!(14)));
+    // The other owner of the same update has a different worker.
+    assert!(open.contains(&serde_json::json!(9)));
+}
+
+#[test]
+fn partially_inlined_updates_keep_the_copy_and_named_call_separate() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("ring_telemetry.hl", "wasm-mixed-prepend");
+    let src = fs::read_to_string(dir.join("main.hl")).unwrap();
+    let (prefix, _) = src.split_once("    let s1 = sealStep").unwrap();
+    fs::write(
+        dir.join("main.hl"),
+        format!(
+            "{prefix}    println(traceDigest(unboundedReplay(ev0, 4, 2)) + traceDigest(unboundedReplay(ev0, 2, 1)));
+}}
+"
+        ),
+    )
+    .unwrap();
+    // Echo retains the update call, but Record copies a newly
+    // constructed row inline. A named helper proof cannot cover both.
+    observed_command(&dir, 752, 4, &[0, 1, 2, 3, 6, 7, 8, 9, 10], &[4, 5]);
+    let m = manifest(&dir);
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("graph/coverage.json")).unwrap()).unwrap();
+    for b in m["artifact"]["bindings"].as_array().unwrap() {
+        let update = b["state"]["update"].as_str().unwrap();
+        let uses = |tag| {
+            let arm = format!("LinkedMap{}_{}.branch{tag}", b["ordinal"], b["function"]);
+            report["declarations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|d| d["name"] == arm)
+                .unwrap()["proof_uses"]
+                .as_array()
+                .unwrap()
+        };
+        let inline = uses(2);
+        let named = uses(3);
+        assert!(inline
+            .iter()
+            .any(|n| n == "HaleWasm.Heap.Spine.Calls.prepend"));
+        assert!(inline.iter().any(|n| n == &format!("{update}_copy")));
+        assert!(!inline.iter().any(|n| n == update));
+        assert!(named
+            .iter()
+            .any(|n| n == "HaleWasm.Heap.Spine.Calls.update"));
+        assert!(named.iter().any(|n| n == update));
+    }
+
+    // The two recorded samples have bit six clear. Dropping that bit
+    // still prints the same digest, but changes the stored and emitted
+    // word for other tapes.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x42, 0xff, 1, 0x83, 0x22], 1, 0xbf);
+    execute(&dir, 752, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("Artifact.lean"),
+        "{out} {err}"
+    );
+}
+
+#[test]
+fn a_direct_history_links_the_stored_flags_and_the_complete_tail() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("archive_flags.hl", "wasm-archive-flags");
+    build(&dir);
+    execute(&dir, 84, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    let stream = &a["bindings"][0];
+    let update = &a["state_updates"][0];
+    assert_eq!(stream["symbol"], "scan");
+    assert_eq!(stream["state"]["symbol"], "sample");
+    assert_eq!(stream["state"]["update"], update["update_execution"]);
+    assert!(stream["state"].get("word").is_none());
+    assert_eq!(update["symbol"], "save");
+    assert_eq!(update["arity"], 2);
+    assert!(update.get("pass").is_none());
+    assert!(update.get("pass_symbol").is_none());
+    assert_eq!(stream["capacity"], "c_0_capacity");
+    audit_results(&dir, "app.wasm", &m, "verified", None);
+
+    let mut forged = m.clone();
+    forged["artifact"]["state_updates"][0]["pass_symbol"] = serde_json::json!("save");
+    audit_results(
+        &dir,
+        "app.wasm",
+        &forged,
+        "pass",
+        Some("structural state update mismatch"),
+    );
+    let mut foreign = m.clone();
+    foreign["artifact"]["bindings"][0]["state"]["word"] = update["update_execution"].clone();
+    audit_results(
+        &dir,
+        "app.wasm",
+        &foreign,
+        "word",
+        Some("invalid stream helper"),
+    );
+
+    // Change the shift for channel two. The command only reads the
+    // unmodified first sample. A later echo can observe the changed bit.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x42, 3, 0x88, 0x42, 2, 0x83], 1, 4);
+    execute(&dir, 84, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("Artifact.lean"),
+        "{out} {err}"
+    );
+}
+
+#[test]
+fn a_replayed_sample_must_use_the_same_history_in_every_read() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("replay_journal.hl", "wasm-replay-journal");
+    let (code, out, err) = run(
+        &[
+            "build",
+            "--lean-derive",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "-o",
+            "app.wasm",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    execute(&dir, 26, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    let position = a["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|e| e["ordinal"] == 1)
+        .unwrap();
+    let stream = &a["bindings"][position];
+    assert_eq!(stream["observation"], "stateful-recursive-image");
+    assert_eq!(stream["symbol"], "process");
+    assert_eq!(stream["capacity"], "c_1_capacity");
+    assert_eq!(stream["initial_words"], serde_json::json!([6, 5]));
+    assert_eq!(stream["state"]["symbol"], "recall");
+    assert_eq!(stream["state"]["nested"], serde_json::json!([]));
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    audit_results(&dir, "app.wasm", &m, "verified", None);
+
+    let mut changed = m.clone();
+    changed["artifact"]["bindings"][position]["initial_words"] = serde_json::json!([5, 6]);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &changed,
+        "swapped",
+        Some("recursive image evidence mismatch"),
+    );
+    let mut foreign = m.clone();
+    foreign["artifact"]["bindings"][position]["state"]["update"] = stream["state"]["word"].clone();
+    audit_results(
+        &dir,
+        "app.wasm",
+        &foreign,
+        "foreign",
+        Some("missing stream update"),
+    );
+
+    // Change just the final recall's phase to the expected score. The
+    // printed head, update, calibration entry and earlier reads all survive.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(
+        &dir,
+        &bytes,
+        &[0x20, 4, 0x10, 0x85, 0x80, 0x80, 0x80, 0, 0x7c, 0x10],
+        1,
+        5,
+    );
+    execute(&dir, 26, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("Artifact.lean"),
+        "{out} {err}"
     );
 }
 
@@ -1786,6 +2448,145 @@ fn scalar_query_checks_the_producers_argument_and_each_recurring_word() {
     assert_ne!(code, 0, "{out} {err}");
     assert!(
         format!("{out}{err}").contains("could not verify the linked query"),
+        "{out} {err}"
+    );
+}
+
+#[test]
+fn word_helper_preserves_its_own_claim_and_leaves_the_caller_open() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("paused_journal.hl", "wasm-journal-helper");
+    // A second ordinary claim retains this calibration entry. Its two
+    // words are independent of the record path the command exercises.
+    let file = dir.join("main.hl");
+    let src = fs::read_to_string(&file)
+        .unwrap()
+        .replace("fn record(", "fn measure(value: Int, mode: Int) -> Int { return value * 3 + mode; }\nfn record(")
+        .replace("record(mode, x, old)", "record(mode, measure(x, mode), old)")
+        .replace("Line::Note(x + 1, old)", "Line::Note((x * 3 + mode) + 1, old)")
+        .replace("claims { readings:", "group meters = { measure };\nclaims { calibration: require ensures(all meters, result == mode + value * 3); readings:");
+    fs::write(file, src).unwrap();
+    build(&dir);
+    execute(&dir, 40, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["word_helpers"].as_array().unwrap().len(), 1);
+    let helper = &a["word_helpers"][0];
+    assert_eq!(helper["symbol"], "measure");
+    assert_eq!(helper["arity"], 2);
+    assert_eq!(helper["ordinal"], 1);
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([1]));
+    assert_eq!(a["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(a["bindings"].as_array().unwrap().len(), 1);
+    assert_eq!(a["bindings"][0]["ordinal"], 0);
+    audit_results(&dir, "app.wasm", &m, "checked", None);
+    for (field, bad) in [
+        ("arity", serde_json::json!(1)),
+        ("symbol", serde_json::json!("record")),
+        ("structural_worker", helper["structural_member"].clone()),
+    ] {
+        let mut wrong = m.clone();
+        wrong["artifact"]["word_helpers"][0][field] = bad;
+        audit_results(
+            &dir,
+            "app.wasm",
+            &wrong,
+            field,
+            Some("structural word helper mismatch"),
+        );
+    }
+    let mut promoted = m.clone();
+    promoted["artifact"]["bindings"][0]["theorem"] = helper["word_execution"].clone();
+    audit_results(&dir, "app.wasm", &promoted, "promoted", Some("word helper"));
+
+    // Only the separate private entry changes. The inlined recorder
+    // still prints 40, but the retained entry can no longer replay.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(
+        &dir,
+        &bytes,
+        &[0x20, 1, 0x42, 3, 0x7e, 0x20, 2, 0x7c, 0x0b],
+        6,
+        1,
+    );
+    execute(&dir, 40, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("Artifact.lean"),
+        "{out} {err}"
+    );
+}
+
+#[test]
+fn history_update_checks_its_tail_and_cannot_bind_the_caller() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("phase_journal.hl", "wasm-log-update");
+    build(&dir);
+    execute(&dir, 26, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    let updates = a["state_updates"].as_array().unwrap();
+    assert_eq!(updates.len(), 1);
+    let u = &updates[0];
+    assert_eq!(u["symbol"], "record");
+    assert_eq!(u["pass_symbol"], "retain");
+    assert_eq!(u["ordinal"], 0);
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([0]));
+    assert_eq!(a["bindings"], serde_json::json!([]));
+    audit_results(&dir, "app.wasm", &m, "checked", None);
+    for (field, bad) in [
+        ("pass_symbol", serde_json::json!("record")),
+        ("structural_worker", u["structural_member"].clone()),
+        ("copier", u["pass_symbol"].clone()),
+    ] {
+        let mut wrong = m.clone();
+        wrong["artifact"]["state_updates"][0][field] = bad;
+        audit_results(
+            &dir,
+            "app.wasm",
+            &wrong,
+            field,
+            Some("structural state update mismatch"),
+        );
+    }
+    let mut promoted = m.clone();
+    promoted["artifact"]["bindings"] = serde_json::json!([{
+        "theorem":u["update_execution"], "ordinal":0
+    }]);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &promoted,
+        "promoted",
+        Some("state update"),
+    );
+
+    // Give the new sample to the recursive pass instead of the phase.
+    // The command reads only the head. The universal image includes the tail.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(
+        &dir,
+        &bytes,
+        &[
+            0x20, 0, 0x20, 2, 0x20, 3, 0x10, 0x82, 0x80, 0x80, 0x80, 0, 0x21, 4,
+        ],
+        5,
+        1,
+    );
+    execute(&dir, 26, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("could not verify the linked history update"),
         "{out} {err}"
     );
 }

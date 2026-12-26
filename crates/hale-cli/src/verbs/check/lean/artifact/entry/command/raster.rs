@@ -25,7 +25,7 @@ const SYS: &str =
 const WINDOW: u64 = 16 * 1024;
 
 /// A direct call or a branch in `main`: where it is, and where it goes.
-fn transfers(main: &Window<'_>, arm: bool) -> (Vec<(u64, u64)>, Vec<(u64, u64)>) {
+pub(super) fn transfers(main: &Window<'_>, arm: bool) -> (Vec<(u64, u64)>, Vec<(u64, u64)>) {
     let mut calls = Vec::new();
     let mut branches = Vec::new();
     let b = main.bytes;
@@ -105,6 +105,17 @@ fn cell_entry(main: &Window<'_>, arm: bool, draw: u64, print: &[u64]) -> Result<
         .ok_or_else(|| "no loop in `main` holds a draw and a printed line".to_owned())
 }
 
+/// The native cell reader and all it is built on.
+pub(super) fn libraries(text: &mut String, target: TargetSpec, arm: bool) {
+    machine(text, target);
+    session::events(text);
+    for lib in [SCRATCH, RASTER, READER, if arm { ARM } else { SYS }] {
+        if !text.contains(lib) {
+            text.push_str(lib);
+        }
+    }
+}
+
 /// The reader's inputs, from the linked file alone.
 pub(in crate::verbs::check::lean::artifact::entry) fn inputs(
     target: TargetSpec,
@@ -165,6 +176,12 @@ pub(in crate::verbs::check::lean::artifact::entry) fn emit(
     target: TargetSpec,
     bytes: &[u8],
 ) -> Result<serde_json::Value, String> {
+    if let Some(row) = rows
+        .iter()
+        .find(|row| row["output"]["crew"]["status"] == "checked")
+    {
+        return super::crew::emit(model, row, subjects, checked, text, target, bytes);
+    }
     let row = rows
         .iter()
         .find(|row| row["output"]["source"]["status"] == "checked")
@@ -192,13 +209,7 @@ pub(in crate::verbs::check::lean::artifact::entry) fn emit(
     let sweep = out["command"].as_str().ok_or("missing sample sweep")?;
     let proof = row["theorem"].as_str().ok_or("missing sample proof")?;
 
-    machine(text, target);
-    session::events(text);
-    for lib in [SCRATCH, RASTER, READER, if arm { ARM } else { SYS }] {
-        if !text.contains(lib) {
-            text.push_str(lib);
-        }
-    }
+    libraries(text, target, arm);
     // The numerical contract is stated against the exact scene, which a
     // package has where its visibility theorem is checked.
     if out["visibility"]["status"] == "checked" {

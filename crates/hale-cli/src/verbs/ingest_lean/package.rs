@@ -496,6 +496,17 @@ fn inventory_with_origins<'a>(
                         || crew["workers"].as_u64().is_none_or(|n| {
                             n == 0 || crew["threads"].as_u64().is_none_or(|t| t > n)
                         })
+                        || crew["tasks"].as_array().is_none_or(|tasks| {
+                            crew["workers"].as_u64() != Some(tasks.len() as u64)
+                                || tasks.iter().any(|t| {
+                                    !t["locus"].is_string()
+                                        || !t["fields"].is_u64()
+                                        || !t["draws"].is_u64()
+                                })
+                        })
+                        || !["collector", "handler", "topic"].iter().all(|k| crew[*k].is_string())
+                        || !crew["counter"].is_u64()
+                        || !crew["payload"].is_array()
                         || !roots.insert(theorem(crew, "theorem")?)
                         || !roots.insert(theorem(crew, "sums")?)
                     {
@@ -663,6 +674,31 @@ fn inventory_with_origins<'a>(
                 .unwrap()
                 .push(binding.clone());
         }
+        // Per-member theorems remain available for replay. Neither the
+        // group's linked verdict nor its public binding follows from them.
+        if a.get("partial_groups").is_some() {
+            for group in rows(a, "partial_groups")? {
+                let id = ordinal(group)?;
+                let claim = claims
+                    .get_mut(&id)
+                    .filter(|r| r["model"].is_string() && r.get("partial_group").is_none())
+                    .ok_or_else(|| format!("invalid or duplicate partial group for {id}"))?;
+                let members = rows(group, "members")?;
+                if linked.contains(&id) || members.is_empty() || rows(group, "unbound")?.is_empty()
+                {
+                    return Err(format!(
+                        "expected a proper subset of the linked group for {id}"
+                    ));
+                }
+                for member in members {
+                    let root = origins.member(member, id)?;
+                    if !roots.insert(root) {
+                        return Err(format!("duplicate partial group member {root}"));
+                    }
+                }
+                claim["partial_group"] = group.clone();
+            }
+        }
         if let Some(command) = a.get("command") {
             roots.insert(origins.read(command, "theorem")?);
             for key in ["prints", "input_frame", "calls"] {
@@ -679,6 +715,18 @@ fn inventory_with_origins<'a>(
                 if let Some(record) = allocator.get(key) {
                     roots.insert(origins.read(record, "theorem")?);
                     tally(&mut evidence, record);
+                }
+            }
+        }
+        for (key, root) in [
+            ("word_helpers", "word_execution"),
+            ("state_updates", "update_execution"),
+        ] {
+            if a.get(key).is_some() {
+                for helper in rows(a, key)? {
+                    if !roots.insert(origins.read(helper, root)?) {
+                        return Err(format!("duplicate structural helper in {key}"));
+                    }
                 }
             }
         }

@@ -2069,6 +2069,21 @@ pub(crate) fn render_inputs(
 ) -> Result<crate::verbs::lean_evidence::sampling::RenderInputs, String> {
     artifact::render_inputs(target, bytes)
 }
+
+/// The same for a sampled command with workers.
+pub(crate) fn crew_inputs(
+    target: hale_types::target::TargetSpec,
+    bytes: &[u8],
+    row: &serde_json::Value,
+) -> Result<
+    (
+        Vec<crate::verbs::lean_evidence::sampling::CrewInput>,
+        serde_json::Value,
+    ),
+    String,
+> {
+    artifact::crew_inputs(target, bytes, row)
+}
 mod expanded;
 mod delivery;
 mod idempotency;
@@ -4045,7 +4060,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
             pr.push_str(include_str!("../../../../../lean/Verification/Interval.lean"));
         }
         if has_bits {
-            pr.push_str(include_str!("../../../../../lean/Verification/Bits.lean"));
+            pr.push_str(BIT_ROUTES);
         }
         pr.push('\n');
     } else if method_programs || signed_wasm {
@@ -4270,7 +4285,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                 &mapped_weights,
                 &buffer_pipelines,
             )?;
-        for part in replay::buffer::TRACE {
+        for part in replay::buffer::TRACE.into_iter().chain([BIT_ROUTES]) {
             if files["Proofs.lean"].contains(part) {
                 module = module.replace(part, "");
             }
@@ -4361,6 +4376,8 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         derivation,
     })
 }
+
+const BIT_ROUTES: &str = include_str!("../../../../../lean/Verification/Bits.lean");
 
 /// The top-level modules an emission writes or not by its options (F.69,
 /// LN5: the derivation's), the only files a re-emission may remove.

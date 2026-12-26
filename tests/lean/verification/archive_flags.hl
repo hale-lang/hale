@@ -1,0 +1,152 @@
+// A trail records fresh readings and replays an earlier sample. The output
+// reports the sample as received. The archive stores one low flag from each of 16 four-bit channels.
+type Tape { item: Event = Event::Done; }
+type Event = enum { Done, Sample(Int, Tape), Echo(Int, Tape) };
+type Archive { first: Point = Point::Empty; }
+type Point = enum { Empty, Seen(Int, Archive) };
+type Readout { item: Output = Output::End; }
+type Output = enum { End, Cut, OutOfRange, Print(Int, Readout) };
+
+fn save(x: Int, h: Archive) -> Archive {
+    return Archive {
+        first: Point::Seen(
+            (x & 1) | ((x >> 3) & 2) | ((x >> 6) & 4) | ((x >> 9) & 8) | ((x >> 12) & 16) | (
+                (x >> 15) & 32
+            ) | (
+                (x >> 18) & 64
+            ) | (
+                (x >> 21) & 128
+            ) | (
+                (x >> 24) & 256
+            ) | (
+                (x >> 27) & 512
+            ) | (
+                (x >> 30) & 1024
+            ) | (
+                (x >> 33) & 2048
+            ) | (
+                (x >> 36) & 4096
+            ) | (
+                (x >> 39) & 8192
+            ) | (
+                (x >> 42) & 16384
+            ) | (
+                (x >> 45) & 32768
+            ),
+            h,
+        ),
+    };
+}
+fn sample(h: Archive, i: Int) -> Int {
+    return match h.first {
+        Point::Empty -> -1,
+        Point::Seen(x, t) -> if i == 0 { x } else { sample(t, i - 1) },
+    };
+}
+fn scan(tape: Tape, fuel: Int, h: Archive, oldest: Int) -> Readout {
+    return match tape.item {
+        Event::Done -> Readout { item: Output::End },
+        Event::Sample(x, t) -> if fuel == 0 {
+            Readout { item: Output::Cut }
+        } else {
+            Readout { item: Output::Print(x, scan(t, fuel - 1, save(x, h), oldest)) }
+        },
+        Event::Echo(i, t) -> if i > oldest {
+            Readout { item: Output::OutOfRange }
+        } else {
+            if fuel == 0 {
+                Readout { item: Output::Cut }
+            } else {
+                Readout {
+                    item: Output::Print(
+                        sample(h, i),
+                        scan(t, fuel - 1, save(sample(h, i), h), oldest),
+                    ),
+                }
+            }
+        },
+    };
+}
+fn report(tape: Tape, fuel: Int, oldest: Int) -> Readout {
+    return scan(tape, fuel, Archive { first: Point::Empty }, oldest);
+}
+fn flags(x: Int) -> Int {
+    return (x & 1) | ((x >> 3) & 2) | ((x >> 6) & 4) | ((x >> 9) & 8) | ((x >> 12) & 16) | (
+        (x >> 15) & 32
+    ) | (
+        (x >> 18) & 64
+    ) | (
+        (x >> 21) & 128
+    ) | (
+        (x >> 24) & 256
+    ) | (
+        (x >> 27) & 512
+    ) | (
+        (x >> 30) & 1024
+    ) | (
+        (x >> 33) & 2048
+    ) | (
+        (x >> 36) & 4096
+    ) | (
+        (x >> 39) & 8192
+    ) | (
+        (x >> 42) & 16384
+    ) | (
+        (x >> 45) & 32768
+    );
+}
+fn reference(tape: Tape, fuel: Int, h: Archive, oldest: Int) -> Readout {
+    return match tape.item {
+        Event::Done -> Readout { item: Output::End },
+        Event::Sample(x, t) -> if fuel == 0 {
+            Readout { item: Output::Cut }
+        } else {
+            Readout {
+                item: Output::Print(
+                    x,
+                    reference(t, fuel - 1, Archive { first: Point::Seen(flags(x), h) }, oldest),
+                ),
+            }
+        },
+        Event::Echo(i, t) -> if i > oldest {
+            Readout { item: Output::OutOfRange }
+        } else {
+            if fuel == 0 {
+                Readout { item: Output::Cut }
+            } else {
+                Readout {
+                    item: Output::Print(
+                        sample(h, i),
+                        reference(
+                            t,
+                            fuel - 1,
+                            Archive { first: Point::Seen(flags(sample(h, i)), h) },
+                            oldest,
+                        ),
+                    ),
+                }
+            }
+        },
+    };
+}
+fn expected(tape: Tape, fuel: Int, oldest: Int) -> Readout {
+    return reference(tape, fuel, Archive { first: Point::Empty }, oldest);
+}
+
+group scanners = { report };
+claims {
+    archive: require refines(all scanners, expected);
+}
+fn first(r: Readout) -> Int {
+    return match r.item {
+        Output::End -> 0,
+        Output::Cut -> -1,
+        Output::OutOfRange -> -2,
+        Output::Print(x, t) -> x,
+    };
+}
+fn main() {
+    let tail = Tape { item: Event::Echo(0, Tape { item: Event::Done }) };
+    let tape = Tape { item: Event::Sample(42, tail) };
+    println(first(report(tape, 3, 0)) + first(report(tape, 1, 4)));
+}

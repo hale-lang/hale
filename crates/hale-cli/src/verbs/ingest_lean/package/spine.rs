@@ -1,5 +1,8 @@
 //! Check universal structural bindings against the imported group.
 //! A projection, copy theorem or closed command cannot occupy a member slot.
+mod stream;
+mod update;
+mod word;
 use super::{ordinal, rows, theorem, BTreeMap, Decl, Value};
 use crate::verbs::lean_evidence::{label, lean_list};
 use std::fmt::Write;
@@ -17,8 +20,16 @@ fn initial_words(args: &[Value]) -> Result<Vec<String>, String> {
 pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, String> {
     let a = &m["artifact"];
     let mut groups = BTreeMap::new();
-    let mut tests = String::new();
-    for row in a["bindings"].as_array().into_iter().flatten() {
+    let mut tests = word::checks(m, ds)?;
+    let partial = a["partial_groups"].as_array().into_iter().flatten();
+    let members = partial
+        .clone()
+        .flat_map(|group| group["members"].as_array().into_iter().flatten());
+    let complete = a["bindings"].as_array().into_iter().flatten();
+    for (row, subset) in complete
+        .map(|r| (r, false))
+        .chain(members.map(|r| (r, true)))
+    {
         let id = ordinal(row)?;
         let claim = format!("c_{id}");
         let root = theorem(row, "theorem")?;
@@ -27,7 +38,11 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             .get(&claim)
             .is_some_and(|d| d.type_uses.contains("HaleIR.ReturnsLike"));
         let scalar = row["observation"] == "recursive-scalar";
+        let streaming = row["observation"] == "stateful-recursive-image";
         if !structural
+            && !subset
+            && !streaming
+            && !uses.type_uses.contains("HaleWasm.Heap.Spine.Streams")
             && !scalar
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.ReadAfter")
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.Runs")
@@ -75,6 +90,9 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         let entry = es.next().ok_or("missing recursive invocation")?;
         let evidence = label("spine", &serde_json::json!([row, entry]));
         let accumulating = row["observation"] == "accumulating-recursive-image";
+        if streaming != row.get("state").is_some() {
+            return Err(format!("missing or unexpected stream state for {root}"));
+        }
         if accumulating != row.get("query").is_some() {
             return Err(format!(
                 "missing or unexpected accumulator query for {root}"
@@ -110,7 +128,12 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             Some(n) => n
                 .as_u64()
                 .filter(|n| {
-                    (initialized || accumulating || shared || scalar || adapter.is_some())
+                    (initialized
+                        || accumulating
+                        || streaming
+                        || shared
+                        || scalar
+                        || adapter.is_some())
                         && (1..30).contains(n)
                 })
                 .ok_or("invalid forwarded words")? as usize,
@@ -133,6 +156,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             }
         }
         let mut state = String::new();
+        let mut children = String::new();
         let (arity, relation, expected, induction) = if scalar {
             let prior = &row["prior"];
             let inner = prior["structural_worker"]
@@ -218,6 +242,17 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.ReadsWords artifactBytes {ns}.Prior.
                 format!("ReadAfter artifactBytes {ns}.Prior.entry {ns}.entry {subset} {all}"),
                 worker,
                 exec.clone(),
+            )
+        } else if streaming {
+            let check = stream::check(a, row, projected, ds, &vars)?;
+            state = check.state;
+            children = check.children;
+            tests.push_str(&check.tests);
+            (
+                check.arity,
+                format!("Streams artifactBytes {ns}.frame"),
+                check.worker,
+                format!("c_{id}_f{f}_all"),
             )
         } else if accumulating {
             let q = &row["query"];
@@ -481,6 +516,8 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
         };
         let linked_type = if scalar {
             "HaleWasm.Heap.Spine.ReadAfter"
+        } else if streaming {
+            "HaleWasm.Heap.Spine.Streams"
         } else if accumulating {
             "HaleWasm.Heap.Spine.Accumulates"
         } else if shared {
@@ -496,6 +533,7 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
         } else {
             "HaleWasm.Heap.Spine.Runs"
         };
+        let suffix = if subset { "member_bytes" } else { "bytes" };
         if !structural
             || !projected
                 .iter()
@@ -508,7 +546,7 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
             || entry["function"] != f
             || entry["symbol"] != symbol
             || entry["refinement"] != refinement
-            || root != format!("c_{id}_f{f}_bytes")
+            || root != format!("c_{id}_f{f}_{suffix}")
             || !uses.proof_uses.contains(&claim)
             || !uses.proof_uses.contains(&exec)
             || !uses.type_uses.contains(linked_type)
@@ -572,7 +610,7 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage_inp
             tests,
             "
 run_cmd Lean.Elab.Command.liftTermElabM do
-  checkImage `{input} `{ns}.entry `HaleWasm.Heap.Spine.Entry.input
+  checkImage `{input} `{ns}.entry `HaleWasm.Heap.Spine.Entry.input{children}
   checkImage `{output} `{ns}.entry `HaleWasm.Heap.Spine.Entry.output
 example : {ns}.entry.name = {} := rfl
 example : {ns}.entry.copier = {} := rfl
@@ -584,10 +622,32 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{relation} ({subject} x){state} ({ou
         )
         .unwrap();
     }
-    if groups.is_empty() {
-        return Ok(String::new());
+    // Check the partition against the *entire* original law below. The
+    // unchecked identities cannot complete a binding or fill a proof slot.
+    for group in partial {
+        let id = ordinal(group)?;
+        let (_, width, members) = groups.get_mut(&id).ok_or("missing partial group")?;
+        let law = if *width == 0 { "f" } else { "entry" };
+        for missing in rows(group, "unbound")? {
+            let f = missing["function"]
+                .as_u64()
+                .ok_or("missing unbound function")?;
+            let i = missing["structural_member"]
+                .as_u64()
+                .ok_or("missing unbound member")?;
+            if missing != &serde_json::json!({"function":f,"structural_member":i})
+                || members.insert(f, format!("{law}{i}")).is_some()
+            {
+                return Err(format!("invalid unbound member for c_{id}"));
+            }
+        }
+    }
+    let updates = update::checks(m, ds)?;
+    if groups.is_empty() && updates.is_empty() {
+        return Ok(tests);
     }
     let mut out = include_str!("../../../../../../lean/Verification/CheckMap.lean").to_owned();
+    out.push_str(&updates);
     for (id, (reference, width, members)) in groups {
         let law = if width == 0 { "f" } else { "entry" };
         let pairs = members

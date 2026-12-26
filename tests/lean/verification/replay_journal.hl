@@ -1,0 +1,169 @@
+// A recorder advances a wrapping phase toward the pause mark.
+type Feed { next: Reading = Reading::End; }
+type Reading = enum { End, Tick(Int, Feed), Replay(Int, Feed) };
+type Journal { lines: Line = Line::None; }
+type Line = enum { None, Note(Int, Journal) };
+
+fn note(value: Int, old: Journal) -> Journal {
+    return Journal { lines: Line::Note(value, old) };
+}
+fn retain(log: Journal, phase: Int) -> Journal {
+    return match log.lines {
+        Line::None -> Journal { lines: Line::None },
+        Line::Note(x, tail) -> if phase == 17 {
+            Journal { lines: Line::None }
+        } else {
+            if phase + 1 == 17 {
+                Journal { lines: Line::None }
+            } else {
+                note(x, retain(tail, phase + 1))
+            }
+        },
+    };
+}
+fn record(value: Int, old: Journal, mode: Int) -> Journal {
+    return if mode == 17 { Journal { lines: Line::None } } else {
+        note(value + 1, retain(old, mode))
+    };
+}
+
+type Report { info: Status = Status::Ready; }
+type Status = enum { Ready, Mismatch, Late, Value(Int, Report) };
+
+fn recall(log: Journal, index: Int, phase: Int) -> Int {
+    return match log.lines {
+        Line::None -> -1,
+        Line::Note(x, t) -> if phase == 17 {
+                -1
+        } else {
+            if index == 0 { x & 4095 } else { recall(t, index - 1, phase + 1) }
+        },
+    };
+}
+fn integrate(a: Int, x: Int) -> Int { return a + (x & 4095); }
+fn weight(b: Int, a: Int, x: Int) -> Int { return b * 3 + a + x; }
+fn process(
+    feed: Feed,
+    clock: Int,
+    h: Journal,
+    phase: Int,
+    expected: Int,
+    a: Int,
+    b: Int
+) -> Report {
+    return match feed.next {
+        Reading::End -> if b == expected {
+            Report { info: Status::Ready }
+        } else {
+            Report { info: Status::Mismatch }
+        },
+        Reading::Tick(x, t) -> if clock == 0 {
+            Report { info: Status::Late }
+        } else {
+            Report {
+                info: Status::Value(
+                    x,
+                    process(
+                        t,
+                        clock - 1,
+                        record(x, h, phase),
+                        phase,
+                        expected,
+                        integrate(a, x),
+                        weight(b, a, x),
+                    ),
+                ),
+            }
+        },
+        Reading::Replay(index, t) -> if clock == 0 {
+            Report { info: Status::Late }
+        } else {
+            Report {
+                info: Status::Value(
+                    recall(h, index, phase),
+                    process(
+                        t,
+                        clock - 1,
+                        record(recall(h, index, phase), h, phase),
+                        phase,
+                        expected,
+                        integrate(a, recall(h, index, phase)),
+                        weight(b, a, recall(h, index, phase)),
+                    ),
+                ),
+            }
+        },
+    };
+}
+fn logReadings(feed: Feed, clock: Int, phase: Int, expected: Int) -> Report {
+    return process(feed, clock, Journal { lines: Line::None }, phase, expected, 6, 5);
+}
+fn spec(feed: Feed, clock: Int, h: Journal, phase: Int, expected: Int, a: Int, b: Int) -> Report {
+    return match feed.next {
+        Reading::End -> if b == expected {
+            Report { info: Status::Ready }
+        } else {
+            Report { info: Status::Mismatch }
+        },
+        Reading::Tick(x, t) -> if clock == 0 {
+            Report { info: Status::Late }
+        } else {
+            Report {
+                info: Status::Value(
+                    x,
+                    spec(
+                        t,
+                        clock - 1,
+                        record(x, h, phase),
+                        phase,
+                        expected,
+                        (a + (x & 4095)),
+                        (b * 3 + a + x),
+                    ),
+                ),
+            }
+        },
+        Reading::Replay(index, t) -> if clock == 0 {
+            Report { info: Status::Late }
+        } else {
+            Report {
+                info: Status::Value(
+                    recall(h, index, phase),
+                    spec(
+                        t,
+                        clock - 1,
+                        record(recall(h, index, phase), h, phase),
+                        phase,
+                        expected,
+                        (a + (recall(h, index, phase) & 4095)),
+                        weight(b, a, recall(h, index, phase)),
+                    ),
+                ),
+            }
+        },
+    };
+}
+fn reference(feed: Feed, clock: Int, phase: Int, expected: Int) -> Report {
+    return spec(feed, clock, Journal { lines: Line::None }, phase, expected, 6, 5);
+}
+
+group scans = { logReadings };
+group meters = { weight };
+claims {
+    calibration: require ensures(all meters, result == x + (b * 3 + a));
+    protocol: require refines(all scans, reference);
+}
+fn newest(report: Report) -> Int {
+    return match report.info {
+        Status::Ready -> 1,
+        Status::Mismatch -> 2,
+        Status::Late -> 3,
+        Status::Value(x, t) -> x,
+    };
+}
+
+fn main() {
+    let replay = Feed { next: Reading::Replay(0, Feed { next: Reading::End }) };
+    let feed = Feed { next: Reading::Tick(13, replay) };
+    println(newest(logReadings(feed, 2, 13, 22)) + newest(logReadings(feed, 3, 17, 55)));
+}

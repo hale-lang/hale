@@ -1,0 +1,85 @@
+// Lists of aligned LEN/NLEN fields. A group holds four byte values.
+type Lengths { list: LengthList = LengthList::End; }
+type LengthList = enum { End, Item(Int, Lengths) };
+type Headers { list: HeaderList = HeaderList::End; }
+type HeaderList = enum { End, Group(Int, Int, Int, Int, Headers) };
+
+fn extract(xs: Headers) -> Lengths {
+    return match xs.list {
+        HeaderList::End -> Lengths { list: LengthList::End },
+        HeaderList::Group(a, b, c, d, rest) ->
+            Lengths { list: LengthList::Item((a & 255) | ((b & 255) << 8), extract(rest)) },
+    };
+}
+fn mismatches(xs: Headers) -> Lengths {
+    return match xs.list {
+        HeaderList::End -> Lengths { list: LengthList::End },
+        HeaderList::Group(a, b, c, d, rest) ->
+            Lengths {
+                list: LengthList::Item(
+                    (((~a) ^ c) & 255) | ((((~b) ^ d) & 255) << 8),
+                    mismatches(rest),
+                ),
+            },
+    };
+}
+// Reconstruct a length from independent low and high bytes and emit
+// four aligned LEN/NLEN fields. The complement check reads all four fields.
+type Pairs { list: PairList = PairList::End; }
+type PairList = enum { End, Item(Int, Int, Pairs) };
+
+fn encode(xs: Pairs) -> Headers {
+    return match xs.list {
+        PairList::End -> Headers { list: HeaderList::End },
+        PairList::Item(x, y, rest) -> Headers { list: HeaderList::Group(
+            x & 255, y & 255, (~x) & 255, (~y) & 255, encode(rest)) },
+    };
+}
+fn packed(x: Int, y: Int) -> Int {
+    return (x & 255) | ((y & 255) << 8);
+}
+fn lengths(xs: Pairs) -> Lengths {
+    return match xs.list {
+        PairList::End -> Lengths { list: LengthList::End },
+        PairList::Item(x, y, rest) -> Lengths {
+            list: LengthList::Item(packed(x, y), lengths(rest)),
+        },
+    };
+}
+fn clear_masks(xs: Pairs) -> Lengths {
+    return match xs.list {
+        PairList::End -> Lengths { list: LengthList::End },
+        PairList::Item(x, y, rest) -> Lengths { list: LengthList::Item(0, clear_masks(rest)) },
+    };
+}
+fn roundtrip(xs: Pairs) -> Lengths { return extract(encode(xs)); }
+fn accepted(xs: Pairs) -> Lengths { return mismatches(encode(xs)); }
+fn invalid_bits(xs: Headers) -> Lengths {
+    return match xs.list {
+        HeaderList::End -> Lengths { list: LengthList::End },
+        HeaderList::Group(a, b, c, d, rest) ->
+            Lengths { list: LengthList::Item(
+                (packed(a, b) ^ 65535) ^ packed(c, d), invalid_bits(rest)) },
+    };
+}
+group masks = { mismatches };
+group readers = { roundtrip };
+group checks = { accepted };
+claims {
+    malformed: require refines(all masks, invalid_bits);
+    recovered: require refines(all readers, lengths);
+    consistent: require refines(all checks, clear_masks);
+}
+fn first(xs: Lengths) -> Int {
+    return match xs.list { LengthList::End -> 0, LengthList::Item(a, rest) -> a, };
+}
+fn main() {
+    let end = Pairs { };
+    let data = Pairs {
+        list: PairList::Item(17, 50, Pairs { list: PairList::Item(255, 255, end) }),
+    };
+    std::test::assert(first(roundtrip(data)) == 12817, "length");
+    std::test::assert(first(accepted(data)) == 0, "check");
+    let bad = Headers { list: HeaderList::Group(0, 0, 255, 254, Headers { }) };
+    std::test::assert(first(mismatches(bad)) == 256, "corrupt");
+}
