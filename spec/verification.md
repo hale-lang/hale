@@ -2452,11 +2452,20 @@ it drains the bus, and these are read from its code, not assumed:
   an address of the image stays below 2^32 and a distance from a block or
   the frame below 2^24, in a memory of at most 2^31 bytes. The shadow
   stack starts at `global 0`'s initial value, at or above the end of the
-  static data and within the memory.
+  static data, and the heap at `__heap_base`, at or above the stack and
+  within the memory.
+* Each write it makes lies in its own region. A write to a block lies
+  within the size its allocation asked for, a literal below 2^31. A
+  `memset` or `memcpy` to its frame lies between its stack pointer and
+  the frame's top, as a store does. A store to an address of the image
+  lies below where the shadow stack starts, so below the heap, and clear
+  of the module's data. A copy reads zeros only from its source block.
 
 `requires` names what is left: that there is one thread, in no
-cooperative pool, that the arena gives a block to one owner, that the
-shadow stack stays above the static data, the send service, the handler
+cooperative pool, that the arena gives each block of the size asked
+for to one owner, in the heap apart from the static data and the shadow
+stack, that the shadow stack stays above the static memory, the data and
+the zero-initialized globals `main` stores to, the send service, the handler
 taking one message at a time, and the services leaving these words
 alone. The rest of `main` after it first drains the
 bus and the delivery of every message are in `open`.
