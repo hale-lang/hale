@@ -231,8 +231,33 @@ pub(super) fn emit_with(out: &mut String, name: &str, law: &Guarded, staged: boo
         .map(|i| format!("x{i}"))
         .collect::<Vec<_>>()
         .join(", ");
-    let verdict =
-        super::super::refinement::bit_equality(law.names.len(), &law.indicator, &Term::Lit(1));
+    let verdict = if let Some(w) = &law.range {
+        use super::super::refinement::word;
+        writeln!(
+            out,
+            "
+open HaleIR in
+private theorem {name}_range {{n : Nat}} (source : Expr n .word) (m : BitVec 64)
+    (x y : Expr 1 .word)
+    (inside : Bits.agrees source (.band source (.lit m)) = true)
+    (values : Bits.table x y (m.toNat + 1) = true) (ρ : Inputs n) :
+    eval ρ (subst (fun _ => source) x) = eval ρ (subst (fun _ => source) y) := by
+  have checked := Bits.masked source m x y values ρ
+  rw [eval_subst, eval_subst] at checked ⊢
+  simpa only [← Bits.checked inside ρ] using checked"
+        )
+        .unwrap();
+        Some(format!(
+            "@{name}_range {} {} ({} : BitVec 64) {} {} (by decide +kernel) (by decide +kernel)",
+            law.names.len(),
+            word(&w.source),
+            w.mask,
+            word(&w.left),
+            word(&w.right)
+        ))
+    } else {
+        super::super::refinement::bit_equality(law.names.len(), &law.indicator, &Term::Lit(1))
+    };
     let signal = render(&law.indicator, &law.names);
     let mut steps = Steps {
         names: &law.names,
@@ -275,11 +300,15 @@ pub(super) fn emit_with(out: &mut String, name: &str, law: &Guarded, staged: boo
         } else {
             "HaleIR.Bits.Choice.if_eq, HaleIR.Bits.Choice.if_ne, HaleIR.Bits.Choice.if_lt, HaleIR.Bits.Choice.if_le"
         };
-        writeln!(out, "  have checked := {verdict} (fun i => ([{args}] : List (BitVec 64)).get i)
+        writeln!(
+            out,
+            "  have checked := {verdict} (fun i => ([{args}] : List (BitVec 64)).get i)
   have valid : {signal} = 1#64 := by
     simp only [HaleIR.subst] at checked
     simp only [{rules}] at checked
-    exact checked").unwrap();
+    exact checked"
+        )
+        .unwrap();
     } else if !law.offsets.is_empty() {
         use hale_types::proof::structural::Offset;
         let rules = law.offsets.iter().map(|step| match *step {

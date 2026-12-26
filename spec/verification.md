@@ -4240,6 +4240,33 @@ comparison theorem. Lean checks coverage and strict descent. Failure
 to find a step leaves the claim open unless there is an actual
 counterexample. These limits never restrict the input sequence.
 
+**Readers at different positions.** With `--lean-derive`, two calls
+of the same case function can have different concrete prefixes before
+a common suffix. Discovery follows matching guards with one identical
+arm. It searches the first operand for the exact other operand along a
+unique recursive field, up to 16 constructors. It proposes one checked
+reduction per constructor on the longer side. Each reduction retains
+the other continuations. The comparison must still prove equality of
+the actual results, including early exits, all caller arguments and
+the unconsumed suffix. It assumes no induction hypothesis.
+
+For a remaining guard, discovery can infer a finite range for a
+shifted expression shared by every free variable occurrence. Lean
+checks that masking it preserves all 64 bits, then checks the guard
+for every value from zero through the mask. The routing comparison
+keeps its 512-node limit. The table keeps its limits of 1024 values
+and 524288 node visits. A failed entry in this overestimate cannot
+refute a claim.
+
+In `tests/lean/verification/packed_lengths.hl` the first two
+code lengths occupy six bits of the third octet. The scalar path
+appends both lengths to the reversed list, reducing the remaining
+count twice. The packed path reconstructs the same list and reads
+the same next bit. A four-bit field supplies the count minus four.
+The proof checks all 16 possibilities. It covers both distance-code
+limits and the complete bounded decode at the source level. It
+supplies no evidence for a particular binary's loads or stores.
+
 **Composition of pure calls.** When the implementation
 and specification take the same intermediate input `p(x)` and pass
 the remaining arguments unchanged, the compiler first tries induction

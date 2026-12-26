@@ -3845,3 +3845,125 @@ fn mixed_output_covers_arbitrary_trailers_and_capacity() {
 fn mixed_output_preserves_every_bound_with_callers_first() {
     mixed_output(true);
 }
+
+fn packed_lengths(dir: &Path) -> String {
+    copy_deflate(dir);
+    let base = repo().join("tests/lean/verification");
+    fs::copy(
+        base.join("dynamic_header.hl"),
+        dir.join("dynamic_header.hl"),
+    )
+    .unwrap();
+    fs::read_to_string(base.join("packed_lengths.hl")).unwrap()
+}
+
+#[test]
+fn packed_lengths_keep_the_header_and_bounded_decoder_equations() {
+    let dir = scratch("m3-packed-lengths");
+    let src = packed_lengths(&dir);
+    project(&dir, &src, false, 12, &[10]);
+    let m = project(
+        &dir,
+        &reverse_laws(&src),
+        true,
+        12,
+        &(0..12).collect::<Vec<_>>(),
+    );
+    let bounds = m["sequence_bounds"].as_array().unwrap();
+    assert_eq!(bounds.len(), 3);
+    for ordinal in [0, 10, 11] {
+        assert!(bounds
+            .iter()
+            .any(|b| b["ordinal"] == ordinal && b["argument"] == 1 && b["word_fit"].is_object()));
+    }
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn packed_lengths_check_both_fields_the_shared_tail_and_all_terminal_paths() {
+    let dir = scratch("m3-packed-lengths-invalid");
+    let src = packed_lengths(&dir);
+    for (from, to, open) in [
+        ("z >> 7", "z >> 6", 0..7),
+        ("(z >> 1) & 7", "(z >> 4) & 7", 0..7),
+        ("(z >> 4) & 7", "(z >> 4) & 3", 0..7),
+        ("2 + (s >> 10)", "3 + (s >> 10)", 0..7),
+        ("Action::Header", "Action::Short", 0..7),
+        ("broad(xs), n", "broad(xs), n + 1", 6..7),
+        ("paired(xs, 30)", "paired(xs, 32)", 5..6),
+    ] {
+        let changed = src.replacen(from, to, 1);
+        assert_ne!(src, changed);
+        let kept = (0..12).filter(|i| !open.contains(i)).collect::<Vec<_>>();
+        let m = project(&dir, &changed, true, 12, &kept);
+        for row in m["not_emitted"].as_array().unwrap() {
+            let refuted = from == "Action::Header"
+                && matches!(row["name"].as_str(), Some("widths" | "rest" | "after"));
+            assert_eq!(
+                row["verdict"],
+                if refuted { "violated" } else { "uncertified" }
+            );
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn packed_lengths_also_align_a_sample_counter_with_a_wrapping_sum() {
+    let dir = scratch("m3-packed-measurements");
+    let src = r#"type Feed { node: Sample = Sample::End; }
+type Sample = enum { End, Next(Int, Feed) };
+type Report { reading: Result = Result::Short; }
+type Result = enum { Short, Total(Int) };
+fn add(v: Int, tail: Feed) -> Feed {
+    return Feed { node: Sample::Next(v, tail) };
+}
+fn measure(xs: Feed, remaining: Int, sum: Int) -> Report {
+    return match xs.node {
+        Sample::End -> Report { reading: Result::Short },
+        Sample::Next(w, t) -> if remaining == 1 { Report { reading: Result::Total(sum + w) } }
+        else { measure(t, remaining - 1, sum + w) },
+    };
+}
+fn count(x: Int, y: Int) -> Int {
+    return ((x & 63) | ((y & 7) << 6)) >> 6;
+}
+fn accelerated(xs: Feed, x: Int, y: Int, seed: Int) -> Report {
+    return measure(xs, 2 + count(x, y), seed + x + y);
+}
+fn slow(xs: Feed, x: Int, y: Int, seed: Int) -> Report {
+    return measure(add(x, add(y, xs)), 4 + count(x, y), seed);
+}
+group measurements = { accelerated };
+claims { total: require refines(all measurements, slow); }
+
+fn main() {}
+"#;
+    project(&dir, src, false, 1, &[]);
+    let proof = check(&dir, src);
+    assert!(proof.contains("Bits.checked inside"));
+    assert!(proof.contains("Bits.masked source"));
+    audit_clean(&dir, "pkg", "audit", 1);
+    // The same argument works in the opposite direction.
+    let reverse = src
+        .replace("{ accelerated }", "{ slow }")
+        .replace("measurements, slow", "measurements, accelerated");
+    project(&dir, &reverse, true, 1, &[0]);
+    for (from, to, expected) in [
+        ("2 + count", "1 + count", "violated"),
+        ("seed + x + y", "seed + x + x", "uncertified"),
+        ("4 + count", "3 + count", "violated"),
+        ("4 + count(x, y)", "4 + count(y, x)", "uncertified"),
+        // The original relation still holds for this wider field,
+        // but the exhaustive guard table would exceed its budget.
+        ("y & 7", "y & 32767", "uncertified"),
+    ] {
+        let changed = src.replace(from, to);
+        assert_ne!(src, changed);
+        let m = project(&dir, &changed, true, 1, &[]);
+        assert_eq!(m["not_emitted"][0]["verdict"], expected);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
