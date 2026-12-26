@@ -10,12 +10,12 @@ const READ: &str =
 
 fn discover(p: &Program, i: usize, bytes: &[u8]) -> Option<Lookup> {
     let a = spine::lookup(p, i)?;
-    if !candidate(bytes, &copier(p, a.state)) {
+    if !candidate(bytes, &copier(p, a.read.state)) {
         return None;
     }
     // Do not attempt a universal proof of an erased or unrolled worker.
     // This scan supplies no evidence. Both decoded plans are mandatory.
-    for j in [a.producer.machine.worker, a.query] {
+    for j in [a.producer.machine.worker, a.read.query] {
         if super::super::super::super::buffer::carries_register(bytes, &p.functions[j].name)
             != Some(true)
         {
@@ -25,7 +25,7 @@ fn discover(p: &Program, i: usize, bytes: &[u8]) -> Option<Lookup> {
     Some(a)
 }
 
-fn query(out: &mut String, p: &Program, a: &Lookup, label: &str) {
+pub(super) fn query(out: &mut String, p: &Program, a: &spine::Scalar, label: &str) {
     let k = a.state;
     let q = a.query;
     let words = machine::params(p.functions[q].inputs.len() - 1);
@@ -94,6 +94,13 @@ fn query(out: &mut String, p: &Program, a: &Lookup, label: &str) {
     .unwrap();
 }
 
+pub(super) fn library(out: &mut String) {
+    accumulator::library(out);
+    if !out.contains(READ) {
+        out.push_str(READ);
+    }
+}
+
 pub(super) fn emit(
     n: u32,
     proof: &Proof<'_>,
@@ -117,17 +124,14 @@ pub(super) fn emit(
         wasm::libraries(out, false);
         out.push_str(TRACE);
     }
-    accumulator::library(out);
-    if !out.contains(READ) {
-        out.push_str(READ);
-    }
+    library(out);
     for (position, ((id, i, _), a)) in proof.entries.iter().zip(group).enumerate() {
         let f = id.index();
-        let q = a.query;
+        let q = a.read.query;
         let name = &p.functions[q].name;
         let first = a.producer.machine.worker;
         let before = &p.functions[first].name;
-        let copy_name = copier(p, a.state);
+        let copy_name = copier(p, a.read.state);
         let count = p.functions[*i].inputs.len() - 1;
         let words = machine::params(count);
         let vars = words.join(" ");
@@ -153,19 +157,19 @@ open HaleWasm HaleWasm.Heap.Spine HaleIR.Equations{n}
 namespace Prior"
         )
         .unwrap();
-        images(out, p, k, a.state, false);
+        images(out, p, k, a.read.state, false);
         writeln!(
             out,
             "def entry : HaleWasm.Heap.Spine.Entry := ⟨{},{},{},{},{}⟩",
             lean_list(before.as_bytes()),
             lean_list(copy_name.as_bytes()),
             layout(p, k),
-            layout(p, a.state),
+            layout(p, a.read.state),
             a.slots.len()
         )
         .unwrap();
         let prior_label = format!("{label}_prior");
-        copy(&prior_label, out, p, a.state);
+        copy(&prior_label, out, p, a.read.state);
         machine::forwarded(&prior_label, &prior_label, out, p, k, &a.producer, None);
         writeln!(
             out,
@@ -177,7 +181,7 @@ set_option linter.unusedSimpArgs false",
             lean_list(name.as_bytes())
         )
         .unwrap();
-        query(out, p, &a, &label);
+        query(out, p, &a.read, &label);
         let member = ".2".repeat(position);
         let tuple = words.join(", ");
         writeln!(out, "theorem _root_.{label}_map (x : D{k}) ({vars} : BitVec 64) :

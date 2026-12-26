@@ -1595,6 +1595,53 @@ fn linked_scalar_and_bounded_sequence_share_one_heap() {
 }
 
 #[test]
+fn capacity_follows_the_tail_through_a_permuted_constructor() {
+    let dir = scratch("constructor-capacity");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/measurements.hl"))
+        .unwrap()
+        .replace(
+            "fn take(xs:",
+            "fn emit(tail: Report, value: Int) -> Report { return Report { node: Row::More(value, tail) }; }\nfn take(xs:",
+        )
+        .replace(
+            "Report { node: Row::More(x, take(rest, n - 1)) }",
+            "emit(take(rest, n - 1), x)",
+        )
+        .replace(
+            "Report { node: Row::More(v + 2, project(rest, n - 1)) }",
+            "emit(project(rest, n - 1), v + 2)",
+        );
+    let manifest = |name: &str| -> serde_json::Value {
+        serde_json::from_slice(&fs::read(dir.join(name).join("MANIFEST.json")).unwrap()).unwrap()
+    };
+    let proof = check(&dir, &source);
+    assert!(proof.contains("theorem c_0_capacity :"));
+    assert_eq!(manifest("pkg")["sequence_bounds"][0]["argument"], 1);
+    let (code, out, err) = run(&["verify", "main.hl", "--lean", "plain"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(manifest("plain").get("sequence_bounds").is_none());
+
+    // Equality survives all three changes. A non-decreasing counter,
+    // underflow at zero or two writes per step invalidate the bound.
+    for changed in [
+        source.replace("n - 1", "n"),
+        source
+            .replace("if n == 0", "if n < 0")
+            .replace("if n != 0", "if n >= 0"),
+        source.replace(
+            "Row::More(value, tail)",
+            "Row::More(value, Report { node: Row::More(value, tail) })",
+        ),
+    ] {
+        let proof = check(&dir, &changed);
+        assert!(proof.contains("theorem c_0 :"));
+        assert!(!proof.contains("theorem c_0_capacity"));
+        assert!(manifest("pkg").get("sequence_bounds").is_none());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn equal_but_unbounded_projections_do_not_establish_capacity() {
     let dir = scratch("output-capacity");
     let source =

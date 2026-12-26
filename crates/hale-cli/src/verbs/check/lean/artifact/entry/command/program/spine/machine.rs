@@ -108,9 +108,9 @@ fn arithmetic(m: &Machine) -> String {
 // Share the kernel's module decode across transitions, including readers
 // whose successors are all constants. Bound both the closed decision and
 // the cost of selecting one result from its list.
-const STAGES_PER_PROOF: usize = 16;
+pub(super) const STAGES_PER_PROOF: usize = 16;
 
-fn known_stages(out: &mut String, stages: &[String]) {
+pub(super) fn known_stages(out: &mut String, stages: &[String]) {
     for (group, plans) in stages.chunks(STAGES_PER_PROOF).enumerate() {
         writeln!(
             out,
@@ -504,6 +504,31 @@ pub(super) fn forwarded(
     flow: &spine::Forward,
     prior: Option<(usize, usize)>,
 ) {
+    induction(label, copy_label, out, p, k, flow, prior.is_some());
+    if let Some((inner, source)) = prior {
+        let i = flow.machine.worker;
+        let vars = params(flow.machine.forwarded).join(" ");
+        let words = lean_list(&params(flow.machine.forwarded));
+        let all = format!("{label}_all");
+        writeln!(out,"theorem _root_.{label}_map (x : D{source}) ({vars} : BitVec 64) :
+    Processes artifactBytes entry {words} (Input.image (f{inner} x {vars})) (Output.image (f{i} (f{inner} x {vars}) {vars})) := by
+  apply {all}
+  intro h
+  cases x <;> simp only [f{inner}, h, ite_true]").unwrap();
+    }
+}
+
+// The caller discharges the premise either from the preceding pass or
+// from a branch that excludes the reset value for the entire input.
+pub(super) fn induction(
+    label: &str,
+    copy_label: &str,
+    out: &mut String,
+    p: &Program,
+    k: usize,
+    flow: &spine::Forward,
+    guarded: bool,
+) {
     let m = &flow.machine;
     let i = m.worker;
     let Sort::Data(data) = p.functions[i].result else {
@@ -518,7 +543,6 @@ pub(super) fn forwarded(
     let n = flow.slot;
     let end = flow.terminal;
     let bound = term(&Value::Lit(flow.value));
-    let guarded = prior.is_some();
     let inv = if guarded {
         format!("(x{n} = {bound} → x = D{k}.c{end}) → ")
     } else {
@@ -591,12 +615,5 @@ pub(super) fn forwarded(
             guarded,
         }
         .emit(out, step, "    ");
-    }
-    if let Some((inner, source)) = prior {
-        writeln!(out,"theorem _root_.{label}_map (x : D{source}) ({vars} : BitVec 64) :
-    Processes artifactBytes entry {words} (Input.image (f{inner} x {vars})) (Output.image (f{i} (f{inner} x {vars}) {vars})) := by
-  apply {all}
-  intro h
-  cases x <;> simp only [f{inner}, h, ite_true]").unwrap();
     }
 }

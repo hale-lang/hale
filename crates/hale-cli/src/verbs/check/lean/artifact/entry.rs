@@ -1583,12 +1583,12 @@ theorem {label}_bytes : noHost linked_{f} ∧
             &mut text,
         )?
     };
-    let word_helpers = if recursive {
+    let components = if recursive {
         command::program::spine::emit(
             checks, table, theorems, &bytes, &mut text, &mut entries, &mut bindings,
         )
     } else {
-        Vec::new()
+        Default::default()
     };
     // Methods that are all open leave nothing to check on the linked
     // file. With no bound claim either, there is no artifact proof to
@@ -1596,7 +1596,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
     let unbound =
         entries.is_empty() && bindings.is_empty() && sessions.is_empty() && strings.is_empty();
     let followed = buffers.iter().any(|b| b["status"] == "linked");
-    if unbound && program.is_none() && !followed && word_helpers.is_empty() {
+    if unbound && program.is_none() && !followed && components.is_empty() {
         if let Some(row) = buffers.first() {
             return Err(format!(
                 "`{}` has no linked proof: {}",
@@ -1658,7 +1658,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
                     text = proof;
                     Some(info)
                 }
-                Err(reason) if unbound && !followed && word_helpers.is_empty() => {
+                Err(reason) if unbound && !followed && components.is_empty() => {
                     return Err(format!("the linked command has no proof: {reason}"))
                 }
                 Err(reason) => {
@@ -1694,7 +1694,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
         }
         (command, _) => command,
     };
-    let profile = if unbound && command.is_none() && word_helpers.is_empty() {
+    let profile = if unbound && command.is_none() && components.is_empty() {
         "hale-buffer-v1"
     } else if unbound && command.is_some() {
         "hale-command-v1"
@@ -1737,8 +1737,14 @@ theorem {label}_bytes : noHost linked_{f} ∧
     let mut meta = json!({"profile":profile,"target":target.triple,"size":bytes.len(),"sha256":digest,"entries":entries,"bindings":bindings,"coverage":coverage});
     // A structural helper may also be a separately claimed public
     // entry. It does not select any caller or add a claim binding.
-    if !word_helpers.is_empty() {
-        meta["word_helpers"] = json!(word_helpers);
+    if !components.partial_groups.is_empty() {
+        meta["partial_groups"] = json!(components.partial_groups);
+    }
+    if !components.words.is_empty() {
+        meta["word_helpers"] = json!(components.words);
+    }
+    if !components.updates.is_empty() {
+        meta["state_updates"] = json!(components.updates);
     }
     if let Some(info) = command {
         meta["command"] = info;

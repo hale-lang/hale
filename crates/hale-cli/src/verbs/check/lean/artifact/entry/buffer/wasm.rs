@@ -149,6 +149,39 @@ fn operands(body: &mut Bytes<'_>, op: u8) -> Option<()> {
 // inputs cannot be the requested arena and words. As for the array
 // filter, only the checked reader can establish an execution.
 pub(in super::super) fn word_signature(bytes: &[u8], symbol: &str, arity: usize) -> Option<bool> {
+    signature(bytes, symbol, |params, results| {
+        matches!(params, [0x7f, words @ ..] if words.len() == arity && words.iter().all(|b| *b == 0x7e))
+            && results == [0x7e]
+    })
+}
+
+// Arena, new word, history and any control words. Decline a specialized
+// signature without treating this filter as instruction evidence.
+pub(in super::super) fn update_signature(
+    bytes: &[u8],
+    symbol: &str,
+    controls: usize,
+) -> Option<bool> {
+    signature(bytes, symbol, |params, results| {
+        matches!(params, [0x7f, 0x7e, 0x7f, ws @ ..] if ws.len() == controls && ws.iter().all(|b| *b == 0x7e))
+            && results == [0x7f]
+    })
+}
+
+// Worker arguments exclude the arena. The old history follows the
+// first word. A changed order must be checked by the target reader.
+pub(in super::super) fn stream_signature(bytes: &[u8], symbol: &str, arity: usize) -> Option<bool> {
+    signature(bytes, symbol, |params, results| {
+        matches!(params, [0x7f, 0x7f, 0x7e, 0x7f, words @ ..] if words.iter().all(|b| *b == 0x7e))
+            && params.len() == arity + 1 && results == [0x7f]
+    })
+}
+
+fn signature(
+    bytes: &[u8],
+    symbol: &str,
+    check: impl FnOnce(&[u8], &[u8]) -> bool,
+) -> Option<bool> {
     let bodies = Bodies::read(bytes)?;
     let mut names = bodies.names.iter().filter(|(_, name)| **name == symbol.as_bytes());
     let (&index, _) = names.next()?;
@@ -176,11 +209,52 @@ pub(in super::super) fn word_signature(bytes: &[u8], symbol: &str, arity: usize)
         let params = part(&mut types)?.0;
         let results = part(&mut types)?.0;
         if i == signature {
-            return Some(matches!(params, [0x7f, words @ ..] if words.len() == arity && words.iter().all(|b| *b == 0x7e))
-                && results == [0x7e]);
+            return Some(check(params, results));
         }
     }
     None
+}
+
+// In a retained-call stream only the update can copy the history.
+// A direct call to its distinct copier means at least one arm needs
+// an inline construction proof. A missing or ambiguous scan never
+// supplies proof of either call layout.
+pub(in super::super) fn calls_copier(
+    bytes: &[u8],
+    worker: &str,
+    copier: &str,
+) -> Option<bool> {
+    let bodies = Bodies::read(bytes)?;
+    let index = |name: &str| {
+        let mut matches = bodies.names.iter().filter(|(_, s)| **s == name.as_bytes());
+        let id = *matches.next()?.0;
+        matches.next().is_none().then_some(id)
+    };
+    let mut body = *bodies.code.get(&index(worker)?)?;
+    let copy = index(copier)?;
+    locals(&mut body)?;
+    while !body.is_empty() {
+        match *body.read::<u8>().ok()? {
+            0x10 => {
+                if body.read_uleb128().ok()? == copy {
+                    return Some(true);
+                }
+            }
+            0x0e => {
+                // Branch table labels, including the default.
+                let n = body.read_uleb128().ok()?;
+                for _ in 0..=n {
+                    body.read_uleb128().ok()?;
+                }
+            }
+            0x28 | 0x31 | 0x36 => {
+                body.read_uleb128().ok()?;
+                body.read_uleb128().ok()?;
+            }
+            op => operands(&mut body, op)?,
+        }
+    }
+    Some(false)
 }
 
 // A private name can survive specialization even when all recursive

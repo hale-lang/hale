@@ -3053,11 +3053,16 @@ element. Each terminal constructor contributes zero. Families with
 multiple recursive fields are outside this observation.
 
 The bound may come from the reference or its final traversal.
+With `--lean-derive`, discovery also considers traversals carrying
+additional arguments, including histories and word registers. It may
+use a member's traversal when the reference has no direct bound.
 Discovery follows every branch. Emitting one element requires a
 nonzero count and a recursive call on a child with the count decreased
 by one. A traversal without emission may pass the same count. Lean
-proves the bound on the reference by induction and transfers it to
-each implementation using the proven equality of their results.
+generalizes all carried arguments in the induction. When a member
+supplies the bound, replay first rewrites the reference to that
+member using the checked result equality on the entire input tuple.
+The reference bound transfers to every member by the same rule.
 The bound quantifies over all finite inputs and interprets the selected
 word as an unsigned number of slots. Its entry in `sequence_bounds`
 identifies the zero-based argument, unit and interpretation. The root
@@ -3071,6 +3076,28 @@ be one when the room and actual output length are both three.
 Removing either optional byte report leaves the capacity check active.
 An unbounded reference may still admit a refinement proof without
 this additional theorem.
+
+With derived search, the limiting traversal can return a constructor
+through a nonrecursive helper whose fields are parameters. Discovery
+substitutes each actual argument at its declared field position. The
+capacity induction unfolds exactly those definitions. Public bounds
+and the internal length bounds for indexed reads use the same check.
+A helper constructing two cells cannot justify a one-slot charge.
+
+For a recursive worker initialized with empty history, a bound on
+the emitted result and a bound on retained history are independent.
+When all updates use a single zero-reset prepend, the compiler can
+also check the length of the history at every reachable worker call.
+It checks the guard on the current count and, for each emission by
+the trimming traversal, a second guard on the decremented count.
+Induction under a nonzero limit shows the trimmed length plus one
+fits the original unsigned limit. Thus prepending a head fits, and
+the zero branch resets to empty.
+The call invariant in `c_N_projection` measures the actual carried
+history against the original control argument. A missing spare slot or
+a nonzero reset marker leaves only this extra bound unavailable. This
+count concerns logical cells. It places no bound on cumulative arena
+allocation, copy cost, stack use or the range of the retained words.
 
 A bounded result with a single recursive constructor carrying one word
 and one tail also admits a lossless byte-buffer view. The payload and
@@ -7394,7 +7421,7 @@ the observation is the complete returned image.
   on the input child. A worker must pass its entire constructed value
   to the resolved copier and return that result.
 * The source equations provide one arm per constructor. In the
-  supported recursive step a word is followed by an optional child.
+  table case a word is followed by an optional child.
   A finite word table is applicable only after proving that all
   linked branches and stored words use the same masked field. The
   proof checks all values through the mask, up to 1,024 entries.
@@ -7414,6 +7441,32 @@ the observation is the complete returned image.
   imported inductive types using arbitrary field variables. An
   evidence label binds each entry, its assumptions and the binding row.
   An absent member prevents group credit.
+
+A straight-line map with several input or output words can instead
+use bit comparison. The source projection reduces pure helpers by
+definitional conversion and preserves every slot index, including
+the position of the child. It admits constants, input words, bitwise
+Boolean operations and fixed shifts below 64. Each source field has
+a limit of 256 expression nodes after conversion. The existing
+normalization budget also applies.
+
+The kernel checks the linked plan for each constructor against the
+exact tag and ordered list of field expressions and child positions.
+It translates the actual loads and word operations to typed circuits.
+A product by a power of two becomes a shift. A product by one plus a
+power of two can duplicate a field only when the checked mask fits
+strictly below that power. The proof then establishes disjointness
+before using bitwise OR. `HaleIR.Bits.alike_sound` compares all 64 bits
+of each word for every assignment of the input bits they use. Its
+limit of twelve input occurrences per pair of wires still applies.
+Unsupported plans, overlapping copies or a failed comparison cannot
+supply this evidence.
+
+The ordinary recursive image and composition rules still require
+the complete output, recursive result and copy. The same check covers
+readers on arbitrary inputs, including malformed values that no
+conforming producer would emit. The theorem does not establish byte
+alignment of an external input stream or the memory and stack premises.
 
 A constructor map can also write a final record and a closed child
 when the input constructor has no fields. The frame checks all four
@@ -7448,6 +7501,23 @@ Every member needs its own composition proof. This establishes a
 sequence of entry invocations. Reachability, routing by an actual
 caller, a separately retained wrapper or fused code require their
 own proofs.
+
+If only a proper subset of the recursive image members has an entry
+proof, `artifact.partial_groups` can record that subset separately.
+Each record contains the claim `ordinal`, the checked `members` and
+the remaining `unbound` pairs of function and structural member
+indices. Each checked member uses its position in the original group,
+its own entry, and a `c_N_fF_member_bytes` theorem over all inputs.
+The usual signature, image, component and reference checks apply.
+Ingestion checks the union of the two disjoint lists against the
+complete group and reference in the imported `ReturnsLike` type.
+A missing identity, a changed function index or a role substitution
+invalidates the inventory.
+
+The claim row in the ingestion report retains `partial_group`. This
+evidence contributes no binding, linked claim or public linked alias.
+The ordinal remains model-only at group level. A closed command proof
+and a checked member cannot discharge an unbound member's obligation.
 
 For `g(f(x, w), w)`, the projection must pass the entire vector of
 word parameters `w` in order to both functions. The positive counts
@@ -7511,6 +7581,74 @@ operations. No source call site is credited by this inventory. A claim
 about the worker still needs independent evidence of its linked calls,
 arguments, state changes and result. A separate claim on the helper
 itself keeps its own entry and binding.
+
+The optional `artifact.state_updates` array records a retained history
+update reached from the same structural worker. The `update_execution`
+root pairs source execution with `HaleWasm.Heap.Spine.Updates` on the
+same arguments and complete result image, for arbitrary well-formed
+histories. The source arity determines the required evidence.
+
+A direct prepend (arity 2) takes a word and a history. It computes a
+head from the word and links the original history as its tail. The
+checked action has no forwarded control word. The proof requires the
+linked copy of the entire new row and tail. The history entry names
+the prepend itself. Both `pass` and `pass_symbol` must be absent.
+Ingestion requires a binding for the enclosing worker and checks the
+member, worker and update calls in the same source projection.
+A retained update name does not establish that every branch calls
+it. When the worker directly calls the distinct history copier, this
+path declines the binding. An inlined construction requires separate
+evidence of its stores, link and copy.
+
+A guarded prepend (arity 3) also takes a control word. Its reset path
+returns the empty constructor even on nonempty input. On the other path,
+the source branch excludes the reset value, discharging the input
+condition of a guarded recursive pass. The proof checks the actual
+pass arguments, each recursive transition, the new head, the link to
+the pass result and the copy of the entire constructed value. The word
+calculation uses wrapping 64-bit semantics. Ingestion checks the worker
+and helper identities, pass, copier, layouts, originating calls and
+proof dependencies. The usual live immutable input, private symbol,
+stack, memory and arena assumptions for recursive maps apply. This
+component gives no linked credit to its caller or to a length bound.
+
+A Wasm32 `stateful-recursive-image` binding connects a whole
+structural law to a retained worker over a finite constructor input,
+a history and word registers. Its `state` record identifies the query
+(index, symbol and arity), the history family and empty tag, any
+additional child families and the `update_execution` root. A guarded
+stream also identifies the `word_execution` root of the same member
+and worker. For a direct prepend the `word` key must be absent. The
+checked frame then has an empty helper name and zero helper arity.
+The worker
+receives the input, the first forwarded word, the history, the other
+forwarded words and the literal suffix in `initial_words`. The initial
+history is the indicated empty constructor. Entry arity excludes the
+arena and includes both constructor pointers.
+
+The member theorem states `HaleWasm.Heap.Spine.Streams` at that
+initialization. Its induction covers arbitrary histories and word
+registers on each child. For each constructor the kernel checks the
+decoded plan against the supplied bytes, including the returned tag
+and every field. `Calls` checks the ordered calls on each taken path.
+Repeated queries use identical arguments on the same immutable
+history, even after the next history has been computed. Only that
+update result may feed the recursive call. When a source guard selects
+a query result or a sentinel, the same selection must hold for the
+output and the operands of the corresponding update. Inlined word calculations
+are checked in the worker plan. A retained word call requires a proof
+of its result at the actual operands. The resulting output includes
+the complete copied tail and the terminal status. A terminal input
+may carry an unused child from another family. Ingestion reconstructs
+that child's image on open variables as well as the worker layouts.
+
+The binding assumes a validated module, faithful private names, live
+immutable input images, sufficient stack and memory, and successful
+fresh, aligned, disjoint allocation and noninterfering arena operations.
+It leaves entry selection, the caller's setup of the initial history
+and registers, and the resource cost open. A separate capacity theorem
+is needed for a numeric output bound. Neither component inventories
+nor closed command observations can establish this binding.
 
 A Wasm32 `initialized-recursive-image` binding uses the same frame
 interpretation and assumptions for a retained recursive worker. The

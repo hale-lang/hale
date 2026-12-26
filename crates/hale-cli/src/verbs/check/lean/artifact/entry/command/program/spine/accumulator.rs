@@ -61,6 +61,10 @@ pub(super) fn simplify(
         )
         .unwrap();
     }
+    simplify_action(out, &rules, operation);
+}
+
+pub(super) fn simplify_action(out: &mut String, rules: &str, operation: &str) {
     writeln!(out,"  first
   | rfl
   | simp (config := {{decide := true, ground := true}}) only [act, Plan.eval, HaleTrace.Test.holds, HaleTrace.Rel.test,

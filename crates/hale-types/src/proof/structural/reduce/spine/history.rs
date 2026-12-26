@@ -3,6 +3,7 @@
 //! word, and construct its state with a helper that resets at that word.
 //! This is discovery only. The execution proof checks the calls again.
 use super::*;
+use crate::proof::structural::Capacity;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct StateGuard {
@@ -199,5 +200,86 @@ fn straight_word(v: &Value) -> bool {
             straight_word(x) && straight_word(y)
         }
         _ => false,
+    }
+}
+
+pub struct Prepend {
+    pub tag: usize,
+    pub head: Value,
+    pub pass: Forward,
+}
+
+impl StateGuard {
+    /// A full reset at zero and a single prepend over a pass reserving
+    /// one slot imply a bound on every new history, even for an arbitrary
+    /// prior history. A nonzero pause mark only supplies the reset fact.
+    pub fn retained_bound(&self, p: &Program) -> Option<(usize, Capacity)> {
+        if self.stop != 0 || self.updates.len() != 1 {
+            return None;
+        }
+        let update = *self.updates.first()?;
+        let pass = self.prepend(p, update)?.pass.machine.worker;
+        let c = Capacity::discover(p, pass, true)?;
+        if c.limiter != pass || c.input != self.family || c.result != self.family {
+            return None;
+        }
+        Some((update, c.reserve_one(p)?))
+    }
+
+    /// An update either returns the reset state, or emits a head above the
+    /// result of a recursive pass on the original history. The non-reset
+    /// branch supplies the same premise as a preceding bounded pass.
+    pub fn prepend(&self, p: &Program, i: usize) -> Option<Prepend> {
+        let state = Sort::Data(self.family);
+        let f = p.functions.get(i)?;
+        if !self.updates.contains(&i)
+            || f.inputs != [Sort::Word, state, Sort::Word]
+            || f.result != state
+        {
+            return None;
+        }
+        let Ok(Equations::Return(Branch(Compare::Eq, test, reset, keep))) = &f.equations else {
+            return None;
+        };
+        if **test != [Slot(2), Lit(self.stop)]
+            || **reset != Construct(self.family, self.empty, vec![])
+        {
+            return None;
+        }
+        // Use the actual constructor slots, including any permutation in
+        // a nonrecursive wrapper. Never infer the head from its word type.
+        let expanded;
+        let body = match &**keep {
+            Apply(j, args) => {
+                let Ok(Equations::Return(body)) = &p.functions.get(*j)?.equations else {
+                    return None;
+                };
+                let mut fuel = NORMALIZATION;
+                expanded = bind_with(Reduction::Conversion, body, args, &mut fuel).ok()?;
+                &expanded
+            }
+            body => body,
+        };
+        let Construct(k, tag, fields) = body else {
+            return None;
+        };
+        let [head, Apply(worker, args)] = fields.as_slice() else {
+            return None;
+        };
+        if *k != self.family
+            || !straight(head, 0)
+            || args != &[Slot(1), Slot(2)]
+            || p.functions.get(*worker)?.inputs != [state, Sort::Word]
+            || p.functions[*worker].result != state
+            || p.families[*k].variants.get(*tag)?.1 != [Sort::Word, state]
+        {
+            return None;
+        }
+        let flow = machine::forward(p, *worker, Some((1, self.stop, self.empty)))?;
+        Some(Prepend {
+            tag: *tag,
+            head: head.clone(),
+            pass: flow,
+        })
     }
 }
