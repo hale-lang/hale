@@ -1,9 +1,9 @@
 // Exact remaining bits in wire order, including the first unread bit at a boundary.
 // Full carries the next nine bits and an arbitrary suffix.
 import "./deflate" as wire {
-    Plan, Action, Tape, Bit, bit, seven, eight, parse, endBody, fused, status
+    Plan, Action, Tape, Bit, bit, seven, eight, nine, parse, endBody, fused, status
 };
-import "./fixed_lookahead" as symbols { lookahead, classify };
+import "./fixed_lookahead" as symbols { classify };
 
 type Window { row: Width = Width::Empty; }
 type Width = enum {
@@ -20,19 +20,22 @@ fn four(x: Int, t: Tape) -> Tape { return bit(x >> 3, three(x, t)); }
 fn five(x: Int, t: Tape) -> Tape { return bit(x >> 4, four(x, t)); }
 fn six(x: Int, t: Tape) -> Tape { return bit(x >> 5, five(x, t)); }
 
-fn readWindow(w: Window, last: Int) -> Plan {
+fn unpackWindow(w: Window) -> Tape {
     return match w.row {
-        Width::Empty -> readBits(Tape { node: Bit::End }, last),
-        Width::One(x) -> readBits(bit(x, Tape { node: Bit::End }), last),
-        Width::Two(x) -> readBits(two(x, Tape { node: Bit::End }), last),
-        Width::Three(x) -> readBits(three(x, Tape { node: Bit::End }), last),
-        Width::Four(x) -> readBits(four(x, Tape { node: Bit::End }), last),
-        Width::Five(x) -> readBits(five(x, Tape { node: Bit::End }), last),
-        Width::Six(x) -> readBits(six(x, Tape { node: Bit::End }), last),
-        Width::Seven(x) -> readBits(seven(x, Tape { node: Bit::End }), last),
-        Width::Eight(x) -> readBits(eight(x, Tape { node: Bit::End }), last),
-        Width::Full(x, t) -> lookahead(t, x, last),
+        Width::Empty -> Tape { node: Bit::End },
+        Width::One(x) -> bit(x, Tape { node: Bit::End }),
+        Width::Two(x) -> two(x, Tape { node: Bit::End }),
+        Width::Three(x) -> three(x, Tape { node: Bit::End }),
+        Width::Four(x) -> four(x, Tape { node: Bit::End }),
+        Width::Five(x) -> five(x, Tape { node: Bit::End }),
+        Width::Six(x) -> six(x, Tape { node: Bit::End }),
+        Width::Seven(x) -> seven(x, Tape { node: Bit::End }),
+        Width::Eight(x) -> eight(x, Tape { node: Bit::End }),
+        Width::Full(x, t) -> nine(x, t),
     };
+}
+fn readWindow(w: Window, last: Int) -> Plan {
+    return readBits(unpackWindow(w), last);
 }
 
 // Below seven bits every symbol is incomplete. At seven or eight bits a

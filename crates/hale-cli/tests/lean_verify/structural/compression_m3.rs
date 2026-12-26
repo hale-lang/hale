@@ -3028,7 +3028,7 @@ fn supplied_bit_counts_do_not_let_short_or_reserved_codes_consume_more_input() {
     let dir = scratch("m3-supplied-bits-negative");
     let src = fixed_prefixes(&dir);
     for (from, to) in [
-        ("readBits(six(x,", "readBits(seven(x,"),
+        ("Six(x) -> six(x,", "Six(x) -> seven(x,"),
         ("(x & 127) == 0", "(x & 63) == 0"),
         ("Boundary(bit(x,", "Boundary(bit(x >> 1,"),
         ("(x & 255) < 48", "(x & 255) < 49"),
@@ -3085,5 +3085,54 @@ claims { orderJobs: require refines(all jobs, expect); }
         assert_eq!(src.matches(from).count(), 1);
         project(&dir, &src.replace(from, to), true, 2, &[0]);
     }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn fixed_octets(dir: &Path) -> String {
+    fs::write(dir.join("fixed_prefixes.hl"), fixed_prefixes(dir)).unwrap();
+    fs::read_to_string(repo().join("tests/lean/verification/fixed_octets.hl")).unwrap()
+}
+
+#[test]
+fn fixed_octets_recover_the_input_and_compare_both_readers_at_the_symbol_boundary() {
+    let dir = scratch("m3-fixed-octets");
+    let src = fixed_octets(&dir);
+    // Tape reconstruction already works without the opt-in comparison.
+    project(&dir, &src, false, 4, &[0]);
+    project(&dir, &reverse_laws(&src), true, 4, &[0, 1, 2, 3]);
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem c_0_projection"));
+    assert!(proof.contains("theorem c_1_projection"));
+    audit_clean(&dir, "pkg", "audit", 4);
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn fixed_octets_keep_the_ninth_bit_the_seven_remaining_bits_and_the_tail() {
+    let dir = scratch("m3-fixed-octets-negative");
+    let src = fixed_octets(&dir);
+    for (from, to, verdict) in [
+        ("((x & 1) << 7)", "((x & 1) << 6)", "violated"),
+        (" | (y & 1)", " | ((y >> 1) & 1)", "violated"),
+        ("reverseByte(x)) }", "reverseByte(x) + 1) }", "violated"),
+        ("bit(y >> 1,", "bit(y >> 2,", "uncertified"),
+        (
+            "bits(tail)",
+            "bits(Octets { node: Item::End })",
+            "uncertified",
+        ),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        let m = project(&dir, &src.replace(from, to), true, 4, &[2, 3]);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], verdict);
+        }
+    }
+    let wrong_flag = src.replace("dispatch(prepare(xs), last)", "dispatch(prepare(xs), 1)");
+    let m = project(&dir, &wrong_flag, true, 4, &[0, 2, 3]);
+    assert_eq!(m["not_emitted"][0]["name"], "boundary");
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
     fs::remove_dir_all(dir).unwrap();
 }

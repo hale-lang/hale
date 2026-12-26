@@ -1,0 +1,62 @@
+// Gather the first fixed symbol at an octet boundary. The leftmost
+// code bit is bit zero of the first octet on the wire.
+import "./deflate" as wire {
+    Octets, Item, Tape, bit, bits, parse, Plan, fused, status, put, totalBytes
+};
+import "./fixed_prefixes" as window { Window, Width, readWindow, dispatch, unpackWindow };
+
+fn reverseByte(x: Int) -> Int {
+    return ((x & 1) << 7) | (((x >> 1) & 1) << 6) | (((x >> 2) & 1) << 5)
+        | (((x >> 3) & 1) << 4) | (((x >> 4) & 1) << 3) | (((x >> 5) & 1) << 2)
+        | (((x >> 6) & 1) << 1) | ((x >> 7) & 1);
+}
+fn remainder(y: Int, tail: Octets) -> Tape {
+    return bit(y >> 1, bit(y >> 2, bit(y >> 3, bit(y >> 4,
+        bit(y >> 5, bit(y >> 6, bit(y >> 7, bits(tail))))))));
+}
+fn withFirst(rest: Octets, x: Int) -> Window {
+    return match rest.node {
+        Item::End -> Window { row: Width::Eight(reverseByte(x)) },
+        Item::More(y, t) -> Window {
+            row: Width::Full((reverseByte(x) << 1) | (y & 1), remainder(y, t)),
+        },
+    };
+}
+fn prepare(xs: Octets) -> Window {
+    return match xs.node {
+        Item::End -> Window { row: Width::Empty },
+        Item::More(x, t) -> withFirst(t, x),
+    };
+}
+fn classifyOctets(xs: Octets, last: Int) -> Plan {
+    return dispatch(prepare(xs), last);
+}
+fn parseOctets(xs: Octets, last: Int) -> Plan {
+    return parse(bits(xs), 1, 0, 0, 0, 1, 1, last);
+}
+fn readOctets(xs: Octets, last: Int) -> Plan {
+    return readWindow(prepare(xs), last);
+}
+
+// Recover the entire input, including the seven unused bits of the second
+// octet when present. This equality also serves both readers below.
+fn recover(xs: Octets) -> Tape { return unpackWindow(prepare(xs)); }
+group starts = { recover };
+claims { content: require refines(all starts, bits); }
+
+// Both paths must agree with the unmodified parser on every input.
+group readings = { classifyOctets, readOctets };
+claims { boundary: require refines(all readings, parseOctets); }
+
+fn main() {
+    let end = Octets { node: Item::End };
+    std::test::assert(status(fused(classifyOctets(end, 1), 1)) == 1, "empty");
+    std::test::assert(status(fused(classifyOctets(put(0, end), 1), 1)) == 0, "padded end");
+    std::test::assert(status(fused(classifyOctets(put(227, end), 1), 1)) == 3, "reserved");
+    std::test::assert(status(fused(classifyOctets(put(19, end), 1), 1)) == 1, "missing bit");
+    let low = put(19, put(0, end));
+    let high = put(19, put(1, end));
+    std::test::assert(totalBytes(fused(classifyOctets(low, 1), 1)) == 144, "ninth bit clear");
+    std::test::assert(totalBytes(fused(classifyOctets(high, 1), 1)) == 145, "ninth bit set");
+    std::test::assert(status(fused(classifyOctets(high, 1), 1)) == 0, "seven remaining bits");
+}
