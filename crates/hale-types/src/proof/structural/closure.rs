@@ -15,6 +15,8 @@ use crate::proof::closure::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+mod peer;
+
 struct Pair {
     entry: usize,
     reference: usize,
@@ -794,6 +796,7 @@ pub(super) struct Scope {
     target: Option<usize>,
     consumer: Option<usize>,
     require_connected_calls: bool,
+    include_peers: bool,
     primary: Option<BTreeSet<usize>>,
     require_producer_sorts: bool,
     functions: BTreeSet<usize>,
@@ -837,6 +840,12 @@ impl Scope {
             return to || self.reaches(ir, entry);
         };
         match &f.equations {
+            // A direct conditional contributes no application identity
+            // to saturation. When the signature frontier overflows, keep
+            // its comparison for a reachable entry or a shared peer.
+            Ok(Equations::Return(Value::Branch(..))) => {
+                return self.functions.contains(&entry) || self.functions.contains(&reference);
+            }
             // Replacing an entire recursive consumer by an unrelated
             // one can erase a pattern needed by a more specific rule.
             Ok(Equations::Cases(_)) => return to,
@@ -880,7 +889,27 @@ impl Scope {
                     &ir.functions[reference].equations
                 {
                     let known = self.functions.contains(&reference);
-                    let outside = self.require_connected_calls && !self.functions.contains(&entry);
+                    // A peer can supply the last step of the caller proof
+                    // even when it is not a dependency of the implementation.
+                    // Keep the same typed call site on the connected pass.
+                    let outside = self.require_connected_calls
+                        && !self.functions.contains(&entry)
+                        && !(self.include_peers
+                            && known
+                            && f.inputs == ir.functions[target].inputs
+                            && f.result == ir.functions[target].result
+                            && peer::shared_call(ir, target, entry));
+                    // On the last pass compare the consumer as well as
+                    // the intermediate sorts. An unrelated pipeline may
+                    // end at a familiar reference without sharing the
+                    // operation on the producer's result.
+                    if self.require_producer_sorts
+                        && outside
+                        && !self.functions.contains(left)
+                        && args.iter().any(|x| matches!(x, Value::Apply(..)))
+                    {
+                        return false;
+                    }
                     let same = |i: usize| {
                         let g = &ir.functions[i];
                         f.inputs == g.inputs && f.result == g.result
@@ -1021,6 +1050,7 @@ impl<'a> Plan<'a> {
                 target: narrow.then_some(target),
                 consumer: None,
                 require_connected_calls: false,
+                include_peers: false,
                 primary: None,
                 require_producer_sorts: false,
                 functions: BTreeSet::new(),
@@ -1084,10 +1114,36 @@ impl<'a> Plan<'a> {
             // removes suggestions before the same bounded search.
             let focused = select(&scope);
             if focused.len() <= MAX_PAIRS {
+                // An exact peer of the caller may be outside the initial
+                // prefix. Its differing operand names the inner comparison.
+                let before = scope.functions.len();
+                for &(a, b) in &focused {
+                    if b == spec && peer::shared_call(ir, target, a) {
+                        scope.include(ir, a);
+                    }
+                }
+                if scope.functions.len() != before {
+                    let linked = select(&scope);
+                    if linked.len() <= MAX_PAIRS {
+                        return linked;
+                    }
+                }
                 return focused;
             }
             scope.require_connected_calls = true;
-            let connected = select(&scope);
+            // Add peers only when the entire augmented selection fits.
+            // Never drop a dependency to make room for an optional peer.
+            let connected_pairs = |scope: &mut Scope| {
+                scope.include_peers = true;
+                let linked = select(scope);
+                scope.include_peers = false;
+                if linked.len() <= MAX_PAIRS {
+                    linked
+                } else {
+                    select(scope)
+                }
+            };
+            let connected = connected_pairs(&mut scope);
             if connected.len() <= MAX_PAIRS {
                 return connected;
             }
@@ -1101,29 +1157,29 @@ impl<'a> Plan<'a> {
                 return primary;
             }
             scope.require_connected_calls = true;
-            let connected = select(&scope);
+            let connected = connected_pairs(&mut scope);
             if connected.len() <= MAX_PAIRS {
                 return connected;
             }
             scope.require_producer_sorts = true;
-            select(&scope)
+            connected_pairs(&mut scope)
         };
         let focused = narrow(None);
         // A wrapper can forward a producer result to a consumer with a
-        // different signature. Only if the canonical prefix excludes the
-        // goal, use that consumer's signature as well when pruning other
-        // pipelines. Keep the first selection if it already admits the
-        // goal or if the extra filter does not recover it.
+        // different signature. A truncated prefix may admit the wrapper
+        // while excluding one of its dependencies. Prefer a complete
+        // selection including the wrapper over such a prefix.
         let admitted =
             |pairs: &[(usize, usize)]| pairs.iter().take(MAX_PAIRS).any(|p| *p == (target, spec));
-        if focused.len() > MAX_PAIRS && !admitted(&focused) {
+        if focused.len() > MAX_PAIRS {
             if let Ok(Equations::Return(Value::Apply(h, args))) = &f.equations {
                 let callee = &ir.functions[*h];
                 if (f.inputs != callee.inputs || f.result != callee.result)
                     && args.iter().any(|a| matches!(a, Value::Apply(..)))
                 {
                     let alternate = narrow(Some(*h));
-                    if admitted(&alternate) {
+                    if admitted(&alternate) && (!admitted(&focused) || alternate.len() <= MAX_PAIRS)
+                    {
                         return Some(alternate);
                     }
                 }
@@ -1140,6 +1196,18 @@ impl<'a> Plan<'a> {
     // Proofs include the dependency order of the current consumer.
     // Share the checked plan, never the consumer's private assumptions.
     pub(super) fn derive(
+        &self,
+        target: usize,
+        spec: usize,
+        order: &mut Vec<usize>,
+    ) -> Result<Option<Derivation>, ProofBudget> {
+        match self.known(target, spec, order)? {
+            Some(d) => Ok(Some(d)),
+            None => self.via_peer(target, spec, order, peer::Layer::Argument),
+        }
+    }
+
+    fn known(
         &self,
         target: usize,
         spec: usize,

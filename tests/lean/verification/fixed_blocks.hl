@@ -1,0 +1,95 @@
+// The three header bits leave at most five symbol bits in the first octet.
+import "./deflate" as wire {
+    Octets, Item, Tape, Bit, Plan, bit, bits, parse, highTag, one, put, status,
+    fused, totalBytes
+};
+import "./fixed_prefixes" as symbol { Window, Width, dispatch, unpackWindow };
+import "./fixed_octets" as bytes { reverseByte };
+
+fn restOfOctet(y: Int, tail: Octets) -> Tape {
+    return bit(y >> 4, bit(y >> 5, bit(y >> 6, bit(y >> 7, bits(tail)))));
+}
+fn fill(rest: Octets, first: Int) -> Window {
+    return match rest.node {
+        Item::End -> Window { row: Width::Five(first) },
+        Item::More(y, t) -> Window {
+            row: Width::Full((first << 4) | (reverseByte(y) >> 4), restOfOctet(y, t)),
+        },
+    };
+}
+fn fromBlock(xs: Octets) -> Window {
+    return match xs.node {
+        Item::End -> Window { row: Width::Empty },
+        Item::More(x, t) -> fill(t, reverseByte(x) & 31),
+    };
+}
+fn recoverPayload(xs: Octets) -> Tape { return unpackWindow(fromBlock(xs)); }
+fn dropBit(xs: Tape) -> Tape {
+    return match xs.node {
+        Bit::End -> Tape { node: Bit::End },
+        Bit::Next(x, t) -> t,
+    };
+}
+fn payloadBits(xs: Octets) -> Tape { return dropBit(dropBit(dropBit(bits(xs)))); }
+fn classifyPayload(xs: Octets, last: Int) -> Plan { return dispatch(fromBlock(xs), last); }
+fn fixedPayload(xs: Octets, last: Int) -> Plan {
+    return parse(payloadBits(xs), 1, 0, 0, 0, 1, 1, last);
+}
+group payloads = { recoverPayload };
+group symbols = { classifyPayload };
+claims {
+    contents: require refines(all payloads, payloadBits);
+    symbol: require refines(all symbols, fixedPayload);
+}
+
+// Compare both fixed paths with the existing dispatch on the same header.
+// The low bit controls the final block. Other block types use highTag.
+fn splitAt(t: Tape, x: Int) -> Plan {
+    return highTag(bit(x >> 2, t), (x >> 1) & 1, x & 1);
+}
+fn buffered(xs: Octets, code: Int) -> Plan {
+    return if (code & 6) == 2 { classifyPayload(xs, code & 1) }
+    else { splitAt(payloadBits(xs), code) };
+}
+fn decoded(xs: Octets, code: Int) -> Plan {
+    return splitAt(payloadBits(xs), code);
+}
+fn straight(xs: Octets, code: Int) -> Plan {
+    return if (code & 6) == 2 { fixedPayload(xs, code & 1) }
+    else { splitAt(payloadBits(xs), code) };
+}
+
+// Treat the missing header as zero. Stored mode on an empty tape returns
+// Short, as does one on the empty input. The joined law checks this too.
+fn headerOf(xs: Octets) -> Int {
+    return match xs.node {
+        Item::End -> 0,
+        Item::More(x, t) -> x,
+    };
+}
+fn packed(xs: Octets) -> Plan { return buffered(xs, headerOf(xs)); }
+fn splitHeader(xs: Octets) -> Plan { return decoded(xs, headerOf(xs)); }
+fn regular(xs: Octets) -> Plan { return straight(xs, headerOf(xs)); }
+fn original(xs: Octets) -> Plan { return one(bits(xs)); }
+group bodies = { buffered, straight };
+group splitters = { splitHeader };
+group readers = { packed, regular };
+claims {
+    chosen: require refines(all bodies, decoded);
+    joined: require refines(all splitters, original);
+    entire: require refines(all readers, original);
+}
+
+fn main() {
+    let end = Octets { node: Item::End };
+    std::test::assert(status(fused(packed(end), 1)) == 1, "missing header");
+    std::test::assert(status(fused(packed(put(3, end)), 1)) == 1, "only five bits");
+    std::test::assert(status(fused(packed(put(3, put(0, end))), 1)) == 0, "final end");
+    std::test::assert(status(fused(packed(put(7, end)), 1)) == 2, "reserved block");
+    std::test::assert(status(fused(packed(put(1, end)), 1)) == 1, "short stored block");
+    std::test::assert(status(fused(packed(put(5, end)), 1)) == 1, "short dynamic block");
+    let letter = put(115, put(4, put(0, end)));
+    std::test::assert(status(fused(packed(letter), 1)) == 0, "literal followed by end");
+    std::test::assert(totalBytes(fused(packed(letter), 1)) == 65, "literal A");
+    std::test::assert(status(fused(packed(letter), 0)) == 5, "full buffer");
+}
