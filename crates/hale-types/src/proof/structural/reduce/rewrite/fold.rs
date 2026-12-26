@@ -48,7 +48,7 @@ pub(super) fn search(
     order: &mut Vec<usize>,
     hints: &[(usize, usize)],
 ) -> Option<Derivation> {
-    attempt(ir, target, spec, order, hints, false)
+    attempt(ir, target, spec, order, hints, false, None)
 }
 
 pub(super) fn prefixes(
@@ -61,7 +61,28 @@ pub(super) fn prefixes(
     if ir.functions[target].inputs.len() != 1 {
         return None;
     }
-    attempt(ir, target, spec, order, hints, true)
+    attempt(ir, target, spec, order, hints, true, None)
+}
+
+// Never expose a proof about a projected register as an equation on
+// arbitrary inputs. Only the proved helper can be cached globally.
+pub(super) fn restricted(
+    ir: &Program,
+    target: usize,
+    spec: usize,
+    order: &mut Vec<usize>,
+    hints: &[(usize, usize)],
+    hypothesis: Lemma,
+) -> Option<RewriteProof> {
+    let Derivation::FoldSteps { steps, outer } =
+        attempt(ir, target, spec, order, hints, false, Some(hypothesis))?
+    else {
+        return None;
+    };
+    Some(RewriteProof::Restricted {
+        lemma: *outer,
+        steps,
+    })
 }
 
 fn attempt(
@@ -71,10 +92,15 @@ fn attempt(
     order: &mut Vec<usize>,
     hints: &[(usize, usize)],
     grouped: bool,
+    hypothesis: Option<Lemma>,
 ) -> Option<Derivation> {
     let family = inputs(ir, target)?;
     let mut fuel = 131072;
-    let mut outer = normal(ir, target, spec, &mut fuel).ok()?;
+    let scoped = hypothesis.is_some();
+    let mut outer = match hypothesis {
+        Some(lemma) => lemma,
+        None => normal(ir, target, spec, &mut fuel).ok()?,
+    };
     let branches = matches!(outer.left, Branch(..));
     let mut heads = BTreeSet::new();
     results(&outer.left, &mut heads);
@@ -171,7 +197,16 @@ fn attempt(
             };
             Some(cases)
         } else {
-            if !induct_using(ir, family, &mut outer, &mut fuel, branches, rewrite).ok()? {
+            if !induct_using(
+                ir,
+                family,
+                &mut outer,
+                &mut fuel,
+                branches || under_case,
+                rewrite,
+            )
+            .ok()?
+            {
                 continue;
             }
             None
@@ -207,7 +242,7 @@ fn attempt(
                 cases,
             });
         }
-        if induct_using(
+        let direct = induct_using(
             ir,
             sub_family,
             &mut helper,
@@ -215,8 +250,8 @@ fn attempt(
             branches,
             |_, _, _| Ok(None),
         )
-        .ok()?
-        {
+        .ok()?;
+        if direct && !scoped {
             *order = deps;
             return Some(Derivation::Fold {
                 family: sub_family,
@@ -227,19 +262,33 @@ fn attempt(
         // The outer induction already closed with this exact rewrite.
         // Its helper may need a stronger hypothesis on the result of
         // the recursive call. Preserve that proof in the usual step.
-        if let Some(plan) = reachable::discover(ir, entry, reference) {
-            *order = deps;
-            return Some(Derivation::FoldSteps {
-                steps: vec![FoldStep {
-                    entry,
-                    reference,
-                    left: helper.left,
-                    right: helper.right,
-                    proof: Derivation::FoldResults(Box::new(plan)),
-                }],
-                outer: Box::new(outer),
-            });
-        }
+        let (left, right, proof) = if direct {
+            (
+                helper.left.clone(),
+                helper.right.clone(),
+                Derivation::Direct(helper),
+            )
+        } else {
+            let Some(plan) = reachable::discover(ir, entry, reference) else {
+                continue;
+            };
+            (
+                helper.left,
+                helper.right,
+                Derivation::FoldResults(Box::new(plan)),
+            )
+        };
+        *order = deps;
+        return Some(Derivation::FoldSteps {
+            steps: vec![FoldStep {
+                entry,
+                reference,
+                left,
+                right,
+                proof,
+            }],
+            outer: Box::new(outer),
+        });
     }
     None
 }

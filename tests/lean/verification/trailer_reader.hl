@@ -5,7 +5,7 @@ import "./deflate" as wire {
     Envelope,
     split,
     prefix,
-    distanceLimit,
+    tabulatedWindow,
     put,
     trailer
 };
@@ -41,7 +41,8 @@ group readers = { split };
 claims { layout: require refines(all readers, specification); }
 
 // Check method, size and dictionary choices separately. The frame
-// reference uses the positional calculation above instead of split.
+// reference packs the dividend, looks up the window in a table
+// and reads the trailer using the positional calculation above.
 fn inspectFrame(xs: Octets, phase: Int, cmf: Int) -> Envelope {
     return match xs.node {
         Item::End -> Envelope { node: Field::Missing },
@@ -49,9 +50,9 @@ fn inspectFrame(xs: Octets, phase: Int, cmf: Int) -> Envelope {
             if ((x & 255) & 15) != 8 { Envelope { node: Field::Invalid } }
             else { if ((x & 255) >> 4) > 7 { Envelope { node: Field::Invalid } }
                 else { inspectFrame(t, 1, x & 255) } }
-        } else { if (cmf * 256 + (x & 255)) % 31 == 0 {
+        } else { if ((cmf << 8) | (x & 255)) % 31 == 0 {
             if (((x & 255) >> 5) & 1) == 1 { Envelope { node: Field::Preset } }
-            else { specification(t, distanceLimit(cmf)) }
+            else { specification(t, tabulatedWindow(cmf)) }
         } else { Envelope { node: Field::Invalid } } },
     };
 }

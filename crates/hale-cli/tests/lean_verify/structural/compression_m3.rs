@@ -39,6 +39,10 @@ fn copy_deflate(dir: &Path) {
 }
 
 fn audit_clean(dir: &Path, pkg_name: &str, out_name: &str, expected_claims: u64) {
+    audit_coverage(dir, pkg_name, out_name, expected_claims, &[]);
+}
+
+fn audit_coverage(dir: &Path, pkg_name: &str, out_name: &str, expected_claims: u64, open: &[u32]) {
     if lake().is_none() {
         return;
     }
@@ -61,9 +65,12 @@ fn audit_clean(dir: &Path, pkg_name: &str, out_name: &str, expected_claims: u64)
     assert!(out.contains("0 flagged"), "audit flagged items: {out}");
     let cov: Value =
         serde_json::from_slice(&fs::read(out_dir.join("coverage.json")).unwrap()).unwrap();
-    assert_eq!(cov["package"]["open_ordinals"], json!([]), "{cov}");
-    assert_eq!(cov["package"]["claims"], expected_claims, "{cov}");
-    assert_eq!(cov["package"]["model_theorems"], expected_claims, "{cov}");
+    assert_eq!(cov["package"]["open_ordinals"], json!(open));
+    assert_eq!(cov["package"]["claims"], expected_claims);
+    assert_eq!(
+        cov["package"]["model_theorems"],
+        expected_claims - open.len() as u64
+    );
 }
 
 #[test]
@@ -706,6 +713,48 @@ fn main() {{
     assert_ne!(src, changed);
     let mismatch = project(&dir, &changed, true, 23, &(0..19).collect::<Vec<_>>());
     assert_eq!(mismatch["theorems"][18]["name"], "boundedFrame");
+
+    // Agreement with the original reference can hide a shared parser
+    // defect. Keep every earlier claim and give both decoders another
+    // reference with an independent trailer and window calculation.
+    let parser =
+        fs::read_to_string(repo().join("tests/lean/verification/trailer_reader.hl")).unwrap();
+    let (_, parser) = parser.split_once("};").unwrap();
+    let (parser, _) = parser.split_once("fn main()").unwrap();
+    let (base, main) = src.split_once("fn main()").unwrap();
+    let base = base.replacen(
+        "    inflate,",
+        "    inflate,\n    split,\n    tabulatedWindow,",
+        1,
+    );
+    let joined = format!(
+        r#"{base}{parser}
+fn independentFrame(xs: Octets, n: Int) -> Output {{
+    return limit(payloadSpec(inspectFrame(xs, 0, 0)), n);
+}}
+claims {{ fullyParsed: require refines(all decoders, independentFrame); }}
+fn main(){main}"#
+    );
+    let all = project(&dir, &joined, true, 26, &(0..26).collect::<Vec<_>>());
+    assert_eq!(all["theorems"][25]["name"], "fullyParsed");
+    assert!(all["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+        b["ordinal"] == 25
+            && b["argument"] == 1
+            && b["word_fit"]["theorem"] == "c_25_capacity_bytes"
+    }));
+    // The masked carry changes the result at arbitrary entry. Both
+    // initialized paths still reach exactly the same decoded output.
+    let scoped = joined.replace("cmf << 8", "(cmf & 255) << 8");
+    let keep: Vec<_> = (0..24).chain([25]).collect();
+    let m = project(&dir, &scoped, true, 26, &keep);
+    assert_eq!(m["not_emitted"][0]["name"], "header");
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert!(!proof.contains("theorem c_24 :"));
+    assert!(proof.contains("theorem c_25_projection :"));
+    // A shifted table index changes a genuinely reachable argument.
+    let bad = scoped.replace("tabulatedWindow(cmf)", "tabulatedWindow(cmf + 16)");
+    project(&dir, &bad, true, 26, &(0..24).collect::<Vec<_>>());
     fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -1587,6 +1636,107 @@ fn reachable_grades_preserve_the_pair_and_the_count_of_earlier_marks() {
         src.replacen("Progress::Empty }", "Progress::Waiting(0) }", 1),
     ] {
         project(&dir, &changed, true, 1, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn invoice_table_and_suffix_proof_are_local_to_the_initialized_register() {
+    let dir = scratch("m3-invoice-table");
+    // A negative row changes the billing register. The first accepted
+    // nonnegative row selects a fee. The suffix determines the last
+    // pair of entries and increments the fee for each earlier one.
+    let src = r#"type Rolls { head: Entry = Entry::Stop; }
+type Entry = enum { Row(Rolls, Int), Stop };
+type Invoice { state: Bill = Bill::None; }
+type Bill = enum { Total(Int, Int), None, Last(Int) };
+
+fn accrue(s: Invoice, x: Int, fee: Int) -> Invoice {
+    return match s.state {
+        Bill::None -> Invoice { state: Bill::Last(x & 7) },
+        Bill::Last(k) -> Invoice { state: Bill::Total(((x & 31) << 3) | k, fee) },
+        Bill::Total(code, n) -> Invoice { state: Bill::Total(code, n + 1) },
+    };
+}
+fn record(xs: Rolls, fee: Int) -> Invoice {
+    return match xs.head {
+        Entry::Stop -> Invoice { state: Bill::None },
+        Entry::Row(t, x) -> accrue(record(t, fee), x, fee),
+    };
+}
+fn accumulate(s: Invoice, x: Int, fee: Int) -> Invoice {
+    return match s.state {
+        Bill::None -> Invoice { state: Bill::Last(x & 7) },
+        Bill::Last(k) -> Invoice { state: Bill::Total((x & 31) * 8 + k, fee) },
+        Bill::Total(code, n) -> Invoice { state: Bill::Total(code, n + 1) },
+    };
+}
+fn total(xs: Rolls, fee: Int) -> Invoice {
+    return match xs.head {
+        Entry::Stop -> Invoice { state: Bill::None },
+        Entry::Row(t, x) -> accumulate(total(t, fee), x, fee),
+    };
+}
+fn rate(i: Int) -> Int {
+    return if (i & 3) == 0 { 2 } else { if (i & 3) == 1 { 5 }
+        else { if (i & 3) != 3 { 8 } else { 11 } } };
+}
+fn invoice(xs: Rolls, prior: Int) -> Invoice {
+    return match xs.head {
+        Entry::Stop -> Invoice { state: Bill::None },
+        Entry::Row(t, x) -> if x < 0 { invoice(t, x & 63) }
+        else { if (prior * 128 + (x & 127)) % 11 == 0 {
+            record(t, 2 + (x & 3) * 3)
+        } else { Invoice { state: Bill::None } } },
+    };
+}
+fn audited(xs: Rolls, prior: Int) -> Invoice {
+    return match xs.head {
+        Entry::Stop -> Invoice { state: Bill::None },
+        Entry::Row(t, x) -> if x < 0 { audited(t, x & 63) }
+        else { if (((prior << 7) | (x & 127)) % 11) == 0 {
+            total(t, rate(x))
+        } else { Invoice { state: Bill::None } } },
+    };
+}
+fn priced(xs: Rolls) -> Invoice { return invoice(xs, 2); }
+fn report(xs: Rolls) -> Invoice { return audited(xs, 2); }
+group bills = { record };
+group scans = { invoice };
+group jobs = { priced };
+claims {
+    calculation: require refines(all bills, total);
+    routing: require refines(all scans, audited);
+    result: require refines(all jobs, report);
+}
+fn main() {}
+"#;
+    project(&dir, src, false, 3, &[]);
+    let proof = check(&dir, src);
+    assert!(proof.contains("inductive Ready :"));
+    assert!(proof.contains("HaleIR.Bits.masked"));
+    let local = src.replace("prior << 7", "(prior & 63) << 7");
+    let before = "    calculation: require refines(all bills, total);";
+    let after = "    result: require refines(all jobs, report);";
+    let reversed = local
+        .replace(before, "")
+        .replace(after, &format!("{after}\n{before}"));
+    project(&dir, &reversed, true, 3, &[1, 2]);
+    project(&dir, &local, true, 3, &[0, 2]);
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert!(proof.lines().any(|l| {
+        l.starts_with("theorem induction_") && l.matches("x1 &&& (63#64)").count() == 2
+    }));
+    assert!(!proof.contains("theorem c_1 :"));
+    audit_coverage(&dir, "pkg", "checked", 3, &[1]);
+    for bad in [
+        local.replace("rate(x)", "rate(x + 1)"),
+        local.replace("x & 63)", "x)"),
+        local.replace("xs, 2)", "xs, 128)"),
+        local.replace("!= 3 { 8 }", "!= 3 { 9 }"),
+    ] {
+        assert_ne!(bad, local);
+        project(&dir, &bad, true, 3, &[0]);
     }
     fs::remove_dir_all(dir).unwrap();
 }

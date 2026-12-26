@@ -162,7 +162,12 @@ pub struct Rewrite {
 #[derive(Debug)]
 pub enum RewriteProof {
     Universal(Derivation),
-    Restricted(Lemma),
+    Restricted {
+        lemma: Lemma,
+        /// Only these helper equations are universal. The enclosing
+        /// induction remains local to the validated call arguments.
+        steps: Vec<FoldStep>,
+    },
 }
 
 /// One independently proved universal equation used while reducing
@@ -262,7 +267,12 @@ impl Derivation {
                 .iter()
                 .map(|step| match &step.proof {
                     RewriteProof::Universal(p) => 1 + p.extra_inductions(),
-                    RewriteProof::Restricted(_) => 1,
+                    RewriteProof::Restricted { steps, .. } => {
+                        1 + steps
+                            .iter()
+                            .map(|s| 1 + s.proof.extra_inductions())
+                            .sum::<usize>()
+                    }
                 })
                 .sum(),
             Self::Direct(_)
@@ -300,7 +310,9 @@ impl Derivation {
             Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => {
                 steps.iter().any(|s| match &s.proof {
                     RewriteProof::Universal(p) => p.uses_offsets(),
-                    RewriteProof::Restricted(lemma) => uses(lemma),
+                    RewriteProof::Restricted { lemma, steps } => {
+                        uses(lemma) || steps.iter().any(|s| s.proof.uses_offsets())
+                    }
                 })
             }
             _ => false,
@@ -327,7 +339,9 @@ impl Derivation {
             Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => {
                 steps.iter().any(|s| match &s.proof {
                     RewriteProof::Universal(p) => p.uses_bits(),
-                    RewriteProof::Restricted(lemma) => uses(lemma),
+                    RewriteProof::Restricted { lemma, steps } => {
+                        uses(lemma) || steps.iter().any(|s| s.proof.uses_bits())
+                    }
                 })
             }
             Self::Compose(c) => uses(&c.outer) || uses(&c.inner),

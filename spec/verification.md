@@ -3690,9 +3690,32 @@ reader shifts and combines bits. Their steps can disagree on arbitrary
 partial values with overlapping bits. The invariant proves equality
 on all reachable values, including the exact pending count and word
 for a truncated suffix. Once the result contains a body, every earlier
-word is preserved. The header comparison still shares the window
-conversion and the signed divisibility rule. These source equalities
-provide no evidence for a specialized private machine entry.
+word is preserved. The header comparison computes the window by a
+table on the three CINFO bits and packs the dividend with shifts and
+bitwise union. The implementation uses an exponent and a wrapping sum.
+Both use signed remainder by 31. The all-input comparison keeps all
+bits of the carried word before shifting.
+
+A constructor case may expose both an auxiliary fold and an argument
+computed by a table. In opt-in discovery the compiler can check the
+whole argument before splitting its branches. The same finite-word
+rule must recover both expressions by substituting one masked operand.
+The kernel checks equality on the full range of the mask. The
+surrounding proof must still establish each test, every other argument
+and the result of each branch.
+
+Masking the carried word to eight bits before shifting is a separate
+case. The unrestricted comparison is false. For example, with the next
+word 8, phase −1 and carry −1, the dividend changes from −248 to 65,288.
+The implementation reports a missing body and the masked reference
+reports an invalid header. At the actual decoder entry the carry is
+zero and each recursive reset retains only eight bits. When ordinary
+composition fails, discovery can prioritize the requested callee at this
+initialized call and prove its masked induction with separately checked
+helper equations. Only those unconditional helpers can enter the shared
+equality cache. Replay applies the induction at the actual arguments,
+including the initial value. These source equalities provide no evidence
+for a specialized private machine entry.
 
 `tests/lean/verification/block_sequence.hl` compares the block loop at
 arbitrary fuel and unread tape with a traversal that appends action

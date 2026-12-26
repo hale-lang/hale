@@ -74,8 +74,15 @@ impl Steps<'_> {
         }
         let proof = super::super::refinement::bit_equality(self.names.len(), x, y)
             .expect("discovered routing identity");
+        // A finite table first substitutes its checked mask. Preserve the
+        // source comparison even for choices nested inside arithmetic.
+        let reduce = if matches!(x, Term::If(..)) || matches!(y, Term::If(..)) {
+            "simp only [HaleIR.subst] at h; simp only [↓HaleIR.Bits.Choice.if_eq, ↓HaleIR.Bits.Choice.if_ne, ↓HaleIR.Bits.Choice.if_lt, ↓HaleIR.Bits.Choice.if_le, HaleIR.eval] at h"
+        } else {
+            "simp only [HaleIR.eval] at h"
+        };
         format!(
-            "(by have h := {proof} (fun i => ([{}] : List (BitVec 64)).get i); simp only [HaleIR.eval] at h; exact h)",
+            "(by have h := {proof} (fun i => ([{}] : List (BitVec 64)).get i); {reduce}; exact h)",
             self.args
         )
     }
