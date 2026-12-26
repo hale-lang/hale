@@ -174,3 +174,15 @@ example :
     (sysFloat 4096 oneLane (fetchOf [0xc4, 0xe3, 0x71, 0x4b, 0x05, 0, 1, 0, 0, 0x30]) 0 {}
       masked).isNone = true := by
   decide +kernel
+
+/-! A register pushed after the stack pointer is raised lands above where
+the cell started: those eight bytes are counted in what it wrote. -/
+
+-- ADD RSP,16; PUSH RBX; CALL
+private def pushed : List Nat := [0x48, 0x83, 0xc4, 0x10, 0x53, 0xe8, 0, 0, 0, 0]
+
+example :
+    ((reach ((sys []).arch (image pushed)) [] none 16 0
+      (tidy ((sys []).arch (image pushed)) {sp := depth}) {} 0).map
+      fun (p, _, f, _) => (p, f.wrote.contains (depth + 8, 8))) = some (5, true) := by
+  decide +kernel

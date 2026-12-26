@@ -479,10 +479,11 @@ def floatCell (a : Arch) (im : Image) (draw : Int) (bound count : Nat)
   guard (!s.exposed)
   -- Every slot the cell held or stored on the way, kept where a later
   -- store or a raise of the stack pointer took it out of the frame; a
-  -- slot it was given counts too. Of a slot that reaches below its stack
-  -- pointer, the part above it: below, the call it makes forgets all.
+  -- slot it was given counts too, and so does each register it saved to
+  -- the stack. Of a slot that reaches below its stack pointer, the part
+  -- above it: below, the call it makes forgets all.
   let held : List (Int × Nat) := (s.frame.map fun e => (e.1, e.2.1)) ++
-    f.frame.map (fun e => (e.1, 8)) ++ f.wrote
+    (s.saved.map fun e => (e.1, 8)) ++ f.frame.map (fun e => (e.1, 8)) ++ f.wrote
   let writes : List (Int × Nat) := held.filterMap fun (o, n) =>
     if o ≥ depth then some (o - depth, n)
     else if o + n > depth then some (0, (o + n - depth).toNat) else none

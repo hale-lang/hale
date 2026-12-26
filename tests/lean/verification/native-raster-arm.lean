@@ -92,3 +92,25 @@ example :
         {open_ := false, regs := [(0, .lit 1), (1, .lit 2)]}).map
       fun (s, f) => (s.order, f.compared.isSome)) = some (none, true) := by
   decide +kernel
+
+/-! A register a cell saves to the stack is a write of its eight bytes:
+counted in what the cell wrote, and taking any number stored there. -/
+
+-- STP X19,X20,[SP,#32]; BL
+private def paired : List Nat := word 0xa90253f3 ++ word 0x94000000
+-- DUP V0.2D,X1; STR Q0,[SP,#16]; STP X19,X20,[SP,#16]; BL
+private def overwritten : List Nat :=
+  word 0x4e080c20 ++ word 0x3d8007e0 ++ word 0xa90153f3 ++ word 0x94000000
+
+example :
+    ((reach (arm.arch (image paired)) [] none 16 0
+      (tidy (arm.arch (image paired)) {sp := depth}) {} 0).map
+      fun (p, _, f, _) => (p, f.wrote.contains (depth + 32, 8), f.wrote.contains (depth + 40, 8))) =
+      some (4, true, true) := by
+  decide +kernel
+example :
+    ((reach (arm.arch (image overwritten)) [] none 16 0
+      (tidy (arm.arch (image overwritten)) {sp := depth}) {} 0).map
+      fun (p, _, f, _) => (p, f.frame.isEmpty, f.wrote.contains (depth + 16, 8))) =
+      some (12, true, true) := by
+  decide +kernel
