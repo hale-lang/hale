@@ -3539,6 +3539,31 @@ functions reject copies beyond that distance even if earlier blocks
 supplied enough bytes. An invalid distance reports `Distance` before
 checking for room to emit the next byte. An earlier `Full` still wins.
 
+With `--lean-derive`, a structural projection can carry a
+`payload_size` observation for a tagged result with exactly one
+field of the input sequence type and only word fields otherwise.
+The zero-based `tag` and `field` select that field. Its value is
+`some ys` even for an empty sequence. Every other variant projects
+to `none`. The full refinement still compares the original variants
+and all their fields.
+
+With `minimum_overhead = k`, the theorem `c_N_payload_size` proves
+`span(ys) + k ≤ span(xs)` whenever the projection returns `some ys`
+on input `xs`. Here `span` counts nonterminal constructors in the
+natural numbers. The compiler checks shorter input shapes with
+arbitrary words and proves the bound by induction over the recursive
+reader and its fold. In `header.hl`, `k = 5` accounts for the flag
+and four trailer bytes, including entry with the first byte already
+supplied. The bound does not imply successful parsing.
+
+A projection with `preserves_input = true` instead proves that the
+result projects to `some xs` for every input. Both forms cover the
+reference and every source execution of every group member. Ingestion
+checks the projection on every constructor and the corresponding
+theorem type. This evidence has model scope. It supplies no linked
+entry, byte range, physical store or allocation guarantee. If the observation cannot
+be proved, independent refinement evidence remains available.
+
 `tests/lean/verification/block_sequence.hl` compares the block loop at
 arbitrary fuel and unread tape with a traversal that appends action
 lists. It also checks the packed entry that supplies both arguments
