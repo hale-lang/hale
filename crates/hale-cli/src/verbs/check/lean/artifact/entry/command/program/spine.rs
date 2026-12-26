@@ -2,6 +2,7 @@
 //! main nor a closed source request is required or used as a premise.
 mod accumulator;
 mod builder;
+mod component;
 mod lookup;
 mod machine;
 use super::*;
@@ -223,7 +224,8 @@ pub(in super::super::super) fn emit(
     text: &mut String,
     entries: &mut Vec<serde_json::Value>,
     bindings: &mut Vec<serde_json::Value>,
-) {
+) -> Vec<serde_json::Value> {
+    let mut helpers = Vec::new();
     for t in theorems {
         let n = t.ordinal;
         let Some(ClaimIr::Proof(q)) = table.rows.iter().find(|r| r.ordinal == n).map(|r| &r.law)
@@ -239,6 +241,7 @@ pub(in super::super::super) fn emit(
         let [Evidence::Structural(proof)] = evidence.as_slice() else {
             continue;
         };
+        component::emit(n, proof, bytes, text, &mut helpers);
         let program = proof.program;
         let k = proof.family;
         let reference = proof.spec.1;
@@ -542,4 +545,5 @@ theorem {root} (x : D{k}){bind} :
             bindings.push(binding);
         }
     }
+    helpers
 }

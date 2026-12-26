@@ -1342,16 +1342,7 @@ fn composed_roster_checks_even_the_unobserved_team_member() {
     );
 }
 
-// Exercise the scalar reader directly, independently of which laws
-// the emitter can compose. Reuse the checked history package's reader
-// on a second, unmodified program with two recursive registers.
-fn check_scalar_query(pkg: &Path) {
-    let dir = window_modules("wasm-scalar-query");
-    fs::copy(
-        repo().join("tests/lean/verification/sliding_window.hl"),
-        dir.join("main.hl"),
-    )
-    .unwrap();
+fn build_window(dir: &Path) -> String {
     let (code, out, err) = run(
         &[
             "build",
@@ -1362,9 +1353,35 @@ fn check_scalar_query(pkg: &Path) {
             "-o",
             "app.wasm",
         ],
-        &dir,
+        dir,
     );
     assert_eq!(code, 0, "{out} {err}");
+    // Use the compiler's own import identity for the private checksum
+    // helper. Its three i64 words have no constructor field before them.
+    let Ok((_, _, _, renames, _, _, _)) = hale_frontend::frontend::collect_checkable(
+        &dir.join("main.hl"),
+        &hale_frontend::source::Disk,
+    ) else {
+        panic!("the sliding window must load");
+    };
+    let (_, symbol) = renames
+        .into_iter()
+        .find(|(path, _)| path.join("::") == "wire::bStep")
+        .expect("imported checksum helper");
+    symbol
+}
+
+// Exercise the scalar reader directly, independently of which laws
+// the emitter can compose. Reuse the checked history package's reader
+// on a second, unmodified program with two recursive registers.
+fn check_scalar_query(pkg: &Path) {
+    let dir = window_modules("wasm-scalar-query");
+    fs::copy(
+        repo().join("tests/lean/verification/sliding_window.hl"),
+        dir.join("main.hl"),
+    )
+    .unwrap();
+    let symbol = build_window(&dir);
     let path = dir.join("app.wasm");
     let bytes = fs::read(&path).unwrap();
     // Change only the source of the second recursive argument, so it
@@ -1389,18 +1406,6 @@ fn check_scalar_query(pkg: &Path) {
     );
     fs::rename(&path, dir.join("child.wasm")).unwrap();
 
-    // Use the compiler's own import identity for the private checksum
-    // helper. Its three i64 words have no constructor field before them.
-    let Ok((_, _, _, renames, _, _, _)) = hale_frontend::frontend::collect_checkable(
-        &dir.join("main.hl"),
-        &hale_frontend::source::Disk,
-    ) else {
-        panic!("the sliding window must load");
-    };
-    let (_, symbol) = renames
-        .into_iter()
-        .find(|(path, _)| path.join("::") == "wire::bStep")
-        .expect("imported checksum helper");
     let operations = [
         0x20, 3, 0x42, 0xff, 1, 0x83, 0x20, 2, 0x7c, 0x42, 0xf1, 0xff, 3, 0x81, 0x20, 1, 0x7c,
         0x42, 0xf1, 0xff, 3, 0x81,
@@ -1468,6 +1473,61 @@ def main (args : List String) : IO Unit := do
         String::from_utf8_lossy(&result.stdout),
         String::from_utf8_lossy(&result.stderr)
     );
+}
+
+#[test]
+fn retained_words_do_not_promote_the_stream_caller() {
+    if !available() {
+        return;
+    }
+    // Exercise the constructor-returning command profile on the same
+    // decoder equations. The full assertion suite is a different command.
+    let dir = window_modules("wasm-retained-words");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/sliding_window.hl")).unwrap();
+    let (definitions, _) = src.split_once("fn main()").unwrap();
+    fs::write(
+        dir.join("main.hl"),
+        format!(
+            "{definitions}fn main() {{
+    let end = Octets {{ node: Item::End }};
+    println(status(inflateSinglePass(put(136, end), 2)));
+}}
+"
+        ),
+    )
+    .unwrap();
+    let symbol = build_window(&dir);
+    execute(&dir, 2, 0);
+    // Projection proposes the three arbitrary words of the real helper
+    // but the outer worker has no execution proof yet.
+    let (code, out, err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--lean-derive",
+            "--target",
+            "wasm32",
+            "--lean-artifact",
+            "app.wasm",
+            "--lean",
+            "pkg",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    let helper = a["word_helpers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["ordinal"] == 14 && h["symbol"] == symbol)
+        .unwrap();
+    assert_eq!(helper["arity"], 3);
+    assert!(a["coverage"]["model_only_ordinals"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!(14)));
 }
 
 #[test]
@@ -1786,6 +1846,76 @@ fn scalar_query_checks_the_producers_argument_and_each_recurring_word() {
     assert_ne!(code, 0, "{out} {err}");
     assert!(
         format!("{out}{err}").contains("could not verify the linked query"),
+        "{out} {err}"
+    );
+}
+
+#[test]
+fn word_helper_preserves_its_own_claim_and_leaves_the_caller_open() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("paused_journal.hl", "wasm-journal-helper");
+    // A second ordinary claim retains this calibration entry. Its two
+    // words are independent of the record path the command exercises.
+    let file = dir.join("main.hl");
+    let src = fs::read_to_string(&file)
+        .unwrap()
+        .replace("fn record(", "fn measure(value: Int, mode: Int) -> Int { return value * 3 + mode; }\nfn record(")
+        .replace("record(mode, x, old)", "record(mode, measure(x, mode), old)")
+        .replace("Line::Note(x + 1, old)", "Line::Note((x * 3 + mode) + 1, old)")
+        .replace("claims { readings:", "group meters = { measure };\nclaims { calibration: require ensures(all meters, result == mode + value * 3); readings:");
+    fs::write(file, src).unwrap();
+    build(&dir);
+    execute(&dir, 40, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["word_helpers"].as_array().unwrap().len(), 1);
+    let helper = &a["word_helpers"][0];
+    assert_eq!(helper["symbol"], "measure");
+    assert_eq!(helper["arity"], 2);
+    assert_eq!(helper["ordinal"], 1);
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([1]));
+    assert_eq!(a["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(a["bindings"].as_array().unwrap().len(), 1);
+    assert_eq!(a["bindings"][0]["ordinal"], 0);
+    audit_results(&dir, "app.wasm", &m, "checked", None);
+    for (field, bad) in [
+        ("arity", serde_json::json!(1)),
+        ("symbol", serde_json::json!("record")),
+        ("structural_worker", helper["structural_member"].clone()),
+    ] {
+        let mut wrong = m.clone();
+        wrong["artifact"]["word_helpers"][0][field] = bad;
+        audit_results(
+            &dir,
+            "app.wasm",
+            &wrong,
+            field,
+            Some("structural word helper mismatch"),
+        );
+    }
+    let mut promoted = m.clone();
+    promoted["artifact"]["bindings"][0]["theorem"] = helper["word_execution"].clone();
+    audit_results(&dir, "app.wasm", &promoted, "promoted", Some("word helper"));
+
+    // Only the separate private entry changes. The inlined recorder
+    // still prints 40, but the retained entry can no longer replay.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(
+        &dir,
+        &bytes,
+        &[0x20, 1, 0x42, 3, 0x7e, 0x20, 2, 0x7c, 0x0b],
+        6,
+        1,
+    );
+    execute(&dir, 40, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("Artifact.lean"),
         "{out} {err}"
     );
 }

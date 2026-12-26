@@ -147,6 +147,7 @@ hale verify tests/lean/verification/overlap_codec.hl --lean target/overlap --lea
 - **Codec induction, staged builders & backward lemma synthesis (`zlib.hl`, `dynamic_block.hl`, `sliding_window.hl`, `overlap_codec.hl`):**
   - `ordered_` (`Nat.repeat` prefix equations in `repeat_runs.hl`), bit-window conditionals (`block_choices.hl`, `report_policy.hl`), tail-preserving builder equations (`fixed_end.hl`, `labels.hl`), strict input-cursor descent (`block_budget.hl`), and counter-indexed `region_` bit-accumulator bounds (`fixed_block.hl`, `stored_ranges.hl`).
   - With `--lean-derive`, `structural_projections[].closure` chains proved `refines` equations forward (`packet_formats.hl`, `scalar_agreement.hl`) and decomposes multi-stage round trips backward into missing intermediate lemmas without requiring bridge claims in `.hl` source (`ledger_stages.hl`, `sensor_pipeline.hl`, `zlib.hl`, `sliding_window.hl`, `overlap_codec.hl`). Search is deterministic and bounded (up to 32 pairs, 16 match attempts, 8 substitutions, cycle-checked).
+  - In `sliding_window.hl`, `Makes` in `c_14_projection` carries the original window through every recursive call from `checkedWindowed` to `streamCheckedWindow`. A zero window implies an empty history, even after a copy.
 - **Output capacity & caller byte buffers (`stored.hl`, `ledger_bytes.hl`, `plan_ranges.hl`, `sliding_window.hl`):** Bounded stream decoders receive independent element-count theorems (`c_N_capacity` / `c_N_capacity_argK`), memory-adapter contracts (`c_N_capacity_buffer` -> `HaleIR.Structural.Output.publish` under non-wrapping caller span and `Exact` byte bounds), and—when `--lean-derive` proves every emitted element fits `0..=255` (while preserving wider terminal status codes)—unconditional `c_N_capacity_bytes` (`HaleIR.Structural.Output.Ready`, audited as `sequence_bound.word_fit`).
 
 ### Sampled Rendering, Multi-Worker Crews, and Quantized Array Pipelines (Applications 4 & 5)
@@ -199,6 +200,8 @@ every child call. It covers the signed position checks, the low twelve
 bits of a reading and the −1 result for an invalid position. It assumes
 the copy stays live and immutable until the query finishes. The two
 entry proofs leave the caller's choice of entries open.
+
+For a retained helper such as `bStep(b, a, x)`, look under `artifact.word_helpers`. Its `word_execution` theorem checks both signed remainders for arbitrary words, including negative inputs. A separate decoder binding must show that the worker supplies the right words.
 
 ```sh
 # Check linked native and Wasm artifacts end to end

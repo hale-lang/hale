@@ -3739,6 +3739,25 @@ command's output follows. The projection inventory is stored in
 `structural_projections`. It records the request indices within
 this package and the resolved function names.
 
+With `--lean-derive`, this projection can also establish an invariant
+at every reachable invocation of a recursive worker. The entry must
+pass a caller word and a nullary constructor for one additional data
+argument. Every self call must preserve that word and obtain its new
+state from a helper that returns the same constructor when the word
+equals a fixed literal. Discovery inspects all arms, including nested
+arguments. A missing or inconsistent reset leaves the ordinary return
+projection intact.
+
+`HaleIR.Structural.AtCalls` pairs a `Runs` derivation with a property
+of every request reachable by `HaleIR.Structural.Makes`. It follows
+calls inside helpers and uses result uniqueness to pass the actual
+value to each continuation. The generated conjunct of
+`c_N_projection` states that every worker call reached from the member
+has the original word and, when that word equals the literal, the
+initial constructor. Other word values impose no restriction on
+the carried data. The conclusion is about source execution. A target
+binding still needs to check the corresponding frame and transitions.
+
 The structural program's optional `command` records the arguments of
 the equality assertions and the final signed print in an ordinary
 free `main`. Each `Value::Apply` uses the program's function table.
@@ -7419,6 +7438,32 @@ the copy and the resulting observation against every declared member.
 All words use the existing 64-bit semantics. The entry assumptions for
 live immutable values and successful allocation still apply. Selection
 and argument setup by a caller are separate obligations.
+
+A structural worker with a proved call invariant can have a retained
+word helper even when its whole frame cannot yet be read. The optional
+`artifact.word_helpers` array inventories these proofs separately.
+`ordinal`, `structural_member`, `structural_worker` and `structural_helper`
+identify a projection and a direct helper call in its worker. `arity`
+counts only the ordered word parameters, excluding the arena. The
+supported source expressions use word arguments, literals, addition,
+subtraction, multiplication, bitwise AND, signed remainder by a positive
+literal and calls to helpers in this fragment.
+
+The `word_execution` root checks both directions of the correspondence
+between a result of the source `Runs` judgment and the scalar result
+of `act` on `readWords` for the same arguments. The reader resolves
+the actual symbol and signature. A remainder appends one temporary
+after the initial arguments or earlier temporaries. Each instruction
+therefore reads exactly the operand positions that its own plan uses.
+Ingestion checks the source projection, direct call evidence, symbol,
+signature, metadata and full result proposition in the owning package.
+
+The guarantee assumes a validated module with faithful private names,
+a live arena, sufficient resources and successful noninterfering scratch
+operations. No source call site is credited by this inventory. A claim
+about the worker still needs independent evidence of its linked calls,
+arguments, state changes and result. A separate claim on the helper
+itself keeps its own entry and binding.
 
 A Wasm32 `initialized-recursive-image` binding uses the same frame
 interpretation and assumptions for a retained recursive worker. The

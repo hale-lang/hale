@@ -417,6 +417,8 @@ pub struct Proof<'a> {
     pub order: Vec<usize>,
     pub capacity: Option<Capacity>,
     pub bytes: Option<range::Plan>,
+    /// Additional execution invariants discovered only by opted-in search.
+    pub state_guards: Vec<(usize, spine::StateGuard)>,
 }
 
 /// A position in the result type contributing one element to its
@@ -771,6 +773,7 @@ pub(super) fn try_refinement<'a>(
         order: vec![],
         capacity: None,
         bytes: None,
+        state_guards: vec![],
     };
     Some((|| {
         use Refusal::{Invalid, Missing};
@@ -822,6 +825,11 @@ pub(super) fn try_refinement<'a>(
         proof.capacity = Capacity::discover(ir, spec);
         if batch.search {
             proof.bytes = range::discover(&proof);
+            for &(_, member, _) in &proof.entries {
+                if let Some(guard) = spine::state_guard(ir, member) {
+                    proof.state_guards.push((member, guard));
+                }
+            }
         }
         Ok(Evidence::Structural(Box::new(proof)))
     })())

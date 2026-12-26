@@ -1,5 +1,6 @@
 //! Check universal structural bindings against the imported group.
 //! A projection, copy theorem or closed command cannot occupy a member slot.
+mod word;
 use super::{ordinal, rows, theorem, BTreeMap, Decl, Value};
 use crate::verbs::lean_evidence::{label, lean_list};
 use std::fmt::Write;
@@ -17,7 +18,7 @@ fn initial_words(args: &[Value]) -> Result<Vec<String>, String> {
 pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, String> {
     let a = &m["artifact"];
     let mut groups = BTreeMap::new();
-    let mut tests = String::new();
+    let mut tests = word::checks(m, ds)?;
     for row in a["bindings"].as_array().into_iter().flatten() {
         let id = ordinal(row)?;
         let claim = format!("c_{id}");
@@ -585,7 +586,7 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.{relation} ({subject} x){state} ({ou
         .unwrap();
     }
     if groups.is_empty() {
-        return Ok(String::new());
+        return Ok(tests);
     }
     let mut out = include_str!("../../../../../../lean/Verification/CheckMap.lean").to_owned();
     for (id, (reference, width, members)) in groups {

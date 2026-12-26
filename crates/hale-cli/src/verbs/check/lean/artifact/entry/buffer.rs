@@ -7,7 +7,7 @@
 //! What the readers are known not to follow is listed as open with the
 //! reason. Anything else they do not follow is refused by Lean.
 pub(super) mod wasm;
-pub(super) use wasm::carries_register;
+pub(super) use wasm::{carries_register, word_signature};
 
 use super::*;
 use crate::verbs::buffer_reports;
