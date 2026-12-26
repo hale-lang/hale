@@ -751,10 +751,7 @@ fn history_and_scores_do_not_replace_the_charged_word() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn two_decoders_share_one_output_and_terminal_contract() {
-    let dir = scratch("m3-decoder-contract");
-    copy_deflate(&dir);
+fn decoder_programs() -> [String; 7] {
     let src = fs::read_to_string(repo().join("tests/lean/verification/sliding_window.hl")).unwrap();
     let (base, _) = src.split_once("fn main()").unwrap();
     // Exercise both call paths and keep all existing claims. The direct
@@ -778,6 +775,101 @@ fn main() {{
 }}
 "#
     );
+
+    // Agreement with the original reference can hide a shared parser
+    // defect. Keep every earlier claim and give both decoders another
+    // reference with an independent trailer and window calculation.
+    let parser =
+        fs::read_to_string(repo().join("tests/lean/verification/trailer_reader.hl")).unwrap();
+    let (_, parser) = parser.split_once("};").unwrap();
+    let (parser, _) = parser.split_once("fn main()").unwrap();
+    let (base, main) = src.split_once("fn main()").unwrap();
+    let base = base.replacen(
+        "    inflate,",
+        "    inflate,\n    split,\n    tabulatedWindow,",
+        1,
+    );
+    let joined = format!(
+        r#"{base}{parser}
+fn independentFrame(xs: Octets, n: Int) -> Output {{
+    return limit(payloadSpec(inspectFrame(xs, 0, 0)), n);
+}}
+claims {{ fullyParsed: require refines(all decoders, independentFrame); }}
+fn main(){main}"#
+    );
+
+    // Keep the two actual readers and every earlier comparison. In
+    // particular the two Frame references must not share inspection.
+    let independent = deflate_entry("inspection");
+    let (observations, _) = independent.split_once("fn payloadSpec(").unwrap();
+    let (base, main) = joined.split_once("fn main()").unwrap();
+    let combined = format!(
+        "{base}{observations}
+fn checkedDecode(xs: Octets, n: Int) -> Output {{
+    return limit(reportedPayload(inspectFrame(xs, 0, 0)), n);
+}}
+claims {{ delivered: require refines(all decoders, checkedDecode); }}
+fn main(){main}"
+    );
+
+    // Independently unpack the eight bit positions and append complete
+    // blocks before inspection. Keep earlier laws, including the ones
+    // about window retention, on this same application model.
+    let seq = deflate_entry("block_sequence");
+    let (seq, _) = seq.split_once("fn main()").unwrap();
+    let seq = seq.replace(
+        "sequence(bits(xs), bits(xs))",
+        "sequence(singles(xs), singles(xs))",
+    );
+    let bits = deflate_entry("bit_order");
+    let (bits, _) = bits.split_once("fn main()").unwrap();
+    let (early, late) = combined.split_once("fn reportedPayload(").unwrap();
+    let early = early.replacen(
+        "    Item,",
+        "    Item, Tape, Bit, bit, bits, one, finalBit, blocks, joinBlocks, suffix,",
+        1,
+    );
+    let body = late.replacen("framedBlock(body)", "packedSequence(body)", 1);
+    assert_ne!(late, body);
+    let layered = format!("{early}{seq}{bits}fn reportedPayload({body}");
+
+    // 256 and 8 agree modulo 31 for the initialized octet. They
+    // cannot justify masking an arbitrary signed carry on entry.
+    let weighted = layered.replace(
+        "((cmf << 8) | (x & 255)) % 31",
+        "((cmf & 255) * 8 + (x & 255)) % 31",
+    );
+    assert_ne!(weighted, layered);
+
+    // The invalid statement is a negative control, never required
+    // input for the proof of a valid initialized call.
+    let caller = weighted.replace(
+        "claims { header: require refines(all frames, inspectFrame); }",
+        "",
+    );
+
+    // Also choose the parser without calling the implementation's
+    // three-bit dispatcher. The new law must reach both readers.
+    let opening = deflate_entry("block_opening");
+    let (opening, _) = opening.split_once("fn main()").unwrap();
+    let (prefix, body) = caller.split_once("fn sequence(").unwrap();
+    let prefix = prefix.replacen(
+        "blocks, joinBlocks, suffix,",
+        "blocks, joinBlocks, suffix, parse, endBody, storedBlock, header, offset,",
+        1,
+    );
+    let (body, rest) = body.split_once("fn packedSequence(").unwrap();
+    let sequence = body.replace("one(xs)", "opening(xs)");
+    assert_ne!(sequence, body);
+    let routed = format!("{prefix}{opening}fn sequence({sequence}fn packedSequence({rest}");
+    [src, joined, combined, layered, weighted, caller, routed]
+}
+
+#[test]
+fn two_decoders_share_one_output_and_terminal_contract() {
+    let dir = scratch("m3-decoder-contract");
+    copy_deflate(&dir);
+    let [src, joined, combined, layered, weighted, caller, routed] = decoder_programs();
     let manifest = project(&dir, &src, true, 23, &(0..23).collect::<Vec<_>>());
     assert_eq!(manifest["theorems"][21]["name"], "sameFrame");
     assert_eq!(manifest["theorems"][22]["name"], "sameDecoder");
@@ -832,28 +924,6 @@ fn main() {{
     assert_ne!(src, changed);
     let mismatch = project(&dir, &changed, true, 23, &(0..19).collect::<Vec<_>>());
     assert_eq!(mismatch["theorems"][18]["name"], "boundedFrame");
-
-    // Agreement with the original reference can hide a shared parser
-    // defect. Keep every earlier claim and give both decoders another
-    // reference with an independent trailer and window calculation.
-    let parser =
-        fs::read_to_string(repo().join("tests/lean/verification/trailer_reader.hl")).unwrap();
-    let (_, parser) = parser.split_once("};").unwrap();
-    let (parser, _) = parser.split_once("fn main()").unwrap();
-    let (base, main) = src.split_once("fn main()").unwrap();
-    let base = base.replacen(
-        "    inflate,",
-        "    inflate,\n    split,\n    tabulatedWindow,",
-        1,
-    );
-    let joined = format!(
-        r#"{base}{parser}
-fn independentFrame(xs: Octets, n: Int) -> Output {{
-    return limit(payloadSpec(inspectFrame(xs, 0, 0)), n);
-}}
-claims {{ fullyParsed: require refines(all decoders, independentFrame); }}
-fn main(){main}"#
-    );
     let all = project(&dir, &joined, true, 26, &(0..26).collect::<Vec<_>>());
     assert_eq!(all["theorems"][25]["name"], "fullyParsed");
     assert!(all["sequence_bounds"].as_array().unwrap().iter().any(|b| {
@@ -874,20 +944,6 @@ fn main(){main}"#
     // A shifted table index changes a genuinely reachable argument.
     let bad = scoped.replace("tabulatedWindow(cmf)", "tabulatedWindow(cmf + 16)");
     project(&dir, &bad, true, 26, &(0..24).collect::<Vec<_>>());
-
-    // Keep the two actual readers and every earlier comparison. In
-    // particular the two Frame references must not share inspection.
-    let independent = deflate_entry("inspection");
-    let (observations, _) = independent.split_once("fn payloadSpec(").unwrap();
-    let (base, main) = joined.split_once("fn main()").unwrap();
-    let combined = format!(
-        "{base}{observations}
-fn checkedDecode(xs: Octets, n: Int) -> Output {{
-    return limit(reportedPayload(inspectFrame(xs, 0, 0)), n);
-}}
-claims {{ delivered: require refines(all decoders, checkedDecode); }}
-fn main(){main}"
-    );
     let m = project(&dir, &combined, true, 30, &(0..30).collect::<Vec<_>>());
     assert_eq!(m["theorems"][29]["name"], "delivered");
     assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
@@ -901,26 +957,6 @@ fn main(){main}"
     assert_ne!(wrong, combined);
     let retained: Vec<_> = (0..26).chain([27]).collect();
     project(&dir, &wrong, true, 30, &retained);
-    // Independently unpack the eight bit positions and append complete
-    // blocks before inspection. Keep earlier laws, including the ones
-    // about window retention, on this same application model.
-    let seq = deflate_entry("block_sequence");
-    let (seq, _) = seq.split_once("fn main()").unwrap();
-    let seq = seq.replace(
-        "sequence(bits(xs), bits(xs))",
-        "sequence(singles(xs), singles(xs))",
-    );
-    let bits = deflate_entry("bit_order");
-    let (bits, _) = bits.split_once("fn main()").unwrap();
-    let (early, late) = combined.split_once("fn reportedPayload(").unwrap();
-    let early = early.replacen(
-        "    Item,",
-        "    Item, Tape, Bit, bit, bits, one, finalBit, blocks, joinBlocks, suffix,",
-        1,
-    );
-    let body = late.replacen("framedBlock(body)", "packedSequence(body)", 1);
-    assert_ne!(late, body);
-    let layered = format!("{early}{seq}{bits}fn reportedPayload({body}");
     let m = project(&dir, &layered, true, 36, &(0..36).collect::<Vec<_>>());
     assert_eq!(m["theorems"][35]["name"], "delivered");
     assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
@@ -932,14 +968,6 @@ fn main(){main}"
     assert_ne!(bad, layered);
     let keep: Vec<_> = (0..28).chain(29..=32).collect();
     project(&dir, &bad, true, 36, &keep);
-
-    // 256 and 8 agree modulo 31 for the initialized octet. They
-    // cannot justify masking an arbitrary signed carry on entry.
-    let weighted = layered.replace(
-        "((cmf << 8) | (x & 255)) % 31",
-        "((cmf & 255) * 8 + (x & 255)) % 31",
-    );
-    assert_ne!(weighted, layered);
     let keep: Vec<_> = (0..24).chain(25..36).collect();
     let m = project(&dir, &weighted, true, 36, &keep);
     assert_eq!(m["not_emitted"][0]["name"], "header");
@@ -951,13 +979,6 @@ fn main(){main}"
                 && b["word_fit"]["theorem"] == format!("c_{i}_capacity_bytes")
         }));
     }
-
-    // The invalid statement is a negative control, never required
-    // input for the proof of a valid initialized call.
-    let caller = weighted.replace(
-        "claims { header: require refines(all frames, inspectFrame); }",
-        "",
-    );
     let clean = project(&dir, &caller, true, 35, &(0..35).collect::<Vec<_>>());
     assert_eq!(clean["theorems"][34]["name"], "delivered");
     assert!(clean["sequence_bounds"]
@@ -965,21 +986,6 @@ fn main(){main}"
         .unwrap()
         .iter()
         .any(|b| { b["ordinal"] == 34 && b["word_fit"]["theorem"] == "c_34_capacity_bytes" }));
-
-    // Also choose the parser without calling the implementation's
-    // three-bit dispatcher. The new law must reach both readers.
-    let opening = deflate_entry("block_opening");
-    let (opening, _) = opening.split_once("fn main()").unwrap();
-    let (prefix, body) = caller.split_once("fn sequence(").unwrap();
-    let prefix = prefix.replacen(
-        "blocks, joinBlocks, suffix,",
-        "blocks, joinBlocks, suffix, parse, endBody, storedBlock, header, offset,",
-        1,
-    );
-    let (body, rest) = body.split_once("fn packedSequence(").unwrap();
-    let sequence = body.replace("one(xs)", "opening(xs)");
-    assert_ne!(sequence, body);
-    let routed = format!("{prefix}{opening}fn sequence({sequence}fn packedSequence({rest}");
     let m = project(&dir, &routed, true, 36, &(0..36).collect::<Vec<_>>());
     assert_eq!(m["theorems"][27]["name"], "openingLaw");
     assert!(m["sequence_bounds"]
@@ -2162,5 +2168,85 @@ fn main() {
         assert_ne!(src, bad);
         project(&dir, &bad, true, 4, &[0, 1]);
     }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn one_writer_round_trips_through_both_readers_with_all_decoder_laws() {
+    let dir = scratch("m3-framed-writer");
+    copy_deflate(&dir);
+    let [.., routed] = decoder_programs();
+    let (base, _) = routed.split_once("fn main()").unwrap();
+    let base = base
+        .replace("group unpacked =", "group extractors =")
+        .replace("all unpacked,", "all extractors,")
+        .replace("    totalBytes\n};",
+            "    totalBytes, padded, unpacked, relative, tokens, restored, payload, observed, openFrame, contents, stamped, original, compress, exchange\n};");
+    let zlib = deflate_entry("zlib");
+    let (writer, _) = zlib.split_once("group clipped").unwrap();
+    let src = format!(
+        r#"{base}{writer}claims {{ stamp: require refines(all sums, original); }}
+fn replayStream(xs: Octets, n: Int) -> Output {{
+    return inflateSinglePass(compress(xs), n);
+}}
+group restoredStreams = {{ exchange, replayStream }};
+claims {{ roundtrip: require refines(all restoredStreams, observed); }}
+fn main() {{
+    let input = put(0, put(255, put(144, put(7, Octets {{ }}))));
+    std::test::assert(totalBytes(replayStream(input, 4)) == 406, "complete checksum");
+    std::test::assert(status(replayStream(input, 3)) == 5, "room");
+}}
+"#
+    );
+    let all = (0..42).collect::<Vec<_>>();
+    let m = project(&dir, &src, true, 42, &all);
+    assert_eq!(m["theorems"][41]["name"], "roundtrip");
+    assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+        b["ordinal"] == 41
+            && b["argument"] == 1
+            && b["word_fit"]["theorem"] == "c_41_capacity_bytes"
+    }));
+    // Move all laws together and put the dependent claim first.
+    let mut rows = Vec::new();
+    let mut body = String::new();
+    let mut rest = src.as_str();
+    while let Some((prefix, tail)) = rest.split_once("claims {") {
+        body.push_str(prefix);
+        let (claims, suffix) = tail.split_once('}').unwrap();
+        rows.extend(claims.split(';').map(str::trim).filter(|s| !s.is_empty()));
+        rest = suffix;
+    }
+    body.push_str(rest);
+    rows.reverse();
+    let reversed = body.replace(
+        "fn main()",
+        &format!("claims {{\n    {};\n}}\nfn main()", rows.join(";\n    ")),
+    );
+    let m = project(&dir, &reversed, true, 42, &all);
+    assert_eq!(m["theorems"][0]["name"], "roundtrip");
+    // First change only the second caller, then only the shared writer.
+    // All decoder laws and five local writer equations still hold.
+    let reject = |source: &str| {
+        let m = project(&dir, source, true, 42, &all[..41]);
+        assert_eq!(m["not_emitted"][0]["name"], "roundtrip");
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        assert!(!proof.contains("theorem c_41 :"));
+    };
+    let extra = src.replace(
+        "inflateSinglePass(compress(xs), n);",
+        "inflateSinglePass(compress(xs), n + 1);",
+    );
+    assert_ne!(src, extra);
+    reject(&extra);
+    let path = dir.join("deflate/envelope.hl");
+    let original = fs::read_to_string(&path).unwrap();
+    let changed = original.replace(
+        "wrap(encode(xs), adler(xs, 1, 0))",
+        "wrap(encode(xs), adler(xs, 0, 0))",
+    );
+    assert_ne!(original, changed);
+    fs::write(path, changed).unwrap();
+    reject(&src);
     fs::remove_dir_all(dir).unwrap();
 }
