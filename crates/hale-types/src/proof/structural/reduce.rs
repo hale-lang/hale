@@ -4,6 +4,7 @@ use super::*;
 use Value::*;
 
 mod balance;
+pub mod count;
 mod guarded;
 mod masked;
 pub mod spine;

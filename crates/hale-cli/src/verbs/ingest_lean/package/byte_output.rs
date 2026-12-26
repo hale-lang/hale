@@ -27,8 +27,12 @@ pub(super) struct MapSize<'a> {
     pub reference: u64,
     pub members: Vec<u64>,
     pub arguments: u64,
-    stride: u64,
-    suffix: u64,
+    count: Count,
+}
+
+enum Count {
+    Fixed(u64, u64),
+    Aligned(u64),
 }
 
 pub(super) fn map_size(row: &Value, id: u64) -> Result<MapSize<'_>, String> {
@@ -44,16 +48,30 @@ pub(super) fn map_size(row: &Value, id: u64) -> Result<MapSize<'_>, String> {
         .map(|m| m.as_u64().ok_or("invalid map member"))
         .collect::<Result<Vec<_>, _>>()?;
     let arguments = number("arguments")?;
-    let stride = number("per_element")?;
-    let suffix = number("overhead")?;
+    let mut expected = json!({"theorem":format!("c_{id}_map_size"),"scope":"model",
+        "unit":"nonterminal_constructor","members":members,"reference":reference,
+        "arguments":arguments});
+    let count = if row.get("round_to").is_some() {
+        let width = number("round_to")?;
+        if width < 2 {
+            return Err("invalid alignment".into());
+        }
+        expected["round_to"] = width.into();
+        Count::Aligned(width)
+    } else {
+        let stride = number("per_element")?;
+        let suffix = number("overhead")?;
+        if stride == 0 {
+            return Err("zero map stride".into());
+        }
+        expected["per_element"] = stride.into();
+        expected["overhead"] = suffix.into();
+        Count::Fixed(stride, suffix)
+    };
     if members.is_empty()
         || members.iter().collect::<BTreeSet<_>>().len() != members.len()
         || !(1..=8).contains(&arguments)
-        || stride == 0
-        || row
-            != &json!({"theorem":format!("c_{id}_map_size"),"scope":"model",
-                "unit":"nonterminal_constructor","members":members,"reference":reference,
-                "arguments":arguments,"per_element":stride,"overhead":suffix})
+        || row != &expected
     {
         return Err(format!("invalid map size for claim {id}"));
     }
@@ -62,16 +80,26 @@ pub(super) fn map_size(row: &Value, id: u64) -> Result<MapSize<'_>, String> {
         reference,
         members,
         arguments,
-        stride,
-        suffix,
+        count,
     })
 }
 
 impl MapSize<'_> {
+    fn cells(&self, ns: &str, input: &str) -> String {
+        match self.count {
+            Count::Fixed(stride, suffix) => format!("{ns}.inputSpan {input} * {stride} + {suffix}"),
+            Count::Aligned(width) => format!(
+                "({ns}.inputSpan {input} + {}) / {width} * {width}",
+                width - 1
+            ),
+        }
+    }
+
     pub(super) fn result(&self, ns: &str, input: &str, args: &str) -> String {
         format!(
-            "{ns}.span ({ns}.f{} {args}) = {ns}.inputSpan {input} * {} + {}",
-            self.reference, self.stride, self.suffix
+            "{ns}.span ({ns}.f{} {args}) = {}",
+            self.reference,
+            self.cells(ns, input)
         )
     }
 
@@ -100,7 +128,7 @@ impl MapSize<'_> {
             .join(" ");
         let mut goal = self.result(ns, "x0", &args);
         for member in &self.members {
-            write!(goal," ∧ (∀ y, HaleIR.Structural.Runs {ns}.source (.call (.r{member} {args})) y → {ns}.span y = {ns}.inputSpan x0 * {} + {})",self.stride,self.suffix).unwrap();
+            write!(goal," ∧ (∀ y, HaleIR.Structural.Runs {ns}.source (.call (.r{member} {args})) y → {ns}.span y = {})",self.cells(ns,"x0")).unwrap();
         }
         writeln!(
             checks,
@@ -545,6 +573,7 @@ mod tests {
             ("byte_fit", json!(true)),
             ("arguments", json!(9)),
             ("per_element", json!(0)),
+            ("round_to", json!(3)),
             ("members", json!([])),
             ("members", json!([2, 2])),
             ("members", json!([2, 4])),

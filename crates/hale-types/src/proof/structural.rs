@@ -4,7 +4,8 @@ pub mod range;
 mod consumption;
 pub use consumption::Consumption;
 mod expansion;
-pub use expansion::{Expansion, MapSize, Segment};
+pub use expansion::{Expansion, Segment};
+pub use reduce::count::{MapCount, MapSize};
 pub use observation::Observation;
 mod project;
 pub(super) use project::project;
@@ -465,7 +466,7 @@ pub struct Proof<'a> {
     pub expansion: Option<Expansion>,
     /// Output bound inferred from the reader's input consumption.
     pub consumption: Option<Consumption>,
-    /// Exact nonterminal count for a fixed number of records per input.
+    /// Exact nonterminal count for a fixed expansion or an aligned sequence.
     pub map_size: Option<MapSize>,
 }
 

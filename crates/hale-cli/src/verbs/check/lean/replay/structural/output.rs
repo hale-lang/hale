@@ -1,6 +1,7 @@
 //! Project a lossless word stream only when every nonterminal is a
 //! single word with a tail. Other families retain their length proof.
 mod consumption;
+mod count;
 mod expansion;
 mod prefix;
 pub(in crate::verbs::check::lean) use prefix::prefix_lemma;
@@ -45,7 +46,7 @@ end {ns}"
 
 pub(super) fn emit(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
     if let Some(m) = &p.map_size {
-        expansion::mapped(out, ordinal, p, ns, m);
+        count::emit(out, ordinal, p, ns, m);
     }
     if let Some(r) = &p.consumption {
         consumption::emit(out, ordinal, p, ns, r);

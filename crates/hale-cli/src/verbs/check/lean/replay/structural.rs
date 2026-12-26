@@ -93,6 +93,17 @@ fn limiting_definitions(c: &Capacity) -> String {
     unfold
 }
 
+pub(in crate::verbs::check::lean) fn map_count(count: &hale_types::proof::structural::MapCount, n: &str) -> String {
+    use hale_types::proof::structural::MapCount;
+    match count {
+        MapCount::Fixed { stride, suffix } => format!("{n} * {stride} + {suffix}"),
+        MapCount::Aligned { phases } => {
+            let width = phases.len();
+            format!("({n} + {}) / {width} * {width}", width - 1)
+        }
+    }
+}
+
 fn span(out: &mut String, p: &Proof<'_>, k: usize, tails: &[Option<usize>], name: &str) {
     writeln!(out, "def {name} : D{k} → Nat").unwrap();
     for (tag, tail) in tails.iter().enumerate() {

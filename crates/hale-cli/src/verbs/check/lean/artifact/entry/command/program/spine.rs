@@ -562,7 +562,8 @@ pub(in super::super::super) fn emit(
             if let Some(m) = &proof.map_size {
                 let root = format!("c_{n}_map_size");
                 binding["map_size"] = json!(root);
-                limit = format!(" ∧\n    span (f{reference} x{args}) = inputSpan x * {} + {}", m.stride, m.suffix);
+                let count = replay::map_count(&m.count, "inputSpan x");
+                limit = format!(" ∧\n    span (f{reference} x{args}) = {count}");
                 establish = format!("  refine ⟨?_, ({root} x{args}).1⟩\n");
             }
             let comparison = match (&plan, &proof.observed_reader) {

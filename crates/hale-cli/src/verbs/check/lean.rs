@@ -3436,9 +3436,17 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                                     "reference": p.spec.1,
                                     "members": p.entries.iter().map(|(_,i,_)| i).collect::<Vec<_>>(),
                                     "arguments": p.program.functions[p.spec.1].inputs.len(),
-                                    "unit": "nonterminal_constructor", "scope": "model",
-                                    "per_element": m.stride, "overhead": m.suffix
+                                    "unit": "nonterminal_constructor", "scope": "model"
                                 });
+                                use hale_types::proof::structural::MapCount;
+                                let row = &mut projection["map_size"];
+                                match &m.count {
+                                    MapCount::Fixed { stride, suffix } => {
+                                        row["per_element"] = (*stride).into();
+                                        row["overhead"] = (*suffix).into();
+                                    }
+                                    MapCount::Aligned { phases } => row["round_to"] = phases.len().into(),
+                                }
                             }
                             if let Some(c) = &p.consumption {
                                 projection["reader_bound"] = serde_json::json!({

@@ -137,6 +137,79 @@ fn main() {}
 }
 
 #[test]
+fn aligned_counts_follow_the_initializer_and_every_terminal_phase() {
+    let dir = scratch("m3-jobs");
+    // The phase value is unrelated to the offset within the batch.
+    let src = r#"type Jobs { node: Item = Item::End; }
+type Item = enum { End, More(Int, Jobs) };
+fn blank(rest: Jobs) -> Jobs { return Jobs { node: Item::More(-1, rest) }; }
+fn fill(n: Int) -> Jobs {
+    return if n == 9 { Jobs { node: Item::End } } else {
+        if n == 10 { blank(blank(Jobs { node: Item::End })) }
+        else { blank(Jobs { node: Item::End }) }
+    };
+}
+fn batch(xs: Jobs, n: Int) -> Jobs {
+    return match xs.node {
+        Item::End -> fill(n),
+        Item::More(v, rest) -> Jobs { node: Item::More(v, batch(rest, if n == 11 { 9 } else { n + 1 })) },
+    };
+}
+fn dispatch(xs: Jobs) -> Jobs { return batch(xs, 9); }
+fn reference(xs: Jobs) -> Jobs { return batch(xs, 9); }
+group senders = { dispatch };
+claims { packets: require refines(all senders, reference); }
+fn main() {}
+"#;
+    let m = project(&dir, src, true, 1, &[0]);
+    let bound = &m["structural_projections"][0]["map_size"];
+    assert_eq!(bound["round_to"], 3);
+    assert!(bound.get("overhead").is_none());
+    check(&dir, src);
+    audit_clean(&dir, "pkg", "audit", 1);
+    if lake().is_some() {
+        // A different positive width is valid metadata in isolation.
+        // Change no declarations and require a fresh type comparison.
+        let mut wrong = m.clone();
+        wrong["structural_projections"][0]["map_size"]["round_to"] = json!(2);
+        fs::write(dir.join("pkg/MANIFEST.json"), wrong.to_string()).unwrap();
+        let (code, out, err) = run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "-o",
+                "wrong",
+            ],
+            &dir,
+        );
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(
+            format!("{out} {err}").contains("could not confirm capacity"),
+            "{out} {err}"
+        );
+        assert!(!dir.join("wrong/coverage.json").exists());
+    }
+    for changed in [
+        src.replace(
+            "blank(blank(Jobs { node: Item::End }))",
+            "blank(Jobs { node: Item::End })",
+        ),
+        src.replace("batch(xs, 9)", "batch(xs, 10)"),
+        src.replace("if n == 11 { 9 } else { n + 1 }", "n + 1"),
+    ] {
+        let unchanged = project(&dir, &changed, true, 1, &[0]);
+        assert!(unchanged["structural_projections"][0]
+            .get("map_size")
+            .is_none());
+    }
+    let wrong = src.replacen("batch(xs, 9)", "batch(xs, 10)", 1);
+    let rejected = project(&dir, &wrong, true, 1, &[]);
+    assert_eq!(rejected["not_emitted"][0]["verdict"], "violated");
+}
+
+#[test]
 fn rfc_tables_match_explicit_specification_and_packed_lookups_on_both_targets() {
     let dir = scratch("m3-rfc-tables");
     let src = format!("{}\n{}", deflate_library(), deflate_entry("rfc_tables"));
