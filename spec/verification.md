@@ -4320,6 +4320,14 @@ must agree after applying the checked callee equation. Replay unfolds
 the two callers at the matched constructor and uses the same universal
 equation under their guards and nested arguments.
 
+When a wrapper changes both a consumer and one argument, the
+compiler first proves that the consumers agree on the original
+arguments. It can then apply a separate equation to that argument
+under the second consumer. Both steps are checked independently.
+A second differing operand or a change to a nested argument blocks
+this decomposition. This also works when a caller and callee have
+different bounded sets of candidate comparisons.
+
 In `tests/lean/verification/unaligned_widths.hl` the changed width
 reader is used during header decoding, including in later blocks
 that start between octets. The result comparison includes every

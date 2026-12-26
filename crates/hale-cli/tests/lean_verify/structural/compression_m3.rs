@@ -4408,9 +4408,7 @@ fn unaligned_widths_keep_the_exact_suffix_guard_and_output_limit() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn journal_reuses_the_checked_guard_inside_a_recursive_argument() {
-    let dir = scratch("m3-journal-argument");
+fn guarded_journal() -> String {
     let (workers, _) = GROUPED_JOURNAL.split_once("group batches").unwrap();
     let callers = r#"fn live(xs: Feed, old: Feed, n: Int) -> Feed {
     return if n < 0 { old } else { ledger(xs, old, n) };
@@ -4441,7 +4439,13 @@ claims {
     allEntries: require refines(all batches, books);
 }
 "#;
-    let src = format!("{workers}{callers}fn main() {{}}\n");
+    format!("{workers}{callers}fn main() {{}}\n")
+}
+
+#[test]
+fn journal_reuses_the_checked_guard_inside_a_recursive_argument() {
+    let dir = scratch("m3-journal-argument");
+    let src = guarded_journal();
     project(&dir, &src, false, 3, &[]);
     let proof = check(&dir, &src);
     assert!(proof.contains("Aligned_"));
@@ -4474,5 +4478,68 @@ claims {
     let missing = src.replace("    interim: require refines(all routes, checked);", "");
     let m = project(&dir, &missing, true, 2, &[1]);
     assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn journal_checks_the_consumer_and_the_changed_operand_in_both_orders() {
+    let dir = scratch("m3-journal-consumer");
+    let src = before_main(
+        guarded_journal(),
+        r#"
+fn compact(xs: Feed, saved: Feed, n: Int) -> Feed {
+    return reconcile(xs, live(xs, saved, n), n);
+}
+fn sequence(xs: Feed, saved: Feed, n: Int) -> Feed {
+    return account(xs, checked(xs, saved, n), n);
+}
+group totals = { compact };
+claims { history: require refines(all totals, sequence); }
+"#,
+    );
+    // The four related comparisons must also work in a larger program.
+    // Keep the 34 others in a different family to exercise selection.
+    let names: Vec<_> = (0..34).map(|i| format!("archive{i}")).collect();
+    let mut counters = String::from(
+        "type Counter { digit: Digit = Digit::Stop; }\ntype Digit = enum { Stop, Tick(Counter) };\nfn observed(xs: Counter) -> Counter { return xs; }\n"
+    );
+    for name in &names {
+        counters.push_str(&format!(
+            "fn {name}(xs: Counter) -> Counter {{ return observed(xs); }}\n"
+        ));
+    }
+    counters.push_str(&format!(
+        "group alternatives = {{ {} }};\nclaims {{ archive: require refines(all alternatives, observed); }}\n",
+        names.join(", ")
+    ));
+    let first = format!("{counters}{src}");
+    let last = before_main(reverse_laws(&src), &counters);
+    project(&dir, &first, true, 5, &[0, 1, 2, 3, 4]);
+    check(&dir, &last);
+    audit_clean(&dir, "pkg", "audit", 5);
+    for replacement in [
+        "reconcile(saved, live(xs, saved, n), n)",
+        "reconcile(xs, live(saved, xs, n), n)",
+        "reconcile(xs, live(xs, saved, n), n + 1)",
+        "reconcile(xs, live(xs, saved, n + 1), n)",
+    ] {
+        let changed = src.replace("reconcile(xs, live(xs, saved, n), n)", replacement);
+        assert_ne!(src, changed);
+        let m = project(&dir, &changed, true, 4, &[0, 1, 2]);
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    }
+    for (law, kept) in [
+        (
+            "integrated: require refines(all runs, account);",
+            vec![0, 1],
+        ),
+        ("interim: require refines(all routes, checked);", vec![1]),
+    ] {
+        let changed = src.replace(law, "");
+        let m = project(&dir, &changed, true, 3, &kept);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], "uncertified");
+        }
+    }
     fs::remove_dir_all(dir).unwrap();
 }

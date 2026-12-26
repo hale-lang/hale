@@ -66,6 +66,41 @@ fn sites(ir: &Program, f: usize, g: usize) -> Option<Vec<Site<'_>>> {
     }
 }
 
+// Consecutive equalities for a changed consumer and one changed
+// operand. First compare the consumers with all original operands.
+// Then change the operand in the reference consumer. Every sibling
+// and every nested call argument must still match.
+fn paired_calls(ir: &Program, f: usize, g: usize) -> Option<Vec<Site<'_>>> {
+    let body = |i: usize| match &ir.functions[i].equations {
+        Ok(Equations::Return(Apply(h, xs))) => Some((*h, xs)),
+        _ => None,
+    };
+    let (a, xs) = body(f)?;
+    let (b, ys) = body(g)?;
+    if a == b || xs.len() != ys.len() || ir.functions[a].inputs != ir.functions[b].inputs {
+        return None;
+    }
+    let mut changes = xs.iter().zip(ys).enumerate().filter(|(_, (x, y))| x != y);
+    let (k, (x, y)) = changes.next()?;
+    if changes.next().is_some() {
+        return None;
+    }
+    let hole = ir.functions[f].inputs.len();
+    let mut operand = call(x, y, hole)?;
+    let mut fields = xs.clone();
+    fields[k] = operand.context;
+    operand.context = Apply(b, fields);
+    Some(vec![
+        Site {
+            entry: a,
+            reference: b,
+            args: xs,
+            context: Slot(hole),
+        },
+        operand,
+    ])
+}
+
 pub(super) fn shared_call(ir: &Program, target: usize, peer: usize) -> bool {
     sites(ir, target, peer).is_some_and(|ss| matches!(ss[0].context, Apply(..) | Slot(_)))
 }
@@ -88,7 +123,10 @@ impl<'a> Plan<'a> {
         expansions: &mut usize,
     ) -> Result<Option<Derivation>, ProofBudget> {
         let Some(batch) = local else {
-            return self.known(f, g, order);
+            return match self.known(f, g, order)? {
+                Some(proof) => Ok(Some(proof)),
+                None => self.aligned(f, g, order),
+            };
         };
         if *expansions >= MAX_USES {
             return Err(limit("closure_peer_expansions", MAX_USES, *expansions + 1));
@@ -134,10 +172,11 @@ impl<'a> Plan<'a> {
         // For a saturated caller, select only the declared comparisons
         // with this result and an exact differing call. Each such call
         // must still be proved from its own bounded selection.
+        let comparison = |peer| sites(ir, target, peer).or_else(|| paired_calls(ir, target, peer));
         let scoped;
         let candidates = if let Some(batch) = local {
             scoped = self.matching(batch, |a, b| {
-                b == spec && (a == target || sites(ir, target, a).is_some())
+                b == spec && (a == target || comparison(a).is_some())
             });
             &scoped[..scoped.len().min(MAX_PAIRS)]
         } else {
@@ -156,7 +195,7 @@ impl<'a> Plan<'a> {
             if peer == target {
                 continue;
             }
-            let Some(sites) = sites(ir, target, peer) else {
+            let Some(sites) = comparison(peer) else {
                 continue;
             };
             if !sites.iter().all(|s| {
