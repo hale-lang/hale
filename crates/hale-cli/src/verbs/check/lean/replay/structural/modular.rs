@@ -54,11 +54,27 @@ pub(super) fn emit(out: &mut String, family: usize, i: usize, proof: &Modular) -
         .map(|k| format!("x{k}.toNat < {m} → "))
         .collect::<String>();
     let names = (1..=n).map(|k| format!(" u{k}")).collect::<String>();
-    writeln!(
-        out,
-        "namespace {ns}\n{RESIDUE}\nprivate theorem invariantOn (x0 : D{family}) :"
-    )
-    .unwrap();
+    writeln!(out, "namespace {ns}\n{RESIDUE}").unwrap();
+    if let Some((actual, law)) = &proof.terminal {
+        let expected = proof.observe.expect("component observation");
+        route_rules(
+            out,
+            "observation",
+            std::slice::from_ref(law),
+            "first | exact result | simpa [HaleIR.eval] using result",
+        );
+        let params = (0..law.inputs)
+            .map(|k| format!(" w{k}"))
+            .collect::<String>();
+        writeln!(
+            out,
+            "private theorem pack : f{actual} = f{expected} := by
+  funext{params}
+  exact route_observation_0{params}"
+        )
+        .unwrap();
+    }
+    writeln!(out, "private theorem invariantOn (x0 : D{family}) :").unwrap();
     for h in &proof.summaries {
         writeln!(out, "    (f{h} x0).toNat < {m} ∧").unwrap();
     }
@@ -105,7 +121,13 @@ pub(super) fn emit(out: &mut String, family: usize, i: usize, proof: &Modular) -
             }
             writeln!(out, ") ?_").unwrap();
         }
-        let mut result = proof.observe.map(|h| format!("(rfl : f{h} = f{h})"));
+        let mut result = proof.observe.map(|h| {
+            if !tail && proof.terminal.is_some() {
+                "pack".to_owned()
+            } else {
+                format!("(rfl : f{h} = f{h})")
+            }
+        });
         for (x, y) in &case.components {
             let eq = format!(
                 "(Residue.same {} {} (by decide) (by decide) (by grind only))",

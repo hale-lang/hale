@@ -5,11 +5,13 @@ type Reading = enum { Done, Fault(Int), Tick(Int, Tape) };
 type Job { node: Ticket = Ticket::Void; }
 type Ticket = enum { Void, Book(Int, Tape) };
 
+fn display(m: Int) -> Int { return (m << 3) & 2040; }
+fn label(m: Int) -> Int { return (m & 255) << 3; }
 fn walk(xs: Tape, m: Int) -> Int {
     return match xs.node {
         Reading::Tick(x, t) -> walk(t, (m + (x & 15)) % 97),
-        Reading::Done -> m,
-        Reading::Fault(n) -> m,
+        Reading::Done -> display(m),
+        Reading::Fault(n) -> display(m),
     };
 }
 fn total(xs: Tape) -> Int {
@@ -19,13 +21,13 @@ fn total(xs: Tape) -> Int {
         Reading::Fault(n) -> 0,
     };
 }
-fn advance(xs: Tape, m: Int) -> Int { return (m + total(xs)) % 97; }
+fn advance(xs: Tape, m: Int) -> Int { return label((m + total(xs)) % 97); }
 fn meter(xs: Tape) -> Int { return walk(xs, 7); }
 fn closing(xs: Tape) -> Int { return advance(xs, 7); }
 fn settle(xs: Tape, m: Int, fee: Int) -> Int {
     return match xs.node {
         Reading::Tick(x, t) -> settle(t, (m + (x & 15)) % 97, fee),
-        Reading::Done -> m + fee,
+        Reading::Done -> display(m) + fee,
         Reading::Fault(n) -> n,
     };
 }
@@ -60,7 +62,7 @@ claims {
 fn main() {
     let done = Tape { };
     let xs = Tape { node: Reading::Tick(31, done) };
-    std::test::assert(charge(Job { node: Ticket::Book(3, xs) }) == 25, "balance");
+    std::test::assert(charge(Job { node: Ticket::Book(3, xs) }) == 179, "balance");
     let stop = Tape { node: Reading::Fault(510) };
     std::test::assert(charge(Job { node: Ticket::Book(3, stop) }) == 510, "fault");
 }

@@ -678,6 +678,9 @@ pub(super) fn multi(
             }
             let Some(proof) = discover(ir, cand.entry, cand.reference, &mut next_deps)
                 .ok()
+                .or_else(|| {
+                    modular::discover(ir, cand.entry, cand.reference, true).map(Derivation::Modular)
+                })
                 .or_else(|| offset::derive(ir, cand.entry, cand.reference))
                 .or_else(|| {
                     super::search(ir, cand.entry, cand.reference, &mut next_deps, &sub_hints)

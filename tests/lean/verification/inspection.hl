@@ -50,8 +50,10 @@ fn weightedSum(xs: Output) -> Int {
         ResultCode::Length -> 0,
     };
 }
+// State the returned word independently of the imported digest.
+fn halves(a: Int, b: Int) -> Int { return (a & 65535) | ((b & 65535) << 16); }
 fn combined(xs: Output, a: Int, b: Int) -> Int {
-    return digest((a + octetSum(xs)) % 65521,
+    return halves((a + octetSum(xs)) % 65521,
         (b + a * lengthResidue(xs) + weightedSum(xs)) % 65521);
 }
 fn weightedTrailer(xs: Output) -> Int { return combined(xs, 1, 0); }

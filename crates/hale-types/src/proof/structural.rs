@@ -325,7 +325,8 @@ impl Derivation {
             cs.iter().any(|c| c.guard.is_some() || !c.laws.is_empty())
         };
         match self {
-            Self::Modular(_) | Self::Transport(_) | Self::Supply(_) => false,
+            Self::Modular(m) => m.terminal.is_some(),
+            Self::Transport(_) | Self::Supply(_) => false,
             Self::Guard(_) => true,
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
             Self::FoldSteps { steps, outer } => {

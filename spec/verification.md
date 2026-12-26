@@ -2960,8 +2960,19 @@ literal seeds. Discovery generalizes the state words to arbitrary
 residues below a common positive literal divisor. Each constructor
 has at most one recursive child. A simultaneous induction bounds every
 summary on the child, proves each next state stays in range and checks
-equality of the two resulting observations. If a common function
-combines several components, each component must agree individually.
+equality of the two resulting observations. When a function combines
+several components, each component must agree individually.
+
+With `--lean-derive`, the formula and the terminal cases of the recursion
+may use different functions to combine those words. All terminal cases
+must use the same function and both functions must have matching word
+signatures. The compiler expands the two bodies on one ordered list of
+fresh words. The bitwise verifier checks equality for every assignment
+to that list. Lean replays this equality on the projected functions
+and applies it to the component equalities at each terminal. At a
+recursive step the induction hypothesis already gives the formula's
+function. Agreement on the seeded example alone cannot justify a
+conversion.
 
 The procedure accepts nonnegative constants, masked word fields,
 bounded state and summary words, addition, multiplication and signed
@@ -3952,21 +3963,26 @@ Every helper has an independent proof in a `Cut_fold_` namespace.
 Each use and its auxiliary inductions count toward the same 64-use
 limit. The case proof cannot assume the outer goal.
 
-In `tests/lean/verification/inspection.hl`, the first equation replaces
-online inspection by a traversal that computes a checksum and a
-separate function that keeps the words and selects the terminal. It
-holds at arbitrary starting registers. The second equation replaces
-that checksum at the actual seeds 1 and 0 by weighted suffix sums.
+In `tests/lean/verification/inspection.hl`, `statusLaw` replaces online
+inspection by a traversal that computes a checksum and a separate
+function that keeps the words and selects the terminal. It holds at
+arbitrary starting registers. The `account` equation replaces that
+checksum at the actual seeds 1 and 0 by weighted suffix sums. The
+implementation masks the combined word to 32 bits. The reference
+masks each half to 16 bits before combining them in the opposite
+operand order. The bit proof covers all pairs of 64-bit inputs.
+
 Only a successful end can become a checksum failure. All other failures
 keep their exact status and all preceding words, including high bits.
-This gives a comparison on every envelope. The expansion of the block
-plan, the parser and the packing of the checksum halves are still
-shared. The argument starts at the typed equations and supplies no
-machine-entry or physical buffer evidence.
+This gives a comparison on every envelope. The parser and expansion of
+the block plan are still shared. The argument starts at the typed
+equations and supplies no machine-entry or physical buffer evidence.
 
 In `meter_dispatch.hl` the same case rule checks the billed amount
 at a particular initial meter value and preserves a caller-provided
-fault code. Removing a needed helper or changing its arguments can leave
+fault code. The final meter is reduced modulo 97. The two calculations
+place its low byte in bits 3 through 10 by masking before or after
+the shift. Removing a needed helper or changing its arguments can leave
 the containing comparison open while the helper itself still holds.
 
 Similarly, `Staged` sequential

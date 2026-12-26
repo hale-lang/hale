@@ -558,6 +558,9 @@ fn collect_derivation_seeds(derivation: &Derivation, seeds: &mut BTreeSet<usize>
             if let Some(obs) = m.observe {
                 seeds.insert(obs);
             }
+            if let Some((actual, _)) = &m.terminal {
+                seeds.insert(*actual);
+            }
         }
         Derivation::Supply(plan) => {
             seeds.extend([plan.fold, plan.extension]);

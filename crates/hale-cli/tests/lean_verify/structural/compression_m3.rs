@@ -1892,9 +1892,13 @@ fn terminal_inspection_checks_weighted_sums_without_discarding_earlier_failures(
     let dir = scratch("m3-inspection");
     copy_deflate(&dir);
     let src = fs::read_to_string(repo().join("tests/lean/verification/inspection.hl")).unwrap();
-    project(&dir, &src, false, 3, &[0, 1]);
+    project(&dir, &src, false, 3, &[1]);
+    let shared = src.replace("return halves((a", "return digest((a");
+    assert_ne!(shared, src);
+    project(&dir, &shared, false, 3, &[0, 1]);
     let proof = check(&dir, &src);
     assert!(proof.contains("Cut_fold_") && proof.contains("Modular_"));
+    assert!(proof.contains("theorem route_observation_0 (x0 x1 : BitVec 64)"));
     audit_clean(&dir, "pkg", "checked", 3);
 
     for bad in [
@@ -1915,15 +1919,27 @@ fn terminal_inspection_checks_weighted_sums_without_discarding_earlier_failures(
     assert_ne!(moved, src);
     project(&dir, &moved, true, 3, &[0, 1]);
 
-    // The two online implementations share the imported updates.
-    // Changing the divisor leaves that agreement and loses the
-    // independent weighted equation and its use inside the envelope.
+    // Independently renumbering the variables of the two expressions
+    // would make this exchange of components appear to preserve the word.
+    let swapped = src.replace("(a & 65535) | ((b", "(b & 65535) | ((a");
+    assert_ne!(swapped, src);
+    let m = project(&dir, &swapped, true, 3, &[1]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+
+    // Both online implementations share the imported updates and digest.
+    // Mutate each in isolation. Only the independent equation and its
+    // use inside the envelope should lose their proofs.
     let path = dir.join("deflate/envelope.hl");
     let original = fs::read_to_string(&path).unwrap();
-    let changed = original.replacen("% 65521;", "% 65520;", 1);
-    assert_ne!(original, changed);
-    fs::write(path, changed).unwrap();
-    project(&dir, &src, true, 3, &[1]);
+    for (from, to) in [("% 65521;", "% 65520;"), ("b << 16", "b << 15")] {
+        let changed = original.replacen(from, to, 1);
+        assert_ne!(original, changed);
+        fs::write(&path, changed).unwrap();
+        let m = project(&dir, &src, true, 3, &[1]);
+        if from == "b << 16" {
+            assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+        }
+    }
     fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -1931,8 +1947,9 @@ fn terminal_inspection_checks_weighted_sums_without_discarding_earlier_failures(
 fn meter_dispatch_replays_its_own_equations_in_either_order() {
     let dir = scratch("meter-dispatch");
     let src = fs::read_to_string(repo().join("tests/lean/verification/meter_dispatch.hl")).unwrap();
-    project(&dir, &src, false, 3, &[1, 2]);
-    check(&dir, &src);
+    project(&dir, &src, false, 3, &[2]);
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem route_observation_0 (x0 : BitVec 64)"));
     audit_clean(&dir, "pkg", "checked", 3);
     let outer = "    dueAmount: require refines(all charges, due);";
     let last = "    billedAmount: require refines(all settlements, billed);";
@@ -1949,6 +1966,7 @@ fn meter_dispatch_replays_its_own_equations_in_either_order() {
             &[1],
         ),
         ("total(t) + (x & 15)", "total(t) + (x & 31)", &[2]),
+        ("(m & 255)", "(m & 15)", &[2]),
     ] {
         let bad = src.replacen(from, to, 1);
         assert_ne!(bad, src);

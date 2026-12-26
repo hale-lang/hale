@@ -239,7 +239,9 @@ The `header` claim reuses the trailer proof. It compares the computed window siz
 
 To check what happens when a trailer disagrees with the data, run `hale verify tests/lean/verification/inspection.hl --lean-derive --lean proof --check-lean proof`. The `account` claim gives each byte a weight equal to the number of bytes from there to the end. The `statusLaw` claim keeps every output word and checks the checksum only on success. For example, an invalid copy distance after a long prefix must still report `Distance`, even with an incorrect trailer.
 
-The `inspected` claim uses both equations inside the `Body` case. Try changing the weight from `1 + lengthResidue(t)` to `2 + lengthResidue(t)`. The status rule survives. The weighted sum and the envelope comparison lose their proofs. The two paths still use the same block parser and expansion.
+The two checksum calculations also assemble the final word differently. The imported `digest` keeps the low 32 bits of the result. The reference `halves` keeps 16 bits of each input before shifting. Hale checks that the same bits arrive in the same positions for every pair of words.
+
+The `inspected` claim uses both equations inside the `Body` case. Try changing the weight from `1 + lengthResidue(t)` to `2 + lengthResidue(t)`, or shifting the high half by 15 in `halves`. The status rule survives. The checksum and the envelope comparison lose their proofs. The two paths still use the same block parser and expansion.
 
 On `zlib.hl` the `envelope` and `carried` references return the original sequence itself, so `preserves_input` records the stronger field equality. These are source results. They give no physical layout or linked-entry guarantee.
 
