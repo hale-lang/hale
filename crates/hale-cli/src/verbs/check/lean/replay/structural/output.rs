@@ -58,7 +58,23 @@ pub(super) fn emit(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
     if let Some(w) = &p.expansion {
         expansion::emit(out, ordinal, p, ns, w);
     }
-    let Some(c) = &p.capacity else { return };
+    let Some(c) = &p.capacity else {
+        let Some(plan) = &p.bytes else { return };
+        // Readers and writers already have a view. A map has
+        // only a span, and other streams need both definitions.
+        if p.consumption.is_none() && p.expansion.is_none() {
+            if p.map_size.is_none() {
+                let mut tails = vec![None; p.program.families[plan.output].variants.len()];
+                tails[plan.cell.tag] = Some(plan.cell.tail);
+                writeln!(out, "namespace {ns}").unwrap();
+                super::span(out, p, plan.output, &tails, "span");
+                writeln!(out, "end {ns}").unwrap();
+            }
+            view(out, ns, plan.output, &plan.cell);
+        }
+        range::standalone(out, p, ns, ordinal, plan);
+        return;
+    };
     let Some(cell) = c.byte_output(p.program) else {
         return;
     };

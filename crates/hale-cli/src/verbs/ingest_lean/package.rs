@@ -353,6 +353,15 @@ fn inventory_with_origins<'a>(
             {
                 return Err(format!("invalid structural projection for claim {id}"));
             }
+            if let Some(fit) = row.get("word_fit") {
+                let fit = byte_output::word_fit(fit, id)?;
+                if !indices.contains(&fit.reference)
+                    || !fit.members.iter().all(|i| indices.contains(i))
+                    || !roots.insert(fit.theorem)
+                {
+                    return Err(format!("invalid word fit for claim {id}"));
+                }
+            }
             if let Some(size) = byte_output::projected_size(row, id)? {
                 if !indices.contains(&size.reference)
                     || !size.members.iter().all(|i| indices.contains(i))
@@ -416,6 +425,7 @@ fn inventory_with_origins<'a>(
             if !claim["model"].is_string()
                 || name != expected
                 || claim.get("sequence_bound").is_some()
+                || claim["structural_projection"].get("word_fit").is_some()
                 || bound["unit"] != "nonterminal_constructor"
                 || bound["interpretation"] != "unsigned"
                 || !roots.insert(name)
@@ -680,8 +690,13 @@ fn inventory_with_origins<'a>(
         }
         for binding in rows(a, "bindings")? {
             let id = ordinal(binding)?;
-            if binding.get("payload_size").is_some() || binding.get("payload_slice").is_some() {
-                return Err(format!("model payload observation on a linked binding for {id}"));
+            if binding.get("payload_size").is_some()
+                || binding.get("payload_slice").is_some()
+                || binding.get("word_fit").is_some()
+            {
+                return Err(format!(
+                    "model payload observation on a linked binding for {id}"
+                ));
             }
             let row = claims
                 .get_mut(&id)
@@ -750,8 +765,13 @@ fn inventory_with_origins<'a>(
                     ));
                 }
                 for member in members {
-                    if member.get("payload_size").is_some() || member.get("payload_slice").is_some() {
-                        return Err(format!("model payload observation on a partial member for {id}"));
+                    if member.get("payload_size").is_some()
+                        || member.get("payload_slice").is_some()
+                        || member.get("word_fit").is_some()
+                    {
+                        return Err(format!(
+                            "model payload observation on a partial member for {id}"
+                        ));
                     }
                     let root = origins.member(member, id)?;
                     if !roots.insert(root) {
@@ -2695,7 +2715,7 @@ mod tests {
 
     #[test]
     fn payload_observations_do_not_grant_a_target_result() {
-        for key in ["payload_size", "payload_slice"] {
+        for key in ["payload_size", "payload_slice", "word_fit"] {
             let mut member = json!({"ordinal": 1, "theorem": "linked"});
             member[key] = json!(format!("c_1_{key}"));
             let mut m = json!({

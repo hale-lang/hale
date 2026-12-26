@@ -182,6 +182,10 @@ fn sliding_window_and_single_pass_decoder_preserve_bounds_and_malformed_preceden
         assert!(row.contains("y3 = x2 ∧ (x2 = (0#64) → y2 ="));
         assert!(row.contains("historySpan_") && row.contains(" y2 ≤ x2.toNat"));
     }
+    // Before clipping, a malformed frame can emit a prefix. The
+    // individual words fit independently of any caller-supplied size.
+    assert!(proof.contains("theorem c_15_word_fit"));
+    assert!(!proof.contains("theorem c_15_capacity"));
     assert!(proof.contains("theorem c_18_capacity_bytes"));
     assert!(proof.contains("theorem c_19_capacity_bytes"));
     // A body, including an empty body, requires one flag and the
@@ -210,6 +214,14 @@ fn sliding_window_and_single_pass_decoder_preserve_bounds_and_malformed_preceden
     let m: Value =
         serde_json::from_slice(&fs::read(dir.join("pkg-wasm/MANIFEST.json")).unwrap()).unwrap();
     assert_eq!(m["term_proofs"], json!(all));
+    let outcomes = m["structural_projections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["ordinal"] == 15)
+        .unwrap();
+    assert_eq!(outcomes["word_fit"]["theorem"], "c_15_word_fit");
+    assert_eq!(outcomes["word_fit"]["scope"], "model");
     for ord in [0u64, 3, 5, 17, 18, 19] {
         let row = m["sequence_bounds"]
             .as_array()
@@ -313,6 +325,113 @@ fn sliding_window_and_single_pass_decoder_preserve_bounds_and_malformed_preceden
         "9-bit window cells must not receive 1-byte word_fit: {row0}"
     );
 
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn unbounded_sensor_output_checks_every_member_and_excludes_alarm_codes() {
+    let dir = scratch("unbounded-sensor-range");
+    // The recursive field comes first. Its trailing sample is a byte
+    // even if an unrestricted alarm code terminates the sequence.
+    let src = r#"
+type Samples { node: Tick = Tick::Idle; }
+type Tick = enum { Idle, Alarm(Int), Next(Samples, Int) };
+
+fn calibrate(xs: Samples, offset: Int) -> Samples {
+    return match xs.node {
+        Tick::Idle -> Samples { node: Tick::Idle },
+        Tick::Alarm(code) -> Samples { node: Tick::Alarm(code) },
+        Tick::Next(t, x) -> Samples { node: Tick::Next(calibrate(t, offset), (x + offset) & 255) },
+    };
+}
+fn scaled(x: Int, offset: Int) -> Int { return (x + offset) & 255; }
+fn convert(xs: Samples, offset: Int) -> Samples {
+    return match xs.node {
+        Tick::Idle -> Samples { node: Tick::Idle },
+        Tick::Alarm(code) -> Samples { node: Tick::Alarm(code) },
+        Tick::Next(t, x) -> Samples { node: Tick::Next(convert(t, offset), scaled(x, offset)) },
+    };
+}
+fn display(xs: Samples, offset: Int) -> Samples { return calibrate(xs, offset); }
+group displays = { display, convert };
+claims { adjusted: require refines(all displays, calibrate); }
+fn main() {}
+"#;
+    let plain = project(&dir, src, false, 1, &[0]);
+    assert!(plain["structural_projections"][0].get("word_fit").is_none());
+    let m = project(&dir, src, true, 1, &[0]);
+    assert!(m["sequence_bounds"].as_array().is_none_or(Vec::is_empty));
+    let fit = &m["structural_projections"][0]["word_fit"];
+    assert_eq!(fit["theorem"], "c_0_word_fit");
+    assert_eq!(fit["members"].as_array().unwrap().len(), 2);
+    assert_eq!(fit["arguments"], 2);
+    audit_clean(&dir, "pkg", "audit", 1);
+    if lake().is_some() {
+        let mut partial = m.clone();
+        partial["structural_projections"][0]["word_fit"]["members"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        fs::write(dir.join("pkg/MANIFEST.json"), partial.to_string()).unwrap();
+        let (status, out, err) = run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "-o",
+                "partial",
+            ],
+            &dir,
+        );
+        assert_ne!(status, 0);
+        assert!(
+            format!("{out} {err}").contains("dependency mismatch"),
+            "{out} {err}"
+        );
+        // A weaker theorem still compiles and has the same dependencies.
+        // The independently reconstructed type must reject the premise.
+        let path = dir.join("pkg/Proofs.lean");
+        let proof = fs::read_to_string(&path).unwrap();
+        let changed = proof.replace(
+            "theorem c_0_word_fit (x0 : D0) (x1 : BitVec 64) :",
+            "theorem c_0_word_fit (x0 : D0) (x1 : BitVec 64) (_ : x1 = 0) :",
+        );
+        assert_ne!(proof, changed);
+        let mut forged = m.clone();
+        let digest: String = openssl::sha::sha256(changed.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        forged["files"]["Proofs.lean"] = json!(digest);
+        fs::write(path, changed).unwrap();
+        fs::write(dir.join("pkg/MANIFEST.json"), forged.to_string()).unwrap();
+        let (status, out, err) = run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "-o",
+                "weaker",
+            ],
+            &dir,
+        );
+        assert_ne!(status, 0);
+        assert!(
+            format!("{out} {err}").contains("could not confirm capacity"),
+            "{out} {err}"
+        );
+        for name in ["partial", "weaker"] {
+            assert!(!dir.join(name).join("coverage.json").exists());
+        }
+    }
+    // Agreement survives wider words and raw inputs. For example,
+    // an offset of zero and a sample of 256 now return 256.
+    for change in ["& 511", ""] {
+        let wide = project(&dir, &src.replace("& 255", change), true, 1, &[0]);
+        assert!(wide["structural_projections"][0].get("word_fit").is_none());
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 

@@ -297,12 +297,12 @@ pub(super) fn discover(
     order: &[usize],
     spec: usize,
     seed: Option<&Transport>,
+    output: usize,
+    cell: &super::ByteOutput,
 ) -> Option<(Transport, BTreeSet<usize>)> {
-    let c = p.capacity.as_ref()?;
-    let cell = c.byte_output(p.program)?;
     let mut search = Search {
         ir: p.program,
-        output: c.result,
+        output,
         proved,
         needs: Needs::default(),
         scalars: BTreeSet::new(),
@@ -312,8 +312,8 @@ pub(super) fn discover(
     search
         .needs
         .fields
-        .insert(c.result, BTreeSet::from([(cell.tag, 0), (cell.tag, 1)]));
-    if let Some(seed) = seed.filter(|_| c.result != p.family) {
+        .insert(output, BTreeSet::from([(cell.tag, 0), (cell.tag, 1)]));
+    if let Some(seed) = seed.filter(|_| output != p.family) {
         let k = p.family;
         search.needs.fields.insert(k, seed.fields.get(&k)?.clone());
         search

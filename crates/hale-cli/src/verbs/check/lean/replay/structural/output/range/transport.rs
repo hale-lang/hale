@@ -200,8 +200,8 @@ pub(super) fn emit(
     p: &Proof<'_>,
     t: &Transport,
     tail: usize,
+    output: usize,
 ) -> (String, String) {
-    let output = p.capacity.as_ref().unwrap().result;
     indexed::size(out, p, &t.contracts);
     // The projection orders embedded families before their users.
     for (&k, fields) in &t.fields {

@@ -22,16 +22,17 @@ pub(super) fn validate<'a>(row: &'a Value, capacity: &str, id: u64) -> Result<&'
     theorem(row, "theorem")
 }
 
-pub(super) struct MapSize<'a> {
+pub(super) struct Observation<'a> {
     pub theorem: &'a str,
     pub slice: Option<&'a str>,
     pub reference: u64,
     pub members: Vec<u64>,
     pub arguments: u64,
-    count: Count,
+    property: Property,
 }
 
-enum Count {
+enum Property {
+    WordFit,
     Fixed(u64, u64),
     Aligned(u64),
     Payload {
@@ -41,36 +42,53 @@ enum Count {
     },
 }
 
-pub(super) fn map_size(row: &Value, id: u64) -> Result<MapSize<'_>, String> {
-    parse_count(row, id, false)
+pub(super) fn map_size(row: &Value, id: u64) -> Result<Observation<'_>, String> {
+    parse_observation(row, id, View::Map)
 }
 
-pub(super) fn projected_size(row: &Value, id: u64) -> Result<Option<MapSize<'_>>, String> {
+pub(super) fn projected_size(row: &Value, id: u64) -> Result<Option<Observation<'_>>, String> {
     match (row.get("map_size"), row.get("payload_size")) {
         (None, None) => Ok(None),
         (Some(r), None) => map_size(r, id).map(Some),
-        (None, Some(r)) => parse_count(r, id, true).map(Some),
+        (None, Some(r)) => parse_observation(r, id, View::Payload).map(Some),
         _ => Err(format!("conflicting output observations for claim {id}")),
     }
 }
 
-fn parse_count(row: &Value, id: u64, payload: bool) -> Result<MapSize<'_>, String> {
+pub(super) fn word_fit(row: &Value, id: u64) -> Result<Observation<'_>, String> {
+    parse_observation(row, id, View::Words)
+}
+
+enum View {
+    Map,
+    Payload,
+    Words,
+}
+
+fn parse_observation(row: &Value, id: u64, view: View) -> Result<Observation<'_>, String> {
     let name = theorem(row, "theorem")?;
     let number = |key: &str| {
         row[key]
             .as_u64()
-            .ok_or_else(|| format!("missing map {key}"))
+            .ok_or_else(|| format!("missing output {key}"))
     };
     let reference = number("reference")?;
     let members = super::rows(row, "members")?
         .iter()
-        .map(|m| m.as_u64().ok_or("invalid map member"))
+        .map(|m| m.as_u64().ok_or("invalid output member"))
         .collect::<Result<Vec<_>, _>>()?;
     let arguments = number("arguments")?;
-    let mut expected = json!({"theorem":format!("c_{id}_map_size"),"scope":"model",
-        "unit":"nonterminal_constructor","members":members,"reference":reference,
-        "arguments":arguments});
-    let count = if payload {
+    let mut expected = json!({"scope":"model", "members":members,
+        "reference":reference, "arguments":arguments});
+    if !matches!(view, View::Words) {
+        expected["unit"] = "nonterminal_constructor".into();
+        expected["theorem"] = format!("c_{id}_map_size").into();
+    }
+    let property = if matches!(view, View::Words) {
+        expected["theorem"] = format!("c_{id}_word_fit").into();
+        expected["proves"] = "each_word_fits_one_byte".into();
+        Property::WordFit
+    } else if matches!(view, View::Payload) {
         let tag = number("tag")?;
         let field = number("field")?;
         expected["theorem"] = format!("c_{id}_payload_size").into();
@@ -87,7 +105,7 @@ fn parse_count(row: &Value, id: u64, payload: bool) -> Result<MapSize<'_>, Strin
             expected["preserves_input"] = true.into();
             None
         };
-        Count::Payload {
+        Property::Payload {
             tag,
             field,
             overhead,
@@ -98,7 +116,7 @@ fn parse_count(row: &Value, id: u64, payload: bool) -> Result<MapSize<'_>, Strin
             return Err("invalid alignment".into());
         }
         expected["round_to"] = width.into();
-        Count::Aligned(width)
+        Property::Aligned(width)
     } else {
         let stride = number("per_element")?;
         let suffix = number("overhead")?;
@@ -107,11 +125,11 @@ fn parse_count(row: &Value, id: u64, payload: bool) -> Result<MapSize<'_>, Strin
         }
         expected["per_element"] = stride.into();
         expected["overhead"] = suffix.into();
-        Count::Fixed(stride, suffix)
+        Property::Fixed(stride, suffix)
     };
-    let slice = match (&count, row.get("slice")) {
+    let slice = match (&property, row.get("slice")) {
         (
-            Count::Payload {
+            Property::Payload {
                 overhead: Some(n), ..
             },
             Some(data),
@@ -128,29 +146,30 @@ fn parse_count(row: &Value, id: u64, payload: bool) -> Result<MapSize<'_>, Strin
         || !(1..=8).contains(&arguments)
         || row != &expected
     {
-        return Err(format!("invalid map size for claim {id}"));
+        return Err(format!("invalid output observation for claim {id}"));
     }
-    Ok(MapSize {
+    Ok(Observation {
         theorem: name,
         slice,
         reference,
         members,
         arguments,
-        count,
+        property,
     })
 }
 
-impl MapSize<'_> {
+impl Observation<'_> {
     fn observation(&self, ns: &str, input: &str, result: &str) -> String {
-        match self.count {
-            Count::Payload {overhead:None,..} => format!("{ns}.payload {result} = some {input}"),
-            Count::Payload {overhead:Some(n),..} => format!(
+        match self.property {
+            Property::WordFit => format!("(∀ w ∈ {ns}.words {result}, BitVec.toNat w < 256)"),
+            Property::Payload {overhead:None,..} => format!("{ns}.payload {result} = some {input}"),
+            Property::Payload {overhead:Some(n),..} => format!(
                 "(∀ ys, {ns}.payload {result} = some ys → {ns}.inputSpan ys + {n} ≤ {ns}.inputSpan {input})"
             ),
-            Count::Fixed(stride,suffix) => format!(
+            Property::Fixed(stride,suffix) => format!(
                 "{ns}.span {result} = {ns}.inputSpan {input} * {stride} + {suffix}"
             ),
-            Count::Aligned(width) => format!(
+            Property::Aligned(width) => format!(
                 "{ns}.span {result} = ({ns}.inputSpan {input} + {}) / {width} * {width}",width-1
             ),
         }
@@ -170,10 +189,20 @@ impl MapSize<'_> {
     ) -> Result<(), String> {
         let members = self.members.iter().copied().collect::<BTreeSet<_>>();
         let uses = |d: &Decl, key: &str| indices(d.proof_uses.iter(), &format!("{ns}.{key}"));
-        let lemma = if matches!(self.count, Count::Payload { .. }) {
-            "payloadBound"
-        } else {
-            "mapSpan"
+        let lemma = match self.property {
+            Property::Payload { .. } => "payloadBound".to_owned(),
+            Property::WordFit => {
+                // A different helper may also return bytes. The range
+                // must refer to the actual claim endpoints.
+                let entry = if self.arguments == 1 { "f" } else { "entry" };
+                let mut endpoints = members.clone();
+                endpoints.insert(self.reference);
+                if indices(claim.type_uses.iter(), &format!("{ns}.{entry}")) != endpoints {
+                    return Err(format!("word fit dependency mismatch for {}", self.theorem));
+                }
+                format!("octets_{}", self.reference)
+            }
+            _ => "mapSpan".to_owned(),
         };
         let matches = |root: &Decl, helper: &str| {
             uses(root, "returns_") == members
@@ -183,8 +212,11 @@ impl MapSize<'_> {
                 && indices(root.type_uses.iter(), &format!("{ns}.f"))
                     == BTreeSet::from([self.reference])
         };
-        if uses(claim, "returns_") != members || !matches(size, lemma) {
-            return Err(format!("map size dependency mismatch for {}", self.theorem));
+        if uses(claim, "returns_") != members || !matches(size, &lemma) {
+            return Err(format!(
+                "output observation dependency mismatch for {}",
+                self.theorem
+            ));
         }
         let args = (0..self.arguments)
             .map(|i| format!("x{i}"))
@@ -199,26 +231,28 @@ impl MapSize<'_> {
             goal
         };
         let goal = statement(&|result| self.observation(ns, "x0", result));
-        let check = match self.count {
-            Count::Payload { tag, field, .. } => {
-                format!("checkPayload `{ns}.payload `{ns}.inputSpan {tag} {field}")
+        let check = match self.property {
+            Property::WordFit => format!(
+                "checkWriterSpan `{ns}.span (some `{ns}.words) (wordView := true)"
+            ),
+            Property::Payload { tag, field, .. } => {
+                format!("checkWriterSpan `{ns}.inputSpan none false\n  checkPayload `{ns}.payload `{ns}.inputSpan {tag} {field}")
             }
-            _ => format!("checkWriterSpan `{ns}.span none false"),
+            _ => format!("checkWriterSpan `{ns}.inputSpan none false\n  checkWriterSpan `{ns}.span none false"),
         };
         writeln!(
             checks,
             "
 run_cmd Lean.Elab.Command.liftTermElabM do
-  checkWriterSpan `{ns}.inputSpan none false
   {check}
 example : ∀ {args}, {goal} := @{}",
             self.theorem
         )
         .unwrap();
         if let Some(root) = self.slice {
-            let Count::Payload {
+            let Property::Payload {
                 overhead: Some(n), ..
-            } = self.count
+            } = self.property
             else {
                 return Err(format!("unexpected slice for {root}"));
             };
@@ -423,7 +457,11 @@ pub(super) fn dependencies(
     };
     for projection in m["structural_projections"].as_array().into_iter().flatten() {
         let id = ordinal(projection)?;
-        if let Some(m) = projected_size(projection, id)? {
+        let fit = projection
+            .get("word_fit")
+            .map(|r| word_fit(r, id))
+            .transpose()?;
+        for m in projected_size(projection, id)?.into_iter().chain(fit) {
             let ns = format!("HaleIR.Equations{id}");
             m.check(
                 &mut checks,
@@ -654,6 +692,42 @@ mod tests {
     use super::super::inventory;
     use super::{map_size, projected_size};
     use serde_json::json;
+
+    #[test]
+    fn a_word_observation_cannot_supply_a_bound_or_erase_a_member() {
+        let fit = json!({"theorem":"c_2_word_fit", "scope":"model",
+            "proves":"each_word_fits_one_byte", "reference":4,"members":[2,3],"arguments":1});
+        let m = json!({
+            "theorems":[{"ordinal":2,"theorem":"c_2"}], "not_emitted":[],
+            "structural_projections":[{"ordinal":2,"theorem":"c_2_projection",
+                "functions":[{"index":2,"name":"view"},{"index":3,"name":"calibrate"},
+                             {"index":4,"name":"spec"}], "word_fit":fit}]
+        });
+        let (roots, coverage) = inventory(&m).unwrap();
+        assert!(roots.contains("c_2_word_fit"));
+        assert_eq!(
+            coverage["claim_rows"][0]["structural_projection"]["word_fit"],
+            fit
+        );
+        for (key, value) in [
+            ("scope", json!("linked")),
+            ("theorem", json!("c_2_capacity_bytes")),
+            ("proves", json!("capacity")),
+            ("arguments", json!(0)),
+            ("reference", json!(9)),
+            ("members", json!([2, 2])),
+            ("members", json!([2, 9])),
+            ("requires", json!(["each_word_fits_one_byte"])),
+        ] {
+            let mut bad = m.clone();
+            bad["structural_projections"][0]["word_fit"][key] = value;
+            assert!(inventory(&bad).is_err(), "{key}");
+        }
+        let mut bad = m;
+        bad["sequence_bounds"] = json!([{"ordinal":2,"theorem":"c_2_capacity",
+            "interpretation":"unsigned","unit":"nonterminal_constructor","argument":1}]);
+        assert!(inventory(&bad).is_err());
+    }
 
     #[test]
     fn map_sizes_preserve_members_and_count_elements_only() {

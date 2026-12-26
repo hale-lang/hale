@@ -3521,6 +3521,32 @@ has `c_7_capacity_bytes`. These proofs cover any emitted prefix on
 malformed input. Correctness of the wire format against an external
 standard and the linked implementation remain separate obligations.
 
+An unbounded traversal has a separate byte observation. With
+`--lean-derive`, the same range analysis starts at the projected result
+family even if no input supplies a capacity. A nonterminal must have
+exactly one word and one recursive child, in either order. The family
+has one such constructor. All other constructors terminate the stream
+and retain their own fields. The range concerns only the nonterminal
+words, including the entire prefix before an error.
+
+`structural_projections[].word_fit` records the model theorem
+`c_N_word_fit`, reference, ordered members and arity. The theorem
+quantifies over every reference input. Each word of the reference
+output has unsigned value below 256, and the same holds for every
+projected member run. Discovery requires a proof without extra input
+premises. Ingestion reconstructs the word projection on each constructor,
+checks the conjunct for each run, and requires the actual reference range,
+execution and member equality proofs. No capacity, publication adapter,
+target write or extra claim ordinal follows. A separate count can coexist
+with this property.
+
+For example, `sliding_window.hl` compares `allBytes` with `payloadSpec`
+before applying a caller limit. The input is an arbitrary envelope.
+The proof follows literals from the block parser and copy values from
+the checked history lookup through checksum inspection. The original
+refinement retains the result tag. In particular, a checksum failure
+can follow a nonempty prefix of bytes.
+
 The optional `sequence_bounds[].word_fit` identifies the model theorem
 and its `_buffer` adapter. It discharges only `each_word_fits_one_byte`.
 The original conditional theorem remains intact. `Ready.write` applies
