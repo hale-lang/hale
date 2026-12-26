@@ -365,11 +365,11 @@ def loop (a : Arch) (s : State) (free : List Place) (f : Floats := {open_ := fal
     | .saved _ => none
     | .lit _ => some (r,some v)
     | _ => some (r,none)
-  -- A register that holds the caller's number has none at a cell: the
-  -- function saved it in its frame, and a cell may write the register.
+  -- A register that holds the caller's number keeps it at each cell, and
+  -- that is checked at the next: where a cell writes the register, the
+  -- cells are read again with it given no number.
   let given := fun (r : Nat) (v : Fv) => match v with
-    | .saved _ => none
-    | .lit _ => some (r,v)
+    | .saved _ | .lit _ => some (r,v)
     | _ => some (r,Fv.entry r)
   -- A slot that holds a constant, or a caller's number, keeps it.
   let kept := fun (v : Fv) => match v with
@@ -377,7 +377,9 @@ def loop (a : Arch) (s : State) (free : List Place) (f : Floats := {open_ := fal
     | _ => false
   -- A slot that holds another number is an input of the cell, named by
   -- its offset above the cell's stack pointer as the reader names it.
-  let slots := (f.frame.filter fun e => !kept e.2).map (·.1)
+  -- A slot below the reader's depth has no name of its own, and no
+  -- number at a cell.
+  let slots := (f.frame.filter fun e => !kept e.2 && e.1 ≥ depth).map (·.1)
   let numbers : Floats :=
     {open_ := false, regs := f.regs.filterMap fun (r,v) => given r v,
      frame := f.frame.filter (kept ·.2) ++ slots.map fun o => (o, Fv.slot (o - depth))}
@@ -433,7 +435,9 @@ def Loop.after (l : Loop) (a : Arch) (enters : List Nat) :
     | some (t,_) =>
       if t == -1 then
         match a.step pc s with
-        | some (.done (.ret _)) => some .ended
+        -- Each register a call keeps holds the caller's number again.
+        | some (.done (.ret _)) =>
+          if a.floatKeep.all fun r => f.read r == some (.saved r) then some .ended else none
         | _ => none
       else none
     | none =>
@@ -537,15 +541,16 @@ def once (a : Arch) (f : Forms) (im : Image) (c : Calls) (l : Loop) (enter : Nat
 /-- Read the places the code comes to. The compiler may keep other code,
     which no path on these words comes to. -/
 def explore (a : Arch) (read : Nat → Loop → Option (Stop (State × Floats)))
-    (free : List (Nat × Place)) :
+    (free : List (Nat × Place)) (lost : List Nat := []) :
     Nat → List (Nat × (State × Floats)) → List (Nat × Stop (State × Floats)) →
       Option (List (Nat × Stop (State × Floats)))
   | 0, _, _ => none
   | _+1, [], done => some done
   | fuel+1, (e,(s,f)) :: rest, done =>
-    if (done.lookup e).isSome then explore a read free fuel rest done else
+    if (done.lookup e).isSome then explore a read free lost fuel rest done else
+    let f := {f with regs := f.regs.filter fun (r,_) => !lost.contains r}
     match read e (loop a s (free.filterMap fun (x,p) => if x == e then some p else none) f) with
-    | some r => explore a read free fuel (r.after.starts ++ rest) ((e,r) :: done)
+    | some r => explore a read free lost fuel (r.after.starts ++ rest) ((e,r) :: done)
     | none => none
 
 /-- The words at the next cell, where every fixed one is as it was. -/
@@ -575,13 +580,23 @@ def worked (a : Arch) (f : Forms) (im : Image) (c : Calls) (fuel : Nat) : Option
     | none => match l.after a [] 4096 e l.state l.numbers with
       | some .ended => some ⟨l,none,.ended,none⟩
       | _ => none
-  let all := fun free => explore a read free (4*c.enters.length+4) [(p,(s,fl))] []
+  let all := fun free => explore a read free [] (4*c.enters.length+4) [(p,(s,fl))] []
   let rs ← all []
   let lost := rs.flatMap fun (_,r) => r.after.starts.flatMap fun (e,(s,_)) =>
     match rs.lookup e with
     | some r => (r.loop.lost s).map fun p => (e,p)
     | none => []
   let rs ← if lost.isEmpty then some rs else all lost
+  -- The callers' numbers a cell writes over: those registers have none at
+  -- the cells.
+  let over := rs.flatMap fun (_,r) => r.after.starts.flatMap fun (e,(_,f)) =>
+    match rs.lookup e with
+    | some r => r.loop.numbers.regs.filterMap fun (x,v) => match v with
+      | .saved _ => if f.read x == some v then none else some x
+      | _ => none
+    | none => []
+  let rs ← if over.isEmpty then some rs else
+    explore a read lost over.eraseDups (4*c.enters.length+4) [(p,(s,fl))] []
   let rs ← rs.mapM fun (e,r) =>
     (r.after.map fun e (s,f) => (rs.lookup e).bind fun next => r.loop.inputs next.loop s f).map fun w =>
       (e,⟨r.loop,r.words,w,r.float⟩)

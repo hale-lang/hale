@@ -57,3 +57,39 @@ example : (Floats.meet {dropped := [(1, .lit 1)]} {}).isNone = true := by decide
 -- lane is not known after, so it has no number at all.
 example : (Floats.meet {open_ := false, lanes := [(2, .num (.lit 1), .num (.lit 7))]}
     {open_ := false, regs := [(2, .lit 1)]}).map (·.read 2) = some none := by decide
+
+/-! A slot the reading wrote does not read as its number from before. -/
+
+-- In an open reading, two sides stored different numbers at -8, and the
+-- meet keeps neither. The slot was written, so it is not the slot's
+-- first number either.
+private def storedOne : Floats := {frame := [(-8, .lit 1)], wrote := [(-8, 8)]}
+private def storedTwo : Floats := {frame := [(-8, .lit 2)], wrote := [(-8, 8)]}
+example : ((Floats.meet storedOne storedTwo).bind fun f => f.load {sp := -16} (-8)).isNone = true := by
+  decide
+-- A slot nothing wrote does read as its first number.
+example : (({} : Floats).load {sp := -16} (-8)).isSome = true := by decide
+-- The same where the integer side's slots differ: the join drops the
+-- slot, and the slots both sides wrote stay written.
+private def frameOne : HaleTrace.State := {sp := -16, frame := [(-8, 8, .lit 1)]}
+private def frameTwo : HaleTrace.State := {sp := -16, frame := [(-8, 8, .lit 2)]}
+example : ((joinFloat a true (.lit 0) (.lit 1) frameOne {wrote := [(-8, 8)]} frameTwo
+    {wrote := [(-8, 8)]}).bind fun (s, f) => f.load s (-8)).isNone = true := by decide
+
+/-! A push or a pair store is a write to the frame. -/
+
+-- A register pushed over a stored number: the number is gone, and the
+-- slot is written.
+example : (({frame := [(-16, .lit 1)]} : Floats).written {sp := -32, saved := [(-16, .arg 19)]}).frame
+    = [] := by decide
+example : (({} : Floats).written {sp := -32, saved := [(-16, .arg 19)]}).wrote.contains (-16, 8) = true := by
+  decide
+
+/-! A worker's frame slots that are inputs of its cells have names of
+their own: one below the reader's depth is not an input. -/
+
+open HaleRaster.Crew in
+example : (loop a {sp := -6000} []
+    {open_ := false, frame := [(-5000, .ofWord (.arg 3)), (-16, .ofWord (.arg 4))]}).slots = [-16] := by
+  decide
+example : slotName (-16 - depth) ≠ slotName (-24 - depth) := by decide

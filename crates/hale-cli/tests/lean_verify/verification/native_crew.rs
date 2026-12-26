@@ -568,6 +568,15 @@ def thread (runs : HaleCommand.Image) : Bool :=
             false,
             "the near sphere is larger",
         );
+        // LDP D9,D8,[SP,#0x70] in the epilogue becomes LDP D1,D8: `run`
+        // returns with the caller's D9 not given back.
+        change(
+            &[0xe9, 0x23, 0x47, 0x6d],
+            0,
+            0xe1,
+            true,
+            "d9 is not given back to the caller",
+        );
     } else {
         // VMULSD and VADDSD of the print's constants, then VCVTTSD2SI.
         change(

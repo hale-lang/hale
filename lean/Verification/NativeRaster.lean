@@ -642,6 +642,9 @@ def Floats.load (f : Floats) (s : State) (o : Int) : Option Fv := do
     | none =>
       guard (clear o s.frame false && (f.open_ || f.slots))
       guard (f.frame.all fun e => o + 8 ≤ e.1 || e.1 + 8 ≤ o)
+      -- A slot the reading wrote, on either side of a test whose sides
+      -- left it with different numbers, does not hold its first number.
+      guard (f.wrote.all fun (w, n) => o + 8 ≤ w || w + n ≤ o)
       pure (.slot (o - depth))
 
 /-- The floating-point side after an integer instruction.
@@ -657,11 +660,13 @@ def Floats.load (f : Floats) (s : State) (o : Int) : Option Fv := do
       cell changed is still known after a later store or a raise of the
       stack pointer takes the slot away. -/
 def Floats.written (f : Floats) (s' : State) : Floats :=
-  let held := s'.frame.map fun e => (e.1, e.2.1)
+  -- The integer side's slots, and the registers it pushed or stored in
+  -- pairs, eight bytes each.
+  let held := s'.frame.map (fun e => (e.1, e.2.1)) ++ s'.saved.map fun e => (e.1, 8)
   let wrote := held.foldl (fun w e => if w.contains e then w else e :: w) f.wrote
   {f with compared := none, wrote,
           frame := f.frame.filter fun (o, _) =>
-            o ≥ s'.sp && s'.frame.all fun e => o + 8 ≤ e.1 || e.1 + e.2.1 ≤ o}
+            o ≥ s'.sp && held.all fun (w, n) => o + 8 ≤ w || w + n ≤ o}
 
 /-- The first side, with the slots either side wrote. -/
 def Floats.union (x y : Floats) : Floats :=
