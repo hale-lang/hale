@@ -832,6 +832,8 @@ fn visit(
 pub(super) struct Reuse<'a> {
     hints: std::cell::OnceCell<Vec<(usize, usize)>>,
     plan: std::cell::OnceCell<Option<closure::Plan<'a>>>,
+    // Keep at most one additional plan, never a consumer's proof order.
+    focused: std::cell::RefCell<Option<closure::Plan<'a>>>,
 }
 
 // A declaration can suggest a useful intermediate equality without
@@ -842,6 +844,7 @@ fn hints(
     table: &hale_model::ClaimIrTable,
     ir: &Program,
     canonical: bool,
+    scope: Option<&closure::Scope>,
 ) -> Vec<(usize, usize)> {
     use closure::MAX_PAIRS;
     let mut pairs = vec![];
@@ -891,6 +894,9 @@ fn hints(
                     || f.inputs != g.inputs || f.result != g.result
                     || f.equations.is_err() || g.equations.is_err()
                 {
+                    continue;
+                }
+                if scope.is_some_and(|s| !s.admits(ir, entry, reference)) {
                     continue;
                 }
                 selected.insert(pair);
@@ -970,18 +976,37 @@ pub(super) fn try_refinement<'a>(
             let mut exhausted = None;
             let lemma = reduce::discover_with_search(ir, f, spec, &mut proof.order, batch.search)
                 .or_else(|why| {
-                    let rows = batch.reuse.hints.get_or_init(|| hints(model, table, ir, false));
+                    let rows = batch
+                        .reuse
+                        .hints
+                        .get_or_init(|| hints(model, table, ir, false, None));
                     reduce::rewrite::search(ir, f, spec, &mut proof.order, rows)
                         .or_else(|| {
                             if !batch.search {
                                 return None;
                             }
                             let plan = batch.reuse.plan.get_or_init(|| {
-                                closure::Plan::new(ir, &hints(model, table, ir, true))
+                                closure::Plan::new(ir, &hints(model, table, ir, true, None))
                             });
-                            plan.as_ref()?.derive(f, spec, &mut proof.order).unwrap_or_else(|budget| {
-                                exhausted = Some(budget);
-                                None
+                            let plan = plan.as_ref()?;
+                            let mut derive = |p: &closure::Plan<'_>| {
+                                p.derive(f, spec, &mut proof.order)
+                                    .unwrap_or_else(|budget| {
+                                        exhausted.get_or_insert(budget);
+                                        None
+                                    })
+                            };
+                            derive(plan).or_else(|| {
+                                let scope = plan.scope(f, spec)?;
+                                let pairs = hints(model, table, ir, true, Some(&scope));
+                                if plan.same_frontier(&pairs) {
+                                    return None;
+                                }
+                                let mut cached = batch.reuse.focused.borrow_mut();
+                                if !cached.as_ref().is_some_and(|p| p.same_frontier(&pairs)) {
+                                    *cached = closure::Plan::new(ir, &pairs);
+                                }
+                                derive(cached.as_ref()?)
                             })
                         })
                         .ok_or(why)

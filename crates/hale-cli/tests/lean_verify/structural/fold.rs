@@ -34,10 +34,10 @@ fn reversed(s: &str) -> String {
 fn batch_fold_proves_the_actual_insert_before_reusing_it() {
     let dir = scratch("journal-fold");
     let src = fs::read_to_string(repo().join("tests/lean/verification/journal_fold.hl")).unwrap();
-    project(&dir, &src, false, 3, &[2]);
-    project(&dir, &reversed(&src), true, 3, &[0, 1, 2]);
+    project(&dir, &src, false, 4, &[2]);
+    project(&dir, &reversed(&src), true, 4, &[0, 1, 2, 3]);
     let proof = check(&dir, &src);
-    assert_eq!(proof.matches("theorem induction_helper_").count(), 2);
+    assert_eq!(proof.matches("theorem induction_helper_").count(), 3);
     if let Some(lake) = lake() {
         let row = proof
             .lines()
@@ -58,20 +58,23 @@ fn batch_fold_proves_the_actual_insert_before_reusing_it() {
             "{err}"
         );
     }
+    let wrong = src.replace("bill(j, price),", "bill(j, price + 1),");
+    assert_ne!(wrong, src);
+    project(&dir, &wrong, true, 4, &[0, 1, 2]);
     // Without the independently checked insertion there is no support
-    // for either consumer, even if the two rows can refer to each other.
+    // for the consumers, even if they can refer to each other.
     let missing = src.replace("insert: require refines(all inserts, record);", "");
-    let rows = project(&dir, &missing, true, 2, &[]);
+    let rows = project(&dir, &missing, true, 3, &[]);
     for r in rows["not_emitted"].as_array().unwrap() {
         assert_eq!(r["verdict"], "uncertified");
     }
     let swapped = src.replace("write(n, write(m, t))", "write(m, write(n, t))");
-    let rows = project(&dir, &swapped, true, 3, &[]);
+    let rows = project(&dir, &swapped, true, 4, &[]);
     assert_eq!(rows["not_emitted"][2]["verdict"], "violated");
     let shifted = src.replace("charges(commit(xs), rate)", "charges(commit(xs), rate + 1)");
-    project(&dir, &shifted, true, 3, &[1, 2]);
+    project(&dir, &shifted, true, 4, &[1, 2]);
     let unrelated = src.replace("close(append(p, n))", "close(append(p, 0))");
-    let rows = project(&dir, &unrelated, true, 3, &[]);
+    let rows = project(&dir, &unrelated, true, 4, &[]);
     assert_eq!(rows["not_emitted"][0]["verdict"], "uncertified");
     assert_eq!(rows["not_emitted"][2]["verdict"], "violated");
     fs::remove_dir_all(dir).unwrap();

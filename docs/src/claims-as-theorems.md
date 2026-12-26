@@ -243,6 +243,10 @@ The two checksum calculations also assemble the final word differently. The impo
 
 The `inspected` claim uses both equations inside the `Body` case. Try changing the weight from `1 + lengthResidue(t)` to `2 + lengthResidue(t)`, or shifting the high half by 15 in `halves`. The status rule survives. The checksum and the envelope comparison lose their proofs. The two paths still use the same block parser and expansion.
 
+To check the bit order used to read each block, run `hale verify tests/lean/verification/bit_order.hl --lean-derive --lean proof --check-lean proof`. The reader shifts and then masks. The reference masks each position first. For example, `(x & 128) >> 7` always gives a single bit. Shifting it by six instead can give two and breaks the comparison.
+
+The decoder regression combines this check with the independent block continuation in `block_sequence.hl`. It compares the complete results of both decoders, including the prefix before an error. The two paths still use the same parser for each individual block. If unrelated claims fill the initial 32 slots, Hale can retry an open comparison with equations relevant to its inputs and functions. Both selections use the same limit.
+
 On `zlib.hl` the `envelope` and `carried` references return the original sequence itself, so `preserves_input` records the stronger field equality. These are source results. They give no physical layout or linked-entry guarantee.
 
 For `padding` in `zlib.hl`, the compiler follows the bit position from the initial call and proves the number of fill bits at every reachable position. The projection records `round_to: 8`. Packing and unpacking `n` bits returns exactly `((n + 7) / 8) * 8` bits using natural-number division. Empty input stays empty and a whole octet needs no fill. The same induction finds a group size of three for the five-bit readings in `triples.hl`. The length theorem accompanies the existing content proof, which still checks the value of every fill bit.

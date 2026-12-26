@@ -685,6 +685,19 @@ pub(super) fn multi(
                 .or_else(|| {
                     super::search(ir, cand.entry, cand.reference, &mut next_deps, &sub_hints)
                 })
+                .or_else(|| {
+                    if arms.is_empty() {
+                        return None;
+                    }
+                    super::attempt(
+                        ir,
+                        cand.entry,
+                        cand.reference,
+                        &mut next_deps,
+                        &sub_hints,
+                        Pass::Nested,
+                    )
+                })
             else {
                 continue;
             };

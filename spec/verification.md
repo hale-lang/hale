@@ -3365,8 +3365,14 @@ The compiler checks bounds on the actual 64-bit additions, products
 and subtractions before using mathematical intervals. A failed signed
 less-than test against a nonnegative literal can raise a lower bound on
 the same resolved expression. One-bit fields require an explicit input
-predicate or a producer proof, such as a mask with 1. Generalization
-is over the entire recursive input, including malformed suffixes. The
+predicate or a producer proof. For a logical right shift by `k` of a
+masked word, the unsigned result is at most the unsigned mask divided
+by `2^k`. Either operand can supply the constant mask. Lean checks this
+upper bound is below two. Shifting any word right by 63 also suffices
+by the width of the input. Retaining a second bit can invalidate this
+step even when two consumers agree on the entire result.
+
+Generalization is over the entire input, including malformed suffixes. The
 analysis attempts up to eight counters and tracks up to eight word
 parameters, 512 relevant call or emission sites and 32 rows per
 function. Each generated arithmetic induction has a local limit of two
@@ -3985,6 +3991,24 @@ place its low byte in bits 3 through 10 by masking before or after
 the shift. Removing a needed helper or changing its arguments can leave
 the containing comparison open while the helper itself still holds.
 
+An equation used in a nonrecursive case may itself require a substitution
+by a proved fold. Discovery can use the ordinary single-fold search at
+that site. The nested search cannot call the multiple-step search again.
+It excludes the enclosing comparison in both directions and charges all
+the resulting equations to the shared replay budget. In `journal_fold.hl`,
+the live request calls the bill calculation. The proof of that call must
+reconstruct the journal in insertion order before comparing charges.
+The cancellation case remains independent of the calculation.
+
+For the combined decoder comparison, `bit_order.hl` extracts each bit
+of a low octet by its position. The reference supplies that tape as
+both the iteration allowance and the input of the sequence reader from
+`block_sequence.hl`. Its block continuation uses a separate append
+operation. The resulting comparison covers the complete prefix,
+terminal, unsigned capacity and byte fit for both decoders. The reference
+still shares the individual block parsers, final flag, suffix operation
+and expansion with the implementation.
+
 Similarly, `Staged` sequential
 producer/consumer decomposition peels up to seven nested suffix cuts (up
 to eight sequential emission stages per constructor arm) under a bounded
@@ -4112,6 +4136,18 @@ and both operands as a typed application during matching. No arithmetic
 law follows from its symbol. A change of operator or operand requires
 fresh evidence. Conditional terms outside the supported projection
 leave their dependent comparisons open.
+
+The initial structural worklist selects up to 32 projected function
+pairs in model order. Only when a pair was omitted at that limit and
+a comparison remains open can `--lean-derive` retry with a more focused
+selection. It collects functions and sorts from both sides of that
+comparison and from selected comparisons with the same signature.
+It excludes candidate pairs requiring absent input sorts or whose
+two forwarding paths both lead to case functions outside that set.
+An unresolved forwarding path stays eligible. The retry uses the same
+canonical order and 32-pair limit. The compiler reuses a plan only for
+the same selection and still reconstructs each proof in its caller.
+Unrelated data families cannot establish an equation by type alone.
 
 When forward saturation over the declared pairs leaves a selected
 structural comparison open under `--lean-derive`, the adapter runs

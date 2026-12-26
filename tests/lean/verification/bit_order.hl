@@ -1,0 +1,26 @@
+import "./deflate" as wire { Octets, Item, Tape, Bit, put, bits, finalBit };
+
+// Give each of the eight positions its own mask before shifting.
+// Preserve bit order across octets and ignore all high input bits.
+fn singles(xs: Octets) -> Tape {
+    return match xs.node {
+        Item::End -> Tape { node: Bit::End },
+        Item::More(x, t) -> Tape { node: Bit::Next((x & 1) >> 0,
+            Tape { node: Bit::Next((x & 2) >> 1,
+                Tape { node: Bit::Next((x & 4) >> 2,
+                    Tape { node: Bit::Next((x & 8) >> 3,
+                        Tape { node: Bit::Next((x & 16) >> 4,
+                            Tape { node: Bit::Next((x & 32) >> 5,
+                                Tape { node: Bit::Next((x & 64) >> 6,
+                                    Tape { node: Bit::Next((x & 128) >> 7,
+                                        singles(t)) }) }) }) }) }) }) }) },
+    };
+}
+group unpackers = { bits };
+claims { positions: require refines(all unpackers, singles); }
+
+fn main() {
+    let xs = put(257, put(-2, Octets { }));
+    std::test::assert(finalBit(singles(xs)) == 1, "low bit first");
+    std::test::assert(finalBit(bits(xs)) == 1, "reader");
+}

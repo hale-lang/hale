@@ -681,6 +681,44 @@ struct Use {
     args: Vec<Value>,
 }
 
+// When the canonical batch overflows, an open comparison can try a
+// selection restricted to the data and functions used by its peers.
+// This only filters suggestions. Never reuse a checked goal as a premise.
+#[derive(Default)]
+pub(super) struct Scope {
+    functions: BTreeSet<usize>,
+    sorts: BTreeSet<Sort>,
+}
+
+impl Scope {
+    pub(super) fn admits(&self, ir: &Program, entry: usize, reference: usize) -> bool {
+        if ir.functions[entry]
+            .inputs
+            .iter()
+            .any(|s| !self.sorts.contains(s))
+        {
+            return false;
+        }
+        // Look through forwarding calls. Keep terminals, conditions,
+        // and unresolved heads conservatively. The usual projection
+        // and independent proof checks still apply to both endpoints.
+        let relevant = |mut i: usize| {
+            for _ in 0..64 {
+                if self.functions.contains(&i) {
+                    return true;
+                }
+                match &ir.functions[i].equations {
+                    Ok(Equations::Return(Value::Apply(h, _))) => i = *h,
+                    Ok(Equations::Cases(_)) => return false,
+                    _ => return true,
+                }
+            }
+            true
+        };
+        relevant(entry) || relevant(reference)
+    }
+}
+
 pub(super) struct Plan<'a> {
     selection: Selection<'a>,
     saturated: closure::Outcome,
@@ -752,6 +790,43 @@ impl<'a> Plan<'a> {
             synthesized,
             last_selected,
         })
+    }
+
+    pub(super) fn scope(&self, target: usize, spec: usize) -> Option<Scope> {
+        self.last_selected?;
+        let ir = self.selection.ir;
+        let f = &ir.functions[target];
+        let mut scope = Scope::default();
+        scope.sorts.insert(Sort::Word);
+        // Include both sides of the requested equation and siblings
+        // with the same signature. An intermediate implementation may
+        // use helpers that neither of the two endpoints calls directly.
+        for &(a, b) in self.selection.candidates.iter().chain([&(target, spec)]) {
+            let g = &ir.functions[a];
+            if g.inputs != f.inputs || g.result != f.result {
+                continue;
+            }
+            for i in [a, b] {
+                if scope.functions.contains(&i) {
+                    continue;
+                }
+                let mut deps = Vec::new();
+                if visit(ir, i, &mut deps, &mut BTreeSet::new()).is_ok() {
+                    scope.functions.extend(deps);
+                }
+            }
+        }
+        for &i in &scope.functions {
+            let g = &ir.functions[i];
+            scope.sorts.extend(g.inputs.iter().copied());
+            scope.sorts.insert(g.result);
+        }
+        Some(scope)
+    }
+
+    pub(super) fn same_frontier(&self, pairs: &[(usize, usize)]) -> bool {
+        self.last_selected.is_some() == (pairs.len() > MAX_PAIRS)
+            && self.selection.candidates == pairs[..pairs.len().min(MAX_PAIRS)]
     }
 
     // Proofs include the dependency order of the current consumer.

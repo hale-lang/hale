@@ -901,6 +901,37 @@ fn main(){main}"
     assert_ne!(wrong, combined);
     let retained: Vec<_> = (0..26).chain([27]).collect();
     project(&dir, &wrong, true, 30, &retained);
+    // Independently unpack the eight bit positions and append complete
+    // blocks before inspection. Keep earlier laws, including the ones
+    // about window retention, on this same application model.
+    let seq = deflate_entry("block_sequence");
+    let (seq, _) = seq.split_once("fn main()").unwrap();
+    let seq = seq.replace(
+        "sequence(bits(xs), bits(xs))",
+        "sequence(singles(xs), singles(xs))",
+    );
+    let bits = deflate_entry("bit_order");
+    let (bits, _) = bits.split_once("fn main()").unwrap();
+    let (early, late) = combined.split_once("fn reportedPayload(").unwrap();
+    let early = early.replacen(
+        "    Item,",
+        "    Item, Tape, Bit, bit, bits, one, finalBit, blocks, joinBlocks, suffix,",
+        1,
+    );
+    let body = late.replacen("framedBlock(body)", "packedSequence(body)", 1);
+    assert_ne!(late, body);
+    let layered = format!("{early}{seq}{bits}fn reportedPayload({body}");
+    let m = project(&dir, &layered, true, 36, &(0..36).collect::<Vec<_>>());
+    assert_eq!(m["theorems"][35]["name"], "delivered");
+    assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+        b["ordinal"] == 35
+            && b["argument"] == 1
+            && b["word_fit"]["theorem"] == "c_35_capacity_bytes"
+    }));
+    let bad = layered.replace("(x & 128) >> 7", "(x & 128) >> 6");
+    assert_ne!(bad, layered);
+    let keep: Vec<_> = (0..28).chain(29..=32).collect();
+    project(&dir, &bad, true, 36, &keep);
     fs::remove_dir_all(&dir).unwrap();
 }
 

@@ -13,6 +13,9 @@ const MAX_REVEALS: usize = 32;
 enum Pass {
     Ordinary,
     PreserveShared,
+    // A helper of a case equation may itself substitute a fold.
+    // Never re-enter the enclosing multiple-step search here.
+    Nested,
     ThroughCases,
     Initialized,
 }
@@ -343,8 +346,12 @@ fn attempt(
                 continue;
             }
             let proof = if allow_fold {
-                fold::search(ir, rule.entry, rule.spec, &mut next, candidates())
-                    .or_else(|| fold::multi(ir, rule.entry, rule.spec, &mut next, candidates()))
+                fold::search(ir, rule.entry, rule.spec, &mut next, candidates()).or_else(|| {
+                    if pass == Pass::Nested {
+                        return None;
+                    }
+                    fold::multi(ir, rule.entry, rule.spec, &mut next, candidates())
+                })
             } else {
                 discover(ir, rule.entry, rule.spec, &mut next).ok()
             };
