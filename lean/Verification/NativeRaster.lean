@@ -658,15 +658,14 @@ def Floats.load (f : Floats) (s : State) (o : Int) : Option Fv := do
     - A slot below the stack pointer is gone: anything may write there.
     - Every slot the integer side holds is counted as written, so what a
       cell changed is still known after a later store or a raise of the
-      stack pointer takes the slot away. -/
+      stack pointer takes the slot away. The registers it saved to the
+      stack (a push, a pair store) are such slots, eight bytes each. -/
 def Floats.written (f : Floats) (s' : State) : Floats :=
-  -- The integer side's slots, and the registers it pushed or stored in
-  -- pairs, eight bytes each.
-  let held := s'.frame.map (fun e => (e.1, e.2.1)) ++ s'.saved.map fun e => (e.1, 8)
+  let held := (s'.frame.map fun e => (e.1, e.2.1)) ++ s'.saved.map fun e => (e.1, 8)
   let wrote := held.foldl (fun w e => if w.contains e then w else e :: w) f.wrote
   {f with compared := none, wrote,
           frame := f.frame.filter fun (o, _) =>
-            o ≥ s'.sp && held.all fun (w, n) => o + 8 ≤ w || w + n ≤ o}
+            o ≥ s'.sp && held.all fun e => o + 8 ≤ e.1 || e.1 + e.2 ≤ o}
 
 /-- The first side, with the slots either side wrote. -/
 def Floats.union (x y : Floats) : Floats :=
