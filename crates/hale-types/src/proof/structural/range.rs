@@ -16,6 +16,9 @@ type Proved = BTreeMap<usize, (Summary, BTreeSet<usize>)>;
 /// cannot discharge the byte precondition of the public buffer contract.
 #[derive(Debug)]
 pub struct Plan {
+    /// Result type and cell read by the range proof, independent of any quota.
+    pub output: usize,
+    pub cell: ByteOutput,
     pub summaries: Vec<Summary>,
     pub transport: Option<Transport>,
 }
@@ -262,7 +265,10 @@ impl<'a> Context<'a> {
 }
 
 pub(super) fn discover(proof: &Proof<'_>) -> Option<Plan> {
-    prove(proof, &proof.order, proof.spec.1, None)
+    let plan = prove(proof, &proof.order, proof.spec.1, None)?;
+    // A conditional proof needs the explicit premises of the buffer
+    // adapter. Without a budget, emit only unconditional observations.
+    (proof.capacity.is_some() || plan.unconditional()).then_some(plan)
 }
 
 /// A producer may need a stronger invariant internally. Re-run the same
@@ -270,7 +276,8 @@ pub(super) fn discover(proof: &Proof<'_>) -> Option<Plan> {
 /// reader's premise only when it requires no new inputs.
 pub fn producer(proof: &Proof<'_>, order: &[usize], entry: usize) -> Option<Plan> {
     use indexed::Requirement;
-    let consumer = proof.bytes.as_ref()?.transport.as_ref()?;
+    let bytes = proof.bytes.as_ref()?;
+    let consumer = bytes.transport.as_ref()?;
     let reference = proof.spec.1;
     if consumer.inputs != [0]
         || consumer.contracts.inputs.get(&(reference, 0)) != Some(&Requirement::Selected)
@@ -280,7 +287,7 @@ pub fn producer(proof: &Proof<'_>, order: &[usize], entry: usize) -> Option<Plan
         return None;
     }
     let family = proof.family;
-    let exact = proof.capacity.as_ref()?.result == family;
+    let exact = bytes.output == family;
     if !exact {
         // Only project recursive children and scalar fields. A nested
         // consumer predicate would need its own implication proof.
@@ -317,8 +324,11 @@ fn prove(
     reference: usize,
     seed: Option<&Transport>,
 ) -> Option<Plan> {
-    let result = proof.capacity.as_ref()?.result;
-    let cell = proof.capacity.as_ref()?.byte_output(proof.program)?;
+    let ir = proof.program;
+    let Sort::Data(result) = ir.functions[proof.spec.1].result else {
+        return None;
+    };
+    let cell = super::Capacity::cell(ir, result, &super::Capacity::tails(ir, result)?)?;
     let mut proved = BTreeMap::new();
     for &owner in order {
         let f = &proof.program.functions[owner];
@@ -380,7 +390,8 @@ fn prove(
     ) {
         (None, BTreeSet::from([reference]))
     } else {
-        let (transfer, scalars) = transport::discover(proof, &proved, order, reference, seed)?;
+        let (transfer, scalars) =
+            transport::discover(proof, &proved, order, reference, seed, result, &cell)?;
         (Some(transfer), scalars)
     };
     // Emit only summaries actually used by the result. Unrelated
@@ -396,6 +407,8 @@ fn prove(
     }
     steps.reverse();
     Some(Plan {
+        output: result,
+        cell,
         summaries: steps,
         transport,
     })

@@ -79,12 +79,12 @@ private def checkOutput (kind root ref source view : Name) (budget : Nat)
 -- keeps a discarded payload or an altered recursive count from changing
 -- the meaning of a byte or capacity certificate.
 private def checkWriterSpan (span : Name) (words : Option Name)
-    (singleWord : Bool := true) (payloadView : Bool := false) : MetaM Unit := do
+    (singleWord : Bool := true) (payloadView : Bool := false) (wordView : Bool := false) : MetaM Unit := do
   let some family := (← getConstInfo span).type.bindingDomain!.constName?
     | throwError "expected a sequence for {span}"
   let info ← getConstInfoInduct family
-  -- Slices read a lossless list. Its single cell can place the tail
-  -- first or last. Existing byte adapters require a leading word.
+  -- The payload slice and a standalone range observation can read
+  -- either field order. Only the slice requires an empty terminal.
   if payloadView && (info.ctors.length != 2 || words.isNone) then
     throwError "unexpected payload sequence for {span}"
   let env ← getEnv
@@ -109,7 +109,7 @@ private def checkWriterSpan (span : Name) (words : Option Name)
         -- Keep the exact layout check for every word or byte observation.
         check span (mkApp (mkConst ``Nat.succ) (mkApp (mkConst span) tail))
         if singleWord || words.isSome then
-          unless xs.size == 2 && (payloadView || xs[1]! == tail) do
+          unless xs.size == 2 && (payloadView || wordView || xs[1]! == tail) do
             throwError "unexpected recursive payload of {ctor}"
           let w := if xs[1]! == tail then xs[0]! else xs[1]!
           unless Kernel.isDefEqGuarded env {} (← inferType w) word do
@@ -119,7 +119,7 @@ private def checkWriterSpan (span : Name) (words : Option Name)
       | _ => throwError "unexpected recursive fields of {ctor}"
       return children.size
     cells := cells + arity
-  if payloadView && cells != 1 then throwError "expected one recursive payload cell"
+  if (payloadView || wordView) && cells != 1 then throwError "expected one recursive word cell"
 
 -- The tag and field are observations, not names for the checker to
 -- trust. A non-payload arm must return none, including every failure.
