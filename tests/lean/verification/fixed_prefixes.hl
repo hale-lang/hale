@@ -1,0 +1,81 @@
+// Exact remaining bits in wire order, including the first unread bit at a boundary.
+// Full carries the next nine bits and an arbitrary suffix.
+import "./deflate" as wire {
+    Plan, Action, Tape, Bit, bit, seven, eight, nine, parse, endBody, fused, status
+};
+import "./fixed_lookahead" as symbols { classify };
+
+type Window { row: Width = Width::Empty; }
+type Width = enum {
+    Empty, One(Int), Two(Int), Three(Int), Four(Int), Five(Int), Six(Int), Seven(Int),
+    Eight(Int), Full(Int, Tape)
+};
+
+fn readBits(t: Tape, last: Int) -> Plan {
+    return parse(t, 1, 0, 0, 0, 1, 1, last);
+}
+fn two(x: Int, t: Tape) -> Tape { return bit(x >> 1, bit(x, t)); }
+fn three(x: Int, t: Tape) -> Tape { return bit(x >> 2, two(x, t)); }
+fn four(x: Int, t: Tape) -> Tape { return bit(x >> 3, three(x, t)); }
+fn five(x: Int, t: Tape) -> Tape { return bit(x >> 4, four(x, t)); }
+fn six(x: Int, t: Tape) -> Tape { return bit(x >> 5, five(x, t)); }
+
+fn unpackWindow(w: Window) -> Tape {
+    return match w.row {
+        Width::Empty -> Tape { node: Bit::End },
+        Width::One(x) -> bit(x, Tape { node: Bit::End }),
+        Width::Two(x) -> two(x, Tape { node: Bit::End }),
+        Width::Three(x) -> three(x, Tape { node: Bit::End }),
+        Width::Four(x) -> four(x, Tape { node: Bit::End }),
+        Width::Five(x) -> five(x, Tape { node: Bit::End }),
+        Width::Six(x) -> six(x, Tape { node: Bit::End }),
+        Width::Seven(x) -> seven(x, Tape { node: Bit::End }),
+        Width::Eight(x) -> eight(x, Tape { node: Bit::End }),
+        Width::Full(x, t) -> nine(x, t),
+    };
+}
+fn readWindow(w: Window, last: Int) -> Plan {
+    return readBits(unpackWindow(w), last);
+}
+
+// Below seven bits every symbol is incomplete. At seven or eight bits a
+// complete end code can already leave a bit for padding or the next block.
+// An eight-bit literal still needs another symbol. Codes 286 and 287 are reserved.
+fn dispatch(w: Window, last: Int) -> Plan {
+    return match w.row {
+        Width::Empty -> Plan { node: Action::Short },
+        Width::One(x) -> Plan { node: Action::Short },
+        Width::Two(x) -> Plan { node: Action::Short },
+        Width::Three(x) -> Plan { node: Action::Short },
+        Width::Four(x) -> Plan { node: Action::Short },
+        Width::Five(x) -> Plan { node: Action::Short },
+        Width::Six(x) -> Plan { node: Action::Short },
+        Width::Seven(x) -> if (x & 127) == 0 {
+            endBody(Plan { node: Action::Boundary(Tape { node: Bit::End }) }, last)
+        } else { Plan { node: Action::Short } },
+        Width::Eight(x) -> if (x & 255) < 2 {
+            endBody(Plan { node: Action::Boundary(bit(x, Tape { node: Bit::End })) }, last)
+        } else { if (x & 255) < 48 { Plan { node: Action::Short } }
+            else { if (x & 255) < 192 {
+                Plan { node: Action::Literal((x & 255) - 48, Plan { node: Action::Short }) }
+            } else { if ((x & 255) >> 1) == 99 { Plan { node: Action::Reserved } }
+                else { Plan { node: Action::Short } } } } },
+        Width::Full(x, t) -> classify(t, x, last),
+    };
+}
+
+group windows = { readWindow };
+claims { available: require refines(all windows, dispatch); }
+
+fn outcome(width: Width, room: Int) -> Int {
+    return status(fused(readWindow(Window { row: width }, 1), room));
+}
+fn main() {
+    std::test::assert(outcome(Width::Six(0), 1) == 1, "incomplete end code");
+    std::test::assert(outcome(Width::Seven(0), 1) == 0, "end at seven");
+    std::test::assert(outcome(Width::Eight(48), 0) == 5, "literal without room");
+    std::test::assert(outcome(Width::Eight(48), 1) == 1, "no following symbol");
+    std::test::assert(outcome(Width::Eight(199), 1) == 3, "reserved");
+    std::test::assert(outcome(Width::Eight(200), 1) == 1, "missing ninth bit");
+    std::test::assert(outcome(Width::Full(0, Tape { node: Bit::End }), 1) == 0, "padded end");
+}

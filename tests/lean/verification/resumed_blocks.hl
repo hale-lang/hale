@@ -1,0 +1,42 @@
+// Compare the complete plan after the first block, including subsequent
+// blocks starting at an arbitrary position in the unread suffix.
+import "./deflate" as wire {
+    Octets, Item, Tape, Bit, Plan, Action, bits, one, blocks, framedBlock,
+    joinBlocks, suffix, put, fused, status, totalBytes
+};
+import "./fixed_blocks" as start { packed, regular, original };
+
+// Process the first plan before handing its exact unread suffix to the
+// existing block loop. The next header can start inside an octet.
+fn resume(fuel: Tape, p: Plan) -> Plan {
+    return match fuel.node {
+        Bit::End -> Plan { node: Action::Short },
+        Bit::Next(x, t) -> if x == 1 { p }
+        else { joinBlocks(p, blocks(t, suffix(p)), 0) },
+    };
+}
+fn startTape(tape: Tape) -> Plan { return resume(tape, one(tape)); }
+fn allTape(tape: Tape) -> Plan { return blocks(tape, tape); }
+fn packedBlocks(xs: Octets) -> Plan { return resume(bits(xs), packed(xs)); }
+fn regularBlocks(xs: Octets) -> Plan { return resume(bits(xs), regular(xs)); }
+fn directBlocks(xs: Octets) -> Plan { return resume(bits(xs), original(xs)); }
+group startsOnTape = { startTape };
+group fastBlocks = { packedBlocks, regularBlocks };
+group baseBlocks = { directBlocks };
+claims {
+    started: require refines(all startsOnTape, allTape);
+    resumed: require refines(all baseBlocks, framedBlock);
+    fullSequence: require refines(all fastBlocks, framedBlock);
+}
+
+fn main() {
+    let end = Octets { node: Item::End };
+    // The empty nonfinal fixed block consumes ten bits.
+    let again = put(2, put(204, put(17, put(0, end))));
+    std::test::assert(status(fused(packedBlocks(again), 1)) == 0, "unaligned second block");
+    std::test::assert(totalBytes(fused(packedBlocks(again), 1)) == 65, "letter in second block");
+    std::test::assert(status(fused(packedBlocks(again), 0)) == 5, "no output space");
+    let bad = put(2, put(28, put(0, end)));
+    std::test::assert(status(fused(packedBlocks(bad), 1)) == 2, "reserved second block");
+    std::test::assert(status(fused(packedBlocks(put(2, end)), 1)) == 1, "truncated first block");
+}

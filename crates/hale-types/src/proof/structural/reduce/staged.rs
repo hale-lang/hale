@@ -44,7 +44,7 @@ fn candidates<'a>(
     true
 }
 
-fn replace(v: &mut Value, old: &Value, hole: usize) {
+pub(super) fn replace(v: &mut Value, old: &Value, hole: usize) {
     if v == old {
         *v = Slot(hole);
         return;

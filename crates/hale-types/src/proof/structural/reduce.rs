@@ -59,6 +59,8 @@ enum Reduction<'a> {
     },
     Induction,
     Conversion,
+    KeepBuilders(Sort),
+    Retain(&'a BTreeSet<usize>, Sort, u8),
     Case {
         slot: usize,
         value: i64,
@@ -71,10 +73,17 @@ fn bind(term: &Value, args: &[Value], fuel: &mut usize) -> Checked<Value> {
 }
 
 impl Reduction<'_> {
+    fn conversion(self) -> bool {
+        matches!(
+            self,
+            Self::Conversion | Self::KeepBuilders(_) | Self::Retain(..)
+        )
+    }
+
     fn decision(self, op: Compare, a: &Value, b: &Value) -> Option<bool> {
         match (a, b) {
             (Lit(x), Lit(y)) => Some(op.holds(*x, *y)),
-            _ if self != Self::Conversion && a == b => Some(op.holds(0, 0)),
+            _ if !self.conversion() && a == b => Some(op.holds(0, 0)),
             (Slot(i), Lit(n)) | (Lit(n), Slot(i)) if op == Compare::Eq => {
                 let Self::Case { slot, value, equal } = self else {
                     return None;
@@ -243,7 +252,7 @@ fn reduce_with(
                 return sub(if taken { *yes } else { *no });
             }
             let (yes, no) = (sub(*yes)?, sub(*no)?);
-            if mode != Reduction::Conversion && yes == no {
+            if !mode.conversion() && yes == no {
                 return Ok(yes);
             }
             return Ok(Branch(op, Box::new([x, y]), yes.into(), no.into()));
@@ -269,7 +278,7 @@ fn reduce_with(
                     Op::Shr => ((*a as u64) >> *b) as i64,
                 }));
             }
-            if mode == Reduction::Conversion {
+            if mode.conversion() {
                 return Ok(Binary(op, x.into(), y.into()));
             }
             return combine(op, x, y, fuel);
@@ -293,13 +302,42 @@ fn reduce_with(
             }
         }
     }
+    // Leave the common continuation intact. Every argument above
+    // still reduces, including the unconsumed suffix and caller state.
+    if matches!(mode, Reduction::Retain(ids, ..) if ids.contains(&index)) {
+        return Ok(Apply(index, args));
+    }
     let f = &ir.functions[index];
+    // Keep a builder that consumes and returns the result family as
+    // an application. Compare its identity and all operands before
+    // attempting to expand the result into individual constructors.
+    if let Reduction::KeepBuilders(output) = mode {
+        if f.result == output
+            && f.inputs.contains(&output)
+            && matches!(&f.equations, Ok(Equations::Return(Apply(..))))
+        {
+            return Ok(Apply(index, args));
+        }
+    }
+    // Keep each kernel conversion short. The next stage resumes at
+    // this actual call, with the same reduced arguments and case tag.
+    let mode = match mode {
+        Reduction::Retain(ids, output, n)
+            if f.result == output && matches!(f.equations, Ok(Equations::Cases(_))) =>
+        {
+            if n == 0 {
+                return Ok(Apply(index, args));
+            }
+            Reduction::Retain(ids, output, n - 1)
+        }
+        _ => mode,
+    };
     let body = match f.equations.as_ref().map_err(Clone::clone)? {
         Equations::Return(body) => bind_with(mode, body, &args, fuel)?,
         Equations::Cases(cases) => {
             // A consumer can inspect the result of a conditional
             // producer. Distribute only the first (matched) argument.
-            if mode != Reduction::Conversion && matches!(args.first(), Some(Branch(..))) {
+            if !mode.conversion() && matches!(args.first(), Some(Branch(..))) {
                 let mut tail = args.into_iter();
                 let Some(Branch(op, test, yes, no)) = tail.next() else {
                     unreachable!()

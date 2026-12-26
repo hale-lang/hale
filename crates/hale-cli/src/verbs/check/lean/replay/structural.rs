@@ -619,6 +619,20 @@ fn collect_derivation_seeds(derivation: &Derivation, seeds: &mut BTreeSet<usize>
                 collect_prefix_fns(case, seeds);
             }
         }
+        Derivation::Inspect(cases) => {
+            for case in cases {
+                for link in case.paths.iter().flatten() {
+                    collect_value_fns(&link.left, seeds);
+                    collect_value_fns(&link.right, seeds);
+                    if let Some((_, t)) = &link.suffix {
+                        collect_value_fns(t, seeds);
+                    }
+                }
+                if let Some(g) = &case.guard {
+                    collect_guarded_fns(g, seeds);
+                }
+            }
+        }
         Derivation::Prefixes(cases) => {
             for case in cases {
                 collect_prefix_fns(case, seeds);
@@ -882,19 +896,42 @@ end {ns}"
         let prove = |out: &mut String, name: &str, data: usize, l: &Lemma| {
             induction(out, name, data, l, stage, defs, guards)
         };
+        let literal = |j: usize| {
+            matches!(
+                &self.program.functions[j].equations,
+                Ok(Equations::Return(Value::Apply(_, xs))) if xs.iter().any(|x| matches!(x, Value::Lit(_)))
+            )
+        };
         match derivation {
             Derivation::Modular(m) => modular::emit(out, family, i, m),
             Derivation::Supply(plan) => supply::emit(out, self, i, plan),
             Derivation::Transport(plan) => transport::emit(out, self, i, family, plan),
             Derivation::Guard(law) => {
                 let name = format!("guarded_entry_{i}");
-                guarded::emit(out, &name, law);
+                // A call left intact by conversion still denotes the
+                // same definition. Let Lean check the endpoints without
+                // expanding the builder in an unreachable alternative.
+                let mut residual = BTreeSet::new();
+                collect_guarded_fns(law, &mut residual);
+                let retained = residual.into_iter().any(|j| {
+                    matches!(
+                        self.program.functions[j].equations,
+                        Ok(Equations::Return(_))
+                    )
+                });
+                let staged =
+                    retained || law.recovery.is_some() && (literal(i) || literal(reference));
+                guarded::emit_with(out, &name, law, staged);
                 // Discovery reserved slot zero for the constructor subject.
                 // This equation still quantifies over the whole subject.
                 let args = law.slots.iter()
                     .map(|(n, _)| format!(" x{}", n - 1))
                     .collect::<String>();
-                format!("simpa only [{defs}{extra}] using {name}{args}")
+                if staged {
+                    format!("exact {name}{args}")
+                } else {
+                    format!("simpa only [{defs}{extra}] using {name}{args}")
+                }
             }
             Derivation::Measure(m) => {
                 measure::emit(out, self.program, i, reference, m, extra, guards)
@@ -989,6 +1026,77 @@ end {ns}"
                 prefixes(out, i, reference, family, cases, &rules, guards);
                 format!("exact induction_{i} x0")
             }
+            Derivation::Inspect(cases) => {
+                let mut proof = String::from("match x0 with");
+                for (k, case) in cases.iter().enumerate() {
+                    let name = format!("inspect_{i}_{k}");
+                    let mut binders = String::new();
+                    let mut args = String::new();
+                    for (slot, t) in (1..).zip(&case.fields) {
+                        write!(binders, " (x{slot} : {})", sort(*t)).unwrap();
+                        write!(args, " x{slot}").unwrap();
+                    }
+                    let mut chain = if let Some(law) = &case.guard {
+                        guarded::emit_with(out, &name, law, true);
+                        let used = law
+                            .slots
+                            .iter()
+                            .map(|(slot, _)| format!(" x{slot}"))
+                            .collect::<String>();
+                        format!("({name}{used})")
+                    } else {
+                        "rfl".to_string()
+                    };
+                    // Each step checks just a few case reductions. Use
+                    // opaque equality proofs so replay need never unfold a
+                    // whole recursive prefix in one conversion.
+                    for (side, path) in case.paths.iter().enumerate() {
+                        for (j, pair) in path.iter().enumerate().rev() {
+                            let link = format!("{name}_step_{side}_{j}");
+                            let (x, y) = (term(&pair.left), term(&pair.right));
+                            let (suffix, actual) = if let Some((ty, tail)) = &pair.suffix {
+                                let var = case.fields.len() + 1;
+                                (
+                                    format!(" (x{var} : {})", sort(*ty)),
+                                    format!(" {}", term(tail)),
+                                )
+                            } else {
+                                (String::new(), String::new())
+                            };
+                            // Replay the matched reader equations explicitly. A single
+                            // conversion can force both copies of a large continuation
+                            // before comparing their arguments in an independent kernel.
+                            let mut dispatch = BTreeSet::new();
+                            if pair.suffix.is_some() {
+                                collect_value_fns(&pair.left, &mut dispatch);
+                                dispatch.retain(|&id| {
+                                    let g = &self.program.functions[id];
+                                    g.result == f.result
+                                        && matches!(g.equations, Ok(Equations::Cases(_)))
+                                });
+                            }
+                            let by = if dispatch.is_empty() {
+                                "rfl".to_string()
+                            } else {
+                                let rules = dispatch
+                                    .iter()
+                                    .map(|id| format!("f{id}, "))
+                                    .collect::<String>();
+                                format!("by simp (config := {{ decide := true, failIfUnchanged := false }}) only [{rules}Int.lt_irrefl, ite_false, ite_true, BitVec.reduceEq, BitVec.reduceAdd, BitVec.reduceMul] <;> rfl")
+                            };
+                            writeln!(out, "theorem {link}{binders}{suffix} : {x} = {y} := {by}")
+                                .unwrap();
+                            chain = if side == 0 {
+                                format!("(Eq.trans ({link}{args}{actual}) {chain})")
+                            } else {
+                                format!("(Eq.trans {chain} (Eq.symm ({link}{args}{actual})))")
+                            };
+                        }
+                    }
+                    write!(proof, "\n  | {} => exact {chain}", term(&case.input)).unwrap();
+                }
+                proof
+            }
             Derivation::Prefixes(cases) => {
                 prefixes(out, i, reference, family, cases, defs, guards);
                 format!("exact induction_{i} x0")
@@ -1035,7 +1143,19 @@ end {ns}"
             }
             Derivation::Direct(lemma) => {
                 let args = prove(out, &i.to_string(), family, lemma);
-                let check = format!("simpa only [{defs}{extra}] using induction_{i} x0{args}");
+                // The induction discharges closed branch tests before
+                // unfolding both continuations. Use the same order at
+                // a guarded wrapper that supplies a literal argument.
+                let staged = !lemma.guarded.is_empty()
+                    && (matches!(lemma.left, Value::Branch(..)) && literal(i)
+                        || matches!(lemma.right, Value::Branch(..)) && literal(reference));
+                let config = if staged {
+                    " (config := { decide := true })"
+                } else {
+                    ""
+                };
+                let check =
+                    format!("simpa{config} only [{defs}{extra}] using induction_{i} x0{args}");
                 // At the public equation a data producer may still be
                 // hidden behind a constructor helper. Unfolding a lookup
                 // in its guard first can prevent branch_i from matching.

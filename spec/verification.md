@@ -4106,6 +4106,18 @@ original predicate and both results. A conditional wrapper can use a
 separately rediscovered induction in its result arms. Its guard stays
 in the equation. No branch condition becomes a premise for the helper.
 
+For an opt-in comparison of conditional results, expanding an
+application that builds a sequence can duplicate its suffix at each
+step. If expansion of either endpoint fails, the compiler can retry
+with the same 131072-node and depth-96 limits, retaining applications
+of forwarding functions that consume and return the result family.
+The comparison checks the resolved function and all argument
+equalities on each reachable branch. An incompatible result requires
+a proof that the branch cannot occur. The builder remains in the
+projected definitions. Lean checks the equality against the original
+calls by conversion, with no hypothesis about the builder. When the
+original expansion fits, that comparison keeps its remaining budget.
+
 For opt-in structural saturation, a failed seed can retry the existing
 rewrite search while keeping applications that occur identically in
 the required result. Identity requires the same resolved function and
@@ -4254,6 +4266,68 @@ in an unrelated sensor telemetry domain, and `rfc_tables.hl` checks the
 shared RFC 1951 §3.2.5 length/distance helpers and single-word packed
 lookup tables against explicit specification tables.
 
+The fixed-reader field tests in `compression_m3.rs` call the imported
+`parse` on arbitrary suffixes. The two reserved literal/length symbols
+286 and 287 and the two reserved distance codes 30 and 31 must produce
+`Reserved`. The five-bit comparison covers all 32 distance codes. It
+compares the full plan, including the immediate copy or the transition
+that reads extra bits, its length, base, weight, final-block flag and
+remaining tape. Both sides reuse the distance helpers and the parser
+continuation. These entry equations leave the enclosing header and
+the rest of the symbol language to separate proofs.
+
+The fixed symbol comparisons also check the first seven bits, the
+eighth bit given the previous seven, and the ninth bit given the
+previous eight. These are three separate entry equations. The last
+two quantify over all registers of the stated width, even ones that a
+call starting at the first bit would never supply. The reference keeps
+the original suffix at a block boundary and reuses the length helpers
+and recursive parser. It does not combine the three entries into one
+lookahead theorem.
+
+For such comparisons, `--lean-derive` can recover a word assembled
+by multiplying a partial field by a power of two and adding another
+masked field. Each addition needs disjoint bit positions *at that
+addition*, even if a later shift discards the overlap. Lean checks
+the original expression tree with `Packed.sum`, `Packed.scale` and
+the word-routing theorem before rewriting the result. A zero seed
+contributes no positions. A shift of 64 or more across a path, a
+non-power-of-two scale or overlapping additions reject this proposed
+rewrite. Within a guarded comparison, Lean replays the larger field or
+mask patterns first. For equal sizes it tries patterns with fewer
+distinct inputs first. For example, when two fields come from the same
+word, their masks may combine into a single mask. Rewriting that site
+as fields from independent words would lose this form before
+Lean could check it. The pass keeps the eight-packing limit and runs after
+the existing mask comparisons. At a matching pair of constructors, a
+masked comparison still checks every field and continuation.
+
+In `tests/lean/verification/fixed_lookahead.hl`, `prefix` compares
+the imported fixed reader on nine supplied bits with one descending
+classification of the low nine bits. This separate equation quantifies
+over every suffix, input word and final-block word. The reference puts
+unused bits back on the front of the tape in wire order. At a length
+code those bits can already contribute to the following fields. The
+result compares the complete plan, including boundary, reserved and
+short results. It reuses the length helpers and the parser for the
+continuation. The equation requires nine available bits and starts
+inside a fixed block.
+
+If the two sides test a packed field in different orders, the opt-in
+search can partition the proposed values of one mask through the two
+decision trees. This attempt uses at most 1024 values and 131072
+condition-node visits. Each split keeps the original guard. An empty
+partition contributes indicator zero. The compiler independently checks
+that the whole indicator is always one using a dominating bit mask, and
+Lean rechecks the table and both original results. A read of a higher
+bit cannot be dropped on the strength of the proposed partition.
+For example, a queue rule differing only at input 8192 can agree on
+every byte value and still fail this check.
+
+Use `hale run --lean-derive tests/lean/verification/fixed_lookahead.hl`
+for the boundary examples. The proof is over the typed source equations.
+It provides no universal binding to a specialized decoder entry.
+
 In `tests/lean/verification/distance_writer.hl` a pending suffix of
 zero to three equal input words becomes one literal and a length-three
 copy at distance one on the fourth identical word. A mismatch flushes
@@ -4393,6 +4467,17 @@ a pair with the goal signature, it also drops an uncollected caller
 that passes another call as an argument. A shared specification alone
 can attract unrelated pipelines. The filter runs before the same
 bounded retry and leaves fitting selections unchanged.
+
+When both selections still overflow, the compiler also looks at the
+first structural argument in specializations such as `read(make(x), 4)`.
+It follows first arguments through the nested calls. It prefers a path
+starting at the original structural input over one starting at another
+parameter or a constant. An endpoint in the original peer dependencies
+is exempt from this filter. The compiler tries this filter on the
+narrowed selection, then together with the forwarding filter if needed.
+This keeps separate tests of individual parser states from displacing
+writer and decoder comparisons in a large package. The selection limit
+stays at 32. Every retained equation still needs an independent proof.
 
 A forwarding wrapper can have a different signature from its
 consumer. For example, `read(xs, n, w)` may pass `supplied(xs, w)`

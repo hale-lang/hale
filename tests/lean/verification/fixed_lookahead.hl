@@ -1,0 +1,48 @@
+// Fixed literal and length symbols, with nine bits available in wire order.
+// At a block boundary the low two bits belong to the next input.
+// For a short length code those same bits may already be part of a match.
+import "./deflate" as wire {
+    Plan, Action, Tape, bit, nine, parse, endBody, lengthBase, extra, fused, status
+};
+
+fn lookahead(t: Tape, x: Int, last: Int) -> Plan {
+    return parse(nine(x, t), 1, 0, 0, 0, 1, 1, last);
+}
+fn more(t: Tape, c: Int, last: Int) -> Plan {
+    return if c < 265 { parse(t, 3, 0, 0, lengthBase(c), 1, 1, last) }
+    else { if c == 285 { parse(t, 3, 0, 0, lengthBase(c), 1, 1, last) }
+        else { parse(t, 2, extra(c), 0, lengthBase(c), 1, 1, last) } };
+}
+fn classify(t: Tape, x: Int, last: Int) -> Plan {
+    return if (x & 511) >= 400 {
+        Plan { node: Action::Literal((x & 511) - 256, parse(t, 1, 0, 0, 0, 1, 1, last)) }
+    } else { if (x & 511) >= 396 { Plan { node: Action::Reserved } }
+        else { if (x & 511) >= 384 { more(bit(x, t), 88 + ((x & 511) >> 1), last) }
+            else { if (x & 511) >= 96 {
+                Plan {
+                    node: Action::Literal(
+                        ((x & 511) >> 1) - 48,
+                        parse(bit(x, t), 1, 0, 0, 0, 1, 1, last),
+                    ),
+                }
+            } else {
+                if (x & 511) >= 4 { more(bit(x >> 1, bit(x, t)), 256 + ((x & 511) >> 2), last) }
+                else {
+                    endBody(Plan { node: Action::Boundary(bit(x >> 1, bit(x, t))) }, last)
+                } } } } };
+}
+
+group readers = { lookahead };
+claims {
+    prefix: require refines(all readers, classify);
+}
+
+fn main() {
+    let end = Tape { };
+    std::test::assert(status(fused(lookahead(end, 0, 1), 1)) == 0, "end with padding");
+    std::test::assert(status(fused(lookahead(end, 4, 1), 1)) == 1, "distance truncated");
+    std::test::assert(status(fused(lookahead(end, 96, 1), 0)) == 5, "literal without room");
+    std::test::assert(status(fused(lookahead(end, 396, 1), 0)) == 3, "reserved length");
+    std::test::assert(status(fused(lookahead(end, 399, 0), 1)) == 3, "reserved before suffix");
+    std::test::assert(status(fused(lookahead(end, 400, 1), 1)) == 1, "literal before truncation");
+}

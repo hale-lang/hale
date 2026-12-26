@@ -112,6 +112,151 @@ fn discover(
     let [Sort::Data(family)] = ir.functions[target].inputs[..] else {
         return None;
     };
+    let mut residual = |i| reduce(ir, Apply(i, vec![Slot(0)]), None, 96, fuel).ok();
+    let lemma = Lemma {
+        left: residual(target)?,
+        right: residual(spec)?,
+        params: vec![],
+        bits: vec![],
+        guarded: vec![],
+    };
+    enumerate(ir, family, &[], |input, fields, tail| {
+        check(ir, &lemma, input, fields, tail, extended, rewrite, fuel)
+    })
+}
+
+// A concrete suffix could cause the kernel to enter the next stage
+// on both sides of a conversion. Generalize only when symbolic reduction
+// still reaches the very same equation on an arbitrary replacement.
+fn conversion(
+    ir: &Program,
+    mode: Reduction<'_>,
+    left: Value,
+    right: &Value,
+    hole: usize,
+    fuel: &mut usize,
+) -> Checked<Conversion> {
+    let mut pending = vec![right];
+    while let Some(v) = pending.pop() {
+        spend(fuel, 1)?;
+        match v {
+            Branch(_, _, a, b) => pending.extend([a.as_ref(), b.as_ref()]),
+            Apply(_, xs) => {
+                if let Some(t @ Construct(family, ..)) = xs.first() {
+                    spend(fuel, 2 * size(&left) + size(right) + size(t))?;
+                    let mut x = left.clone();
+                    staged::replace(&mut x, t, hole);
+                    if x != left {
+                        let mut y = right.clone();
+                        staged::replace(&mut y, t, hole);
+                        if reduce_with(mode, ir, x.clone(), None, DEPTH, fuel)? == y {
+                            return Ok(Conversion {
+                                left: x,
+                                right: y,
+                                suffix: Some((Sort::Data(*family), t.clone())),
+                            });
+                        }
+                    }
+                }
+                pending.extend(xs);
+            }
+            _ => {}
+        }
+    }
+    spend(fuel, size(right))?;
+    Ok(Conversion {
+        left,
+        right: right.clone(),
+        suffix: None,
+    })
+}
+
+// Two readers can inspect different numbers of constructors before
+// invoking the same downstream computation. Check its arguments without
+// expanding it on the residual input. All shorter endings must agree too.
+pub(super) fn inspect(ir: &Program, target: usize, spec: usize) -> Option<Derivation> {
+    let f = &ir.functions[target];
+    let (&Sort::Data(family), params) = f.inputs.split_first()? else {
+        return None;
+    };
+    let output @ Sort::Data(_) = f.result else {
+        return None;
+    };
+    let dependencies = |id| {
+        let mut deps = vec![];
+        visit(ir, id, &mut deps, &mut BTreeSet::new()).ok()?;
+        Some(
+            deps.into_iter()
+                .filter(|&i| ir.functions[i].result == output)
+                .collect::<BTreeSet<_>>(),
+        )
+    };
+    let mut shared = dependencies(target)?;
+    let other = dependencies(spec)?;
+    shared.retain(|&i| i != target && i != spec && other.contains(&i));
+    if shared.is_empty() {
+        return None;
+    }
+    let mut fuel = NORMALIZATION;
+    let cases = enumerate(ir, family, params, |input, fields, _| {
+        let mut eval = |i| {
+            let args = std::iter::once(input.clone())
+                .chain((1..f.inputs.len()).map(Slot))
+                .collect();
+            let mut path = vec![];
+            let mut old = Apply(i, args);
+            // Expand the producer before taking a bounded number of
+            // consumer steps. Each path starts with the actual call.
+            for count in std::iter::once(0).chain(std::iter::repeat_n(2, MAX_CASES)) {
+                let mode = Reduction::Retain(&shared, output, count);
+                spend(&mut fuel, size(&old))?;
+                let next = reduce_with(mode, ir, old.clone(), None, DEPTH, &mut fuel)?;
+                if next == old {
+                    if count == 0 {
+                        continue;
+                    }
+                    break;
+                }
+                path.push(conversion(
+                    ir,
+                    mode,
+                    old,
+                    &next,
+                    fields.len() + 1,
+                    &mut fuel,
+                )?);
+                old = next;
+            }
+            Ok::<_, Failure>((path, old))
+        };
+        let (lhs, left) = eval(target)?;
+        let (rhs, right) = eval(spec)?;
+        let paths = [lhs, rhs];
+        let guard = if left == right {
+            None
+        } else {
+            let Some(proof) = guarded::guarded(left, right, &[], &fields, &mut fuel, true) else {
+                return Ok(None);
+            };
+            Some(proof)
+        };
+        Ok(Some(Inspection {
+            input,
+            fields,
+            paths,
+            guard,
+        }))
+    })?;
+    Some(Derivation::Inspect(cases))
+}
+
+// Reserve the caller parameters before allocating the constructor fields.
+fn enumerate<T>(
+    ir: &Program,
+    family: usize,
+    params: &[Sort],
+    mut try_case: impl FnMut(Value, Vec<Sort>, Option<usize>) -> Checked<Option<T>>,
+) -> Option<Vec<T>> {
     let mut step = None;
     let mut stops = vec![];
     for (i, (_, args)) in ir.families[family].variants.iter().enumerate() {
@@ -125,14 +270,6 @@ fn discover(
     if stops.is_empty() {
         return None;
     }
-    let mut residual = |i| reduce(ir, Apply(i, vec![Slot(0)]), None, 96, fuel).ok();
-    let lemma = Lemma {
-        left: residual(target)?,
-        right: residual(spec)?,
-        params: vec![],
-        bits: vec![],
-        guarded: vec![],
-    };
     let mut cases = vec![];
     let mut tags = vec![];
     for _ in 0..MAX_DEPTH {
@@ -141,27 +278,22 @@ fn discover(
         }
         for &end in &stops {
             tags.push(end);
-            let mut fields = vec![];
+            let mut fields = params.to_vec();
             let input = pattern(ir, family, &tags, &mut fields);
             tags.pop();
-            cases.push(check(ir, &lemma, input, fields, None, extended, rewrite, fuel).ok()??);
+            cases.push(try_case(input, fields, None).ok()??);
         }
         tags.push(step);
-        let mut fields = vec![];
+        let mut fields = params.to_vec();
         let input = pattern(ir, family, &tags, &mut fields);
-        let tail = fields.iter().position(|s| *s == Sort::Data(family))? + 1;
-        if let Some(last) = check(
-            ir,
-            &lemma,
-            input,
-            fields,
-            Some(tail),
-            extended,
-            rewrite,
-            fuel,
-        )
-        .ok()?
-        {
+        let tail = fields
+            .iter()
+            .enumerate()
+            .skip(params.len())
+            .find(|(_, s)| **s == Sort::Data(family))?
+            .0
+            + 1;
+        if let Some(last) = try_case(input, fields, Some(tail)).ok()? {
             cases.push(last);
             return Some(cases);
         }

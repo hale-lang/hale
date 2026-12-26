@@ -561,3 +561,117 @@ group wide = { large };
     assert_eq!(m["not_emitted"][0]["verdict"], "violated");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn specialized_calls_do_not_displace_unrelated_packet_history() {
+    use std::fmt::Write;
+    let dir = scratch("packet-specializations");
+    // The initial comparisons concern a different family. The remaining
+    // helpers share the packet encoder, with a fixed width that neither
+    // history uses. Each list alone can fill the selection limit.
+    let mut src = String::from(
+        "type Note { node: Mark = Mark::Blank; }\ntype Mark = enum { Blank, Put(Int, Note) };\n",
+    );
+    let mut claims = String::new();
+    for (group, prefix, signature) in [
+        ("notes", "aaa", "(x: Note) -> Note { return x; }"),
+        (
+            "samples",
+            "aab",
+            "(x: Feed) -> Log { return pack(add(0, x), 4, 0, 0); }",
+        ),
+    ] {
+        for i in 0..35 {
+            writeln!(src, "fn {prefix}{i}{signature}").unwrap();
+        }
+        let entries = (0..34)
+            .map(|i| format!("{prefix}{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(src, "group {group} = {{ {entries} }};").unwrap();
+        writeln!(
+            claims,
+            "    {group}Law: require refines(all {group}, {prefix}34);"
+        )
+        .unwrap();
+    }
+    src += &example().replace("claims {\n", &format!("claims {{\n{claims}"));
+    check(&dir, &src);
+    assert_eq!(manifest(&dir)["term_proofs"], json!([0, 1, 2, 3, 4, 5]));
+
+    let changed = src.replace("join(oldLog, large(xs))", "join(xs, large(xs))");
+    assert_ne!(changed, src);
+    fs::write(dir.join("main.hl"), changed).unwrap();
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean-derive", "--lean", "pkg"],
+        &dir,
+    );
+    assert_eq!(code, 1, "{out} {err}");
+    let m = manifest(&dir);
+    assert_eq!(m["term_proofs"], json!([0, 1, 3, 4, 5]));
+    assert_eq!(m["not_emitted"][0]["name"], "retain");
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_unrelated_producer_type_does_not_crowd_out_packet_agreement() {
+    use std::fmt::Write;
+    let dir = scratch("packet-intermediate-type");
+    // The comparison with pack is genuine, but the compact and wide
+    // readers never construct a Holder. Their shared signature alone
+    // cannot distinguish the extra equations from useful dependencies.
+    let mut src = String::from(
+        r#"type Holder { item: Wrap = Wrap::Empty; }
+type Wrap = enum { Empty, Has(Feed) };
+fn enclose(xs: Feed) -> Holder { return Holder { item: Wrap::Has(xs) }; }
+fn packet(h: Holder, width: Int, n: Int, p: Int) -> Log {
+    return match h.item {
+        Wrap::Empty -> Log { node: Packet::End },
+        Wrap::Has(xs) -> pack(xs, width, n, p),
+    };
+}
+"#,
+    );
+    let mut entries = vec![];
+    for i in 0..34 {
+        entries.push(format!("adapt{i}"));
+        writeln!(src, "fn adapt{i}(xs: Feed, width: Int, n: Int, p: Int) -> Log {{ return packet(enclose(xs), width, n, p); }}").unwrap();
+    }
+    writeln!(src, "group wrapped = {{ {} }};", entries.join(", ")).unwrap();
+    let source = example().replace(
+        "claims {\n",
+        &format!("{src}claims {{\n    samePackets: require refines(all wrapped, pack);\n"),
+    );
+    check(&dir, &source);
+    assert_eq!(manifest(&dir)["term_proofs"], json!([0, 1, 2, 3, 4]));
+
+    for (from, to, keep, lost) in [
+        (
+            "packet(enclose(xs), width, n, p)",
+            "packet(enclose(xs), width, n, p + 1)",
+            [1, 2, 3, 4],
+            "samePackets",
+        ),
+        (
+            "join(oldLog, large(xs))",
+            "join(xs, large(xs))",
+            [0, 2, 3, 4],
+            "retain",
+        ),
+    ] {
+        let changed = source.replacen(from, to, 1);
+        assert_ne!(changed, source);
+        fs::write(dir.join("main.hl"), changed).unwrap();
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean-derive", "--lean", "pkg"],
+            &dir,
+        );
+        assert_eq!(code, 1, "{out} {err}");
+        let m = manifest(&dir);
+        assert_eq!(m["term_proofs"], json!(keep));
+        assert_eq!(m["not_emitted"][0]["name"], lost);
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

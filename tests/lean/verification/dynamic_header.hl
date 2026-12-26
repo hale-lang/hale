@@ -1,0 +1,72 @@
+import "./deflate" as wire {
+    Octets, Item, Tape, Plan, Action, bit, bits, header, enter, put,
+    dynBlock, strict, Output, fused, status, totalBytes, dynDecode, dynScalar
+};
+
+// The seventeenth bit is the low bit of octet three. Preserve its
+// seven other bits before the unexamined octets.
+fn remain(z: Int, t: Octets) -> Tape {
+    return bit(z >> 1, bit(z >> 2, bit(z >> 3, bit(z >> 4, bit(z >> 5,
+        bit(z >> 6, bit(z >> 7, bits(t))))))));
+}
+// Assemble HLIT, HDIST and HCLEN in the order consumed by enter.
+fn fields(x: Int, y: Int, z: Int) -> Int {
+    return ((x >> 3) & 31) | ((y & 31) << 5) | ((((y >> 5) & 7) | ((z & 1) << 3)) << 10);
+}
+fn wide(xs: Octets, x: Int, y: Int, cap: Int) -> Plan {
+    return match xs.node {
+        Item::End -> Plan { node: Action::Short },
+        Item::More(z, t) -> enter(remain(z, t), fields(x, y, z), cap),
+    };
+}
+fn afterKind(xs: Octets, x: Int, cap: Int) -> Plan {
+    return match xs.node {
+        Item::End -> Plan { node: Action::Short },
+        Item::More(y, t) -> wide(t, x, y, cap),
+    };
+}
+// Decide the block type before checking for the next octet. A
+// non-dynamic first byte is a header error even if the input ends.
+fn bufferedHeader(xs: Octets, cap: Int) -> Plan {
+    return match xs.node {
+        Item::End -> Plan { node: Action::Short },
+        Item::More(x, t) -> if (x & 6) == 4 { afterKind(t, x, cap) }
+        else { Plan { node: Action::Header } },
+    };
+}
+fn bitHeader(xs: Octets, cap: Int) -> Plan { return header(bits(xs), 0, 0, 1, cap); }
+fn standard(xs: Octets) -> Plan { return bufferedHeader(xs, 32); }
+fn limited(xs: Octets) -> Plan { return bufferedHeader(xs, 30); }
+fn buffered(xs: Octets, n: Int) -> Output { return fused(standard(xs), n); }
+group readers = { bufferedHeader };
+group broad = { standard };
+group narrow = { limited };
+group baseline = { dynDecode };
+group emitters = { buffered };
+claims {
+    countHeader: require refines(all readers, bitHeader);
+    standardPlan: require refines(all broad, dynBlock);
+    strictPlan: require refines(all narrow, strict);
+    original: require refines(all baseline, dynScalar);
+    bounded: require refines(all emitters, dynScalar);
+}
+
+fn main() {
+    let end = Octets { };
+    std::test::assert(status(buffered(end, 0)) == 1, "no first byte");
+    std::test::assert(status(buffered(put(3, end), 0)) == 2, "wrong block type");
+    std::test::assert(status(buffered(put(5, end), 0)) == 1, "missing counts");
+    std::test::assert(status(buffered(put(5, put(192, end)), 0)) == 1, "missing seventeenth bit");
+    let copy = put(13, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(219, put(248,
+            put(255, put(83, put(18, put(45, end)))))))))))))));
+    std::test::assert(status(buffered(copy, 4)) == 0, "overlap");
+    std::test::assert(totalBytes(buffered(copy, 4)) == 260, "AAAA");
+    std::test::assert(status(buffered(copy, 3)) == 5, "stop inside the copy");
+    std::test::assert(totalBytes(buffered(copy, 3)) == 195, "AAA");
+    let odd = put(5, put(223, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(191,
+            put(230, put(43, put(0, end))))))))))))));
+    std::test::assert(status(buffered(odd, 4)) == 0, "32 distance codes");
+    std::test::assert(status(fused(limited(odd), 4)) == 2, "30 distance code limit");
+}

@@ -2632,3 +2632,1026 @@ fn supplied_trailer_keeps_the_input_word_and_capacity_distinct() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+// Use the actual fixed reader and keep the continuation of the plan
+// observable, including unread bits and every argument to the next stage.
+const FIXED_FIELDS: &str = r#"
+import "./deflate" as wire {
+    Plan, Action, Tape, bit, eight, parse, distanceBase, distanceExtra, copies, fused, status
+};
+
+// The reserved literal/length codes and distance codes must reject
+// without inspecting a suffix. The low bit selects either member.
+fn badLength(t: Tape, x: Int, last: Int) -> Plan {
+    return parse(eight(198 | (x & 1), t), 1, 0, 0, 0, 1, 1, last);
+}
+fn invalid(t: Tape, x: Int, last: Int) -> Plan { return Plan { node: Action::Reserved }; }
+fn five(x: Int, t: Tape) -> Tape {
+    return bit(x >> 4, bit(x >> 3, bit(x >> 2, bit(x >> 1, bit(x, t)))));
+}
+fn badDistance(t: Tape, x: Int, len: Int, last: Int) -> Plan {
+    return parse(five(30 | (x & 1), t), 3, 0, 0, len, 1, 1, last);
+}
+fn invalidDistance(t: Tape, x: Int, len: Int, last: Int) -> Plan {
+    return Plan { node: Action::Reserved };
+}
+group badLengths = { badLength };
+group badDistances = { badDistance };
+claims {
+    reservedLength: require refines(all badLengths, invalid);
+    reservedDistance: require refines(all badDistances, invalidDistance);
+}
+fn readDistance(t: Tape, x: Int, len: Int, last: Int) -> Plan {
+    return parse(five(x, t), 3, 0, 0, len, 1, 1, last);
+}
+fn distance(t: Tape, x: Int, len: Int, last: Int) -> Plan {
+    return if (x & 31) < 4 {
+        copies(len, (x & 31) + 1, parse(t, 1, 0, 0, 0, 1, 1, last))
+    } else { if (x & 31) < 30 {
+        parse(t, 4, distanceExtra(x & 31), distanceBase(x & 31), len, 1, 1, last)
+    } else { Plan { node: Action::Reserved } } };
+}
+group distances = { readDistance };
+claims {
+    offset: require refines(all distances, distance);
+}
+fn main() {
+    let end = Tape { };
+    std::test::assert(status(fused(badLength(end, -1, 1), 1)) == 3, "reserved symbol");
+    std::test::assert(status(fused(badDistance(end, 0, 3, 0), 1)) == 3, "reserved distance");
+}
+"#;
+
+#[test]
+fn guarded_distance_fields_check_the_whole_plan_and_both_reserved_pairs() {
+    let dir = scratch("m3-fixed-fields");
+    copy_deflate(&dir);
+    project(&dir, FIXED_FIELDS, false, 3, &[0]);
+    let proof = check(&dir, FIXED_FIELDS);
+    assert!(proof.contains("theorem c_2_projection"));
+    audit_clean(&dir, "pkg", "audit", 3);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn guarded_distance_fields_preserve_the_bits_count_and_unread_suffix() {
+    let dir = scratch("m3-fixed-fields-negative");
+    copy_deflate(&dir);
+    for (from, to, remaining, verdict) in [
+        ("198 |", "197 |", [1, 2], "violated"),
+        ("30 |", "28 |", [0, 2], "violated"),
+        ("(x & 31) + 1", "(x & 31) + 2", [0, 1], "violated"),
+        (
+            "distanceBase(x & 31), len",
+            "distanceBase(x & 31), len + 1",
+            [0, 1],
+            "uncertified",
+        ),
+        ("parse(t, 4", "parse(Tape { }, 4", [0, 1], "uncertified"),
+        ("x >> 4", "x >> 3", [0, 1], "uncertified"),
+    ] {
+        assert_eq!(FIXED_FIELDS.matches(from).count(), 1);
+        let src = FIXED_FIELDS.replace(from, to);
+        let m = project(&dir, &src, true, 3, &remaining);
+        let missing = &m["not_emitted"][0];
+        assert_eq!(missing["verdict"], verdict);
+        let ordinal = missing["ordinal"].as_u64().unwrap();
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        assert!(!proof.contains(&format!("theorem c_{ordinal} :")));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn guarded_log_delivery_requires_every_argument_of_the_retained_call() {
+    let src = r#"
+type Log { node: Item = Item::End; }
+type Item = enum { End, Error, Event(Int, Log) };
+fn retain(n: Int, t: Log) -> Log {
+    return if n < 0 { t } else { Log { node: Item::Event(n, t) } };
+}
+fn batch(n: Int, t: Log) -> Log {
+    return retain(n, retain(n, retain(n, retain(n, retain(n, retain(n,
+        retain(n, retain(n, retain(n, retain(n, retain(n, retain(n, t))))))))))));
+}
+fn route(t: Log, n: Int, x: Int) -> Log {
+    return if (x & 15) > 14 { Log { node: Item::Error } } else { batch(n, t) };
+}
+fn expected(t: Log, n: Int, x: Int) -> Log {
+    return if (x & 15) == 15 { Log { node: Item::Error } } else { batch(n, t) };
+}
+group deliveries = { route };
+claims { routed: require refines(all deliveries, expected); }
+fn main() {}
+"#;
+    let dir = scratch("m3-log-delivery");
+    project(&dir, src, false, 1, &[]);
+    check(&dir, src);
+    audit_clean(&dir, "pkg", "audit", 1);
+    for (from, to) in [
+        ("batch(n, t) };", "batch(n + 1, t) };"),
+        ("batch(n, t) };", "batch(n, Log { }) };"),
+        ("> 14", "> 13"),
+    ] {
+        let changed = src.replacen(from, to, 1);
+        assert_ne!(src, changed);
+        project(&dir, &changed, true, 1, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+// Each transition quantifies over its input word and the remaining tape.
+// Later transitions also cover intermediate registers that an initialized
+// reader would not reach.
+const FIXED_WIDTHS: &str = r#"
+import "./deflate" as wire {
+    Plan, Action, Tape, bit, seven, parse, endBody, lengthBase, extra
+};
+
+// Compare complete plans, including all unread bits at a boundary.
+fn firstSeven(t: Tape, x: Int, last: Int) -> Plan {
+    return parse(seven(x, t), 1, 0, 0, 0, 1, 1, last);
+}
+fn firstSpec(t: Tape, x: Int, last: Int) -> Plan {
+    return if (x & 127) == 0 { endBody(Plan { node: Action::Boundary(t) }, last) }
+    else { if (x & 127) < 24 { more(t, 256 + (x & 127), last) }
+        else { parse(t, 1, 7, x & 127, 0, 1, 1, last) } };
+}
+fn second(t: Tape, x: Int, last: Int) -> Plan {
+    return parse(bit(x, t), 1, 7, (x & 255) >> 1, 0, 1, 1, last);
+}
+fn secondSpec(t: Tape, x: Int, last: Int) -> Plan {
+    return if (x & 255) < 192 {
+        Plan { node: Action::Literal((x & 255) - 48, parse(t, 1, 0, 0, 0, 1, 1, last)) }
+    } else { if (x & 255) < 198 { more(t, 88 + (x & 255), last) }
+        else { if (x & 255) < 200 { Plan { node: Action::Reserved } }
+            else { parse(t, 1, 8, x & 255, 0, 1, 1, last) } } };
+}
+fn finalBit(t: Tape, x: Int, last: Int) -> Plan {
+    return parse(bit(x, t), 1, 8, (x & 511) >> 1, 0, 1, 1, last);
+}
+fn finalSpec(t: Tape, x: Int, last: Int) -> Plan {
+    return Plan { node: Action::Literal((x & 511) - 256, parse(t, 1, 0, 0, 0, 1, 1, last)) };
+}
+fn more(t: Tape, c: Int, last: Int) -> Plan {
+    return if c < 265 { parse(t, 3, 0, 0, lengthBase(c), 1, 1, last) }
+    else { if c == 285 { parse(t, 3, 0, 0, lengthBase(c), 1, 1, last) }
+        else { parse(t, 2, extra(c), 0, lengthBase(c), 1, 1, last) } };
+}
+group atSeven = { firstSeven };
+group atEight = { second };
+group atNine = { finalBit };
+claims {
+    sevenBits: require refines(all atSeven, firstSpec);
+    eightBits: require refines(all atEight, secondSpec);
+    nineBits: require refines(all atNine, finalSpec);
+}
+fn main() {}
+"#;
+
+#[test]
+fn fixed_symbol_widths_replay_each_field_at_its_actual_parser_entry() {
+    let dir = scratch("m3-fixed-widths");
+    copy_deflate(&dir);
+    project(&dir, FIXED_WIDTHS, false, 3, &[]);
+    let proof = check(&dir, FIXED_WIDTHS);
+    assert!(proof.contains("theorem packed_guarded_entry_"));
+    audit_clean(&dir, "pkg", "audit", 3);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn fixed_symbol_widths_check_delimiters_widths_and_the_unconsumed_tape() {
+    let dir = scratch("m3-fixed-widths-negative");
+    copy_deflate(&dir);
+    for (from, to, remaining) in [
+        ("x & 127) < 24", "x & 127) < 23", [1, 2]),
+        ("Boundary(t)", "Boundary(Tape { })", [1, 2]),
+        ("x & 255) - 48", "x & 255) - 49", [0, 2]),
+        ("x & 255) < 198", "x & 255) < 199", [0, 2]),
+        ("x & 511) - 256", "x & 511) - 255", [0, 1]),
+        ("8, (x & 511) >> 1", "8, (x & 511) >> 2", [0, 1]),
+    ] {
+        assert_eq!(FIXED_WIDTHS.matches(from).count(), 1);
+        project(&dir, &FIXED_WIDTHS.replace(from, to), true, 3, &remaining);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn shifted_queue_fields_check_the_scale_starting_value_and_suffix() {
+    let dir = scratch("m3-queue-fields");
+    let src = r#"
+type Queue { item: Packet = Packet::Empty; }
+type Packet = enum { Empty, Held, Continue(Int, Queue) };
+fn channel(x: Int) -> Int { return (((0 + ((x >> 6) & 3)) * 4 + ((x >> 4) & 3)) * 4 + ((x >> 2) & 3)) * 4 + (x & 3); }
+fn route(q: Queue, x: Int, closed: Int) -> Queue {
+    return if channel(x) == 0 { if closed == 0 { q } else { Queue { item: Packet::Held } } }
+    else { Queue { item: Packet::Continue(channel(x), q) } };
+}
+fn direct(q: Queue, x: Int, closed: Int) -> Queue {
+    return if (x & 255) == 0 { if closed == 0 { q } else { Queue { item: Packet::Held } } }
+    else { Queue { item: Packet::Continue(x & 255, q) } };
+}
+group routes = { route };
+claims { retained: require refines(all routes, direct); }
+fn main() {}
+"#;
+    project(&dir, src, false, 1, &[]);
+    let proof = check(&dir, src);
+    assert!(proof.contains("theorem packed_guarded_entry_"));
+    audit_clean(&dir, "pkg", "audit", 1);
+    for (from, to) in [
+        ("x >> 6", "x >> 5"),
+        (" * 4 + (x & 3)", " * 2 + (x & 3)"),
+        ("Continue(channel(x), q)", "Continue(channel(x), Queue { })"),
+        ("0 + ((x", "1 + ((x"),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        project(&dir, &src.replace(from, to), true, 1, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn masked_lookahead_replays_the_complete_plan_through_the_fixed_reader() {
+    let dir = scratch("m3-full-lookahead");
+    copy_deflate(&dir);
+    let src = fs::read_to_string(repo().join("tests/lean/verification/fixed_lookahead.hl")).unwrap();
+    project(&dir, &src, false, 1, &[]);
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem c_0_projection"));
+    assert!(proof.contains("HaleIR.Bits.masked"));
+    audit_clean(&dir, "pkg", "audit", 1);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn masked_lookahead_retains_the_terminal_flag_and_every_unread_bit() {
+    let dir = scratch("m3-full-lookahead-negative");
+    copy_deflate(&dir);
+    let src = fs::read_to_string(repo().join("tests/lean/verification/fixed_lookahead.hl")).unwrap();
+    for (from, to) in [
+        (">= 396", ">= 397"),
+        ("bit(x >> 1, bit(x, t))) }, last", "bit(x, bit(x, t))) }, last"),
+        (">= 4 {", ">= 5 {"),
+        ("x & 511) - 256", "x & 511) - 255"),
+        ("x & 511) >> 1) - 48", "x & 511) >> 1) - 47"),
+        ("bit(x, t))) }, last", "bit(x, t))) }, 1"),
+        ("parse(bit(x, t), 1", "parse(t, 1"),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        project(&dir, &src.replace(from, to), true, 1, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+const PRIORITY_QUEUE: &str = r#"
+type Queue { item: Packet = Packet::Empty; }
+type Packet = enum { Empty, Held, Continue(Int, Queue), Fault, Split(Queue), Expired };
+fn channel(x: Int) -> Int {
+    return (((0 + ((x >> 6) & 3)) * 4 + ((x >> 4) & 3)) * 4 + ((x >> 2) & 3)) * 4 + (x & 3);
+}
+fn route(q: Queue, x: Int, closed: Int) -> Queue {
+    return if channel(x) == 0 { if closed == 0 { q } else { Queue { item: Packet::Held } } }
+    else { if channel(x) < 19 { Queue { item: Packet::Split(q) } }
+        else { if channel(x) < 70 { Queue { item: Packet::Expired } }
+            else { if channel(x) < 251 { Queue { item: Packet::Continue(channel(x), q) } }
+                else { Queue { item: Packet::Fault } } } } };
+}
+fn direct(q: Queue, x: Int, closed: Int) -> Queue {
+    return if (x & 255) >= 251 { Queue { item: Packet::Fault } }
+    else { if (x & 255) >= 70 { Queue { item: Packet::Continue(x & 255, q) } }
+        else { if (x & 255) >= 19 { Queue { item: Packet::Expired } }
+            else { if (x & 255) >= 1 { Queue { item: Packet::Split(q) } }
+                else { if closed == 0 { q } else { Queue { item: Packet::Held } } } } } };
+}
+group routes = { route };
+claims { order: require refines(all routes, direct); }
+fn main() {}
+"#;
+
+#[test]
+fn masked_queue_rules_prove_reordered_branches_and_reject_an_outside_read() {
+    let dir = scratch("m3-range-priority");
+    let src = PRIORITY_QUEUE;
+    project(&dir, src, false, 1, &[]);
+    check(&dir, src);
+    audit_clean(&dir, "pkg", "audit", 1);
+    for (from, to) in [
+        (">= 251", ">= 252"),
+        ("x & 255, q", "x & 255, Queue { }"),
+        ("closed == 0", "closed == -1"),
+    ] {
+        project(&dir, &src.replacen(from, to, 1), true, 1, &[]);
+    }
+
+    // The original key sees only a byte. Values 0..255 all give
+    // the same answer in this mutant, yet 8192 has a different result.
+    let outside = src
+        .replace(
+            "return if (x & 255) >= 251",
+            "return if x == 8192 { Queue { item: Packet::Fault } } else { if (x & 255) >= 251",
+        )
+        .replace("Packet::Held } } } } } };", "Packet::Held } } } } } } };");
+    let m = project(&dir, &outside, true, 1, &[]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert!(!proof.contains("theorem c_0 :"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn fixed_reader_program() -> String {
+    fn definitions(src: &str) -> &str {
+        let (_, body) = src.split_once("};").unwrap();
+        body.split_once("fn main()").unwrap().0
+    }
+    let framed = supplied_trailer_source().replacen(
+        "    Octets,",
+        "    Octets, seven, eight, nine, lengthBase, extra, distanceBase, distanceExtra, copies, fused,",
+        1,
+    );
+    let (base, main) = framed.split_once("fn main()").unwrap();
+    let distance = definitions(FIXED_FIELDS).replace("offset:", "checkedDistance:");
+    let lookahead =
+        fs::read_to_string(repo().join("tests/lean/verification/fixed_lookahead.hl")).unwrap();
+    let symbols = definitions(&lookahead)
+        .replace("readers", "symbolReaders")
+        .replace("prefix:", "symbolPrefix:");
+    // The whole reader and the individual stages share the same continuation.
+    let widths = definitions(FIXED_WIDTHS).replace("finalBit", "ninthBit");
+    let (stages, rest) = widths.split_once("fn more(").unwrap();
+    let (_, laws) = rest.split_once("group atSeven").unwrap();
+    format!("{base}{distance}{symbols}{stages}group atSeven{laws}fn main(){main}")
+}
+
+#[test]
+fn fixed_reader_comparisons_coexist_with_both_complete_framed_paths() {
+    let dir = scratch("m3-fixed-all-readers");
+    copy_deflate(&dir);
+    let src = fixed_reader_program();
+    let all = (0..56).collect::<Vec<_>>();
+    for (program, trailer) in [(&src, 48usize), (&reverse_laws(&src), 7)] {
+        let m = project(&dir, program, true, 56, &all);
+        assert_eq!(m["theorems"][trailer]["name"], "arbitraryTrailer");
+        assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+            b["ordinal"] == trailer && b["argument"] == 1 && b["word_fit"].is_object()
+        }));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn fixed_prefixes(dir: &Path) -> String {
+    copy_deflate(dir);
+    let base = repo().join("tests/lean/verification");
+    fs::copy(
+        base.join("fixed_lookahead.hl"),
+        dir.join("fixed_lookahead.hl"),
+    )
+    .unwrap();
+    fs::read_to_string(base.join("fixed_prefixes.hl")).unwrap()
+}
+
+#[test]
+fn supplied_bit_counts_include_an_arbitrary_suffix_and_every_shorter_input() {
+    let dir = scratch("m3-supplied-bits");
+    let src = fixed_prefixes(&dir);
+    project(&dir, &src, false, 2, &[]);
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem c_0_projection"));
+    assert!(proof.contains("theorem c_1_projection"));
+    assert!(proof.contains("theorem induction_"));
+    audit_clean(&dir, "pkg", "audit", 2);
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn supplied_bit_counts_do_not_let_short_or_reserved_codes_consume_more_input() {
+    let dir = scratch("m3-supplied-bits-negative");
+    let src = fixed_prefixes(&dir);
+    for (from, to) in [
+        ("Six(x) -> six(x,", "Six(x) -> seven(x,"),
+        ("(x & 127) == 0", "(x & 63) == 0"),
+        ("Boundary(bit(x,", "Boundary(bit(x >> 1,"),
+        ("(x & 255) < 48", "(x & 255) < 49"),
+        (">> 1) == 99", ">> 1) == 98"),
+        ("classify(t, x, last)", "classify(t, x, 1)"),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        let m = project(&dir, &src.replace(from, to), true, 2, &[1]);
+        assert_eq!(m["not_emitted"][0]["name"], "available");
+        assert_eq!(m["theorems"][0]["name"], "symbols::prefix");
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        assert!(!proof.contains("theorem c_0 :"));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn masked_queue_jobs_keep_distinct_packed_fields_and_the_original_queue() {
+    let dir = scratch("m3-packed-queue-jobs");
+    let (routes, main) = PRIORITY_QUEUE.split_once("fn main()").unwrap();
+    let jobs = r#"
+type Job { task: Change = Change::None; }
+type Change = enum { None, Inbound(Int, Int, Queue), Pair(Int, Int, Queue) };
+fn update(j: Job) -> Queue {
+    return match j.task {
+        Change::None -> Queue { item: Packet::Empty },
+        Change::Inbound(x, c, q) -> route(q, x, c),
+        Change::Pair(x, y, q) -> Queue {
+            item: Packet::Continue(channel(x), Queue { item: Packet::Continue(channel(y), q) }),
+        },
+    };
+}
+fn expect(j: Job) -> Queue {
+    return match j.task {
+        Change::None -> Queue { item: Packet::Empty },
+        Change::Inbound(x, c, q) -> direct(q, x, c),
+        Change::Pair(x, y, q) -> Queue {
+            item: Packet::Continue(x & 255, Queue { item: Packet::Continue(y & 255, q) }),
+        },
+    };
+}
+group jobs = { update };
+claims { orderJobs: require refines(all jobs, expect); }
+"#;
+    let src = format!("{routes}{jobs}fn main(){main}");
+    project(&dir, &src, false, 2, &[]);
+    check(&dir, &src);
+    audit_clean(&dir, "pkg", "audit", 2);
+    for (from, to) in [
+        ("y & 255, q", "x & 255, q"),
+        ("channel(y), q", "channel(y), Queue { item: Packet::Empty }"),
+        ("direct(q, x, c)", "direct(q, x, 1)"),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        project(&dir, &src.replace(from, to), true, 2, &[0]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn fixed_octets(dir: &Path) -> String {
+    fs::write(dir.join("fixed_prefixes.hl"), fixed_prefixes(dir)).unwrap();
+    fs::read_to_string(repo().join("tests/lean/verification/fixed_octets.hl")).unwrap()
+}
+
+#[test]
+fn fixed_octets_recover_the_input_and_compare_both_readers_at_the_symbol_boundary() {
+    let dir = scratch("m3-fixed-octets");
+    let src = fixed_octets(&dir);
+    // Tape reconstruction already works without the opt-in comparison.
+    project(&dir, &src, false, 4, &[0]);
+    project(&dir, &reverse_laws(&src), true, 4, &[0, 1, 2, 3]);
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem c_0_projection"));
+    assert!(proof.contains("theorem c_1_projection"));
+    audit_clean(&dir, "pkg", "audit", 4);
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn fixed_octets_keep_the_ninth_bit_the_seven_remaining_bits_and_the_tail() {
+    let dir = scratch("m3-fixed-octets-negative");
+    let src = fixed_octets(&dir);
+    for (from, to, verdict) in [
+        ("((x & 1) << 7)", "((x & 1) << 6)", "violated"),
+        (" | (y & 1)", " | ((y >> 1) & 1)", "violated"),
+        ("reverseByte(x)) }", "reverseByte(x) + 1) }", "violated"),
+        ("bit(y >> 1,", "bit(y >> 2,", "uncertified"),
+        (
+            "bits(tail)",
+            "bits(Octets { node: Item::End })",
+            "uncertified",
+        ),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        let m = project(&dir, &src.replace(from, to), true, 4, &[2, 3]);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], verdict);
+        }
+    }
+    let wrong_flag = src.replace("dispatch(prepare(xs), last)", "dispatch(prepare(xs), 1)");
+    let m = project(&dir, &wrong_flag, true, 4, &[0, 2, 3]);
+    assert_eq!(m["not_emitted"][0]["name"], "boundary");
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn octet_readers() -> String {
+    let base = repo().join("tests/lean/verification");
+    // Put both callers beside the actual decoder, sharing the very same
+    // bits, parser and continuation. Only rename colliding definitions.
+    let prefixes = fs::read_to_string(base.join("fixed_prefixes.hl")).unwrap();
+    let octets = fs::read_to_string(base.join("fixed_octets.hl")).unwrap();
+    let window =
+        &prefixes[prefixes.find("type Window").unwrap()..prefixes.find("fn outcome").unwrap()];
+    let caller = &octets[octets.find("fn reverseByte").unwrap()..octets.find("fn main()").unwrap()];
+    let extra = format!("{window}{caller}")
+        .replace("dispatch(", "dispatchWindow(")
+        .replace("windows, dispatch)", "windows, dispatchWindow)")
+        .replace("five(", "fiveBits(")
+        .replace("content:", "windowContent:");
+    fixed_reader_program().replace("fn main()", &format!("{extra}fn main()"))
+}
+
+fn check_frame_comparisons(dir: &Path, src: &str, count: usize) {
+    copy_deflate(dir);
+    let all = (0..count).collect::<Vec<_>>();
+    for (program, trailer) in [(src, 48usize), (&reverse_laws(src)[..], count - 49)] {
+        let m = project(dir, program, true, count, &all);
+        assert_eq!(m["theorems"][trailer]["name"], "arbitraryTrailer");
+        assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+            b["ordinal"] == trailer && b["argument"] == 1 && b["word_fit"].is_object()
+        }));
+    }
+}
+
+#[test]
+fn a_window_adapter_does_not_displace_the_full_frame_comparisons() {
+    let dir = scratch("m3-fixed-window-frames");
+    check_frame_comparisons(&dir, &octet_readers(), 59);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn block_readers() -> String {
+    let blocks =
+        fs::read_to_string(repo().join("tests/lean/verification/fixed_blocks.hl")).unwrap();
+    let extra = blocks[blocks.find("fn restOfOctet").unwrap()..blocks.find("fn main()").unwrap()]
+        .replace("dispatch(", "dispatchWindow(")
+        .replace("readers", "blockReaders")
+        .replace("original", "baselineBlock")
+        .replace("contents:", "completeTape:");
+    octet_readers()
+        .replacen("bits, one, finalBit", "bits, highTag, one, finalBit", 1)
+        .replace("fn main()", &format!("{extra}fn main()"))
+}
+
+#[test]
+fn fixed_block_dispatch_does_not_displace_independent_frame_comparisons() {
+    let dir = scratch("m3-fixed-block-frames");
+    check_frame_comparisons(&dir, &block_readers(), 64);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn resumed_readers() -> String {
+    let resumed =
+        fs::read_to_string(repo().join("tests/lean/verification/resumed_blocks.hl")).unwrap();
+    let extra = resumed[resumed.find("fn resume(").unwrap()..resumed.find("fn main()").unwrap()]
+        .replace("original(", "baselineBlock(");
+    block_readers().replace("fn main()", &format!("{extra}fn main()"))
+}
+
+#[test]
+fn resumed_blocks_preserve_the_supplied_trailer_and_capacity_equations() {
+    let dir = scratch("m3-resumed-frames");
+    check_frame_comparisons(&dir, &resumed_readers(), 67);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn fixed_blocks(dir: &Path) -> String {
+    fs::write(dir.join("fixed_octets.hl"), fixed_octets(dir)).unwrap();
+    fs::read_to_string(repo().join("tests/lean/verification/fixed_blocks.hl")).unwrap()
+}
+
+#[test]
+fn fixed_block_dispatch_checks_the_whole_plan_from_the_first_header_bit() {
+    let dir = scratch("m3-fixed-blocks");
+    let src = fixed_blocks(&dir);
+    project(&dir, &src, false, 9, &[0, 3, 7]);
+    project(
+        &dir,
+        &reverse_laws(&src),
+        true,
+        9,
+        &(0..9).collect::<Vec<_>>(),
+    );
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem c_2_projection"));
+    assert!(proof.contains("theorem c_4_projection"));
+    assert!(proof.contains("&&& (6#64)"));
+    audit_clean(&dir, "pkg", "audit", 9);
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn fixed_block_dispatch_preserves_the_test_fallback_and_forwarded_header() {
+    let dir = scratch("m3-fixed-blocks-negative");
+    let src = fixed_blocks(&dir);
+    for (from, to, verdict) in [
+        ("(code & 6) == 2", "(code & 6) != 2", "violated"),
+        ("(code & 6) == 2", "(code & 6) == 0", "violated"),
+        (
+            "else { splitAt(payloadBits(xs), code)",
+            "else { splitAt(payloadBits(xs), 0)",
+            "violated",
+        ),
+        (
+            "classifyPayload(xs, code & 1)",
+            "classifyPayload(xs, 1)",
+            "uncertified",
+        ),
+    ] {
+        let changed = src.replacen(from, to, 1);
+        let m = project(&dir, &changed, true, 9, &[0, 1, 3, 5, 6, 7, 8]);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], verdict);
+        }
+    }
+    let changed = src.replace("buffered(xs, headerOf(xs))", "buffered(xs, 3)");
+    let m = project(&dir, &changed, true, 9, &[0, 1, 2, 3, 5, 6, 7, 8]);
+    assert_eq!(m["not_emitted"][0]["name"], "entire");
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    let wrong_bit = src.replace("reverseByte(y) >> 4", "reverseByte(y) >> 5");
+    let m = project(&dir, &wrong_bit, true, 9, &[3, 5, 6, 7, 8]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    let lost_suffix = src.replace("bit(y >> 4,", "bit(y >> 5,");
+    project(&dir, &lost_suffix, true, 9, &[3, 5, 6, 7, 8]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn guarded_history_uses_a_composed_fact_in_the_else_branch_and_through_a_caller() {
+    let dir = scratch("m3-guarded-history");
+    let base =
+        fs::read_to_string(repo().join("tests/lean/verification/packet_formats.hl")).unwrap();
+    let src = base.replace(
+        "fn main()",
+        r#"fn appendTiny(xs: Feed, oldLog: Feed, enabled: Int) -> Feed {
+    return if enabled == 0 { oldLog } else { afterSmall(xs, oldLog) };
+}
+fn appendWide(xs: Feed, oldLog: Feed, enabled: Int) -> Feed {
+    return if enabled == 0 { oldLog } else { afterLarge(xs, oldLog) };
+}
+fn guarded(xs: Feed, oldLog: Feed) -> Feed {
+    return appendTiny(xs, oldLog, digits(xs) & 2);
+}
+fn reference(xs: Feed, oldLog: Feed) -> Feed {
+    return appendWide(xs, oldLog, digits(xs) & 2);
+}
+group stores = { appendTiny };
+group queries = { guarded };
+claims {
+    historyIf: require refines(all stores, appendWide);
+    conditional: require refines(all queries, reference);
+}
+fn reportSmall(xs: Feed, oldLog: Feed) -> Feed { return join(xs, guarded(xs, oldLog)); }
+fn reportWide(xs: Feed, oldLog: Feed) -> Feed { return join(xs, reference(xs, oldLog)); }
+group reports = { reportSmall };
+claims { checkedHistory: require refines(all reports, reportWide); }
+fn main()"#,
+    );
+    project(&dir, &src, false, 7, &[2, 3]);
+    project(&dir, &reverse_laws(&src), true, 7, &[0, 1, 2, 3, 4, 5, 6]);
+    check(&dir, &src);
+    audit_clean(&dir, "pkg", "audit", 7);
+
+    // Same input sorts as the actual guard. Only their resolved
+    // dependencies distinguish the irrelevant conditional comparisons.
+    let names: Vec<_> = (0..34).map(|i| format!("advance{i}")).collect();
+    let definitions = names
+        .iter()
+        .map(String::as_str)
+        .chain(["selectHistory"])
+        .map(|name| format!("fn {name}(x: Feed, y: Feed, enabled: Int) -> Feed {{ return if enabled < 0 {{ x }} else {{ y }}; }}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let choices = names.join(", ");
+    let many = src.replace(
+        "fn main()",
+        &format!("{definitions}\ngroup choices = {{ {choices} }};\nclaims {{ entry: require refines(all choices, selectHistory); }}\nfn main()"),
+    );
+    project(&dir, &many, true, 8, &[0, 1, 2, 3, 4, 5, 6, 7]);
+    let changed = many.replacen("enabled < 0", "enabled <= 0", 1);
+    let m = project(&dir, &changed, true, 8, &[0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+
+    for (from, to, keep) in [
+        (
+            "afterSmall(xs, oldLog)",
+            "afterSmall(oldLog, xs)",
+            &[0, 1, 2, 3][..],
+        ),
+        ("enabled == 0", "enabled != 0", &[0, 1, 2, 3]),
+        ("{ oldLog } else", "{ xs } else", &[0, 1, 2, 3]),
+        ("digits(xs) & 2", "digits(xs) & 1", &[0, 1, 2, 3, 4]),
+        (
+            "join(xs, guarded(xs, oldLog))",
+            "join(oldLog, guarded(xs, oldLog))",
+            &[0, 1, 2, 3, 4, 5],
+        ),
+        (
+            "join(xs, guarded(xs, oldLog))",
+            "join(xs, guarded(oldLog, xs))",
+            &[0, 1, 2, 3, 4, 5],
+        ),
+        ("join(oldLog, small(xs))", "join(xs, small(xs))", &[1, 2, 3]),
+    ] {
+        let m = project(&dir, &src.replacen(from, to, 1), true, 7, keep);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], "violated");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn resumed_blocks_keep_the_unaligned_suffix_and_prior_plan() {
+    let dir = scratch("m3-resume-blocks");
+    fs::write(dir.join("fixed_blocks.hl"), fixed_blocks(&dir)).unwrap();
+    let src = fs::read_to_string(repo().join("tests/lean/verification/resumed_blocks.hl")).unwrap();
+    project(&dir, &src, false, 12, &[0, 1, 5, 7, 10]);
+    project(
+        &dir,
+        &reverse_laws(&src),
+        true,
+        12,
+        &(0..12).collect::<Vec<_>>(),
+    );
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem c_2_projection"));
+    audit_clean(&dir, "pkg", "audit", 12);
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn resumed_blocks_reject_wrong_flags_inputs_and_suffixes_locally() {
+    let dir = scratch("m3-resume-blocks-negative");
+    fs::write(dir.join("fixed_blocks.hl"), fixed_blocks(&dir)).unwrap();
+    let src = fs::read_to_string(repo().join("tests/lean/verification/resumed_blocks.hl")).unwrap();
+    for (from, to) in [
+        ("blocks(t, suffix(p))", "blocks(t, fuel)"),
+        ("blocks(t, suffix(p))", "blocks(fuel, suffix(p))"),
+        ("if x == 1 { p }", "if x == 0 { p }"),
+    ] {
+        let changed = src.replace(from, to);
+        let m = project(&dir, &changed, true, 12, &[3, 4, 5, 6, 7, 8, 9, 10, 11]);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], "uncertified");
+        }
+    }
+    let empty = src.replace("packed(xs)", "packed(Octets { node: Item::End })");
+    let m = project(&dir, &empty, true, 12, &[0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    assert_eq!(m["not_emitted"][0]["name"], "fullSequence");
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn dynamic_header_preserves_the_plan_and_both_output_bounds() {
+    let dir = scratch("m3-dynamic-header");
+    copy_deflate(&dir);
+    let src = fs::read_to_string(repo().join("tests/lean/verification/dynamic_header.hl")).unwrap();
+    project(&dir, &src, false, 5, &[3]);
+    let m = project(&dir, &reverse_laws(&src), true, 5, &[0, 1, 2, 3, 4]);
+    for ordinal in [0, 1] {
+        assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+            b["ordinal"] == ordinal && b["argument"] == 1 && b["word_fit"].is_object()
+        }));
+    }
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem inspect_"));
+    assert!(proof.contains("have scaleLeft"));
+    audit_clean(&dir, "pkg", "audit", 5);
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn dynamic_header_checks_short_endings_fields_limit_tail_and_capacity_independently() {
+    let dir = scratch("m3-dynamic-header-negative");
+    copy_deflate(&dir);
+    let src = fs::read_to_string(repo().join("tests/lean/verification/dynamic_header.hl")).unwrap();
+    for (from, to, kept) in [
+        ("(x & 6) == 4", "(x & 6) == 2", &[3][..]),
+        ("Action::Short", "Action::Header", &[3]),
+        ("(z & 1) << 3", "(z & 1) << 2", &[3]),
+        ("z >> 1", "z >> 2", &[3]),
+        ("fields(x, y, z), cap", "fields(y, x, z), cap", &[3]),
+        ("fields(x, y, z), cap", "fields(x, y, z), 32", &[1, 3, 4]),
+        (
+            "bufferedHeader(xs, 32)",
+            "bufferedHeader(xs, 30)",
+            &[0, 2, 3],
+        ),
+        (
+            "bufferedHeader(xs, 30)",
+            "bufferedHeader(xs, 32)",
+            &[0, 1, 3, 4],
+        ),
+        (
+            "fused(standard(xs), n)",
+            "fused(standard(xs), 0)",
+            &[0, 1, 2, 3],
+        ),
+    ] {
+        let m = project(&dir, &src.replacen(from, to, 1), true, 5, kept);
+        for row in m["not_emitted"].as_array().unwrap() {
+            let refuted = from == "(x & 6) == 4" && row["name"] == "countHeader";
+            assert_eq!(
+                row["verdict"],
+                if refuted { "violated" } else { "uncertified" }
+            );
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_two_part_ticket_keeps_the_old_queue_distinct_from_the_unread_tail() {
+    let dir = scratch("m3-ticket-parts");
+    let src = r#"type Queue { row: Job = Job::Empty; }
+type Job = enum { Empty, Ticket(Int, Queue) };
+
+fn add(x: Int, xs: Queue) -> Queue { return Queue { row: Job::Ticket(x, xs) }; }
+fn dispatch(xs: Queue, saved: Queue, mode: Int, key: Int) -> Queue {
+    return if mode < 0 { add(key, saved) } else { add(mode, add(key, xs)) };
+}
+
+fn lastPart(pending: Queue, saved: Queue, mode: Int, low: Int) -> Queue {
+    return match pending.row {
+        Job::Empty -> saved,
+        Job::Ticket(x, rest) -> dispatch(rest, saved, mode, low + 8 * (x & 31)),
+    };
+}
+fn joinParts(pending: Queue, saved: Queue, mode: Int) -> Queue {
+    return match pending.row {
+        Job::Empty -> saved,
+        Job::Ticket(x, rest) -> lastPart(rest, saved, mode, (x & 3) + 4 * ((x >> 2) & 1)),
+    };
+}
+fn complete(pending: Queue, saved: Queue, mode: Int, first: Int) -> Queue {
+    return match pending.row {
+        Job::Empty -> saved,
+        Job::Ticket(y, tail) -> dispatch(tail, saved, mode, (first & 7) | ((y & 31) << 3)),
+    };
+}
+fn explicitKey(pending: Queue, saved: Queue, mode: Int) -> Queue {
+    return match pending.row {
+        Job::Empty -> saved,
+        Job::Ticket(x, rest) -> complete(rest, saved, mode, x),
+    };
+}
+group handlers = { joinParts };
+claims { tickets: require refines(all handlers, explicitKey); }
+fn main() {}
+"#;
+    project(&dir, src, false, 1, &[]);
+    let proof = check(&dir, src);
+    assert!(proof.contains("theorem inspect_"));
+    audit_clean(&dir, "pkg", "audit", 1);
+    for (from, to) in [
+        ("rest, saved, mode, low", "saved, rest, mode, low"),
+        ("4 * ((x >> 2)", "2 * ((x >> 2)"),
+        ("8 * (x & 31)", "7 * (x & 31)"),
+        ("Job::Empty -> saved", "Job::Empty -> pending"),
+    ] {
+        let m = project(&dir, &src.replacen(from, to, 1), true, 1, &[]);
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn mixed_blocks(dir: &Path) -> String {
+    fs::write(dir.join("fixed_blocks.hl"), fixed_blocks(dir)).unwrap();
+    let base = repo().join("tests/lean/verification");
+    for name in ["resumed_blocks.hl", "dynamic_header.hl"] {
+        fs::copy(base.join(name), dir.join(name)).unwrap();
+    }
+    fs::read_to_string(base.join("mixed_blocks.hl")).unwrap()
+}
+
+#[test]
+fn mixed_blocks_replay_both_guarded_arms_and_their_callers() {
+    let dir = scratch("m3-mixed-blocks");
+    let src = mixed_blocks(&dir);
+    project(&dir, &src, false, 21, &[6, 8, 11, 16, 18, 19]);
+    project(
+        &dir,
+        &reverse_laws(&src),
+        true,
+        21,
+        &(0..21).collect::<Vec<_>>(),
+    );
+    check(&dir, &src);
+    audit_clean(&dir, "pkg", "audit", 21);
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn mixed_blocks_keep_the_guard_each_argument_and_the_resumed_plan() {
+    let dir = scratch("m3-mixed-negative");
+    let src = mixed_blocks(&dir);
+    let arms = &[1, 2, 3][..];
+    for (from, to, open, verdict) in [
+        ("(code & 6) == 4", "(code & 6) == 2", arms, "uncertified"),
+        ("sizes(xs, 30)", "sizes(xs, 32)", arms, "uncertified"),
+        (
+            "sizes(xs, 30), code & 1",
+            "sizes(xs, 30), 1",
+            arms,
+            "uncertified",
+        ),
+        (
+            "sizes(xs, 30)",
+            "sizes(Octets { }, 30)",
+            arms,
+            "uncertified",
+        ),
+        ("buffered(xs, code)", "buffered(xs, 2)", arms, "violated"),
+        (
+            "afterKind(t, x, cap)",
+            "afterKind(t, x, 32)",
+            &[0, 1, 2, 3],
+            "uncertified",
+        ),
+        (
+            "mixed(xs, headerOf(xs))",
+            "mixed(xs, 0)",
+            &[2, 3],
+            "violated",
+        ),
+        ("begin(xs))", "begin(Octets { }))", &[3], "uncertified"),
+    ] {
+        let kept = (0..21).filter(|n| !open.contains(n)).collect::<Vec<_>>();
+        let m = project(&dir, &src.replacen(from, to, 1), true, 21, &kept);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], verdict, "{from} -> {to}");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn mixed_history_preserves_each_result_context_with_the_same_guard() {
+    let dir = scratch("m3-mixed-history");
+    let base =
+        fs::read_to_string(repo().join("tests/lean/verification/packet_formats.hl")).unwrap();
+    let src = base.replace(
+        "fn main()",
+        r#"fn rotated(xs: Feed, saved: Feed, mode: Int) -> Feed {
+    return if mode < 0 { join(small(xs), saved) } else { afterSmall(xs, saved) };
+}
+fn uncompressed(xs: Feed, saved: Feed, mode: Int) -> Feed {
+    return if mode < 0 { join(readings(xs), saved) } else { afterLarge(xs, saved) };
+}
+group rotations = { rotated };
+claims { historyOrder: require refines(all rotations, uncompressed); }
+fn main()"#,
+    );
+    project(&dir, &src, false, 5, &[2, 3]);
+    project(&dir, &reverse_laws(&src), true, 5, &[0, 1, 2, 3, 4]);
+    check(&dir, &src);
+    audit_clean(&dir, "pkg", "audit", 5);
+    for (from, to, verdict) in [
+        ("mode < 0", "mode <= 0", "uncertified"),
+        ("small(xs), saved", "small(saved), saved", "violated"),
+        ("small(xs), saved", "small(xs), xs", "violated"),
+        ("afterSmall(xs, saved)", "afterSmall(saved, xs)", "violated"),
+        ("afterSmall(xs, saved)", "join(xs, saved)", "violated"),
+    ] {
+        let m = project(&dir, &src.replacen(from, to, 1), true, 5, &[0, 1, 2, 3]);
+        assert_eq!(m["not_emitted"][0]["verdict"], verdict);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn mixed_frames() -> String {
+    let base = repo().join("tests/lean/verification");
+    let header = fs::read_to_string(base.join("dynamic_header.hl")).unwrap();
+    let mixed = fs::read_to_string(base.join("mixed_blocks.hl")).unwrap();
+    let counts = header[header.find("fn remain").unwrap()..header.find("fn main()").unwrap()]
+        .replace("fields(", "codeCounts(")
+        .replace("buffered(", "fromCounts(")
+        .replace("buffered }", "fromCounts }")
+        .replace("readers", "countReaders")
+        .replace("original:", "originalCounts:")
+        .replace("bounded:", "boundedCounts:")
+        .replace("baseline", "countBaseline");
+    let combined = mixed[mixed.find("fn sizes(").unwrap()..mixed.find("fn main()").unwrap()]
+        .replace("original)", "baselineBlock)");
+    resumed_readers()
+        .replacen(
+            "bits, highTag, one",
+            "bits, enter, dynBlock, strict, dynDecode, dynScalar, highTag, one",
+            1,
+        )
+        .replace("fn main()", &format!("{counts}{combined}fn main()"))
+}
+
+#[test]
+fn mixed_frames_preserve_all_independent_reader_and_trailer_equations() {
+    let dir = scratch("m3-mixed-frames");
+    check_frame_comparisons(&dir, &mixed_frames(), 76);
+    fs::remove_dir_all(dir).unwrap();
+}
