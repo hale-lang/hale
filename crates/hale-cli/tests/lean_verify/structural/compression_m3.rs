@@ -3967,3 +3967,116 @@ fn main() {}
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+// Use the two-length reader in the existing dispatch program. Its
+// bitwise specification and the fixed and stored paths stay unchanged.
+fn packed_dispatch(dir: &Path) -> String {
+    let src = mixed_blocks(dir);
+    let reader = repo().join("tests/lean/verification/packed_lengths.hl");
+    fs::copy(reader, dir.join("packed_lengths.hl")).unwrap();
+    src.replace(
+        r#"import "./dynamic_header" as counts { afterKind };"#,
+        r#"import "./packed_lengths" as groups { second };"#,
+    )
+    .replace("afterKind(t, x, cap)", "second(t, x, cap)")
+}
+
+#[test]
+fn packed_dispatch_proves_the_count_before_advancing_past_two_lengths() {
+    let dir = scratch("m3-packed-dispatch");
+    let src = packed_dispatch(&dir);
+    project(&dir, &src, false, 28, &[6, 8, 11, 16, 25, 26]);
+    let m = project(
+        &dir,
+        &reverse_laws(&src),
+        true,
+        28,
+        &(0..28).collect::<Vec<_>>(),
+    );
+    assert_eq!(m["sequence_bounds"].as_array().unwrap().len(), 3);
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_independent_bill_uses_the_same_rate_in_the_guard_and_every_charge() {
+    let dir = scratch("m3-rate");
+    let src = r#"type Log { node: Event = Event::End; }
+type Event = enum { End, Seen(Int, Log) };
+type Bill { status: Outcome = Outcome::Short; }
+type Outcome = enum { Short, Denied, Posted(Int) };
+
+fn record(x: Int, rest: Log) -> Log {
+    return Log { node: Event::Seen(x, rest) };
+}
+fn settle(xs: Log, left: Int, amount: Int) -> Bill {
+    return match xs.node {
+        Event::End -> Bill { status: Outcome::Short },
+        Event::Seen(x, rest) -> if left == 1 { Bill { status: Outcome::Posted(amount + x) } }
+        else { settle(rest, left - 1, amount + x) },
+    };
+}
+fn batch(xs: Log, a: Int, b: Int, cap: Int) -> Bill {
+    return quote(xs, a, b, cap, (a & 15) | ((b & 7) << 4));
+}
+fn quote(xs: Log, a: Int, b: Int, cap: Int, rate: Int) -> Bill {
+    return if rate > cap { Bill { status: Outcome::Denied } }
+    else { settle(xs, 1 + (rate >> 4), rate + a + b) };
+}
+fn each(xs: Log, a: Int, b: Int, cap: Int) -> Bill {
+    return post(xs, a, b, cap, (a & 1) + 2 * ((a >> 1) & 1) + 4 * ((a >> 2) & 1)
+        + 8 * ((a >> 3) & 1) + 16 * (b & 7));
+}
+fn post(xs: Log, a: Int, b: Int, cap: Int, rate: Int) -> Bill {
+    return if rate > cap { Bill { status: Outcome::Denied } }
+    else { settle(record(a, record(b, xs)), 3 + (rate >> 4), rate) };
+}
+group charges = { batch };
+claims { receipt: require refines(all charges, each); }
+
+fn main() {}
+"#;
+    project(&dir, src, false, 1, &[]);
+    let proof = check(&dir, src);
+    assert!(proof.contains("congrArg (fun x") && proof.contains(" : BitVec 64 => (if"));
+    audit_clean(&dir, "pkg", "audit", 1);
+    let reversed = src
+        .replace("{ batch }", "{ each }")
+        .replace("charges, each", "charges, batch");
+    check(&dir, &reversed);
+    for (from, to, expected) in [
+        ("rate > cap", "rate >= cap", "violated"),
+        ("(a & 15)", "(a & 7)", "uncertified"),
+        ("rate + a + b", "rate + a + a", "uncertified"),
+        ("rate >> 4), rate", "rate >> 4), 0", "uncertified"),
+        ("Outcome::Denied", "Outcome::Short", "violated"),
+        ("1 + (rate >> 4)", "0 + (rate >> 4)", "violated"),
+    ] {
+        let changed = src.replacen(from, to, 1);
+        assert_ne!(src, changed);
+        let m = project(&dir, &changed, true, 1, &[]);
+        assert_eq!(m["not_emitted"][0]["verdict"], expected);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn packed_dispatch_keeps_independent_laws_when_an_operand_changes() {
+    let dir = scratch("m3-packed-arguments");
+    let src = packed_dispatch(&dir);
+    for (call, verdict) in [
+        ("second(t, x >> 1, cap)", "uncertified"),
+        ("second(t, x, cap + 1)", "uncertified"),
+        ("second(xs, x, cap)", "violated"),
+    ] {
+        let changed = src.replacen("second(t, x, cap)", call, 1);
+        assert_ne!(src, changed);
+        let m = project(&dir, &changed, true, 28, &(4..28).collect::<Vec<_>>());
+        assert_eq!(m["not_emitted"][0]["verdict"], verdict);
+        for row in &m["not_emitted"].as_array().unwrap()[1..] {
+            assert_eq!(row["verdict"], "uncertified");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

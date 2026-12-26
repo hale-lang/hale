@@ -4250,6 +4250,14 @@ the other continuations. The comparison must still prove equality of
 the actual results, including early exits, all caller arguments and
 the unconsumed suffix. It assumes no induction hypothesis.
 
+When the guards contain different word expressions, the compiler
+can first prove a smaller expression equal to the larger one over
+the original 64-bit inputs. It uses no branch assumption. Lean
+replays that equality by congruence in the complete expression,
+including every use in the guard and the reader arguments. The guard
+path, reader, direction and number of steps must then agree. A field
+mask that agrees only on the chosen branch is insufficient.
+
 For a remaining guard, discovery can infer a finite range for a
 shifted expression shared by every free variable occurrence. Lean
 checks that masking it preserves all 64 bits, then checks the guard
