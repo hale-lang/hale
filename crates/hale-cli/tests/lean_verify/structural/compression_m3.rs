@@ -1001,86 +1001,6 @@ fn two_decoders_share_one_output_and_terminal_contract() {
 }
 
 #[test]
-fn one_writer_round_trips_through_both_readers_with_all_decoder_laws() {
-    let dir = scratch("m3-framed-writer");
-    copy_deflate(&dir);
-    let [.., routed] = decoder_programs();
-    let (base, _) = routed.split_once("fn main()").unwrap();
-    let base = base
-        .replace("group unpacked =", "group extractors =")
-        .replace("all unpacked,", "all extractors,")
-        .replace("    totalBytes\n};",
-            "    totalBytes, padded, unpacked, relative, tokens, restored, payload, observed, openFrame, contents, stamped, original, compress, exchange\n};");
-    let zlib = deflate_entry("zlib");
-    let (writer, _) = zlib.split_once("group clipped").unwrap();
-    let src = format!(
-        r#"{base}{writer}claims {{ stamp: require refines(all sums, original); }}
-fn replayStream(xs: Octets, n: Int) -> Output {{
-    return inflateSinglePass(compress(xs), n);
-}}
-group restoredStreams = {{ exchange, replayStream }};
-claims {{ roundtrip: require refines(all restoredStreams, observed); }}
-fn main() {{
-    let input = put(0, put(255, put(144, put(7, Octets {{ }}))));
-    std::test::assert(totalBytes(replayStream(input, 4)) == 406, "complete checksum");
-    std::test::assert(status(replayStream(input, 3)) == 5, "room");
-}}
-"#
-    );
-    let all = (0..42).collect::<Vec<_>>();
-    let m = project(&dir, &src, true, 42, &all);
-    assert_eq!(m["theorems"][41]["name"], "roundtrip");
-    assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
-        b["ordinal"] == 41
-            && b["argument"] == 1
-            && b["word_fit"]["theorem"] == "c_41_capacity_bytes"
-    }));
-    // Move all laws together and put the dependent claim first.
-    let mut rows = Vec::new();
-    let mut body = String::new();
-    let mut rest = src.as_str();
-    while let Some((prefix, tail)) = rest.split_once("claims {") {
-        body.push_str(prefix);
-        let (claims, suffix) = tail.split_once('}').unwrap();
-        rows.extend(claims.split(';').map(str::trim).filter(|s| !s.is_empty()));
-        rest = suffix;
-    }
-    body.push_str(rest);
-    rows.reverse();
-    let reversed = body.replace(
-        "fn main()",
-        &format!("claims {{\n    {};\n}}\nfn main()", rows.join(";\n    ")),
-    );
-    let m = project(&dir, &reversed, true, 42, &all);
-    assert_eq!(m["theorems"][0]["name"], "roundtrip");
-    // First change only the second caller, then only the shared writer.
-    // All decoder laws and five local writer equations still hold.
-    let reject = |source: &str| {
-        let m = project(&dir, source, true, 42, &all[..41]);
-        assert_eq!(m["not_emitted"][0]["name"], "roundtrip");
-        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
-        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
-        assert!(!proof.contains("theorem c_41 :"));
-    };
-    let extra = src.replace(
-        "inflateSinglePass(compress(xs), n);",
-        "inflateSinglePass(compress(xs), n + 1);",
-    );
-    assert_ne!(src, extra);
-    reject(&extra);
-    let path = dir.join("deflate/envelope.hl");
-    let original = fs::read_to_string(&path).unwrap();
-    let changed = original.replace(
-        "wrap(encode(xs), adler(xs, 1, 0))",
-        "wrap(encode(xs), adler(xs, 0, 0))",
-    );
-    assert_ne!(original, changed);
-    fs::write(path, changed).unwrap();
-    reject(&src);
-    fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
 fn prefix_transfer_follows_the_actual_quota_and_preserves_independent_agreement() {
     let dir = scratch("m3-prefix-quota");
     let src = fs::read_to_string(repo().join("tests/lean/verification/ring_telemetry.hl")).unwrap();
@@ -2248,5 +2168,85 @@ fn main() {
         assert_ne!(src, bad);
         project(&dir, &bad, true, 4, &[0, 1]);
     }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn one_writer_round_trips_through_both_readers_with_all_decoder_laws() {
+    let dir = scratch("m3-framed-writer");
+    copy_deflate(&dir);
+    let [.., routed] = decoder_programs();
+    let (base, _) = routed.split_once("fn main()").unwrap();
+    let base = base
+        .replace("group unpacked =", "group extractors =")
+        .replace("all unpacked,", "all extractors,")
+        .replace("    totalBytes\n};",
+            "    totalBytes, padded, unpacked, relative, tokens, restored, payload, observed, openFrame, contents, stamped, original, compress, exchange\n};");
+    let zlib = deflate_entry("zlib");
+    let (writer, _) = zlib.split_once("group clipped").unwrap();
+    let src = format!(
+        r#"{base}{writer}claims {{ stamp: require refines(all sums, original); }}
+fn replayStream(xs: Octets, n: Int) -> Output {{
+    return inflateSinglePass(compress(xs), n);
+}}
+group restoredStreams = {{ exchange, replayStream }};
+claims {{ roundtrip: require refines(all restoredStreams, observed); }}
+fn main() {{
+    let input = put(0, put(255, put(144, put(7, Octets {{ }}))));
+    std::test::assert(totalBytes(replayStream(input, 4)) == 406, "complete checksum");
+    std::test::assert(status(replayStream(input, 3)) == 5, "room");
+}}
+"#
+    );
+    let all = (0..42).collect::<Vec<_>>();
+    let m = project(&dir, &src, true, 42, &all);
+    assert_eq!(m["theorems"][41]["name"], "roundtrip");
+    assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+        b["ordinal"] == 41
+            && b["argument"] == 1
+            && b["word_fit"]["theorem"] == "c_41_capacity_bytes"
+    }));
+    // Move all laws together and put the dependent claim first.
+    let mut rows = Vec::new();
+    let mut body = String::new();
+    let mut rest = src.as_str();
+    while let Some((prefix, tail)) = rest.split_once("claims {") {
+        body.push_str(prefix);
+        let (claims, suffix) = tail.split_once('}').unwrap();
+        rows.extend(claims.split(';').map(str::trim).filter(|s| !s.is_empty()));
+        rest = suffix;
+    }
+    body.push_str(rest);
+    rows.reverse();
+    let reversed = body.replace(
+        "fn main()",
+        &format!("claims {{\n    {};\n}}\nfn main()", rows.join(";\n    ")),
+    );
+    let m = project(&dir, &reversed, true, 42, &all);
+    assert_eq!(m["theorems"][0]["name"], "roundtrip");
+    // First change only the second caller, then only the shared writer.
+    // All decoder laws and five local writer equations still hold.
+    let reject = |source: &str| {
+        let m = project(&dir, source, true, 42, &all[..41]);
+        assert_eq!(m["not_emitted"][0]["name"], "roundtrip");
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        assert!(!proof.contains("theorem c_41 :"));
+    };
+    let extra = src.replace(
+        "inflateSinglePass(compress(xs), n);",
+        "inflateSinglePass(compress(xs), n + 1);",
+    );
+    assert_ne!(src, extra);
+    reject(&extra);
+    let path = dir.join("deflate/envelope.hl");
+    let original = fs::read_to_string(&path).unwrap();
+    let changed = original.replace(
+        "wrap(encode(xs), adler(xs, 1, 0))",
+        "wrap(encode(xs), adler(xs, 0, 0))",
+    );
+    assert_ne!(original, changed);
+    fs::write(path, changed).unwrap();
+    reject(&src);
     fs::remove_dir_all(dir).unwrap();
 }
