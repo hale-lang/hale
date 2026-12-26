@@ -331,6 +331,10 @@ structure Floats where
   -- above its stack pointer, kept even where a later store or a raise
   -- of the stack pointer takes a slot out of `frame`.
   wrote : List (Int × Nat) := []
+  -- Registers whose low lane is known and whose upper lane is not: one a
+  -- call kept (ARM64 keeps the low half of V8-V15 only), or one the code
+  -- between cells left as its low lane.
+  halves : List Nat := []
   deriving DecidableEq, Repr
 
 /-- A register's number. One that holds a comparison's outcome, one a
@@ -346,22 +350,30 @@ def Floats.read (f : Floats) (r : Nat) : Option Fv :=
     | none => if f.open_ && !f.lost.contains r then some (.entry r) else none
 
 /-- A vector register's two lanes. A register written as a scalar has
-    an upper lane of zero bits. One the reading has not written has
-    none. -/
+    an upper lane of zero bits, as ARM64's scalar forms leave it. One
+    the reading has not written has none, and neither has one whose
+    upper lane is not known. -/
 def Floats.vread (f : Floats) (r : Nat) : Option (Lane × Lane) :=
   match f.lanes.lookup r with
   | some l => some l
-  | none => (f.regs.lookup r).map fun v => (.num v, .word (.lit 0))
+  | none =>
+    if f.halves.contains r then none
+    else (f.regs.lookup r).map fun v => (.num v, .word (.lit 0))
 
 /-- Write both lanes of a vector register. -/
 def Floats.vset (f : Floats) (r : Nat) (l : Lane × Lane) : Floats :=
   {f with lanes := (r, l) :: f.lanes.filter (·.1 != r), regs := f.regs.filter (·.1 != r),
-          masks := f.masks.filter (·.1 != r), lost := f.lost.filter (· != r)}
+          masks := f.masks.filter (·.1 != r), lost := f.lost.filter (· != r),
+          halves := f.halves.filter (· != r)}
 
-/-- Write a number to a register. -/
+/-- Write a number to a register, the upper lane zero as an ARM64
+    scalar write leaves it. (An x86-64 scalar form keeps its first
+    source's upper lane, but nothing here reads an x86-64 register as
+    two lanes.) -/
 def Floats.set (f : Floats) (r : Nat) (v : Fv) : Floats :=
   {f with regs := (r, v) :: f.regs.filter (·.1 != r), masks := f.masks.filter (·.1 != r),
-          lost := f.lost.filter (· != r), lanes := f.lanes.filter (·.1 != r)}
+          lost := f.lost.filter (· != r), lanes := f.lanes.filter (·.1 != r),
+          halves := f.halves.filter (· != r)}
 
 /-- After a call: the registers a call keeps are as they were, the
     others have no number, and nothing compared survives. The numbers in
@@ -377,9 +389,10 @@ def Floats.called (f : Floats) (keep : List Nat) (count : Nat) : Floats :=
   let still := keep.filter fun r =>
     f.lost.contains r || f.masks.any (·.1 == r) ||
       f.lanes.any fun (q, l, _) => q == r && l.number.isNone
+  -- A kept register's upper lane is not kept.
   {f with regs := low ++ f.regs.filter (fun e => keep.contains e.1),
           lost := (List.range count).filter (fun r => !keep.contains r) ++ still,
-          compared := none, masks := [], lanes := []}
+          compared := none, masks := [], lanes := [], halves := keep}
 
 /-- One floating-point instruction: the place after it, or a branch on
     two numbers, to `taken` where `left` is below `right` (or equal to
@@ -560,6 +573,7 @@ def joinFloat (a : Arch) (closed : Bool) (l r : Fv) (x : State) (fx : Floats) (y
   return ({x with flags := none, carry := none, lanes := []},
     {fx with regs, frame, masks,
              wrote := fy.wrote.foldl (fun w e => if w.contains e then w else e :: w) fx.wrote,
+             halves := (fx.halves ++ fy.halves).eraseDups,
              lost := (fx.lost ++ fy.lost ++ gone).eraseDups,
              compared := if fx.compared == fy.compared then fx.compared else none})
 
@@ -1329,7 +1343,10 @@ def between (t : Target) (im : Image) (way : Way) (s : CPU) (fl : Floats) :
       regs := known ++ fl.regs.filter (fun e => !regsN.any (·.1 == e.1))
       lost := fl.lost ++ (regsN.filter (·.2.isNone)).map (·.1)
       compared := none
-      masks := [] }
+      masks := []
+      -- What the code between cells wrote to a register is its low lane
+      -- only: a way carries no upper lane.
+      halves := (fl.halves ++ regsN.map (·.1)).eraseDups }
   -- The numbers stored to the frame are in the machine's memory.
   let sp ← s.get t.stack
   let world := storeNumbers s.world sp slots
@@ -1376,7 +1393,10 @@ def cells (t : Target) (a : Arch) (im : Image) (c : Cell) (way : Way) (pins : Li
         lost := (List.range a.floatCount).filter (fun r => !c.floats.contains r)
         compared := none
         masks := []
-        lanes := [] }
+        lanes := []
+        -- The print is a call: a register the cell keeps has its low
+        -- lane only.
+        halves := c.floats }
     let (next, fl', p) ← between t im way after flAfter
     if n == 0 then
       -- The loops are done: what follows is the teardown.
