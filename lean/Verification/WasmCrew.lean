@@ -451,6 +451,9 @@ structure Starts where
   quiet : List Int
   -- The module's data. Nothing is stored over it.
   data : List (Nat × Nat × Nat)
+  -- Where the shadow stack starts: a store to an address of the image
+  -- is below it, in static memory under the stack.
+  static : Nat := 0
 
 /-- The runtime's functions that `main` calls before the first worker
     starts and that are no step of a crew. -/
@@ -505,6 +508,8 @@ def Heap.fields (h : Heap) (k : Nat) (zero : List Int) : Option (List (Int × Na
 /-- What `main` did so far. -/
 structure Launch where
   blocks : Nat := 0
+  -- The size of each block, as its allocation asked for it.
+  sizes : List Nat := []
   heap : Heap := []
   -- Each handler: the subject number, the function and the block.
   takes : List (Nat × Nat × Nat) := []
@@ -513,10 +518,23 @@ structure Launch where
   -- The blocks when the first worker starts.
   before : Option Heap := none
 
-/-- A write to a block. A block with a handler is not written to once a
-    worker has started. -/
+/-- Whether `n` bytes from `o` lie in the function's own frame. -/
+def inFrame (s : State) (o : Int) (n : Nat) : Bool := s.sp ≤ o && o + n ≤ 0
+
+/-- Whether `main` may store `n` bytes at `x` of the image: below where
+    the shadow stack starts and so below the heap, and clear of the data.
+    That the stack does not grow down to it is a premise of the row. -/
+def Starts.storable (t : Starts) (x : Int) (n : Nat) : Bool :=
+  0 ≤ x && x + n ≤ t.static && t.data.all fun (a,size,_) => x + n ≤ a || (a+size : Nat) ≤ x
+
+/-- Whether `n` bytes from `o` lie in block `k`. -/
+def Launch.inside (l : Launch) (k : Nat) (o : Int) (n : Nat) : Bool :=
+  0 ≤ o && o + n ≤ (l.sizes.getD k 0 : Nat)
+
+/-- A write to a block, which has to lie inside it. A block with a
+    handler is not written to once a worker has started. -/
 def Launch.write (l : Launch) (k : Nat) (o : Int) (n : Nat) (v : Option Sym) : Option Launch :=
-  if l.before.isSome && l.takes.any (·.2.2 == k) then none else
+  if !l.inside k o n || l.before.isSome && l.takes.any (·.2.2 == k) then none else
   let rest := l.heap.clear k o n
   some {l with heap := match v with | some v => (k,o,n,v) :: rest | none => rest}
 
@@ -534,7 +552,13 @@ def launched (c : Code) (b : Bytes) (t : Starts) (runs : List (Int × List Int))
       let argument := fun i => fold (s.get (c.argument i))
       if f == t.drain then some (l,pc/128)
       else if t.allocate.contains f then
-        go next (after (some (.arg (700+l.blocks)))) {l with blocks := l.blocks+1}
+        -- Its size is a literal below 2^31.
+        match argument 1 with
+        | .lit n => do
+          guard (0 < n && n < 2^31)
+          go next (after (some (.arg (700+l.blocks))))
+            {l with blocks := l.blocks+1, sizes := l.sizes ++ [n]}
+        | _ => none
       else if f == t.pool then go next (after (some (.lit 0))) l
       else if f == t.register then
         match argument 0, object (argument 2) l.blocks, argument 3 with
@@ -560,13 +584,16 @@ def launched (c : Code) (b : Bytes) (t : Starts) (runs : List (Int × List Int))
             -- A copy of zeros is a range of zeros. Any other is not known.
             let zeros := if f == t.fill then argument 1 == .lit 0 else
               match object (argument 1) l.blocks with
-              | some (k,o) => n % 8 == 0 && (List.range (n/8)).all fun i => l.heap.zero k (o+8*(i:Int))
+              | some (k,o) => l.inside k o n && n % 8 == 0 &&
+                  (List.range (n/8)).all fun i => l.heap.zero k (o+8*(i:Int))
               | none => false
             -- Both give back where they wrote.
             let given := after (some (argument 0))
             match object (argument 0) l.blocks, argument 0 with
             | some (k,o), _ => (l.write k o n (if zeros then some (.lit 0) else none)).bind (go next given)
-            | none, .frame o =>
+            | none, .frame o => do
+              -- In the function's own frame, as a store to it has to be.
+              guard (inFrame s o n)
               let rest := s.frame.filter fun e => e.1+e.2.1 ≤ o || o+n ≤ e.1
               let words := if zeros then (List.range (n/8)).map fun i : Nat => (o+8*Int.ofNat i,8,.lit 0) else []
               go next {given with frame := words ++ rest} l
@@ -587,7 +614,9 @@ def launched (c : Code) (b : Bytes) (t : Starts) (runs : List (Int × List Int))
         match object x l.blocks, x with
         | some (k,o), _ => (l.write k o n (some v)).bind (go next s')
         | none, .image x =>
-          if t.data.all fun (a,size,_) => x + n ≤ a || (a+size : Nat) ≤ x then go next s' l else none
+          -- Static memory: below the end of the static data, so clear of
+          -- the shadow stack, and clear of the data itself.
+          if t.storable x n then go next s' l else none
         | _, _ => none
       | some (.fork test yes no s') => (known test).bind fun r => go (if r then yes else no) s' l
       | _ => none
@@ -604,6 +633,17 @@ def later (b : Bytes) (fs : List Int) : Nat → Nat → Bool
       byte b p == 0x11 ||
       byte b p == 0x10 && (read b (p+1)).any (fun r => fs.contains (r.1 : Int)) ||
         later b fs fuel q
+
+/-- The global a module exports under a name. -/
+def globalExport (b : Bytes) (name : List Nat) (p : Nat) : Nat → Option Nat
+  | 0 => none
+  | n + 1 => do
+    let s ← sized b p
+    let (i,q) ← read b (s.hi+1)
+    if s.hi == s.lo + name.length && matchesAt b s.lo name then
+      guard (byte b s.hi == 3)
+      return i
+    globalExport b name q n
 
 /-- The initial value of `global 0`, the shadow stack's pointer: a
     mutable 32-bit word that starts at a literal. -/
@@ -627,7 +667,13 @@ def started (b : Bytes) (runs : List (String × List Int)) : Option Launch := do
   -- That it does not grow down into the data is a premise of the row.
   let top ← stackTop b
   let size ← memorySize b
-  guard (size ≤ 2^31 && (← staticLimit b) ≤ top && top ≤ size)
+  -- The heap, where the arena's blocks are, starts at `__heap_base`, at
+  -- or above the stack.
+  let exports ← findSection b 7 8 64
+  let (n,p) ← read b exports.lo
+  let heap ← baseGlobal b (← globalExport b ("__heap_base".toUTF8.data.toList.map UInt8.toNat) p n)
+  guard (size ≤ 2^31 && (← staticLimit b) ≤ top && top ≤ heap && heap ≤ size)
+  let t := {t with static := top}
   -- What runs before `main` stores nothing over the data either.
   let (boot,_) ← forwarded (← openModule b)
   guard (boot.writes.all fun w => t.data.all fun (a,size,_) => w.hi ≤ a || a+size ≤ w.lo)
