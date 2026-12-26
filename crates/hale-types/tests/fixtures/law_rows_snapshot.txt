@@ -87,19 +87,23 @@ crates/hale-cli/tests/lean_verify.rs#3	apart	forbid reaches(alphas, parents)	Hol
 crates/hale-cli/tests/lean_verify.rs#4	heard	require subscribes(some listeners, topic Pings)	Holds	None
 crates/hale-cli/tests/lean_verify.rs#5	two	count subscribers(topic Pings) == 1	Holds	None
 crates/hale-cli/tests/lean_verify/structural/composed.rs#1	allDays	require refines(all reports, expected)	Uncertified	None
-crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#1	ringBound	require refines(all ringSlices, ringBytesSpec)	Invalid	None
-crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#1	sameReadings	require refines(all readings, expected)	Uncertified	None
-crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#2	headerLaw	require refines(all parsers, fields)	Invalid	None
-crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#2	initialized	require refines(all frames, independent)	Uncertified	None
-crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#3	channel	require refines(all sensors, original)	Holds	None
-crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#3	recurrence	require refines(all loops, reference)	Holds	None
-crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#4	outer	require refines(all logs, expected)	Uncertified	None
-crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#4	recurrence	require refines(all loops, reference)	Violated	None
-crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#5	reading	require refines(all readers, other)	Uncertified	None
-crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#6	total	require refines(all meters, expected)	Holds	None
-crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#7	complete	require refines(all loggers, expected)	Holds	None
-crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#8	packets	require refines(all senders, reference)	Holds	None
-crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#9	available	require refines(all planners, schedule)	Holds	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#0	adjusted	require refines(all displays, calibrate)	Holds	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#10	packets	require refines(all senders, reference)	Holds	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#11	available	require refines(all planners, schedule)	Holds	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#12	calculation	require refines(all bills, total)	Uncertified	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#12	result	require refines(all jobs, report)	Uncertified	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#12	routing	require refines(all scans, audited)	Uncertified	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#3	ringBound	require refines(all ringSlices, ringBytesSpec)	Invalid	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#3	sameReadings	require refines(all readings, expected)	Uncertified	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#4	headerLaw	require refines(all parsers, fields)	Invalid	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#4	initialized	require refines(all frames, independent)	Uncertified	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#5	channel	require refines(all sensors, original)	Holds	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#5	recurrence	require refines(all loops, reference)	Holds	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#6	outer	require refines(all logs, expected)	Uncertified	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#6	recurrence	require refines(all loops, reference)	Violated	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#7	reading	require refines(all readers, other)	Uncertified	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#8	total	require refines(all meters, expected)	Holds	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#9	complete	require refines(all loggers, expected)	Holds	None
 crates/hale-cli/tests/lean_verify/verification.rs#0	growing	require preserves(all gauges, (probe.peak >= old(probe.peak)))	Holds	None
 crates/hale-cli/tests/lean_verify/verification.rs#0	ordered	require invariant(all gauges, (observed <= probe.peak))	Holds	None
 crates/hale-cli/tests/lean_verify/verification.rs#0	warm	require invariant(all gauges, observed >= 0)	Holds	None
