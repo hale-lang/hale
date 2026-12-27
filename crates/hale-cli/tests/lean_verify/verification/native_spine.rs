@@ -1,0 +1,309 @@
+//! Recursive constructor maps in a linked native file, on Linux x86-64
+//! and macOS ARM64. The worker and its deep copier are read from their
+//! windows in the linked file and held, for every input, to the reference
+//! the claim names. Changed code in either window, changed rows and a
+//! package whose windows are not the file's are refused.
+#![cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+use super::*;
+use std::process::Command;
+
+const REQUIRES: &str = "linked native file, faithful private symbols, live parent arena, well-formed immutable constructor input, sufficient stack, successful fresh aligned disjoint allocations and noninterfering arena operations";
+const ARM: bool = cfg!(target_arch = "aarch64");
+
+fn verify_with(dir: &Path, app: &str, pkg: &str) -> (i32, String, String) {
+    run(
+        &[
+            "verify", "main.hl", "--lean-derive", "--lean", pkg, "--lean-artifact", app,
+            "--check-lean", pkg,
+        ],
+        dir,
+    )
+}
+
+fn audit(dir: &Path, name: &str, with_file: bool) -> (i32, String, String) {
+    let mut args = vec!["ingest-lean", "--fold-imports", "--package", "pkg"];
+    if with_file {
+        args.extend(["--artifact", "app"]);
+    }
+    args.extend(["-o", name]);
+    run(&args, dir)
+}
+
+/// Build and verify the fixture, check its rows, audit it with and
+/// without the linked file, and replay its roots with an independent
+/// checker where one is installed.
+fn linked(source: &str, tag: &str) -> PathBuf {
+    let dir = fixture(source, tag);
+    let mut build = vec!["build", "main.hl", "--lean-derive", "-o", "app"];
+    build.extend(tuning(true));
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = verify_with(&dir, "app", "pkg");
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    let b = &a["bindings"][0];
+    assert_eq!(b["observation"], "recursive-image");
+    assert_eq!(b["theorem"], "c_0_f0_bytes");
+    let e = &a["entries"][0];
+    assert_eq!(e["requires"], REQUIRES);
+    assert_eq!(e["evidence"], "instruction-semantics");
+    assert_eq!(e["worker"]["symbol"], b["symbol"]);
+    assert_eq!(e["copier"]["symbol"], b["copier"]);
+    for role in ["create", "set", "release"] {
+        assert!(e["runtime"][role]["address"].is_u64(), "{e}");
+    }
+    for (name, with_file) in [("graph", true), ("unbound", false)] {
+        let (code, out, err) = audit(&dir, name, with_file);
+        assert_eq!(code, 0, "{out} {err}");
+        assert!(format!("{out}{err}").contains("1 linked claims"), "{out} {err}");
+        assert!(format!("{out}{err}").contains(" 0 flagged"), "{out} {err}");
+    }
+    replay(&dir);
+    dir
+}
+
+/// The audit's roots, exported and checked again by `leanchecker` and
+/// `lean4lean`, each where it is installed.
+fn replay(dir: &Path) {
+    let pkg = dir.join("pkg");
+    let available = |tool: &str| {
+        Command::new(lake().unwrap())
+            .current_dir(&pkg)
+            .args(["env", "which", tool])
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    if !available("leanexport") {
+        return;
+    }
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("graph/coverage.json")).unwrap()).unwrap();
+    let roots: Vec<String> = report["roots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r.as_str().unwrap().to_owned())
+        .collect();
+    assert!(roots.iter().any(|r| r == "c_0_f0_bytes"), "{roots:?}");
+    let exported = Command::new(lake().unwrap())
+        .current_dir(&pkg)
+        .args(["env", "leanexport", "Main", "--"])
+        .args(&roots)
+        .output()
+        .unwrap();
+    assert!(exported.status.success(), "{}", String::from_utf8_lossy(&exported.stderr));
+    let path = dir.join("roots.jsonl");
+    fs::write(&path, &exported.stdout).unwrap();
+    for (tool, flag) in [("leanchecker", "--from-export"), ("lean4lean", "--import")] {
+        if !available(tool) {
+            continue;
+        }
+        let checked = Command::new(lake().unwrap())
+            .current_dir(&pkg)
+            .args(["env", tool, flag])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(
+            checked.status.success(),
+            "{tool}: {}{}",
+            String::from_utf8_lossy(&checked.stdout),
+            String::from_utf8_lossy(&checked.stderr)
+        );
+    }
+}
+
+/// A copy of the linked file with one pattern changed inside the window
+/// of `key` (the worker or the copier): exactly one of `patterns` occurs
+/// there exactly once, and is replaced by its counterpart.
+fn mutated(dir: &Path, key: &str, patterns: &[(&[u8], &[u8])], name: &str) -> String {
+    let m = manifest(dir);
+    let w = &m["artifact"]["entries"][0][key];
+    let (start, len) = (w["offset"].as_u64().unwrap() as usize, w["window"].as_u64().unwrap() as usize);
+    let mut bytes = fs::read(dir.join("app")).unwrap();
+    let window = &bytes[start..start + len];
+    let found: Vec<(usize, &[u8])> = patterns
+        .iter()
+        .flat_map(|(from, to)| {
+            window
+                .windows(from.len())
+                .enumerate()
+                .filter(move |(_, s)| s == from)
+                .map(move |(i, _)| (i, *to))
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "{key}: {found:?}");
+    let (at, to) = found[0];
+    bytes[start + at..start + at + to.len()].copy_from_slice(to);
+    fs::write(dir.join(name), bytes).unwrap();
+    name.to_owned()
+}
+
+/// The verifier refuses a linked file whose code differs from the source.
+fn refused(dir: &Path, app: &str) {
+    let pkg = format!("pkg_{app}");
+    let (code, out, err) = verify_with(dir, app, &pkg);
+    assert_ne!(code, 0, "{app}: {out} {err}");
+}
+
+/// The tag the worker writes for a constructor with a child, 1, as 2.
+const WORKER_TAG: &[(&[u8], &[u8])] = if ARM {
+    // MOV W9,#1 before the tag store, as MOV W9,#2.
+    &[(&[0x29, 0x00, 0x80, 0x52], &[0x49, 0x00, 0x80, 0x52])]
+} else {
+    // MOV DWORD PTR [RAX],1 or [RCX],1, with 2.
+    &[
+        (&[0xc7, 0x00, 0x01, 0x00, 0x00, 0x00], &[0xc7, 0x00, 0x02, 0x00, 0x00, 0x00]),
+        (&[0xc7, 0x01, 0x01, 0x00, 0x00, 0x00], &[0xc7, 0x01, 0x02, 0x00, 0x00, 0x00]),
+    ]
+};
+
+#[test]
+fn a_linked_native_map_is_held_to_its_reference_on_every_input() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = linked("score_adjustment.hl", "native-spine-scores");
+    // The worker's added constant, 7, as 8; and the tag of either copy.
+    let plus: &[(&[u8], &[u8])] = if ARM {
+        // ADD X23,X23,#7 as #8.
+        &[(&[0xf7, 0x1e, 0x00, 0x91], &[0xf7, 0x22, 0x00, 0x91])]
+    } else {
+        // ADD R13,7 as 8.
+        &[(&[0x49, 0x83, 0xc5, 0x07], &[0x49, 0x83, 0xc5, 0x08])]
+    };
+    for (key, patterns, name) in [
+        ("worker", plus, "app_plus"),
+        ("worker", WORKER_TAG, "app_tag"),
+        ("copier", WORKER_TAG, "app_copy"),
+    ] {
+        refused(&dir, &mutated(&dir, key, patterns, name));
+    }
+
+    // Rows the audit holds to the package and to the file.
+    let m = manifest(&dir);
+    for (dest, path, bad, refusal) in [
+        ("wrong_premise", "/artifact/entries/0/requires", serde_json::json!("none"),
+            "native recursive image evidence mismatch"),
+        ("wrong_role", "/artifact/bindings/0/theorem", serde_json::json!("c_0_f0_map"),
+            "native recursive image evidence mismatch"),
+        ("wrong_window", "/artifact/entries/0/worker/address",
+            serde_json::json!(m["artifact"]["entries"][0]["worker"]["address"].as_u64().unwrap() + 4),
+            "linked recursive window does not match the manifest"),
+        ("wrong_runtime", "/artifact/entries/0/runtime/create/address",
+            serde_json::json!(m["artifact"]["entries"][0]["runtime"]["release"]["address"].clone()),
+            "linked file runtime routines do not match"),
+    ] {
+        let mut altered = m.clone();
+        *altered.pointer_mut(path).unwrap() = bad;
+        audit_results(&dir, "app", &altered, dest, Some(refusal));
+    }
+
+    // A package whose worker window differs from the file's on a path the
+    // reader never takes, a tag that is neither 0 nor 1: every theorem
+    // still holds of the package's window, and the audit finds the file's
+    // window is another.
+    let artifact = dir.join("pkg/Artifact.lean");
+    let text = fs::read_to_string(&artifact).unwrap();
+    let (head, rest) = text.split_once(", code := [").unwrap();
+    let (code, tail) = rest.split_once(']').unwrap();
+    let mut bytes: Vec<u8> = code.split(',').map(|b| b.trim().parse().unwrap()).collect();
+    // MOV X0,#0 as MOV X0,#1; XOR EDI,EDI as XOR ESI,ESI.
+    let (from, to): (&[u8], &[u8]) = if ARM {
+        (&[0x00, 0x00, 0x80, 0xd2], &[0x20, 0x00, 0x80, 0xd2])
+    } else {
+        (&[0x31, 0xff], &[0x31, 0xf6])
+    };
+    let at: Vec<usize> = bytes
+        .windows(from.len())
+        .enumerate()
+        .filter(|(_, s)| *s == from)
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(at.len(), 1, "{at:?}");
+    bytes[at[0]..at[0] + to.len()].copy_from_slice(to);
+    let edited = format!(
+        "{head}, code := [{}]{tail}",
+        bytes.iter().map(u8::to_string).collect::<Vec<_>>().join(", ")
+    );
+    fs::write(&artifact, &edited).unwrap();
+    let digest: String = openssl::sha::sha256(edited.as_bytes())
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect();
+    let mut m = manifest(&dir);
+    m["files"]["Artifact.lean"] = digest.into();
+    fs::write(dir.join("pkg/MANIFEST.json"), serde_json::to_vec(&m).unwrap()).unwrap();
+    let (code, out, err) = audit(&dir, "other_window", true);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("could not match the supplied native file to imported recursive windows"),
+        "{out} {err}"
+    );
+}
+
+#[test]
+fn an_unrelated_native_map_with_its_child_first_is_held_to_its_reference() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = linked("tap_gains.hl", "native-spine-gains");
+    for (key, name) in [("worker", "app_tag"), ("copier", "app_copy")] {
+        refused(&dir, &mutated(&dir, key, WORKER_TAG, name));
+    }
+}
+
+/// A group of two maps whose second member `main` never calls: the
+/// linker leaves it out, and the claim stays model-only even though the
+/// first member's window is there. With both members called, both bind.
+#[test]
+fn a_group_with_a_member_missing_from_the_file_stays_model_only() {
+    if lake().is_none() {
+        return;
+    }
+    let source = fs::read_to_string(repo().join("tests/lean/verification/score_adjustment.hl")).unwrap();
+    let again = "
+fn adjustAgain(xs: Scores) -> Results {
+    return match xs.node {
+        Score::End -> Results { node: ResultRow::End },
+        Score::Mark(x, rest) -> Results { node: ResultRow::Rank((x & 255) + 7, adjustAgain(rest)) },
+    };
+}
+";
+    let grouped = source.replace(
+        "group scoreReaders = { adjust };",
+        &format!("{again}\ngroup scoreReaders = {{ adjust, adjustAgain }};"),
+    );
+    assert_ne!(grouped, source);
+    let both = grouped.replace(
+        "println(count(adjust(xs)));",
+        "println(count(adjust(xs)) + count(adjustAgain(xs)));",
+    );
+    assert_ne!(both, grouped);
+    for (tag, text, linked) in [("native-spine-missing", &grouped, false), ("native-spine-both", &both, true)] {
+        let dir = scratch(tag);
+        fs::write(dir.join("main.hl"), text).unwrap();
+        let mut build = vec!["build", "main.hl", "--lean-derive", "-o", "app"];
+        build.extend(tuning(true));
+        let (code, out, err) = run(&build, &dir);
+        assert_eq!(code, 0, "{out} {err}");
+        let (code, out, err) = verify_with(&dir, "app", "pkg");
+        if linked {
+            assert_eq!(code, 0, "{out} {err}");
+            let m = manifest(&dir);
+            assert_eq!(m["artifact"]["coverage"]["model_only_ordinals"], serde_json::json!([]));
+            assert_eq!(m["artifact"]["bindings"].as_array().unwrap().len(), 2);
+        } else {
+            assert_ne!(code, 0, "{out} {err}");
+            assert!(
+                format!("{out}{err}").contains("no artifact proof profile for the selected native claims"),
+                "{out} {err}"
+            );
+        }
+    }
+}

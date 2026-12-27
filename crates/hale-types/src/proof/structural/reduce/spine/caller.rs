@@ -19,6 +19,52 @@ pub enum Reach {
     Next(Value),
 }
 
+/// A single call in a projected return expression, in the caller's
+/// argument scope. Two occurrences can have the same function and inputs
+/// but different evaluation steps.
+#[derive(Debug)]
+pub struct StrictCall<'a> {
+    pub function: usize,
+    pub arguments: &'a [Value],
+    pub steps: Vec<Reach>,
+}
+
+/// Select an occurrence in a checked equation by its argument positions.
+/// An empty path selects the return call. Each descent evaluates earlier
+/// arguments before entering the chosen one. Never pick a branch, cross
+/// into a callee's body, or infer that this is the only use of a result.
+///
+/// Replay the steps against the enclosing projection's execution proofs.
+/// `Makes` witnesses reachability, not a count of linked invocations.
+pub fn strict_call<'a>(p: &'a Program, caller: usize, path: &[usize]) -> Option<StrictCall<'a>> {
+    let Equations::Return(body) = p.functions.get(caller)?.equations.as_ref().ok()? else {
+        return None;
+    };
+    let mut value = body;
+    let mut steps = vec![Reach::Inside];
+    let mut positions = path.iter();
+    loop {
+        let Apply(function, arguments) = value else {
+            return None;
+        };
+        let callee = p.functions.get(*function)?;
+        if callee.equations.is_err() || arguments.len() != callee.inputs.len() {
+            return None;
+        }
+        let Some(&j) = positions.next() else {
+            steps.extend(arguments.iter().cloned().map(Reach::Next));
+            return Some(StrictCall {
+                function: *function,
+                arguments,
+                steps,
+            });
+        };
+        value = arguments.get(j)?;
+        steps.extend(arguments[..j].iter().cloned().map(Reach::Next));
+        steps.push(Reach::First);
+    }
+}
+
 // No choice of an arm under unknown inputs. A recursive walk, a second
 // use or an ambiguous path leaves this observation open.
 fn locate(v: &Value, member: usize, hits: &mut usize) -> Option<()> {

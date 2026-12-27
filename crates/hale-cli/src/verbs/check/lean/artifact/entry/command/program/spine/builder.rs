@@ -19,7 +19,7 @@ fn helper(out: &mut String, label: &str, writer: &Writer, k: usize, i: usize) {
     let h = &writer.helpers[i];
     let mut tail = "x1".to_owned();
     let mut pieces = vec![];
-    let mut checks = vec![format!("decide ((helper artifactBytes entry names {i}).map (List.map (Piece.atWord x0)) = some (pieces{i} x0))")];
+    let mut checks = vec![format!("decide ((writerHelper artifactBytes entry names {i}).map (List.map (Piece.atWord x0)) = some (pieces{i} x0))")];
     let mut steps = String::new();
     let count = h
         .pieces

@@ -1,0 +1,39 @@
+// A recursive map unrelated to the scores of score_adjustment.hl: the
+// output's child comes first in its constructor, and the word is a six-bit
+// level shifted into a gain.
+type Taps { node: Tap = Tap::Quiet; }
+type Tap = enum { Quiet, Pulse(Int, Taps) };
+type Gains { node: Gain = Gain::Off; }
+type Gain = enum { Off, Level(Gains, Int) };
+
+fn amplify(xs: Taps) -> Gains {
+    return match xs.node {
+        Tap::Quiet -> Gains { node: Gain::Off },
+        Tap::Pulse(x, rest) -> Gains { node: Gain::Level(amplify(rest), (x & 63) << 2) },
+    };
+}
+
+fn reference(xs: Taps) -> Gains {
+    return match xs.node {
+        Tap::Quiet -> Gains { node: Gain::Off },
+        Tap::Pulse(x, rest) -> Gains { node: Gain::Level(reference(rest), (x & 63) * 4) },
+    };
+}
+
+group gainReaders = { amplify };
+claims {
+    gains: require refines(all gainReaders, reference);
+}
+
+fn total(xs: Gains) -> Int {
+    return match xs.node {
+        Gain::Off -> 0,
+        Gain::Level(rest, x) -> x + total(rest),
+    };
+}
+
+fn main() {
+    let tail = Taps { node: Tap::Pulse(70, Taps { }) };
+    let xs = Taps { node: Tap::Pulse(3, tail) };
+    println(total(amplify(xs)));
+}
