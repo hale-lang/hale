@@ -8623,16 +8623,29 @@ component gives no linked credit to its caller or to a length bound.
 A Wasm32 `stateful-recursive-image` binding connects a whole
 structural law to a retained worker over a finite constructor input,
 a history and word registers. Its `state` record identifies the query
-(index, symbol and arity), the history family and empty tag, any
-additional child families and the `update_execution` root. A guarded
-stream also identifies the `word_execution` root of the same member
-and worker. For a direct prepend the `word` key must be absent. The
-checked frame then has an empty helper name and zero helper arity.
-The worker
-receives the input, the first forwarded word, the history, the other
-forwarded words and the literal suffix in `initial_words`. The initial
-history is the indicated empty constructor. Entry arity excludes the
-arena and includes both constructor pointers.
+(index, symbol and arity), the history family and any additional child
+families. The worker receives the input, the first forwarded word,
+the history, the other forwarded words and any literal suffix in
+`initial_words`. Entry arity excludes the arena and includes both
+constructor pointers.
+
+A wrapper initializes history with the constructor in `state.empty`.
+When the member is the worker itself, `state.argument` identifies the
+zero-based source slot 2. The proof then quantifies over the caller's
+entire history. It excludes an empty seed and a literal suffix. A
+unary recursive constructor carries just the child pointer at offset
+4. A constructor with a word before the child uses offset 12 instead.
+In both cases recursion must consume that child.
+
+A named update uses the `update_execution` root. A guarded stream also
+identifies the `word_execution` root of the same member and worker. For
+a direct prepend the `word` key must be absent. The checked frame then
+has an empty word helper name and zero helper arity. For a worker with
+caller-supplied history the optimizer can inline every prepend. In
+that case `state.inline` identifies the source helper and the retained
+history copier and its proof. The worker must construct the row, store
+the checked head and the old history pointer, and pass the copier's
+result to recursion. No separate update invocation is certified.
 
 The member theorem states `HaleWasm.Heap.Spine.Streams` at that
 initialization. Its induction covers arbitrary histories and word

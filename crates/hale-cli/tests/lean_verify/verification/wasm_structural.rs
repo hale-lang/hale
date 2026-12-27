@@ -8,6 +8,8 @@ mod writers;
 mod comparison;
 #[path = "wasm_structural/passes.rs"]
 mod passes;
+#[path = "wasm_structural/history.rs"]
+mod history;
 
 fn available() -> bool {
     // Match the compiler's lookup on distributions with only lld-18.
