@@ -131,4 +131,92 @@ theorem div31 (x : BitVec 64) :
   · rintro ⟨m, hm⟩
     exact backward n s y m nlt ylt hy hm
 
+
+/-- A 32-bit mask under `>>> 8 &&& 255` changes nothing: the byte it keeps
+    lies below bit 32. -/
+theorem shr8Low (x : BitVec 64) : (x &&& 4294967295#64) >>> 8 &&& 255#64 = x >>> 8 &&& 255#64 := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_and, BitVec.toNat_ushiftRight, BitVec.toNat_ofNat,
+    Nat.shiftRight_eq_div_pow]
+  rw [show (4294967295 : Nat) % 2^64 = 2^32 - 1 from rfl,
+    show (255 : Nat) % 2^64 = 2^8 - 1 from rfl,
+    Nat.and_two_pow_sub_one_eq_mod, Nat.and_two_pow_sub_one_eq_mod,
+    Nat.and_two_pow_sub_one_eq_mod]
+  omega
+
+/-- Flipping bit 63 adds 2^63 modulo 2^64. -/
+private theorem toNat_xor_top (t : BitVec 64) :
+    (t ^^^ 9223372036854775808#64).toNat = (t.toNat + 2^63) % 2^64 := by
+  rw [BitVec.toNat_xor, show (9223372036854775808#64).toNat = 2^63 from rfl]
+  have lt := t.isLt
+  have hm : (t.toNat ^^^ 2^63) % 2^63 = t.toNat % 2^63 := by
+    rw [Nat.xor_mod_two_pow, Nat.mod_self, Nat.xor_zero]
+  have hd : (t.toNat ^^^ 2^63) / 2^63 = t.toNat / 2^63 ^^^ 1 := by
+    rw [Nat.xor_div_two_pow, Nat.div_self (by decide)]
+  have hb : t.toNat / 2^63 = 0 ∨ t.toNat / 2^63 = 1 := by omega
+  have := Nat.div_add_mod (t.toNat ^^^ 2^63) (2^63)
+  rcases hb with h | h
+  · rw [h, Nat.zero_xor] at hd; omega
+  · rw [h, Nat.xor_self] at hd; omega
+
+/-- The arithmetic shift by 15 as the native reader writes it: flip the
+    sign bit, shift logically, and add 2^64 - 2^48. -/
+private theorem toInt_ashr15 (t : BitVec 64) :
+    (18446462598732840960#64 + (t ^^^ 9223372036854775808#64) >>> 15).toInt = t.toInt / 2^15 := by
+  rw [BitVec.toInt_eq_toNat_cond, BitVec.toInt_eq_toNat_cond t, BitVec.toNat_add,
+    BitVec.toNat_ushiftRight, toNat_xor_top, Nat.shiftRight_eq_div_pow,
+    show (18446462598732840960#64).toNat = 18446462598732840960 from rfl]
+  have lt := t.isLt
+  split <;> split <;> omega
+
+/-- The same, as a word: the reader's form is `sshiftRight 15`. -/
+theorem ashr15 (t : BitVec 64) :
+    18446462598732840960#64 + (t ^^^ 9223372036854775808#64) >>> 15 = t.sshiftRight 15 := by
+  apply BitVec.eq_of_toInt_eq
+  rw [toInt_ashr15, BitVec.toInt_sshiftRight, Int.shiftRight_eq_div_pow]
+  rfl
+
+/-- `srem_65521` in the normal form the native transition script leaves:
+    `sub_eq_add_neg`, `add_comm`, and the reader's arithmetic shift. -/
+theorem adler (y : BitVec 64) :
+    y + -(((y + smulh y 9225483582474543847#64) >>> 63 + (18446462598732840960#64 +
+      ((y + smulh y 9225483582474543847#64) ^^^ 9223372036854775808#64) >>> 15)) * 65521#64) =
+      y.srem 65521#64 := by
+  rw [ashr15, BitVec.add_comm y (smulh y 9225483582474543847#64),
+    BitVec.add_comm ((smulh y 9225483582474543847#64 + y) >>> 63), ← BitVec.sub_eq_add_neg]
+  exact srem_65521 y
+
+/-- The bit-field insert of a byte under a 56-bit count is their sum:
+    the bits are disjoint, and the count's top byte leaves the word. -/
+private theorem bfi (x c : BitVec 64) :
+    (x &&& 255#64 ||| (c &&& 72057594037927935#64) <<< 8) = (x &&& 255#64) + c * 256#64 := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_or, BitVec.toNat_and, BitVec.toNat_shiftLeft, BitVec.toNat_add,
+    BitVec.toNat_mul, BitVec.toNat_ofNat]
+  rw [show (255 : Nat) % 2^64 = 2^8 - 1 from rfl,
+    show (72057594037927935 : Nat) % 2^64 = 2^56 - 1 from rfl,
+    show (256 : Nat) % 2^64 = 256 from rfl,
+    Nat.and_two_pow_sub_one_eq_mod, Nat.and_two_pow_sub_one_eq_mod]
+  have hc : (c.toNat % 2^56) <<< 8 % 2^64 = (c.toNat % 2^56) <<< 8 := by
+    rw [Nat.shiftLeft_eq]; apply Nat.mod_eq_of_lt; omega
+  rw [hc, Nat.or_comm, ← Nat.shiftLeft_add_eq_or_of_lt (by omega : x.toNat % 2^8 < 2^8),
+    Nat.shiftLeft_eq]
+  omega
+
+/-- The header test in the form the native reader states it: the unsigned
+    compare biased by 2^63 into a signed one, on the bit-field insert. It
+    is `div31` of the source's `(x & 255) + c * 256`. -/
+theorem header31 (x c : BitVec 64) :
+    ((BitVec.toNat (297528130221121800#64 + (x &&& 255#64 ||| (c &&& 72057594037927935#64) <<< 8)
+        * 17256631552825064415#64) : Int) - 9223372036854775808 < -8628315776412532207) ↔
+      ((x &&& 255#64) + c * 256#64).srem 31#64 = 0#64 := by
+  rw [bfi, BitVec.add_comm 297528130221121800#64]
+  have h := div31 ((x &&& 255#64) + c * 256#64)
+  rw [BitVec.lt_def] at h
+  rw [show (0#64 : BitVec 64) = 0 from rfl, ← h,
+    show (0x0842108421084211#64).toNat = 595056260442243601 from rfl,
+    show (0xef7bdef7bdef7bdf#64 : BitVec 64) = 17256631552825064415#64 from rfl,
+    show (0x0421084210842108#64 : BitVec 64) = 297528130221121800#64 from rfl]
+  omega
+
 end HaleNative.Arith
