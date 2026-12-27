@@ -15,7 +15,7 @@ private def frameReach {Req : Type → Type} {A B : Type} (source : Bodies Req)
 
 private def checkFrame (root source stream caller outer reference member request : Name)
     (path : List Name) (producer writer consumer expand readStage : Name)
-    (pass : Option (Name × Name)) (initialized : Option Name) : MetaM Unit := do
+    (pass delivery : Option (Name × Name)) (initialized : Option Name) : MetaM Unit := do
   let env ← getEnv
   forallTelescope (← getConstInfo caller).type fun xs _ => do
     unless xs.size == 2 do throwError "expected input and room for {root}"
@@ -53,6 +53,10 @@ private def checkFrame (root source stream caller outer reference member request
       throwError "non-unique delivery operand for {root}"
     if let some (_,inspect) := pass then
       goals := goals ++ [← inferType (mkAppN (mkConst inspect) last.getAppArgs)]
+    if let some (worker,run) := delivery then
+      unless body.isAppOfArity worker 2 && body.appArg! == last do
+        throwError "wrong delivery operand for {root}"
+      goals := goals ++ [← inferType (mkAppN (mkConst run) body.getAppArgs)]
     let spec := mkAppN (mkConst reference) xs
     let write ← mkAppM ``frameWrite #[mkConst stream, body, spec, xs[1]!]
     let combined := (goals ++ [← mkEq body spec]).foldr (mkApp2 (mkConst ``And)) write

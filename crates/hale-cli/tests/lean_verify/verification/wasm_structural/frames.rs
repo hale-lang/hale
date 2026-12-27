@@ -88,28 +88,7 @@ fn framed_telemetry_keeps_the_writer_and_the_exact_caller_separate() {
     if !available() {
         return;
     }
-    let dir = fixture("ring_telemetry.hl", "wasm-frame-writer");
-    let path = dir.join("main.hl");
-    let src = fs::read_to_string(&path).unwrap();
-    // Let the producer discharge the literal bound. The stream still
-    // accepts arbitrary event words under its explicit range premise.
-    let (base, _) = src.split_once("group ringSlices").unwrap();
-    let mut code = base.to_owned();
-    for name in ["expandTelemetry", "streamUnbounded"] {
-        let start = code.find(&format!("fn {name}(")).unwrap();
-        let end = start + code[start..].find("\n}").unwrap();
-        code.replace_range(start..end, &code[start..end].replace("x & 255", "x"));
-    }
-    // The command depends on both the telemetry library and the
-    // packet definitions. Keep them together in the program template.
-    let source = format!(
-        r#"{code}{PACKET}fn main() {{
-    let xs = pushReading(14, Readings {{ node: SampleCell::Empty }});
-    println(traceDigest(playback(xs, 1)) + traceDigest(unboundedReplay(packet(xs), 2, 1)));
-}}
-"#
-    );
-    fs::write(path, source).unwrap();
+    let dir = telemetry("wasm-frame-writer", "");
     build_derived(&dir);
     execute(&dir, 313, 0);
     let (code, out, err) = verify(&dir);
@@ -175,6 +154,85 @@ fn framed_telemetry_keeps_the_writer_and_the_exact_caller_separate() {
         5,
     );
     execute(&dir, 313, 0);
+    rejects(&dir);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn telemetry(tag: &str, api: &str) -> PathBuf {
+    let dir = fixture("ring_telemetry.hl", tag);
+    let path = dir.join("main.hl");
+    let src = fs::read_to_string(&path).unwrap();
+    // Let the producer discharge the literal bound. The stream still
+    // accepts arbitrary event words under its explicit range premise.
+    let (base, _) = src.split_once("group ringSlices").unwrap();
+    let mut code = base.to_owned();
+    for name in ["expandTelemetry", "streamUnbounded"] {
+        let start = code.find(&format!("fn {name}(")).unwrap();
+        let end = start + code[start..].find("\n}").unwrap();
+        code.replace_range(start..end, &code[start..end].replace("x & 255", "x"));
+    }
+    // The command depends on both the telemetry library and the
+    // packet definitions. Keep them together in the program template.
+    let source = format!(
+        r#"{code}{api}{PACKET}fn main() {{
+    let xs = pushReading(14, Readings {{ node: SampleCell::Empty }});
+    println(traceDigest(playback(xs, 1)) + traceDigest(unboundedReplay(packet(xs), 2, 1)));
+}}
+"#
+    );
+    fs::write(path, source).unwrap();
+    dir
+}
+
+#[test]
+fn retained_delivery_checks_error_tags_and_the_forwarded_record() {
+    if !available() {
+        return;
+    }
+    // The ordinary packet API keeps the arbitrary-input playback and
+    // receive bodies, independently of the concrete command.
+    let dir = telemetry(
+        "wasm-frame-delivery",
+        r#"
+@export fn packet_status(mode: Int, x: Int, y: Int, n: Int) -> Int {
+    let xs = pushReading(x, pushReading(y, Readings { node: SampleCell::Empty }));
+    return traceDigest(if mode == 0 { playback(xs, n) } else { playbackSpec(xs, n) });
+}
+"#,
+    );
+    build_derived(&dir);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([1]));
+    let frame = &a["byte_transfers"][0]["source_calls"][0]["prepared"]["frames"][0];
+    assert_eq!(frame["delivery_worker"]["symbol"], "receive");
+    assert_eq!(
+        frame["open"],
+        serde_json::json!(["input_mapping", "outer_caller", "parser", "output_stores"])
+    );
+    audit_results(&dir, "app.wasm", &m, "checked", None);
+    let mut wrong = m.clone();
+    let f = &mut wrong["artifact"]["byte_transfers"][0]["source_calls"][0]["prepared"]["frames"][0];
+    f["delivery_worker"]["symbol"] = f["writer"]["symbol"].clone();
+    audit_results(
+        &dir,
+        "app.wasm",
+        &wrong,
+        "swapped",
+        Some("invalid linked frame"),
+    );
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    // Use the header pointer instead of the result. Both operands
+    // have Wasm type i32. Never execute the damaged object.
+    mutate_word(
+        &dir,
+        &bytes,
+        &[0x20, 2, 0x21, 4, 0x0b, 0x20, 4, 0x20, 0, 0x10],
+        1,
+        1,
+    );
     rejects(&dir);
     fs::remove_dir_all(dir).unwrap();
 }

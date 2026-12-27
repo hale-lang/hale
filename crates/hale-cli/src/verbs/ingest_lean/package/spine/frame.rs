@@ -110,6 +110,44 @@ pub(super) fn check(
     } else {
         "none".into()
     };
+    let delivery = if let Some(worker) = frame.get("delivery_worker") {
+        let i = index(&worker["function"])?;
+        let symbol = theorem(worker, "symbol")?;
+        let gate = format!("{ns}.Delivery");
+        let run = format!("{gate}.run");
+        let copy = format!("{gate}.copyResult");
+        if !functions
+            .iter()
+            .any(|f| f["index"] == i && f["name"] == symbol)
+            || !dep(root, &run)
+            || !dep(&run, &copy)
+            || !dep(&copy, &format!("{prefix}_copy"))
+        {
+            return Err(fail());
+        }
+        let nested = rows(worker, "nested")?
+            .iter()
+            .map(|c| Ok(format!("`{gate}.Family{}.image", index(c)?)))
+            .collect::<Result<Vec<_>, String>>()?;
+        writeln!(
+            tests,
+            "
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let children : List Lean.Name := {}
+  for child in children do
+    discard <| imageLayout child []
+  discard <| imageLayout `{gate}.image children
+example : {gate}.symbol = {} := rfl
+example : ∀ h x, HaleWasm.Heap.Spine.Delivers artifactBytes {reader}.entry {gate}.symbol
+    ({gate}.image h) ({ns}.Output.image x) ({ns}.Output.image ({src}.f{i} h x)) := @{run}",
+            lean_list(&nested),
+            lean_list(symbol.as_bytes())
+        )
+        .unwrap();
+        format!("(some (`{src}.f{i}, `{run}))")
+    } else {
+        "none".into()
+    };
     let reached = format!("{src}.Initialized_{caller}.reached");
     if frame["initialized"] != ds.contains_key(&reached) {
         return Err(fail());
@@ -143,7 +181,7 @@ example : ∀ x {args}, HaleWasm.Heap.Spine.Streams artifactBytes {reader}.frame
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkFrame `{root} `{src}.source `{src}.stream `{src}.f{caller} `{src}.Request.r{caller}
     `{src}.f{reference} `{src}.f{member} `{src}.Request.r{member} {} `{src}.f{producer}
-    `{src}.f{expand} `{src}.f{join} `{run} `{read} {pass} {initialized}",
+    `{src}.f{expand} `{src}.f{join} `{run} `{read} {pass} {delivery} {initialized}",
     lean_list(&children),lean_list(symbol.as_bytes()),lean_list(copier.as_bytes()),lean_list(&words),lean_list(&remaining)).unwrap();
     Ok(())
 }

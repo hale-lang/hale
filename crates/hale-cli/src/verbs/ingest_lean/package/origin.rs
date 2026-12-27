@@ -77,7 +77,7 @@ impl<'a> Roots<'a> {
                                 let n = super::ordinal(frame)?;
                                 let name = super::theorem(frame, "theorem")?;
                                 let writer = &frame["writer"];
-                                let expected = serde_json::json!({
+                                let mut expected = serde_json::json!({
                                     "theorem":format!("{root}_frame_{n}"),
                                     "ordinal":n, "function":frame["function"],"reference":frame["reference"],
                                     "writer":{"function":writer["function"],"symbol":writer["symbol"],
@@ -85,7 +85,22 @@ impl<'a> Roots<'a> {
                                     "initialized":frame["initialized"], "scope":"linked_stages",
                                     "open":["input_mapping","outer_caller","parser","delivery","output_stores"]
                                 });
-                                if !frame["initialized"].is_boolean() || frame != &expected || !roots.insert(name) {
+                                if let Some(worker) = frame.get("delivery_worker") {
+                                    expected["delivery_worker"] = serde_json::json!({
+                                        "function":worker["function"], "symbol":worker["symbol"],
+                                        "nested":worker["nested"]
+                                    });
+                                    expected["open"] = serde_json::json!([
+                                        "input_mapping",
+                                        "outer_caller",
+                                        "parser",
+                                        "output_stores"
+                                    ]);
+                                }
+                                if !frame["initialized"].is_boolean()
+                                    || frame != &expected
+                                    || !roots.insert(name)
+                                {
                                     return Err(format!("invalid linked frame for {root}"));
                                 }
                                 self.0.insert(name);

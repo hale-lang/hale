@@ -1,6 +1,7 @@
 //! Compose a checked reader with an enclosing refinement in its own
-//! projection. Source preparation and delivery remain source operations.
+//! projection. The enclosing invocation remains a source operation.
 //! This adds evidence to a strict use, never an artifact binding.
+mod dispatch;
 mod transport;
 mod unroll;
 use super::*;
@@ -65,6 +66,9 @@ pub(super) fn emit(
             let mut proof = String::new();
             if let Some(frame) = compose(&mut proof, bytes, n, p, row, site, &use_row["prepared"]) {
                 unroll::library(out);
+                if frame.get("delivery_worker").is_some() && !out.contains(dispatch::LIBRARY) {
+                    out.push_str(dispatch::LIBRARY);
+                }
                 out.push_str(&proof);
                 let slot = &mut use_row["prepared"]["frames"];
                 if slot.is_null() {
@@ -123,7 +127,7 @@ fn compose(
     };
     let mut operands = outer.args.to_vec();
     operands[outer.input] = actual;
-    let delivered = term(&Value::Apply(outer.function, operands));
+    let delivered = term(&Value::Apply(outer.function, operands.clone()));
     let owner = row["ordinal"].as_u64()?;
     let f = row["function"].as_u64()?;
     let reader = format!("LinkedMap{owner}_{f}");
@@ -194,6 +198,12 @@ theorem sameFamily{k} (x : D{k}) : {reader}.Family{k}.image (lift{k} x) = Family
         pass = format!("(type_of% (inspect {values})) ∧\n    ");
         inspected = format!("inspect {values}, ");
     }
+    let delivery = dispatch::emit(out, ir, bytes, outer, &label, &reader);
+    if delivery.is_some() {
+        let args = operands.iter().map(term).collect::<Vec<_>>().join(" ");
+        write!(pass, "(type_of% (Delivery.run {args})) ∧\n    ").unwrap();
+        write!(inspected, "Delivery.run {args}, ").unwrap();
+    }
     let (bind, vars) = caller::arguments(&ir.functions[caller].inputs);
     let values = site
         .arguments
@@ -228,8 +238,11 @@ theorem _root_.{root}{bind} :
 end {ns}"
     )
     .unwrap();
-    Some(
-        json!({"ordinal":n,"function":p.entries[0].0.index(),"reference":reference,"theorem":root,"writer":pair,"initialized":!initialized.is_empty(),
-        "scope":"linked_stages","open":["input_mapping","outer_caller","parser","delivery","output_stores"]}),
-    )
+    let mut frame = json!({"ordinal":n,"function":p.entries[0].0.index(),"reference":reference,"theorem":root,"writer":pair,"initialized":!initialized.is_empty(),
+        "scope":"linked_stages","open":["input_mapping","outer_caller","parser","delivery","output_stores"]});
+    if let Some(worker) = delivery {
+        frame["delivery_worker"] = worker;
+        frame["open"] = json!(["input_mapping", "outer_caller", "parser", "output_stores"]);
+    }
+    Some(frame)
 }
