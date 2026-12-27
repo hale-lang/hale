@@ -1,0 +1,26 @@
+import "./deflate" as wire { Octets, Output, baseline, wrap };
+import "./overlap_codec" as runs { Runs, coalesceRuns };
+import "./packed_matches" as pack { direct };
+import "./supplied_runs" as check { fast, expected, observed, receive };
+import "./unaligned_decoder" as decoder { unaligned };
+
+// Use the unaligned bit reader for the same packed frame.
+// Both stages must preserve the supplied trailer and the room word.
+fn checked(xs: Runs, w: Int, n: Int) -> Output {
+    return unaligned(wrap(direct(xs), w), n);
+}
+fn transact(xs: Octets, w: Int, n: Int) -> Output {
+    return checked(coalesceRuns(xs), w, n);
+}
+group batches = { checked };
+group users = { transact };
+group optimized = { unaligned };
+claims {
+    // The two readers each have a comparison with the scalar decoder.
+    allFrames: require refines(all optimized, baseline);
+    stages: require refines(all batches, fast);
+    supplied: require refines(all batches, observed);
+    online: require refines(all users, receive);
+    receipt: require refines(all users, expected);
+}
+fn main() { }

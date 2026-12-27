@@ -43,13 +43,15 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             2 => {
                 let linked = e.get("pass").is_none()
                     && e.get("pass_symbol").is_none()
-                    && uses(&format!("{eq}.f{member}"), &format!("{eq}.f{worker}"))
+                    && (member == worker
+                        || uses(&format!("{eq}.f{member}"), &format!("{eq}.f{worker}")))
                     && uses(&format!("{eq}.run_{worker}"), &format!("{eq}.run_{i}"))
                     && rows(a, "bindings")?.iter().any(|b| {
                         b["ordinal"] == id
                             && b["structural_member"] == member
                             && b["structural_worker"] == worker
                             && b["observation"] == "stateful-recursive-image"
+                            && (member != worker || b["state"]["argument"] == 2)
                             && b["state"]["update"] == name
                     });
                 (symbol, 0, "", "", linked)

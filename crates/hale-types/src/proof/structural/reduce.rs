@@ -36,8 +36,8 @@ fn size(v: &Value) -> usize {
 
 fn spend(fuel: &mut usize, n: usize) -> Checked<()> {
     *fuel = fuel.checked_sub(n).ok_or_else(|| {
-        // Only failures from equation reach the caller. Auxiliary
-        // searches use their own allowances and discard errors.
+        // Charge the operations actually performed, even when a
+        // closure search needs a separate normalization allowance.
         let used = NORMALIZATION.saturating_sub(*fuel);
         Failure::spent(
             "structural_normalization",
@@ -66,6 +66,7 @@ enum Reduction<'a> {
     DefaultWord,
     Conversion,
     KeepBuilders(Sort),
+    KeepWordCalls,
     Retain(&'a BTreeSet<usize>, Sort, u8),
     Advance(usize, u8),
     // Unfold just these readers on the prefix. Keep other computations
@@ -342,6 +343,12 @@ fn reduce_with(
         return Ok(Apply(index, args));
     }
     let f = &ir.functions[index];
+    if mode == Reduction::KeepWordCalls
+        && f.result == Sort::Word
+        && f.inputs.iter().all(|s| *s == Sort::Word)
+    {
+        return Ok(Apply(index, args));
+    }
     // Keep a builder that consumes and returns the result family as
     // an application. Compare its identity and all operands before
     // attempting to expand the result into individual constructors.
@@ -832,9 +839,34 @@ fn tuples(
 mod chain;
 mod measure;
 pub mod modular;
-mod prefix;
+pub(super) mod prefix;
 pub(super) mod rewrite;
 mod staged;
+
+// Keep pure computations on words intact while comparing their
+// enclosing constructors. Equality still requires all operands.
+fn word_calls(ir: &Program, target: usize, spec: usize) -> Option<Lemma> {
+    let Sort::Data(family) = *ir.functions[target].inputs.first()? else {
+        return None;
+    };
+    let mode = Reduction::KeepWordCalls;
+    let mut fuel = NORMALIZATION;
+    let mut lemma = normal_with(mode, ir, target, spec, &mut fuel).ok()?;
+    let mut a = lemma.params.clone();
+    let mut b = lemma.params.clone();
+    let left = abstract_context(ir, &lemma.left, &mut a).ok()?;
+    let right = abstract_context(ir, &lemma.right, &mut b).ok()?;
+    if a == b && a.len() > lemma.params.len() {
+        lemma.left = left;
+        lemma.right = right;
+        lemma.params = a;
+    }
+    let tag = induct_case(ir, family, &mut lemma, &mut fuel, false, mode, |_, _, _| {
+        Ok(None)
+    })
+    .ok()?;
+    tag.is_none().then_some(lemma)
+}
 
 // Rewriting and intermediate composition only use ordinary discovery.
 fn discover(
@@ -881,12 +913,23 @@ pub(super) fn discover_with_search(
                 if !search {
                     return None;
                 }
-                under_constructors(ir, target, spec, dependencies).or_else(|| {
-                    reachable::discover(ir, target, spec)
-                        .map(|p| Derivation::FoldResults(Box::new(p)))
-                        .or_else(|| fallback::discover(ir, target, spec))
-                        .or_else(|| phases::discover(ir, target, spec, &mut why))
-                })
+                let exhausted = why
+                    .budget()
+                    .is_some_and(|b| b.name == "structural_normalization");
+                under_constructors(ir, target, spec, dependencies)
+                    .or_else(|| {
+                        reachable::discover(ir, target, spec)
+                            .map(|p| Derivation::FoldResults(Box::new(p)))
+                            .or_else(|| fallback::discover(ir, target, spec))
+                            .or_else(|| phases::discover(ir, target, spec, &mut why))
+                    })
+                    .or_else(|| {
+                        if exhausted && matches!(ir.functions[target].result, Sort::Data(_)) {
+                            word_calls(ir, target, spec).map(Derivation::Direct)
+                        } else {
+                            None
+                        }
+                    })
             })
             .ok_or(why),
     }

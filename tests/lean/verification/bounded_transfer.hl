@@ -1,0 +1,77 @@
+import "./deflate" as wire {
+    Octets,
+    Output,
+    ResultCode,
+    baseline,
+    observed,
+    put,
+    status,
+    totalBytes
+};
+import "./packed_matches" as packed { compact, decode };
+import "./bounded_writer" as source { send, fastFrame };
+import "./frame_readback" as reader {
+    Transfer, Completion, publish, staged, fits, allowed, reload
+};
+
+// The encoder spends space on the compressed frame. Only a complete
+// frame reaches the decoder, with its own separate output capacity.
+fn entered(xs: Octets, room: Int) -> Transfer { return publish(send(xs, room)); }
+fn expected(xs: Octets, room: Int) -> Transfer { return allowed(compact(xs), room); }
+fn delivered(xs: Transfer, n: Int) -> Output {
+    return match xs.state {
+        Completion::Short -> Output { node: ResultCode::Full },
+        Completion::Written(bytes) -> baseline(bytes, n),
+    };
+}
+fn stream(xs: Octets, space: Int, n: Int) -> Output { return delivered(entered(xs, space), n); }
+fn batch(xs: Octets, space: Int, n: Int) -> Output { return delivered(expected(xs, space), n); }
+fn readFrame(xs: Octets, n: Int) -> Output { return reload(compact(xs), n); }
+fn ideal(xs: Octets, space: Int, n: Int) -> Output {
+    return if fits(compact(xs), space) == 1 { observed(xs, n) }
+    else { Output { node: ResultCode::Full } };
+}
+
+fn fromFrame(xs: Octets, room: Int) -> Transfer { return publish(fastFrame(xs, room)); }
+fn copiedFrame(xs: Octets, room: Int) -> Transfer { return staged(compact(xs), room); }
+fn transmitted(xs: Octets, space: Int, n: Int) -> Output {
+    return if fits(compact(xs), space) == 1 { readFrame(xs, n) }
+    else { Output { node: ResultCode::Full } };
+}
+
+group writers = { entered };
+group callers = { stream };
+group readBack = { readFrame };
+group frames = { batch };
+group saved = { copiedFrame };
+group recorded = { fromFrame };
+group authorized = { transmitted };
+claims {
+    outcome: require refines(all callers, ideal);
+    progress: require refines(all callers, batch);
+    delivery: require refines(all writers, expected);
+    accepted: require refines(all readBack, decode);
+    success: require refines(all readBack, observed);
+    endToEnd: require refines(all frames, ideal);
+    entering: require refines(all writers, fromFrame);
+    bytes: require refines(all recorded, expected);
+    written: require refines(all frames, transmitted);
+    content: require refines(all authorized, ideal);
+    savedFrame: require refines(all recorded, copiedFrame);
+    packedFrame: require refines(all saved, expected);
+}
+fn main() {
+    let end = Octets { };
+    std::test::assert(status(stream(end, 7, 0)) == 5, "incomplete trailer");
+    std::test::assert(status(stream(end, 8, 0)) == 0, "complete empty frame");
+    let a = put(321, end);
+    std::test::assert(totalBytes(stream(a, 8, 1)) == 0, "no partial publication");
+    std::test::assert(status(stream(a, 8, 1)) == 5, "short encoding");
+    std::test::assert(totalBytes(stream(a, 9, 1)) == 65, "one byte fits");
+    std::test::assert(status(stream(a, 9, 1)) == 0, "exact fit");
+    let xs = put(65, put(66, put(65, put(66, put(65, put(66, end))))));
+    std::test::assert(totalBytes(stream(xs, 64, 5)) == 327, "overlap prefix");
+    std::test::assert(status(stream(xs, 64, 5)) == 5, "short decoding");
+    std::test::assert(totalBytes(stream(xs, 64, 6)) == 393, "overlap result");
+    std::test::assert(status(stream(xs, 64, 6)) == 0, "complete");
+}

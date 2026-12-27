@@ -1,5 +1,7 @@
 //! A framed telemetry packet uses two nibbles per sample. Keep the
 //! actual stream worker and the outer law in different projections.
+#[path = "frames/preparation.rs"]
+mod preparation;
 use super::*;
 
 pub(super) fn checks(site: &serde_json::Value, expected: &[u64]) {
@@ -9,6 +11,7 @@ pub(super) fn checks(site: &serde_json::Value, expected: &[u64]) {
         assert_eq!(row["ordinal"], *id);
         assert_eq!(row["initialized"], true);
         assert_eq!(row["scope"], "linked_stages");
+        assert!(row.get("parser_call").is_none());
         assert_eq!(
             row["open"],
             serde_json::json!([
@@ -184,6 +187,13 @@ fn telemetry(tag: &str, api: &str) -> PathBuf {
     dir
 }
 
+const PACKET_API: &str = r#"
+@export fn packet_status(mode: Int, x: Int, y: Int, n: Int) -> Int {
+    let xs = pushReading(x, pushReading(y, Readings { node: SampleCell::Empty }));
+    return traceDigest(if mode == 0 { playback(xs, n) } else { playbackSpec(xs, n) });
+}
+"#;
+
 #[test]
 fn retained_delivery_checks_error_tags_and_the_forwarded_record() {
     if !available() {
@@ -191,15 +201,7 @@ fn retained_delivery_checks_error_tags_and_the_forwarded_record() {
     }
     // The ordinary packet API keeps the arbitrary-input playback and
     // receive bodies, independently of the concrete command.
-    let dir = telemetry(
-        "wasm-frame-delivery",
-        r#"
-@export fn packet_status(mode: Int, x: Int, y: Int, n: Int) -> Int {
-    let xs = pushReading(x, pushReading(y, Readings { node: SampleCell::Empty }));
-    return traceDigest(if mode == 0 { playback(xs, n) } else { playbackSpec(xs, n) });
-}
-"#,
-    );
+    let dir = telemetry("wasm-frame-delivery", PACKET_API);
     build_derived(&dir);
     let (code, out, err) = verify(&dir);
     assert_eq!(code, 0, "{out} {err}");
@@ -208,6 +210,7 @@ fn retained_delivery_checks_error_tags_and_the_forwarded_record() {
     assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([1]));
     let frame = &a["byte_transfers"][0]["source_calls"][0]["prepared"]["frames"][0];
     assert_eq!(frame["delivery_worker"]["symbol"], "receive");
+    assert_eq!(frame["parser_call"], serde_json::json!([]));
     assert_eq!(
         frame["open"],
         serde_json::json!(["input_mapping", "outer_caller", "parser", "output_stores"])
@@ -234,5 +237,166 @@ fn retained_delivery_checks_error_tags_and_the_forwarded_record() {
         1,
     );
     rejects(&dir);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn paired_parser_requires_the_two_actual_call_results() {
+    if !available() {
+        return;
+    }
+    let dir = telemetry("wasm-frame-parser", PACKET_API);
+    build_derived(&dir);
+    let mut bytes = fs::read(dir.join("app.wasm")).unwrap();
+    // Retain both expansion calls, but save the left result in a free
+    // i32 local and feed it to the parser twice. The images agree. The
+    // two physical argument positions no longer have the right origins.
+    let mut hits = bytes.windows(17).enumerate().filter(|(_, w)| {
+        w[0] == 0x10
+            && w[1] >= 0x80
+            && w[2..6] == [0x80, 0x80, 0x80, 0]
+            && w[6..10] == [0x20, 0, 0x20, 1]
+            && w[..6] == w[10..16]
+            && w[16] == 0x10
+    });
+    let (at, w) = hits.next().expect("successive expansion calls");
+    let f = w[1] & 0x7f;
+    assert!(hits.next().is_none());
+    // Shorten both padded function indices to make room for tee,
+    // drop and get without moving any section or function boundary.
+    bytes[at..at + 16].copy_from_slice(&[
+        0x10,
+        f | 0x80,
+        0x80,
+        0x80,
+        0,
+        0x22,
+        5,
+        0x20,
+        0,
+        0x20,
+        1,
+        0x10,
+        f,
+        0x1a,
+        0x20,
+        5,
+    ]);
+    fs::write(dir.join("app.wasm"), bytes).unwrap();
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    let line = artifact
+        .lines()
+        .position(|l| l.contains("ParserCall.reaches (by decide"))
+        .unwrap()
+        + 1;
+    assert!(
+        format!("{out}{err}").contains(&format!("Artifact.lean:{line}:")),
+        "{out} {err}"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn rejects_selection(dir: &Path) {
+    let (code, out, err) = verify(dir);
+    assert_ne!(code, 0, "{out} {err}");
+    let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    let diagnostic = format!("{out}{err}");
+    assert!(
+        artifact
+            .lines()
+            .enumerate()
+            .skip_while(|(_, l)| *l != "namespace Selector")
+            .take_while(|(_, l)| *l != "end Selector")
+            .any(|(i, l)| l.ends_with("decide +kernel")
+                && diagnostic.contains(&format!("Artifact.lean:{}:", i + 1))),
+        "{diagnostic}"
+    );
+}
+
+fn with_payload(tag: &str) -> PathBuf {
+    let dir = telemetry(tag, PACKET_API);
+    let path = dir.join("main.hl");
+    let mut code = fs::read_to_string(&path)
+        .unwrap()
+        .replace("packet(xs), n, 10", "packet(payload(xs)), n, 10");
+    code.push_str(
+        r#"
+fn payload(xs: Readings) -> Readings {
+    return match xs.node {
+        SampleCell::Empty -> Readings { node: SampleCell::Empty },
+        SampleCell::Push(x,t) -> t,
+    };
+}
+"#,
+    );
+    fs::write(path, code).unwrap();
+    build_derived(&dir);
+    dir
+}
+
+#[test]
+fn payload_selector_copies_the_typed_child_of_the_delivery_header() {
+    if !available() {
+        return;
+    }
+    let dir = with_payload("wasm-payload-selector");
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let mut m = manifest(&dir);
+    let a = &m["artifact"];
+    let row = &a["byte_transfers"][0]["source_calls"][0]["prepared"]["frames"][0];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([1]));
+    assert_eq!(
+        row["selector"]["copier"],
+        "__hale_deep_copy.Readings.shared"
+    );
+    assert_eq!(
+        row["selector"]["function"],
+        row["parser_call"][0]["function"]
+    );
+    assert_eq!(
+        row["open"],
+        serde_json::json!(["input_mapping", "outer_caller", "parser", "output_stores"])
+    );
+    audit_results(&dir, "app.wasm", &m, "checked", None);
+    // The expansion has the very same input, output and copier.
+    let row = &mut m["artifact"]["byte_transfers"][0]["source_calls"][0]["prepared"]["frames"][0];
+    row["selector"]["function"] = row["writer"]["function"].clone();
+    audit_results(&dir, "app.wasm", &m, "wrong", Some("invalid linked frame"));
+
+    // Read offset 4 (the word) instead of 12 (the recursive child).
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(
+        &dir,
+        &bytes,
+        &[0x20, 1, 0x41, 12, 0x6a, 0x28, 0, 0, 0x21, 3, 0x0b, 0x20, 3],
+        3,
+        4,
+    );
+    rejects_selection(&dir);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn payload_selector_must_return_the_copy() {
+    if !available() {
+        return;
+    }
+    let dir = with_payload("wasm-payload-copy");
+    // Leave the copy call intact but return its input. The two images
+    // agree, so checking only the output contents would miss this.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    let seq = bytes
+        .windows(29)
+        .find(|w| {
+            w[..11] == [0x28, 0, 0, 0x21, 3, 0x0b, 0x20, 3, 0x20, 0, 0x10]
+                && w[16..21] == [0x21, 0, 0x20, 2, 0x10]
+                && w[26..] == [0x20, 0, 0x0b]
+        })
+        .expect("child load, copy, release, return");
+    mutate_word(&dir, &bytes, seq, 27, 3);
+    rejects_selection(&dir);
     fs::remove_dir_all(dir).unwrap();
 }

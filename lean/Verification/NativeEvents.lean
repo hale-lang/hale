@@ -1851,7 +1851,7 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
                 callStack := rest}
   if w == 0xd503201f then return .go (pc+4) s
   if w >>> 26 == 0x25 then
-    -- BL. X0 to X7 carry the arguments. SP is 16-byte aligned.
+    -- BL. X0 to X6 carry the arguments. SP is 16-byte aligned.
     let target : Int := ((base + pc : Nat) : Int) + 4 * signed (w % 2^26) 26
     if s.near.contains target then
       -- A call that is followed: X30 takes the address after it, and
@@ -1859,7 +1859,7 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       let there ← inside code (target - (base : Int))
       return .go there (s.put 30 (.image ((base + pc + 4 : Nat) : Int)))
     guard (s.sp % 16 == 0)
-    let args := [0,1,2,3,4,5,6,7].map s.get
+    let args := [0,1,2,3,4,5,6].map s.get
     if let some calleeCode := s.helpers.lookup target then
       let copied := List.range 19
       let copiedTerms := copied.map s.get
@@ -1899,7 +1899,7 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     -- to this function's caller, so the frame has to be gone already.
     guard (s.callStack.isEmpty && s.sp == 0 && (30 :: preserved).all fun r => s.get r == .arg r)
     let target : Int := ((base : Nat) : Int) + near
-    let args := [0,1,2,3,4,5,6,7].map s.get
+    let args := [0,1,2,3,4,5,6].map s.get
     return .done (.step (.call target args [])
       (if noreturn.contains target then .halt else .ret (.result s.site)))
   if w &&& 0xff000010 == 0x54000000 then

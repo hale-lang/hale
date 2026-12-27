@@ -515,6 +515,8 @@ example : HaleIR.PrintsWord HaleWasm.stdout HaleWasm.status (fun _ : Unit => Tru
     } else {
         super::spine::checks(m, declarations)?
     });
+    // The straight-line native callers of the same claims.
+    references.push_str(&super::native_frame::checks(m, declarations)?);
     if checks.is_empty() && references.is_empty() {
         return Ok(());
     }

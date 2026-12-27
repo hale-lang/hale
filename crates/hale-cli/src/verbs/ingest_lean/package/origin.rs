@@ -85,6 +85,23 @@ impl<'a> Roots<'a> {
                                     "initialized":frame["initialized"], "scope":"linked_stages",
                                     "open":["input_mapping","outer_caller","parser","delivery","output_stores"]
                                 });
+                                if frame.get("parser_call").is_some() {
+                                    let path = super::rows(frame, "parser_call")?;
+                                    expected["parser_call"] = serde_json::json!(path.iter().map(|step|
+                                        serde_json::json!({"function":step["function"],"words":step["words"]})
+                                    ).collect::<Vec<_>>());
+                                }
+                                if let Some(i) = frame.get("initial_step") {
+                                    expected["initial_step"] = i.clone();
+                                    if let Some(run) = frame.get("terminal_return") {
+                                        expected["terminal_return"] = run.clone();
+                                    }
+                                }
+                                if let Some(worker) = frame.get("selector") {
+                                    expected["selector"] = serde_json::json!({
+                                        "function":worker["function"], "copier":worker["copier"]
+                                    });
+                                }
                                 if let Some(worker) = frame.get("delivery_worker") {
                                     expected["delivery_worker"] = serde_json::json!({
                                         "function":worker["function"], "symbol":worker["symbol"],

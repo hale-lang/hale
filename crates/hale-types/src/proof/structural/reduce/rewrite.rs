@@ -4,6 +4,7 @@
 use super::*;
 
 mod fold;
+mod inline;
 
 const MAX_STEPS: usize = 8;
 const MAX_TRIALS: usize = 16;
@@ -170,11 +171,65 @@ fn site<'a>(
     Ok(None)
 }
 
+// A forwarding call has an independently proved result. Look for a
+// nested equation in that result at the actual operands, without
+// requiring a second declaration of the specialized reference.
+pub(in crate::proof::structural) fn after_call(
+    ir: &Program,
+    target: usize,
+    spec: usize,
+    next: usize,
+    hints: &[(usize, usize)],
+) -> Checked<Option<(usize, usize, Value, Vec<Value>)>> {
+    let body = |i: usize| match &ir.functions[i].equations {
+        Ok(Equations::Return(v)) => Some(v),
+        _ => None,
+    };
+    let (Some(Apply(_, actual)), Some(candidate), Some(expected)) =
+        (body(target), body(next), body(spec))
+    else {
+        return Ok(None);
+    };
+    let mut fuel = NORMALIZATION;
+    let current = bind_with(Reduction::Conversion, candidate, actual, &mut fuel)?;
+    let hole = ir.functions[target].inputs.len();
+    for &(entry, reference) in hints {
+        let Some(pattern @ Apply(..)) = body(entry) else {
+            continue;
+        };
+        let n = ir.functions[entry].inputs.len();
+        let Some((matched, args)) = site(pattern, &current, n, Some(expected), false, &mut fuel)?
+        else {
+            continue;
+        };
+        spend(&mut fuel, size(&current))?;
+        let mut context = current.clone();
+        holes(&mut context, matched, hole, false);
+        let mut slots: Vec<_> = (0..hole).map(Slot).collect();
+        if let Some(result) = body(reference) {
+            slots.push(bind_with(Reduction::Conversion, result, &args, &mut fuel)?);
+            if bind_with(Reduction::Conversion, &context, &slots, &mut fuel)? == *expected {
+                return Ok(Some((entry, reference, context, args)));
+            }
+            slots.pop();
+        }
+        // The enclosing reference can call the function directly.
+        // Keep the head, every actual argument and the entire context.
+        // This also works when that function matches on a constructor.
+        slots.push(Apply(reference, args.clone()));
+        if bind_with(Reduction::Conversion, &context, &slots, &mut fuel)? == *expected {
+            return Ok(Some((entry, reference, context, args)));
+        }
+    }
+    Ok(None)
+}
+
 // Compose unconditional transitivity steps at the caller's actual
 // operands. Each leaf, including repeated uses of the same equation,
 // is still checked and counted separately. Keep restricted applications
 // and proofs that depend on a case split at their original scope.
 pub(in crate::proof::structural) fn compose_at(
+    ir: &Program,
     arity: usize,
     proof: Derivation,
 ) -> Option<Derivation> {
@@ -186,6 +241,28 @@ pub(in crate::proof::structural) fn compose_at(
         return None;
     };
     let mut fuel = NORMALIZATION;
+    let result = flatten(arity, steps, &mut fuel)?;
+    let mut proof = Derivation::Rewrite {
+        steps: result,
+        through_cases: false,
+    };
+    if 1 + proof.extra_inductions() > super::super::closure::MAX_USES {
+        inline::shorten(ir, &mut proof, &mut fuel)?;
+        if 1 + proof.extra_inductions() > super::super::closure::MAX_USES {
+            let Derivation::Rewrite { steps, .. } = &mut proof else {
+                return None;
+            };
+            for step in steps {
+                if let RewriteProof::Universal(child) = &mut step.proof {
+                    compact(ir, step.entry, child, &mut fuel)?;
+                }
+            }
+        }
+    }
+    Some(proof)
+}
+
+fn flatten(arity: usize, steps: Vec<Rewrite>, fuel: &mut usize) -> Option<Vec<Rewrite>> {
     let mut pending = steps;
     pending.reverse();
     let mut result = vec![];
@@ -218,24 +295,52 @@ pub(in crate::proof::structural) fn compose_at(
         args.push(Slot(arity));
         for mut child in inner {
             for arg in &mut child.args {
-                *arg = bind_with(Reduction::Conversion, arg, &args[..n], &mut fuel).ok()?;
+                *arg = bind_with(Reduction::Conversion, arg, &args[..n], fuel).ok()?;
             }
             // Slots before n are callee parameters. The hole at n
             // becomes a fresh hole after all the caller parameters.
-            let context =
-                bind_with(Reduction::Conversion, &child.context, &args, &mut fuel).ok()?;
+            let context = bind_with(Reduction::Conversion, &child.context, &args, fuel).ok()?;
             let mut slots: Vec<_> = (0..arity).map(Slot).collect();
             slots.push(context);
-            child.context =
-                bind_with(Reduction::Conversion, &step.context, &slots, &mut fuel).ok()?;
+            child.context = bind_with(Reduction::Conversion, &step.context, &slots, fuel).ok()?;
             child.reverse ^= step.reverse;
             pending.push(child);
         }
     }
-    Some(Derivation::Rewrite {
-        steps: result,
-        through_cases: false,
-    })
+    Some(result)
+}
+
+// A constructor proof can depend on an entire transitive calculation.
+// Compose only inside that universal equation, in its own slot space.
+// Neither the induction hypothesis nor any branch fact crosses the cut.
+fn compact(ir: &Program, entry: usize, proof: &mut Derivation, fuel: &mut usize) -> Option<()> {
+    spend(fuel, 1).ok()?;
+    match proof {
+        Derivation::Rewrite {
+            steps,
+            through_cases: false,
+        }
+        | Derivation::Closure { steps, .. } => {
+            *steps = flatten(
+                ir.functions[entry].inputs.len(),
+                std::mem::take(steps),
+                fuel,
+            )?;
+            for step in steps {
+                if let RewriteProof::Universal(child) = &mut step.proof {
+                    compact(ir, step.entry, child, fuel)?;
+                }
+            }
+        }
+        Derivation::Aligned(steps) | Derivation::Inline { steps, .. } => {
+            for step in steps {
+                compact(ir, step.entry, &mut step.proof, fuel)?;
+            }
+        }
+        Derivation::Staged(plan) => staged::share(ir, entry, plan, fuel)?,
+        _ => {}
+    }
+    Some(())
 }
 
 pub(in crate::proof::structural) fn search(
@@ -273,6 +378,8 @@ pub(in crate::proof::structural) fn seed(
         .or_else(|| attempt(ir, target, spec, order, hints, Pass::Initialized))
         .or_else(|| prefix::inspect(ir, target, spec, hints, order))
         .or_else(|| prefix::with_parameters(ir, target, spec))
+        .or_else(|| fold::lifted(ir, target, spec))
+        .or_else(|| fold::nested(ir, target, spec, order, hints))
 }
 
 pub(in crate::proof::structural) fn directed(
@@ -303,6 +410,7 @@ pub(in crate::proof::structural) fn conditional(
         .or_else(|| supply::derive(ir, target, spec))
         .or_else(|| fold::multi(ir, target, spec, order, hints))
         .or_else(|| prefix::inspect(ir, target, spec, hints, order))
+        .or_else(|| fold::lifted(ir, target, spec))
 }
 
 // A valid inner rewrite can destroy the input pattern of a larger
@@ -657,4 +765,62 @@ fn front_at(ir: &Program, value: &Value, fuel: &mut usize, depth: u8) -> Checked
     let arm = arms.get(*tag).ok_or("missing constructor equation")?;
     let next = bind_with(Reduction::Conversion, arm, &slots, fuel)?;
     expose_at(ir, next, fuel, 64, true).map(Some)
+}
+
+// Find a whole call under an unresolved test. The callee is only a
+// candidate. Its replacement has to recover the *entire* other side by
+// conversion, including the guards, the other arm and every operand.
+pub(in crate::proof::structural) fn guarded_site(
+    ir: &Program,
+    target: usize,
+    spec: usize,
+    hints: impl FnOnce(&BTreeSet<usize>) -> Vec<(usize, usize)>,
+) -> Checked<Option<(usize, usize, Value, Vec<Value>)>> {
+    let mut fuel = NORMALIZATION;
+    let n = ir.functions[target].inputs.len();
+    let slots: Vec<_> = (0..n).map(Slot).collect();
+    let current = expose(ir, Apply(target, slots.clone()), &mut fuel, DEPTH)?;
+    let Branch(..) = current else { return Ok(None) };
+    let mut callees_in_body = BTreeSet::new();
+    callees(&current, &mut callees_in_body);
+    let candidates = hints(&callees_in_body);
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+    let rhs = reduce_with(
+        Reduction::Conversion,
+        ir,
+        Apply(spec, slots.clone()),
+        None,
+        DEPTH,
+        &mut fuel,
+    )?;
+    let mut pending = vec![&current];
+    while let Some(value) = pending.pop() {
+        spend(&mut fuel, 1)?;
+        match value {
+            Branch(_, _, a, b) => pending.extend([a.as_ref(), b.as_ref()]),
+            Construct(_, _, xs) => pending.extend(xs),
+            Apply(i, args) => {
+                pending.extend(args);
+                for &(f, g) in &candidates {
+                    if *i != f {
+                        continue;
+                    }
+                    spend(&mut fuel, size(&current))?;
+                    let mut context = current.clone();
+                    prefix::abstract_value(&mut context, value, n, &mut fuel)?;
+                    let mut actual = slots.clone();
+                    actual.push(Apply(g, args.clone()));
+                    let term = bind_with(Reduction::Conversion, &context, &actual, &mut fuel)?;
+                    if reduce_with(Reduction::Conversion, ir, term, None, DEPTH, &mut fuel)? == rhs
+                    {
+                        return Ok(Some((f, g, context, args.clone())));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(None)
 }

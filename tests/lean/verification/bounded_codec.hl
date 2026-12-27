@@ -1,0 +1,50 @@
+import "./deflate" as wire { Octets, Output, ResultCode, baseline, put, status, totalBytes, wrap };
+import "./frame_readback" as reader { Transfer, Completion };
+import "./bounded_transfer" as source { entered, delivered, stream, ideal, batch, expected };
+import "./unaligned_decoder" as parser { unaligned };
+
+// The reader also accepts frames from other encoders. Preserve a
+// failed publication separately from a published malformed frame.
+fn decode(xs: Transfer, n: Int) -> Output {
+    return match xs.state {
+        Completion::Short -> Output { node: ResultCode::Full },
+        Completion::Written(bytes) -> unaligned(bytes, n),
+    };
+}
+fn sendAndRead(xs: Octets, space: Int, n: Int) -> Output {
+    return decode(entered(xs, space), n);
+}
+fn prepare(xs: Octets, space: Int, n: Int) -> Output {
+    return decode(expected(xs, space), n);
+}
+group clients = { sendAndRead };
+group decoders = { decode };
+group allInput = { unaligned };
+group limiters = { prepare };
+claims {
+    envelope: require refines(all allInput, baseline);
+    complete: require refines(all decoders, delivered);
+    online: require refines(all clients, stream);
+    outcome: require refines(all clients, ideal);
+    packed: require refines(all clients, prepare);
+    arranged: require refines(all limiters, batch);
+    receipt: require refines(all limiters, ideal);
+}
+fn main() {
+    let end = Octets { };
+    let empty = Transfer { state: Completion::Written(end) };
+    std::test::assert(status(decode(empty, 4)) == 1, "published truncated input");
+    let invalid = Transfer { state: Completion::Written(wrap(put(7, end), 0)) };
+    std::test::assert(status(decode(invalid, 4)) == 2, "invalid block");
+    let single = put(321, end);
+    std::test::assert(status(sendAndRead(single, 8, 1)) == 5, "no complete frame");
+    std::test::assert(totalBytes(sendAndRead(single, 8, 1)) == 0, "no publication");
+    std::test::assert(status(sendAndRead(single, 9, 0)) == 5, "no decoded room");
+    std::test::assert(totalBytes(sendAndRead(single, 9, 1)) == 65, "one octet");
+    std::test::assert(status(prepare(single, 9, 1)) == 0, "complete frame");
+    let xs = put(65, put(66, put(65, put(66, put(65, put(66, end))))));
+    std::test::assert(totalBytes(sendAndRead(xs, 64, 5)) == 327, "clipped copy");
+    std::test::assert(status(sendAndRead(xs, 64, 5)) == 5, "copy interrupted");
+    std::test::assert(totalBytes(sendAndRead(xs, 64, 6)) == 393, "complete copy");
+    std::test::assert(status(sendAndRead(xs, 64, 6)) == 0, "both fit");
+}

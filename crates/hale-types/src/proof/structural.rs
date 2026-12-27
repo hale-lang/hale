@@ -226,6 +226,11 @@ pub enum Derivation {
     /// Every corresponding expression agrees after replacing the
     /// selected callees and applying the induction hypothesis on a child.
     Aligned(Vec<FoldStep>),
+    /// A smaller aligned proof after unfolding nonrecursive callees.
+    Inline {
+        steps: Vec<FoldStep>,
+        unfold: Vec<usize>,
+    },
     Measure(Measure),
     /// Rewriting through case equations can leave conversion steps
     /// between consecutive equalities. Replay checks those too.
@@ -267,11 +272,12 @@ impl Derivation {
     fn extra_inductions(&self) -> usize {
         match self {
             Self::Fold { .. } | Self::FoldPrefixes { .. } | Self::Compose(_) => 1,
-            Self::Aligned(steps) => steps.iter().map(|s| 1 + s.proof.extra_inductions()).sum(),
-            Self::FoldSteps { steps, .. } => steps
-                .iter()
-                .map(|step| 1 + step.proof.extra_inductions())
-                .sum(),
+            Self::Aligned(steps) | Self::Inline { steps, .. } | Self::FoldSteps { steps, .. } => {
+                steps
+                    .iter()
+                    .map(|step| 1 + step.proof.extra_inductions())
+                    .sum()
+            }
             Self::Inspect { reader, .. } => reader
                 .as_ref()
                 .map_or(0, |r| 1 + r.proof.extra_inductions()),
@@ -330,7 +336,9 @@ impl Derivation {
                 uses(l)
             }
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
-            Self::Aligned(steps) => steps.iter().any(|s| s.proof.uses_offsets()),
+            Self::Aligned(steps) | Self::Inline { steps, .. } => {
+                steps.iter().any(|s| s.proof.uses_offsets())
+            }
             Self::FoldSteps { steps, outer } => {
                 uses(outer) || steps.iter().any(|s| s.proof.uses_offsets())
             }
@@ -360,7 +368,9 @@ impl Derivation {
             }
             Self::Guard(_) => true,
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
-            Self::Aligned(steps) => steps.iter().any(|s| s.proof.uses_bits()),
+            Self::Aligned(steps) | Self::Inline { steps, .. } => {
+                steps.iter().any(|s| s.proof.uses_bits())
+            }
             Self::FoldSteps { steps, outer } => {
                 uses(outer) || steps.iter().any(|s| s.proof.uses_bits())
             }
@@ -445,6 +455,9 @@ pub struct StagedArm {
 
 #[derive(Debug)]
 pub struct Stage {
+    /// Actual constructor slots for a shared continuation lemma.
+    /// The original arm passes its fields in declaration order.
+    pub arguments: Option<Vec<usize>>,
     /// Actual suffixes supplied to this general step, starting with the
     /// induction hypothesis. A terminal step does not need a suffix.
     pub actual: Option<[Value; 2]>,
@@ -694,6 +707,36 @@ impl Capacity {
         c.check_rows(ir, rows, with_state, &Value::Slot(1))
     }
 
+    // A failure arm may return a terminal before the consumer starts.
+    // Only the consumer's own capacity matters, even when the test uses
+    // a different public word. Never infer a bound from the test.
+    fn guarded(ir: &Program, subject: usize) -> Option<Self> {
+        use Value::*;
+        let f = &ir.functions[subject];
+        let Equations::Return(Branch(_, _, yes, no)) = f.equations.as_ref().ok()? else {
+            return None;
+        };
+        let (callee, args, family, tag) = match (&**yes, &**no) {
+            (Apply(i, xs), Construct(k, tag, _)) | (Construct(k, tag, _), Apply(i, xs)) => {
+                (i, xs, k, tag)
+            }
+            _ => return None,
+        };
+        let mut c = Self::discover(ir, *callee, true)?;
+        if *family != c.result || c.tails.get(*tag)?.is_some() {
+            return None;
+        }
+        let Slot(slot) = args.get(c.budget)? else {
+            return None;
+        };
+        if !(1..MAX_INPUTS).contains(slot) || f.inputs.get(*slot) != Some(&Sort::Word) {
+            return None;
+        }
+        c.subject = subject;
+        c.budget = *slot;
+        Some(c)
+    }
+
     fn tails(ir: &Program, result: usize) -> Option<Vec<Option<usize>>> {
         let mut tails = Vec::new();
         for (_, fields) in &ir.families[result].variants {
@@ -902,8 +945,9 @@ fn visit(
 pub(super) struct Reuse<'a> {
     hints: std::cell::OnceCell<Vec<(usize, usize)>>,
     plan: std::cell::OnceCell<Option<closure::Plan<'a>>>,
-    // Keep at most one additional plan, never a consumer's proof order.
-    focused: std::cell::RefCell<Option<closure::Plan<'a>>>,
+    // Keep the most recent bounded selections in this evaluation only.
+    // Never cache a caller's proof, dependency order or search budget.
+    focused: std::cell::RefCell<Vec<closure::Plan<'a>>>,
 }
 
 // A declaration can suggest a useful intermediate equality without
@@ -1034,6 +1078,16 @@ pub(super) fn try_refinement<'a>(
             };
             ids.insert(id);
         }
+        let single = ids.len() == 1;
+        let plan = || {
+            batch
+                .reuse
+                .plan
+                .get_or_init(|| {
+                    closure::Plan::new(ir, &hints(model, table, ir, true, |_, _, _| true))
+                })
+                .as_ref()
+        };
         for id in ids {
             let f = key(id).ok_or_else(|| Missing("unresolved inductive implementation".into()))?;
             let imp = &ir.functions[f];
@@ -1043,7 +1097,23 @@ pub(super) fn try_refinement<'a>(
                     imp.name, decl.name
                 )));
             }
-            visit(ir, f, &mut proof.order, &mut active)?;
+            let start = proof.order.len();
+            if let Err(reason) = visit(ir, f, &mut proof.order, &mut active) {
+                // Keep the ordinary refusal unless both roots fit
+                // separately and we can prove a call-site substitution.
+                let overflow = matches!(&reason, Refusal::Open(d)
+                    if d.budgets.iter().any(|b| b.name == "structural_dependency_count"));
+                if batch.search && single && overflow {
+                    proof.order.truncate(start);
+                    if let Some(d) =
+                        plan().and_then(|p| p.forwarding(batch, f, spec, &mut proof.order))
+                    {
+                        proof.entries.push((id, f, d));
+                        continue;
+                    }
+                }
+                return Err(reason);
+            }
             let mut exhausted = None;
             let lemma = reduce::discover_with_search(ir, f, spec, &mut proof.order, batch.search)
                 .or_else(|why| {
@@ -1056,10 +1126,7 @@ pub(super) fn try_refinement<'a>(
                             if !batch.search {
                                 return None;
                             }
-                            let plan = batch.reuse.plan.get_or_init(|| {
-                                closure::Plan::new(ir, &hints(model, table, ir, true, |_, _, _| true))
-                            });
-                            plan.as_ref()?.prove(batch, f, spec, &mut proof.order, &mut exhausted)
+                            plan()?.prove(batch, f, spec, &mut proof.order, &mut exhausted)
                         })
                         .ok_or(why)
                 })
@@ -1087,8 +1154,6 @@ pub(super) fn try_refinement<'a>(
                     proof.delivery = steps;
                 }
             }
-            proof.bytes = range::discover(&proof);
-            proof.observed_reader = spine::observed_reader(&proof);
             if decl.inputs.len() == 1 {
                 proof.expansion = proof.entries.iter().find_map(|&(_, i, _)| Expansion::discover(ir, i));
                 if proof.expansion.is_none() && proof.capacity.is_none() {
@@ -1101,9 +1166,18 @@ pub(super) fn try_refinement<'a>(
                     proof.payload = Payload::discover(ir, spec);
                     if proof.payload.is_none() {
                         proof.traversal = Traversal::discover(ir, spec);
+                        // Preserve existing size observations. A guarded
+                        // bound can add a quota to a byte-only result.
+                        if proof.traversal.is_none() {
+                            proof.capacity = std::iter::once(spec)
+                                .chain(proof.entries.iter().map(|&(_, member, _)| member))
+                                .find_map(|i| Capacity::guarded(ir, i));
+                        }
                     }
                 }
             }
+            proof.bytes = range::discover(&proof);
+            proof.observed_reader = spine::observed_reader(&proof);
             for &(_, member, _) in &proof.entries {
                 if let Some(guard) = spine::remainder(ir, member) {
                     proof.remainders.push(guard);

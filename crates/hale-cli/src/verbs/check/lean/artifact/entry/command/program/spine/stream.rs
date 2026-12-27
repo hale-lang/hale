@@ -1,6 +1,7 @@
 //! Compose a retained stream worker with the word, update and state
 //! query proofs belonging to its own projection. A closed invocation
 //! cannot supply an input or select a branch.
+mod trim;
 use super::super::super::super::buffer;
 use super::*;
 use crate::verbs::lean_evidence::label;
@@ -12,7 +13,8 @@ const LIBRARY: &str =
 
 struct Candidate {
     flow: Stream,
-    update: serde_json::Value,
+    // None requires a checked inline prepend and history copy.
+    update: Option<serde_json::Value>,
     helper: Option<serde_json::Value>,
     nested: BTreeSet<usize>,
 }
@@ -40,11 +42,24 @@ fn discover(
         (
             flow,
             Some(helper.clone()),
-            components.updates.iter().find(owner)?.clone(),
+            Some(components.updates.iter().find(owner)?.clone()),
         )
+    } else if let Some(flow) = Stream::trimmed(p, member) {
+        if !trim::retained(p, member, &flow, bytes) {
+            return None;
+        }
+        (flow, None, None)
     } else {
         let flow = Stream::direct(p, member)?;
-        let update = update::direct(n, p, member, &flow, bytes)?;
+        let update = update::direct(n, p, member, &flow, bytes);
+        if update.is_none()
+            && (flow.empty.is_some()
+                || candidate(bytes, &p.functions[flow.update].name)
+                || !candidate(bytes, &copier(p, flow.state))
+                || p.functions[member].result == Sort::Data(flow.state))
+        {
+            return None;
+        }
         (flow, None, update)
     };
     let f = &p.functions[flow.worker];
@@ -53,7 +68,9 @@ fn discover(
     };
     let Sort::Data(j) = f.result else { return None };
     let query = &p.functions[flow.query.query];
-    if update["structural_helper"] != flow.update
+    if update
+        .as_ref()
+        .is_some_and(|u| u["structural_helper"] != flow.update)
         || query.inputs.len() > 31
         || !candidate(bytes, &copier(p, j))
         || buffer::carries_register(bytes, &query.name) != Some(true)
@@ -119,6 +136,9 @@ pub(super) fn emit(
     if !out.contains(LIBRARY) {
         out.push_str(LIBRARY);
     }
+    if group.iter().any(|c| c.flow.trimmed.is_some()) && !out.contains(trim::START) {
+        out.push_str(trim::START);
+    }
     for (position, ((id, i, _), candidate)) in proof.entries.iter().zip(group).enumerate() {
         let f = id.index();
         let a = &candidate.flow;
@@ -128,27 +148,51 @@ pub(super) fn emit(
         let query = &p.functions[q];
         let count = query.inputs.len() - 1;
         let arity = p.functions[worker].inputs.len();
-        let forwarded = p.functions[*i].inputs.len() - 1;
-        let words = machine::params(forwarded);
+        let arguments = p.functions[*i].inputs.len() - 1;
+        let words = machine::params(arguments);
         let vars = words.join(" ");
         let tuple = words.join(", ");
         let mut regs = words;
+        let (bind, seed) = if let Some(empty) = a.empty {
+            (
+                format!("({vars} : BitVec 64)"),
+                format!("D{}.c{empty}", a.state),
+            )
+        } else {
+            // Slot two is an input image. It must not be reinterpreted
+            // as a word, even for a constructor with no fields.
+            let seed = regs.remove(1);
+            let mut bind = format!("(x1 : BitVec 64) (x2 : D{})", a.state);
+            if regs.len() > 1 {
+                write!(bind, " ({} : BitVec 64)", regs[1..].join(" ")).unwrap();
+            }
+            (bind, seed)
+        };
+        let forwarded = regs.len();
         regs.extend(a.initial.iter().map(|v| term(&Value::Lit(*v))));
         let vector = lean_list(&regs);
         let ns = format!("LinkedMap{n}_{f}");
         let history = format!("LinkedUpdate{n}_{i}_{}", a.update);
-        let key = label("update", &candidate.update);
+        let prefix = format!("c_{n}_f{f}");
+        let inline_copy = format!("{prefix}_history_copy");
+        let key = if let Some(update) = &candidate.update {
+            format!("{history}.{}", label("update", update))
+        } else {
+            emit_inline(out, p, n, a, &history, &prefix);
+            "[]".to_owned()
+        };
         let (helper, word_count) = if let Some(h) = &candidate.helper {
             (
                 label("words", h),
                 p.functions[a.helper.unwrap()].inputs.len(),
             )
         } else {
-            update::emit_direct(n, p, *i, a, &candidate.update, out);
-            components.updates.push(candidate.update.clone());
+            if let Some(update) = &candidate.update {
+                update::emit_direct(n, p, *i, a, update, out);
+                components.updates.push(update.clone());
+            }
             ("[]".to_owned(), 0)
         };
-        let prefix = format!("c_{n}_f{f}");
         let root = format!("{prefix}_bytes");
         let copier = copier(p, j);
         let entry = json!({"function":f,"symbol":sym,"abi":"hale-arena","arity":arity,
@@ -157,18 +201,34 @@ pub(super) fn emit(
         let mut binding = json!({"ordinal":n,"function":f,"symbol":sym,"theorem":root,
             "observation":"stateful-recursive-image","structural_member":i,"structural_reference":reference,
             "structural_worker":worker,"copier":copier,"forwarded_words":forwarded,"initial_words":a.initial,
-            "state":{"query":q,"symbol":query.name,"arity":count,"empty":a.empty,"family":a.state,
-                "nested":candidate.nested,"update":candidate.update["update_execution"]}});
+            "state":{"query":q,"symbol":query.name,"arity":count,"family":a.state,
+                "nested":candidate.nested}});
+        if let Some(empty) = a.empty {
+            binding["state"]["empty"] = json!(empty);
+        } else {
+            binding["state"]["argument"] = json!(2);
+        }
+        if let Some(update) = &candidate.update {
+            binding["state"]["update"] = update["update_execution"].clone();
+        } else {
+            binding["state"]["inline"] = json!({"helper":a.update,
+                "copier":self::copier(p,a.state),"theorem":inline_copy});
+        }
+        if let Some(t) = &a.trimmed {
+            let prepare = t.prepare.machine.worker;
+            let trim = t.prepend.pass.machine.worker;
+            binding["state"]["start"] = json!({"name":p.functions[*i].name,"control":t.control,
+                "prepare":prepare,"prepare_symbol":p.functions[prepare].name,
+                "trim":trim,"trim_symbol":p.functions[trim].name,"empty":t.prepend.pass.terminal});
+        }
         if let Some(h) = &candidate.helper {
             binding["state"]["word"] = h["word_execution"].clone();
         }
         let mut limit = String::new();
         let mut bound = String::new();
-        if let Some(c) = proof
-            .capacity
-            .as_ref()
-            .filter(|c| (1..=forwarded).contains(&c.budget))
-        {
+        if let Some(c) = proof.capacity.as_ref().filter(|c| {
+            (1..=arguments).contains(&c.budget) && p.functions[*i].inputs[c.budget] == Sort::Word
+        }) {
             let capacity = c.theorem(n);
             binding["capacity"] = json!(capacity);
             let suffix = ".2".repeat(proof.entries.len());
@@ -215,26 +275,54 @@ def entry : ScalarQuery := ⟨{}, {count}⟩",
             out,
             "end Reader
 def frame : HaleWasm.Heap.Spine.Stream :=
-  ⟨entry, {history}.entry, Reader.entry, {history}.{key}, ⟨{helper}, {word_count}⟩⟩"
+  ⟨entry, {history}.entry, Reader.entry, {key}, ⟨{helper}, {word_count}⟩⟩"
         )
         .unwrap();
         copy(&prefix, out, p, j);
         induction(out, p, k, &candidate, &prefix, &history);
-        let empty = format!("({history}.Output.image D{}.c{})", a.state, a.empty);
+        let state = format!("({history}.Output.image {seed})");
         let member = ".2".repeat(position);
-        let call = format!("HaleWasm.Heap.Spine.Streams artifactBytes {ns}.frame ({ns}.Input.image x) {empty} {vector}");
+        let rest = regs[1..].join(" ");
+        let (run, local, derivation) = if let Some(t) = &a.trimmed {
+            let name = lean_list(p.functions[*i].name.as_bytes());
+            let control = t.control;
+            let pass = t.prepare.machine.worker;
+            writeln!(
+                out,
+                "def start : StreamStart := ⟨{name}, {history}.Prior.entry, {control}⟩"
+            )
+            .unwrap();
+            (
+                format!("Starts artifactBytes {ns}.frame {ns}.start"),
+                "Starts artifactBytes frame start",
+                format!(
+                    "by
+  have prepared := {prefix}_prepare_map x2 x{control}
+  rw [stateImage] at prepared
+  exact ⟨by decide +kernel, _, _, prepared, {prefix}_all x x1 (f{pass} x2 x{control}) {rest},
+    {prefix}_copy (f{i} x {vars})⟩"
+                ),
+            )
+        } else {
+            (
+                format!("Streams artifactBytes {ns}.frame"),
+                "Streams artifactBytes frame",
+                format!("{prefix}_all x {} {seed} {rest}", regs[0]),
+            )
+        };
+        let call = format!("HaleWasm.Heap.Spine.{run} ({ns}.Input.image x) {state} {vector}");
         let result = format!("({ns}.Output.image (f{reference} x {vars}))");
-        writeln!(out,"theorem _root_.{prefix}_map (x : D{k}) ({vars} : BitVec 64) :
-    Streams artifactBytes frame (Input.image x) {empty} {vector} (Output.image (f{i} x {vars})) :=
-  {prefix}_all x {} D{}.c{} {}
+        writeln!(out,"theorem _root_.{prefix}_map (x : D{k}) {bind} :
+    {local} (Input.image x) {state} {vector} (Output.image (f{i} x {vars})) :=
+  {derivation}
 end {ns}
 open HaleIR.Equations{n} {ns} in
-theorem {root} (x : D{k}) ({vars} : BitVec 64) :
+theorem {root} (x : D{k}) {bind} :
     {call}
       {result}{limit} := by
 {bound}  have same : f{i} x {vars} = f{reference} x {vars} := c_{n}.2.2{member}.1 (x, {tuple}) trivial
   rw [← same]
-  exact {prefix}_map x {vars}",regs[0],a.state,a.empty,regs[1..].join(" ")).unwrap();
+  exact {prefix}_map x {vars}").unwrap();
         publication::emit(
             out,
             bytes,
@@ -249,6 +337,32 @@ theorem {root} (x : D{k}) ({vars} : BitVec 64) :
         bindings.push(binding);
     }
     true
+}
+
+// An inlined update has no standalone execution root. Its history
+// copier belongs to the actual stream worker, which performs the stores.
+fn emit_inline(out: &mut String, p: &Program, n: u32, a: &Stream, history: &str, prefix: &str) {
+    let k = a.state;
+    writeln!(
+        out,
+        "\nnamespace {history}\nopen HaleWasm HaleWasm.Heap.Spine HaleIR.Equations{n}"
+    )
+    .unwrap();
+    images(out, p, k, k, false);
+    if a.trimmed.is_some() {
+        trim::passes(out, p, a, prefix);
+    } else {
+        let fields = layout(p, k);
+        writeln!(
+            out,
+            "def entry : HaleWasm.Heap.Spine.Entry := ⟨{},{},{fields},{fields},0⟩",
+            lean_list(p.functions[a.worker].name.as_bytes()),
+            lean_list(copier(p, k).as_bytes())
+        )
+        .unwrap();
+        copy(&format!("{prefix}_history"), out, p, k);
+    }
+    writeln!(out, "end {history}").unwrap();
 }
 
 // Keep the state with the action in each branch. A terminal result has
@@ -338,20 +452,29 @@ fn transition(
             format!("(f{}{us})", a.helper.unwrap())
         },
     );
-    let update = c.update["update_execution"].as_str().unwrap();
+    let update = c
+        .update
+        .as_ref()
+        .map(|v| v["update_execution"].as_str().unwrap());
     let next = updated(a, arm);
     // A direct row can be stored in place of a call. Keep the proof
     // of an actual call local to the alternative that needs it.
-    let direct = a.helper.is_none() && arm.query.is_none();
+    let direct = a.helper.is_none() && arm.query.is_none() && update.is_some();
     if let Some(ws) = arm.update.as_ref().filter(|_| !direct) {
-        writeln!(
-            facts,
-            "  have advanceState := ({update} {} x2{}).2
+        if let Some(update) = update {
+            writeln!(
+                facts,
+                "  have advanceState := ({update} {} x2{}).2
   rw [stateImage] at advanceState",
-            term(&ws[0]),
-            args(&ws[1..])
-        )
-        .unwrap();
+                term(&ws[0]),
+                args(&ws[1..])
+            )
+            .unwrap();
+        } else if a.trimmed.is_some() {
+            trim::advance(&mut facts, a, arm, prefix, history, &read, &word);
+        } else {
+            writeln!(facts, "  have advanceState := {prefix}_history_copy {next}").unwrap();
+        }
     }
     let mut rules = a
         .helpers
@@ -376,10 +499,13 @@ fn transition(
         discharge.push_str(" | refine Calls.query (s := frame) lookup ?_");
     }
     if let Some(ws) = &arm.update {
-        if direct {
-            write!(discharge, " | refine Calls.prepend (s := frame) ({update}_copy {next}) ?_ | refine Calls.update (s := frame) (by have h := ({update} {} x2).2; rw [stateImage] at h; exact h) ?_", term(&ws[0])).unwrap();
-        } else {
-            discharge.push_str(" | refine Calls.update (s := frame) advanceState ?_");
+        match update {
+            None if a.trimmed.is_some() => trim::discharge(&mut discharge, arm),
+            None => discharge.push_str(" | refine Calls.prepend (s := frame) advanceState ?_"),
+            Some(update) if direct => {
+                write!(discharge, " | refine Calls.prepend (s := frame) ({update}_copy {next}) ?_ | refine Calls.update (s := frame) (by have h := ({update} {} x2).2; rw [stateImage] at h; exact h) ?_", term(&ws[0])).unwrap();
+            }
+            Some(_) => discharge.push_str(" | refine Calls.update (s := frame) advanceState ?_"),
         }
     }
     if arm.helper.is_some() {
@@ -389,9 +515,15 @@ fn transition(
     // Split the update premise with the transition so each branch retains
     // the exact word used in the recursive state.
     let (prepare, finish) = if arm.update.is_some() && arm.query.is_some() && a.helper.is_none() {
-        ("  revert advanceState\n", "    all_goals rw [← hb, ← hf]\n    all_goals intro advanceState\n    all_goals first | refine ⟨_, rfl, ?_⟩ | (exfalso; omega)")
+        (
+            "  revert advanceState\n",
+            "    all_goals rw [← hb, ← hf]\n    all_goals intro advanceState\n    all_goals first | refine ⟨_, rfl, ?_⟩ | (exfalso; omega)",
+        )
     } else {
-        ("", "    all_goals first | refine ⟨_, rfl, ?_⟩ | (exfalso; omega)\n    all_goals rw [← hb, ← hf]")
+        (
+            "",
+            "    all_goals first | refine ⟨_, rfl, ?_⟩ | (exfalso; omega)\n    all_goals rw [← hb, ← hf]",
+        )
     };
     let rhs = result(&arm.step, history, &next);
     let slot = tag % machine::STAGES_PER_PROOF;
@@ -479,6 +611,12 @@ def Transition (tag : Nat) (x : BitVec 64) (regs : List (BitVec 64)) (state : He
                 "(.word 0)".to_string(),
                 String::new(),
             ),
+            [Sort::Data(l)] if *l == k => (
+                format!(" x{arity} ih"),
+                "[none]".to_string(),
+                format!("(Input.image x{arity})"),
+                String::new(),
+            ),
             [Sort::Data(l)] => (
                 format!(" x{arity}"),
                 "[none]".to_string(),
@@ -521,10 +659,14 @@ def Transition (tag : Nat) (x : BitVec 64) (regs : List (BitVec 64)) (state : He
                     updated(a, arm),
                     self::args(&more[1..])
                 );
-                let call = format!("(f{i} x{} {next})", arity + 1);
-                format!("{start}emit {r} (row := {head}) rfl rfl rfl step calls rfl (ih {next}) ({prefix}_copy (D{j}.c{out} {value} {call})))")
+                let call = format!("(f{i} x{} {next})", arity + fs.len() - 1);
+                format!(
+                    "{start}emit {r} (row := {head}) rfl rfl rfl step calls rfl (ih {next}) ({prefix}_copy (D{j}.c{out} {value} {call})))"
+                )
             } else {
-                format!("{start}stop {r} (row := {head}) rfl rfl step calls rfl ({prefix}_copy D{j}.c{out}))")
+                format!(
+                    "{start}stop {r} (row := {head}) rfl rfl step calls rfl ({prefix}_copy D{j}.c{out}))"
+                )
             }
         });
     }

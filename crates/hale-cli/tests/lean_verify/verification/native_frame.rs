@@ -1,0 +1,417 @@
+//! Straight-line native callers of recursive claims, on Linux x86-64 and
+//! macOS ARM64. Each linked member that opens a subregion, calls source
+//! functions, builds constructors and copies its result is read from its
+//! window in the linked file and evaluated into a source term, for every
+//! value of its arguments, and the term is held to the member's body in
+//! the claim's equations. A changed constant or argument in the caller's
+//! code, a changed row and a package whose code is not the file's are
+//! refused. The callees stay open: the rows reduce a member to them.
+#![cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+use super::*;
+use std::process::Command;
+
+const ARM: bool = cfg!(target_arch = "aarch64");
+
+fn verify_with(dir: &Path, app: &str, pkg: &str) -> (i32, String, String) {
+    run(
+        &[
+            "verify",
+            "main.hl",
+            "--lean-derive",
+            "--lean",
+            pkg,
+            "--lean-artifact",
+            app,
+            "--check-lean",
+            pkg,
+        ],
+        dir,
+    )
+}
+
+fn audit(dir: &Path, name: &str, with_file: bool) -> (i32, String, String) {
+    let mut args = vec!["ingest-lean", "--fold-imports", "--package", "pkg"];
+    if with_file {
+        args.extend(["--artifact", "app"]);
+    }
+    args.extend(["-o", name]);
+    run(&args, dir)
+}
+
+/// Build and verify the fixture, hold its caller rows to `expected`
+/// (member, callees left open), and audit it with and without the file.
+fn linked(source: &str, tag: &str, expected: &[(&str, &[&str])]) -> PathBuf {
+    let dir = fixture(source, tag);
+    let mut build = vec!["build", "main.hl", "--lean-derive", "-o", "app"];
+    build.extend(tuning(true));
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = verify_with(&dir, "app", "pkg");
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let rows = m["artifact"]["callers"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let found: Vec<(String, Vec<String>)> = rows
+        .iter()
+        .map(|r| {
+            (
+                r["name"].as_str().unwrap().to_owned(),
+                r["open"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x.as_str().unwrap().to_owned())
+                    .collect(),
+            )
+        })
+        .collect();
+    let want: Vec<(String, Vec<String>)> = expected
+        .iter()
+        .map(|(n, o)| ((*n).to_owned(), o.iter().map(|x| (*x).to_owned()).collect()))
+        .collect();
+    assert_eq!(found, want, "{rows:?}");
+    for r in &rows {
+        assert_eq!(r["status"], "reduced", "{r}");
+        assert_eq!(r["evidence"], "instruction-semantics", "{r}");
+    }
+    for (name, with_file) in [("graph", true), ("unbound", false)] {
+        let (code, out, err) = audit(&dir, name, with_file);
+        let text = format!("{out}{err}");
+        assert_eq!(code, 0, "{text}");
+        assert!(text.contains(" 0 flagged"), "{text}");
+        // A caller reduces its member; it links no claim by itself. Only
+        // the worker bindings (`artifact.bindings`) link claims.
+        let bound: std::collections::BTreeSet<_> = m["artifact"]["bindings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["ordinal"].as_u64().unwrap())
+            .collect();
+        assert!(
+            text.contains(&format!(" {} linked claims", bound.len())),
+            "{text}"
+        );
+    }
+    replay(&dir);
+    dir
+}
+
+/// The caller theorems among the audit's roots, exported and checked
+/// again by `leanchecker` and `lean4lean`, each where it is installed.
+fn replay(dir: &Path) {
+    let pkg = dir.join("pkg");
+    let available = |tool: &str| {
+        Command::new(lake().unwrap())
+            .current_dir(&pkg)
+            .args(["env", "which", tool])
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    if !available("leanexport") {
+        return;
+    }
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("graph/coverage.json")).unwrap()).unwrap();
+    let roots: Vec<String> = report["roots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r.as_str().unwrap().to_owned())
+        .filter(|r| r.starts_with("frame_"))
+        .collect();
+    assert!(!roots.is_empty(), "{report}");
+    let exported = Command::new(lake().unwrap())
+        .current_dir(&pkg)
+        .args(["env", "leanexport", "Main", "--"])
+        .args(&roots)
+        .output()
+        .unwrap();
+    assert!(
+        exported.status.success(),
+        "{}",
+        String::from_utf8_lossy(&exported.stderr)
+    );
+    let path = dir.join("roots.jsonl");
+    fs::write(&path, &exported.stdout).unwrap();
+    for (tool, flag) in [("leanchecker", "--from-export"), ("lean4lean", "--import")] {
+        if !available(tool) {
+            continue;
+        }
+        let checked = Command::new(lake().unwrap())
+            .current_dir(&pkg)
+            .args(["env", tool, flag])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(
+            checked.status.success(),
+            "{tool}: {}{}",
+            String::from_utf8_lossy(&checked.stdout),
+            String::from_utf8_lossy(&checked.stderr)
+        );
+    }
+}
+
+/// A copy of the linked file with one pattern changed inside the window
+/// of the caller `name`: exactly one of `patterns` occurs there exactly
+/// once, and is replaced by its counterpart.
+fn mutated(dir: &Path, caller: &str, patterns: &[(&[u8], &[u8])], name: &str) -> String {
+    let m = manifest(dir);
+    let row = m["artifact"]["callers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == caller)
+        .unwrap()
+        .clone();
+    let w = &row["routine"];
+    let (start, len) = (
+        w["offset"].as_u64().unwrap() as usize,
+        w["size"].as_u64().unwrap() as usize,
+    );
+    let mut bytes = fs::read(dir.join("app")).unwrap();
+    let window = &bytes[start..start + len];
+    let found: Vec<(usize, &[u8])> = patterns
+        .iter()
+        .flat_map(|(from, to)| {
+            window
+                .windows(from.len())
+                .enumerate()
+                .filter(move |(_, s)| s == from)
+                .map(move |(i, _)| (i, *to))
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "{caller}: {found:?}");
+    let (at, to) = found[0];
+    bytes[start + at..start + at + to.len()].copy_from_slice(to);
+    fs::write(dir.join(name), bytes).unwrap();
+    if ARM {
+        // A changed Mach-O file has to be signed again to run; the
+        // verifier only reads it, but sign it so it stays a valid file.
+        let _ = Command::new("codesign")
+            .args(["-f", "-s", "-"])
+            .arg(dir.join(name))
+            .output();
+    }
+    name.to_owned()
+}
+
+/// The verifier refuses a linked file whose caller computes something
+/// other than its source body, naming the caller.
+fn refused(dir: &Path, app: &str, caller: &str) {
+    let pkg = format!("pkg_{app}");
+    let (code, out, err) = verify_with(dir, app, &pkg);
+    let text = format!("{out}{err}");
+    assert_ne!(code, 0, "{app}: {text}");
+    assert!(
+        text.contains(&format!(
+            "the linked `{caller}` does not compute its source body over its callees"
+        )),
+        "{app}: {text}"
+    );
+}
+
+/// Rows the audit holds to the package and, with the file, to the file.
+fn tampered(dir: &Path) {
+    let path = dir.join("pkg/MANIFEST.json");
+    let original = fs::read(&path).unwrap();
+    let m: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    let first = &m["artifact"]["callers"][0];
+    let moved = first["linked"]["routines"][0]["address"].as_u64().unwrap() + 4;
+    let routine = &m["artifact"]["callers"][2]["linked"]["routines"][0];
+    let short_inputs: Vec<serde_json::Value> = {
+        let mut v = routine["inputs"].as_array().unwrap().clone();
+        v.pop();
+        v
+    };
+    let short_arity = routine["arity"].as_u64().unwrap() - 1;
+    let wrong_arity = routine["arity"].as_u64().unwrap() + 1;
+    let taken = first["linked"]["routines"][0]["address"].clone();
+    let cases: [(&str, &str, serde_json::Value, bool, &str); 12] = [
+        // The member's body with one word changed: the same callees, so
+        // only Lean can tell.
+        (
+            "wrong_body",
+            "/artifact/callers/0/body/app/1/0/app/1/0/word",
+            serde_json::json!(121),
+            false,
+            "could not confirm linked reference or structural observations",
+        ),
+        // Outstanding callees erased, or exchanged for another function.
+        (
+            "emptied_open",
+            "/artifact/callers/0/open",
+            serde_json::json!([]),
+            false,
+            "native caller open callees mismatch",
+        ),
+        (
+            "substituted_open",
+            "/artifact/callers/2/open",
+            serde_json::json!(["scan"]),
+            false,
+            "native caller open callees mismatch",
+        ),
+        // The row named for another function of the claim.
+        (
+            "wrong_caller",
+            "/artifact/callers/2/name",
+            serde_json::json!("read"),
+            false,
+            "native caller identity mismatch",
+        ),
+        // A linked callee under another function's name.
+        (
+            "relabeled_routine",
+            "/artifact/callers/0/linked/routines/0/symbol",
+            serde_json::json!("stream"),
+            false,
+            "native caller routine name mismatch",
+        ),
+        // A parameter type the equations do not give it.
+        (
+            "wrong_type",
+            "/artifact/callers/0/inputs/0",
+            serde_json::json!("BitVec 64"),
+            false,
+            "could not confirm linked reference or structural observations",
+        ),
+        (
+            "wrong_status",
+            "/artifact/callers/0/status",
+            serde_json::json!("linked"),
+            false,
+            "native caller evidence mismatch",
+        ),
+        // A member's parameters cut short: the source function is then
+        // applied to fewer than it takes.
+        (
+            "truncated_inputs",
+            "/artifact/callers/2/inputs",
+            serde_json::json!(["D0"]),
+            false,
+            "could not confirm linked reference or structural observations",
+        ),
+        // A routine said to take one word more than its row's types.
+        (
+            "wrong_arity",
+            "/artifact/callers/2/linked/routines/0/arity",
+            serde_json::json!(wrong_arity),
+            false,
+            "native caller routine arity mismatch",
+        ),
+        // A copier at a routine's address.
+        (
+            "colliding_address",
+            "/artifact/callers/0/linked/copies/0/address",
+            taken,
+            false,
+            "native caller linked addresses collide",
+        ),
+        // A row for a function of the claim that is no member of its group.
+        (
+            "not_a_member",
+            "/artifact/callers/2/function",
+            serde_json::json!(23),
+            false,
+            "is not a member of claim 2's group",
+        ),
+        // A callee that is not at its address in the file.
+        (
+            "wrong_address",
+            "/artifact/callers/0/linked/routines/0/address",
+            serde_json::json!(moved),
+            true,
+            "is not at the caller row's address",
+        ),
+    ];
+    for (name, pointer, value, with_file, refusal) in cases {
+        let mut bad = m.clone();
+        *bad.pointer_mut(pointer).unwrap() = value;
+        fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
+        let (code, out, err) = audit(dir, name, with_file);
+        let text = format!("{out}{err}");
+        assert_ne!(code, 0, "{name}: {text}");
+        assert!(text.contains(refusal), "{name}: {text}");
+    }
+    // A routine's types and arity cut together, consistently: only the
+    // claim's equations can tell that its function takes one word more.
+    let mut bad = m.clone();
+    for row in bad["artifact"]["callers"].as_array_mut().unwrap() {
+        if row["ordinal"] == 2 {
+            let r = &mut row["linked"]["routines"][0];
+            r["inputs"] = serde_json::json!(short_inputs);
+            r["arity"] = serde_json::json!(short_arity);
+        }
+    }
+    fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
+    let (code, out, err) = audit(dir, "short_routine", false);
+    let text = format!("{out}{err}");
+    assert_ne!(code, 0, "short_routine: {text}");
+    assert!(
+        text.contains("could not confirm linked reference or structural observations"),
+        "short_routine: {text}"
+    );
+    fs::write(&path, original).unwrap();
+}
+
+#[test]
+fn a_linked_framing_caller_is_its_source_body_on_every_input() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = linked(
+        "stored.hl",
+        "native-frame-stored",
+        &[
+            ("corrupt", &["blocks", "scan"]),
+            ("direct", &["blocks", "scan"]),
+            ("streaming", &["stream"]),
+        ],
+    );
+    // `streaming` passes the Adler sum's first value, 1, to `stream`; as 2.
+    let sum: &[(&[u8], &[u8])] = if ARM {
+        // MOV W5,#1 as #2.
+        &[(&[0x25, 0x00, 0x80, 0x52], &[0x45, 0x00, 0x80, 0x52])]
+    } else {
+        // MOV R9D,1 as 2.
+        &[(
+            &[0x41, 0xb9, 0x01, 0x00, 0x00, 0x00],
+            &[0x41, 0xb9, 0x02, 0x00, 0x00, 0x00],
+        )]
+    };
+    refused(
+        &dir,
+        &mutated(&dir, "streaming", sum, "app_sum"),
+        "streaming",
+    );
+    tampered(&dir);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_unrelated_linked_caller_is_its_source_body_on_every_input() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = linked(
+        "literal_run.hl",
+        "native-frame-literal",
+        &[("run", &["scan"])],
+    );
+    // `run` passes its count to `scan`; passing its input there instead.
+    let count: &[(&[u8], &[u8])] = if ARM {
+        // MOV X2,X19 as MOV X2,X20.
+        &[(&[0xe2, 0x03, 0x13, 0xaa], &[0xe2, 0x03, 0x14, 0xaa])]
+    } else {
+        // MOV RDX,RBX as MOV RDX,R14.
+        &[(&[0x48, 0x89, 0xda], &[0x4c, 0x89, 0xf2])]
+    };
+    refused(&dir, &mutated(&dir, "run", count, "app_count"), "run");
+    fs::remove_dir_all(dir).unwrap();
+}

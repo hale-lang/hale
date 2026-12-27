@@ -120,17 +120,20 @@ impl Failure {
         self.finish(name, format!("{name} refines {spec}"), closure)
     }
 
+    pub(super) fn budget(&self) -> Option<ProofBudget> {
+        let Some(Limit(resource, configured, consumed, requested)) = self.issue else {
+            return None;
+        };
+        let mut budget = super::super::diagnostic::limit(resource, configured, requested);
+        budget.consumed = consumed;
+        Some(budget)
+    }
+
     fn finish(self, name: &str, mut obligation: String, closure: Option<ProofBudget>) -> Refusal {
-        let mut budgets = vec![];
+        let mut budgets: Vec<_> = self.budget().into_iter().collect();
         let mut unsupported = vec![];
-        match self.issue {
-            Some(Limit(resource, configured, consumed, requested)) => {
-                let mut budget = super::super::diagnostic::limit(resource, configured, requested);
-                budget.consumed = consumed;
-                budgets.push(budget);
-            }
-            Some(Unsupported(op)) => unsupported.push(op),
-            None => {}
+        if let Some(Unsupported(op)) = self.issue {
+            unsupported.push(op);
         }
         budgets.extend(closure);
         let kind = if !budgets.is_empty() {
