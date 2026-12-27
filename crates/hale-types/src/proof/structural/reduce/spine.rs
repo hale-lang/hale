@@ -421,8 +421,8 @@ mod stream;
 pub use stream::{Stream, StreamArm};
 
 mod delivery;
-pub(crate) use delivery::delivered;
-pub use delivery::{payload_prefix, PrefixArm, PrefixStep};
+pub(crate) use delivery::{delivered, dispatched};
+pub use delivery::{payload_prefix, PrefixArm, PrefixStep, QuotaCase};
 mod caller;
 pub use caller::{reader_uses, Reach, ReaderUse};
 mod framed;
