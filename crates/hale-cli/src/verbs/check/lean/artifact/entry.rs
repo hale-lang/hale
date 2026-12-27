@@ -1608,10 +1608,14 @@ theorem {label}_bytes : noHost linked_{f} ∧
     } else {
         Default::default()
     };
+    let mut callers = Vec::new();
     if native_recursive {
         command::program::native_spine::emit(
             checks, table, theorems, target, &bytes, &mut text, &mut entries, &mut bindings,
         )?;
+        // The straight-line callers among the claims' members.
+        callers =
+            command::program::native_frame::emit(checks, table, theorems, target, &bytes, &mut text)?;
     }
     // Methods that are all open leave nothing to check on the linked
     // file. With no bound claim either, there is no artifact proof to
@@ -1619,7 +1623,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
     let unbound =
         entries.is_empty() && bindings.is_empty() && sessions.is_empty() && strings.is_empty();
     let followed = buffers.iter().any(|b| b["status"] == "linked");
-    if unbound && program.is_none() && !followed && components.is_empty() {
+    if unbound && program.is_none() && !followed && components.is_empty() && callers.is_empty() {
         if let Some(row) = buffers.first() {
             return Err(format!(
                 "`{}` has no linked proof: {}",
@@ -1789,6 +1793,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
     }
     if !buffers.is_empty() {
         meta["buffers"] = json!(buffers);
+    }
+    if !callers.is_empty() {
+        meta["callers"] = json!(callers);
     }
     if !quantized_transfers.is_empty() {
         meta["quantized_transfers"] = json!(quantized_transfers);

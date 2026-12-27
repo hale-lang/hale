@@ -1,0 +1,261 @@
+//! The straight-line native callers among a recursive claim's members:
+//! functions that open a subregion, call source functions, build
+//! constructors in place and copy the result into the caller's arena.
+//! Each is read from the linked file with the shared native readers and
+//! evaluated into a source term over its own parameters, for every value
+//! of its arguments. The term agrees with the member's source body once
+//! every source definition that is one term unfolds, on both sides, so
+//! the check does not depend on what the compiler inlined.
+//!
+//! Nothing here runs a callee. A recursive function the member calls,
+//! and the copier of its result, stay applications: what they compute is
+//! their own theorem, and the row names them as open.
+use super::*;
+use hale_model::proof::structural::{Equations, Program, Value};
+
+const FRAME: &str = include_str!("../../../../../../../../../../lean/Verification/NativeFrame.lean");
+
+/// The arena services a caller may use, by their role in `Frame.Service`.
+const FRAME_SERVICES: [(&str, &str); 4] = [
+    ("lotus_arena_create_subregion", "create"),
+    ("lotus_set_caller_arena", "caller"),
+    ("lotus_arena_destroy", "release"),
+    ("lotus_arena_alloc", "alloc"),
+];
+
+/// A source term as `Frame.Val`, when it has one: parameters, words,
+/// constructors and calls. Arithmetic and branches have none.
+fn term(v: &Value) -> Option<String> {
+    Some(match v {
+        Value::Slot(i) => format!("(.param {i})"),
+        Value::Lit(n) => format!("(.word {})", *n as u64),
+        Value::Construct(_, tag, args) => format!("(.ctor {tag} {})", terms(args)?),
+        Value::Apply(f, args) => format!("(.app {f} {})", terms(args)?),
+        Value::Binary(..) | Value::Branch(..) => return None,
+    })
+}
+
+fn terms(vs: &[Value]) -> Option<String> {
+    Some(lean_list(&vs.iter().map(term).collect::<Option<Vec<_>>>()?))
+}
+
+/// A function whose equations are one term.
+fn body(p: &Program, f: usize) -> Option<&Value> {
+    match &p.functions[f].equations {
+        Ok(Equations::Return(v)) if term(v).is_some() => Some(v),
+        _ => None,
+    }
+}
+
+fn calls(v: &Value, out: &mut BTreeSet<usize>) {
+    match v {
+        Value::Apply(f, args) => {
+            out.insert(*f);
+            args.iter().for_each(|a| calls(a, out));
+        }
+        Value::Construct(_, _, args) => args.iter().for_each(|a| calls(a, out)),
+        _ => {}
+    }
+}
+
+/// The functions that unfold: one term each, and no cycle among them.
+fn unfolding(p: &Program) -> BTreeSet<usize> {
+    let mut defs = (0..p.functions.len())
+        .filter(|f| body(p, *f).is_some())
+        .collect::<BTreeSet<_>>();
+    // Drop a definition that reaches itself through the others.
+    loop {
+        let cyclic = defs.iter().copied().find(|&f| {
+            let mut seen = BTreeSet::new();
+            let mut open = vec![f];
+            while let Some(g) = open.pop() {
+                let mut next = BTreeSet::new();
+                calls(body(p, g).unwrap(), &mut next);
+                for h in next.into_iter().filter(|h| defs.contains(h)) {
+                    if h == f {
+                        return true;
+                    }
+                    if seen.insert(h) {
+                        open.push(h);
+                    }
+                }
+            }
+            false
+        });
+        match cyclic {
+            Some(f) => {
+                defs.remove(&f);
+            }
+            None => return defs,
+        }
+    }
+}
+
+/// The functions a member still applies once the definitions unfold.
+fn remaining(p: &Program, defs: &BTreeSet<usize>, v: &Value, out: &mut BTreeSet<usize>) {
+    match v {
+        Value::Apply(f, args) => {
+            args.iter().for_each(|a| remaining(p, defs, a, out));
+            if defs.contains(f) {
+                remaining(p, defs, body(p, *f).unwrap(), out);
+            } else {
+                out.insert(*f);
+            }
+        }
+        Value::Construct(_, _, args) => args.iter().for_each(|a| remaining(p, defs, a, out)),
+        _ => {}
+    }
+}
+
+/// Every linked member of every recursive claim that is a straight-line
+/// caller, checked against its source body. Rows for `artifact.callers`.
+pub(in super::super::super) fn emit(
+    checks: &hale_types::proof::Evaluation<'_, '_>,
+    table: &ClaimIrTable,
+    theorems: &[Theorem],
+    target: TargetSpec,
+    bytes: &[u8],
+    text: &mut String,
+) -> Result<Vec<serde_json::Value>, String> {
+    if target.arch == TargetArch::Wasm32 {
+        return Ok(Vec::new());
+    }
+    let arm = target.arch == TargetArch::Aarch64;
+    let file = object::File::parse(bytes).map_err(|e| e.to_string())?;
+    let main = window_size(target, bytes, "main", true, WINDOW)?;
+    let mut rows = Vec::new();
+    let mut started = false;
+    for t in theorems {
+        let n = t.ordinal;
+        let Some(ClaimIr::Proof(q)) = table.rows.iter().find(|r| r.ordinal == n).map(|r| &r.law)
+        else {
+            continue;
+        };
+        if !matches!(q.predicate, Predicate::Refines(_)) {
+            continue;
+        }
+        let Ok(evidence) = checks.evaluate(q) else {
+            continue;
+        };
+        let [Evidence::Structural(proof)] = evidence.as_slice() else {
+            continue;
+        };
+        let program = proof.program;
+        let routines = routines(proof, target, bytes, &file, &main, arm)?;
+        let linked = |i: usize| routines.iter().find(|r| r.function == Some(i));
+        let members = proof
+            .entries
+            .iter()
+            .filter_map(|(_, i, _)| Some((*i, linked(*i)?, body(program, *i)?)))
+            .collect::<Vec<_>>();
+        if members.is_empty() {
+            continue;
+        }
+        if !started {
+            command::machine(text, target);
+            super::session::events(text);
+            for theory in [ROUTINES, FRAME] {
+                if !text.contains(theory) {
+                    text.push_str(theory);
+                }
+            }
+            started = true;
+        }
+        let mut services = Vec::new();
+        for (symbol, role) in FRAME_SERVICES {
+            if native_window::defined(target, bytes, symbol, true)? {
+                services.push((window_size(target, bytes, symbol, true, WINDOW)?.address, role));
+            }
+        }
+        let quiet = lean_list(
+            &routines
+                .iter()
+                .map(|r| r.window.address)
+                .chain(services.iter().map(|s| s.0))
+                .collect::<Vec<_>>(),
+        );
+        let order = if arm {
+            "[0,1,2,3,4,5,6,7,500,501,502,503,504,505,506,507]"
+        } else {
+            "[7,6,2,1,8,9,500,501,502,503,504,505,506,507]"
+        };
+        let callees = routines
+            .iter()
+            .filter_map(|r| {
+                let i = r.function?;
+                Some(format!("({},⟨{i},{}⟩)", r.window.address, program.functions[i].inputs.len()))
+            })
+            .collect::<Vec<_>>();
+        let copies = routines
+            .iter()
+            .filter(|r| r.symbol.starts_with("__hale_deep_copy."))
+            .map(|r| r.window.address)
+            .collect::<Vec<_>>();
+        let defs = unfolding(program);
+        let def_terms = defs
+            .iter()
+            .map(|&f| format!("({f},{})", term(body(program, f).unwrap()).unwrap()))
+            .collect::<Vec<_>>();
+        writeln!(
+            text,
+            "
+/-- What the linked file names for claim {n}'s callers. -/
+def frame_{n}_linked : HaleNative.Frame.Linked :=
+  {{order := {order}, services := {}, routines := {}, copies := {}}}
+
+/-- The source functions of claim {n} that are one term each. -/
+def frame_{n}_defs : List (Nat × HaleNative.Frame.Val) :=
+  {}",
+            lean_list(&services.iter().map(|(a, r)| format!("({a},.{r})")).collect::<Vec<_>>()),
+            lean_list(&callees),
+            lean_list(&copies),
+            lean_list(&def_terms),
+        )
+        .unwrap();
+        let reader = if arm { "readArm" } else { "readSys" };
+        for (i, r, v) in members {
+            let routine = format!("frame_routine_{}", r.window.address);
+            if !text.contains(&format!("def {routine} ")) {
+                writeln!(
+                    text,
+                    "\n-- `{}`\ndef {routine} : HaleProgram.Routine := HaleProgram.{reader} {quiet}\n  ⟨{},{},{},{}⟩",
+                    r.symbol,
+                    r.window.address,
+                    r.window.bytes.len(),
+                    number(r.window.bytes),
+                    constants(&file, &r.window, arm)?
+                )
+                .unwrap();
+            }
+            let name = &program.functions[i].name;
+            let theorem = format!("frame_{n}_{i}");
+            writeln!(
+                text,
+                "
+/-- The linked `{name}` computes its source body over its callees. -/
+theorem {theorem} : HaleNative.Frame.agrees frame_{n}_linked frame_{n}_defs
+    ({routine}.read 0 {routine}.start) {} = true := by
+  first
+    | decide +kernel
+    | fail \"the linked `{name}` does not compute its source body over its callees\"",
+                term(v).unwrap()
+            )
+            .unwrap();
+            let mut open = BTreeSet::new();
+            remaining(program, &defs, v, &mut open);
+            rows.push(json!({
+                "claim": n,
+                "function": i,
+                "name": name,
+                "symbol": r.symbol,
+                "theorem": theorem,
+                "evidence": "instruction-semantics",
+                "observation": "the source term the linked caller computes, over its callees, for every value of its arguments",
+                "status": "reduced",
+                "requires": "the hale arena ABI (the caller's arena first, then the source parameters in order, the result returned), arena services that succeed as contracted",
+                "open": open.iter().map(|f| &program.functions[*f].name).collect::<Vec<_>>(),
+            }));
+        }
+    }
+    Ok(rows)
+}
