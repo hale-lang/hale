@@ -265,6 +265,14 @@ pub(crate) fn linked_lean(row: &serde_json::Value, arm: bool) -> (String, String
 }
 
 /// A function's parameter types, as the source equations write them.
+/// A function's result type, as the source equations write it.
+fn result(p: &Program, f: usize) -> String {
+    match &p.functions[f].result {
+        Sort::Word => "BitVec 64".to_owned(),
+        Sort::Data(j) => format!("D{j}"),
+    }
+}
+
 fn inputs(p: &Program, f: usize) -> Vec<String> {
     p.functions[f]
         .inputs
@@ -403,7 +411,8 @@ pub(in super::super::super) fn emit(
                 let i = r.function.filter(|i| equations.contains(i))?;
                 Some(
                     json!({"symbol": r.symbol, "address": r.window.address, "function": i,
-                    "arity": program.functions[i].inputs.len()}),
+                    "arity": program.functions[i].inputs.len(),
+                    "inputs": inputs(program, i), "result": result(program, i)}),
                 )
             })
             .collect::<Vec<_>>();
@@ -505,9 +514,11 @@ theorem {theorem} : HaleNative.Frame.agrees frame_{n}_linked frame_{n}_defs
                 "source": format!("frame_{n}_source_{i}"),
                 "body": as_data(v),
                 "inputs": inputs(program, i),
+                "result": result(program, i),
                 "defs": defs.iter().map(|&f| json!({"function": f,
                     "body": as_data(body(program, f).unwrap()),
                     "inputs": inputs(program, f),
+                    "result": result(program, f),
                     "theorem": format!("frame_{n}_def_{f}")})).collect::<Vec<_>>(),
                 "evidence": "instruction-semantics",
                 "observation": "the source term the linked caller computes, over its callees, for every value of its arguments",

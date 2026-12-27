@@ -72,15 +72,17 @@ fn render(v: &Value) -> Result<(String, String), String> {
     Err("invalid caller term".into())
 }
 
-/// That `f` is `body` in the claim's equations, over typed parameters.
-fn source(
-    out: &mut String,
-    n: u64,
-    f: u64,
-    inputs: &Value,
-    body: &str,
-    theorem: &str,
-) -> Result<(), String> {
+/// One of the equations' own types, as a row writes it.
+fn sort(t: &Value) -> Result<&str, String> {
+    let t = t.as_str().ok_or("invalid caller type")?;
+    if t != "BitVec 64" && !(t.starts_with('D') && t[1..].parse::<u64>().is_ok()) {
+        return Err("invalid caller type".into());
+    }
+    Ok(t)
+}
+
+/// Binders over typed parameters, and their names as arguments.
+fn params(inputs: &Value) -> Result<(String, String), String> {
     let mut binders = String::new();
     let mut args = String::new();
     for (i, t) in inputs
@@ -89,14 +91,25 @@ fn source(
         .iter()
         .enumerate()
     {
-        let t = t.as_str().ok_or("invalid caller inputs")?;
-        // Only the equations' own types.
-        if t != "BitVec 64" && !(t.starts_with('D') && t[1..].parse::<u64>().is_ok()) {
-            return Err("invalid caller inputs".into());
-        }
-        write!(binders, " (x{i} : {t})").unwrap();
+        write!(binders, " (x{i} : {})", sort(t)?).unwrap();
         write!(args, " x{i}").unwrap();
     }
+    Ok((binders, args))
+}
+
+/// That `f` is `body` in the claim's equations, applied to every one of
+/// its parameters: the application is ascribed the function's result
+/// type, which is no function type, so a shorter list does not elaborate.
+fn source(
+    out: &mut String,
+    n: u64,
+    f: u64,
+    inputs: &Value,
+    result: &Value,
+    body: &str,
+    theorem: &str,
+) -> Result<(), String> {
+    let (binders, args) = params(inputs)?;
     let forall = if binders.is_empty() {
         String::new()
     } else {
@@ -104,7 +117,31 @@ fn source(
     };
     writeln!(
         out,
-        "open HaleIR.Equations{n} in\nexample :{forall} f{f}{args} = {body} := {theorem}"
+        "open HaleIR.Equations{n} in\nexample :{forall} (f{f}{args} : {}) = {body} := {theorem}",
+        sort(result)?
+    )
+    .unwrap();
+    Ok(())
+}
+
+/// That a linked routine's function takes exactly `arity` words after the
+/// arena: applied to that many, it is a value of its result type.
+fn arity(out: &mut String, n: u64, r: &Value) -> Result<(), String> {
+    let f = nat(r, "function")?;
+    let inputs = field(r, "inputs")?;
+    if inputs.as_array().map(Vec::len) != Some(nat(r, "arity")? as usize) {
+        return Err("native caller routine arity mismatch".into());
+    }
+    let (binders, args) = params(inputs)?;
+    let forall = if binders.is_empty() {
+        String::new()
+    } else {
+        format!(" ∀{binders},")
+    };
+    writeln!(
+        out,
+        "open HaleIR.Equations{n} in\nexample :{forall} (f{f}{args} : {}) = f{f}{args} := by intros; rfl",
+        sort(field(r, "result")?)?
     )
     .unwrap();
     Ok(())
@@ -154,9 +191,15 @@ fn linked(row: &Value, arm: bool) -> Result<(String, String), String> {
         copies.push(nat(&c, "address")?.to_string());
     }
     let mut quiet = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
     for k in ["services", "routines", "copies"] {
         for x in list(k)? {
-            quiet.push(nat(&x, "address")?.to_string());
+            let a = nat(&x, "address")?;
+            // Each linked name is its own target: no two share an address.
+            if !seen.insert(a) {
+                return Err("native caller linked addresses collide".into());
+            }
+            quiet.push(a.to_string());
         }
     }
     Ok((
@@ -226,6 +269,25 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
     for row in &rows {
         let (n, i) = (nat(row, "ordinal")?, nat(row, "function")?);
         let theorem = format!("frame_{n}_{i}");
+        // A caller row is about a member of the claim's group: one of the
+        // `returns_i` the imported claim theorem `c_n` rests on, never its
+        // reference or a helper of the projection.
+        let members = ds
+            .get(&format!("c_{n}"))
+            .ok_or_else(|| format!("missing claim theorem for native caller {theorem}"))?
+            .proof_uses
+            .iter()
+            .filter_map(|dep| {
+                dep.strip_prefix(&format!("HaleIR.Equations{n}.returns_"))?
+                    .parse::<u64>()
+                    .ok()
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        if !members.contains(&i) {
+            return Err(format!(
+                "native caller {theorem} is not a member of claim {n}'s group"
+            ));
+        }
         let source_name = format!("frame_{n}_source_{i}");
         let address = nat(field(row, "routine")?, "address")?;
         let routine = format!("frame_{n}_routine_{address}");
@@ -312,7 +374,15 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         }
         let (val, typed) = render(field(row, "body")?)?;
         writeln!(out, "example : frame_{n}_body_{i} = {val} := rfl").unwrap();
-        source(&mut out, n, i, field(row, "inputs")?, &typed, &source_name)?;
+        source(
+            &mut out,
+            n,
+            i,
+            field(row, "inputs")?,
+            field(row, "result")?,
+            &typed,
+            &source_name,
+        )?;
         writeln!(
             out,
             "example : frame_{n}_routine_{address} = HaleProgram.{reader} frame_{n}_quiet {code} := rfl
@@ -343,7 +413,18 @@ example : HaleNative.Frame.agrees frame_{n}_linked frame_{n}_defs
             }
             let (val, typed) = render(field(d, "body")?)?;
             pairs.push(format!("({f},{val})"));
-            source(&mut out, n, f, field(d, "inputs")?, &typed, &name)?;
+            source(
+                &mut out,
+                n,
+                f,
+                field(d, "inputs")?,
+                field(d, "result")?,
+                &typed,
+                &name,
+            )?;
+        }
+        for r in names["routines"].as_array().ok_or("missing caller names")? {
+            arity(&mut out, n, r)?;
         }
         let (l, quiet) = linked(names, arm)?;
         writeln!(

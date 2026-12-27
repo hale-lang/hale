@@ -8873,8 +8873,16 @@ parameters. The term holds for every value of the arguments.
 * Ingestion renders each row's body and definitions again, as
   `Frame.Val` terms and as terms of the claim's equations, and requires
   the package's body, its definitions and their `rfl` theorems to be
-  those. It also requires the linked names, the quiet targets and the
-  routine to be the ones the row states. Given the linked file, it finds
+  those. Each source theorem applies its function to every parameter,
+  ascribed the function's result type, so a shorter parameter list does
+  not elaborate. The row's function must be a member of the claim's
+  group: one of the `returns_i` the imported claim theorem `c_n` rests on.
+  Its `open` callees are derived from the checked body and definitions,
+  and its name, symbol and linked routine names must be the projection's.
+  Every linked routine's function takes exactly its stated arity (checked
+  in the claim's equations), and no two linked names share an address.
+  It also requires the linked names, the quiet targets and the routine to
+  be the ones the row states. Given the linked file, it finds
   each caller's window, the read-only data the reader was given and every
   linked name's address again, and requires the package to equal them.
 

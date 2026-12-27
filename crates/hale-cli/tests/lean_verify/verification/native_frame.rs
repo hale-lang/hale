@@ -213,7 +213,16 @@ fn tampered(dir: &Path) {
     let m: serde_json::Value = serde_json::from_slice(&original).unwrap();
     let first = &m["artifact"]["callers"][0];
     let moved = first["linked"]["routines"][0]["address"].as_u64().unwrap() + 4;
-    let cases: [(&str, &str, serde_json::Value, bool, &str); 8] = [
+    let routine = &m["artifact"]["callers"][2]["linked"]["routines"][0];
+    let short_inputs: Vec<serde_json::Value> = {
+        let mut v = routine["inputs"].as_array().unwrap().clone();
+        v.pop();
+        v
+    };
+    let short_arity = routine["arity"].as_u64().unwrap() - 1;
+    let wrong_arity = routine["arity"].as_u64().unwrap() + 1;
+    let taken = first["linked"]["routines"][0]["address"].clone();
+    let cases: [(&str, &str, serde_json::Value, bool, &str); 12] = [
         // The member's body with one word changed: the same callees, so
         // only Lean can tell.
         (
@@ -269,6 +278,39 @@ fn tampered(dir: &Path) {
             false,
             "native caller evidence mismatch",
         ),
+        // A member's parameters cut short: the source function is then
+        // applied to fewer than it takes.
+        (
+            "truncated_inputs",
+            "/artifact/callers/2/inputs",
+            serde_json::json!(["D0"]),
+            false,
+            "could not confirm linked reference or structural observations",
+        ),
+        // A routine said to take one word more than its row's types.
+        (
+            "wrong_arity",
+            "/artifact/callers/2/linked/routines/0/arity",
+            serde_json::json!(wrong_arity),
+            false,
+            "native caller routine arity mismatch",
+        ),
+        // A copier at a routine's address.
+        (
+            "colliding_address",
+            "/artifact/callers/0/linked/copies/0/address",
+            taken,
+            false,
+            "native caller linked addresses collide",
+        ),
+        // A row for a function of the claim that is no member of its group.
+        (
+            "not_a_member",
+            "/artifact/callers/2/function",
+            serde_json::json!(23),
+            false,
+            "is not a member of claim 2's group",
+        ),
         // A callee that is not at its address in the file.
         (
             "wrong_address",
@@ -287,6 +329,24 @@ fn tampered(dir: &Path) {
         assert_ne!(code, 0, "{name}: {text}");
         assert!(text.contains(refusal), "{name}: {text}");
     }
+    // A routine's types and arity cut together, consistently: only the
+    // claim's equations can tell that its function takes one word more.
+    let mut bad = m.clone();
+    for row in bad["artifact"]["callers"].as_array_mut().unwrap() {
+        if row["ordinal"] == 2 {
+            let r = &mut row["linked"]["routines"][0];
+            r["inputs"] = serde_json::json!(short_inputs);
+            r["arity"] = serde_json::json!(short_arity);
+        }
+    }
+    fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
+    let (code, out, err) = audit(dir, "short_routine", false);
+    let text = format!("{out}{err}");
+    assert_ne!(code, 0, "short_routine: {text}");
+    assert!(
+        text.contains("could not confirm linked reference or structural observations"),
+        "short_routine: {text}"
+    );
     fs::write(&path, original).unwrap();
 }
 
