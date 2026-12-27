@@ -141,6 +141,7 @@ hale verify tests/lean/verification/zlib.hl --lean target/framed --lean-derive -
 hale verify tests/lean/verification/rfc_tables.hl --lean target/tables --lean-derive --check-lean target/tables
 hale verify tests/lean/verification/sliding_window.hl --lean target/window --lean-derive --check-lean target/window
 hale verify tests/lean/verification/overlap_codec.hl --lean target/overlap --lean-derive --check-lean target/overlap
+hale verify tests/lean/verification/packed_matches.hl --lean target/matches --lean-derive --check-lean target/matches
 ```
 
 - **Inductive projections & command outcomes (`expression.hl`):** Emits `HaleIR.Equations*`, generalized `induction_` theorems over recursive ADTs (up to 32 nested inductive layers; `parcel.hl`), typed call-graph `c_N_projection`, source entry evaluation `c_0_command` (`some 17`, or `none` on failed `std::test::assert`), universal specification substitution `c_0_outcome`, and `word_transfers` connecting pure return values to command output.
@@ -230,6 +231,12 @@ For the fixed-code reader in `fixed_stream.hl`, each prefix produces one token w
 What if the input ends partway through a fixed code? Run `hale verify tests/lean/verification/fixed_prefixes.hl --lean-derive --lean target/prefixes --check-lean target/prefixes`. The `available` claim compares the parser with `dispatch` for every supplied width. A six-bit zero is incomplete. Seven zero bits end the block. With eight bits, an end code leaves one bit for padding or the next block. An eight-bit literal can still be followed by a truncation error.
 
 `Width::Full(x, t)` supplies the low nine bits of `x` in code order and any remaining tape `t`. The imported `prefix` claim in `fixed_lookahead.hl` covers that case. Both claims compare the complete plan, including the suffix and final-block behavior. They share the length helpers and continuation parser.
+
+A program can import both `sliding_window.hl` and `overlap_codec.hl` and compare their readers with `baseline`. Both modules use the same wire helpers. If the combined set of candidate equations overflows, the compiler can retry with those declared alongside the requested comparison. Repeating that comparison in a third module includes its candidates too. Each reader still has to establish the result independently.
+
+In `packed_matches.hl`, `write` puts literals and length/distance pairs directly into octets. To see where the thirteenth bit goes, follow `Symbol::Extended`. If three bits are already present, the pair fills the second octet exactly. If four are present, one bit carries into the next octet. The `packedBits` proof in `Proofs.lean` checks all eight starting positions with an arbitrary carried word.
+
+The separate `bits` claim checks how `symbols` describes each supported overlapping copy. The `payload` and `framed` claims include padding and the checksum. Finally, `streaming` compares the direct writer followed by the scalar reader with the original encoder followed by the single-pass reader. The proof uses the reader equality in reverse at the actual call. Changing only the room passed to one decoder breaks the comparison. The `roundTrip` claim compares the entire returned prefix and terminal with `observed`.
 
 For an input starting at an octet boundary, `fixed_octets.hl` checks the caller too. The `content` claim reconstructs the entire tape from the window and suffix. The `boundary` claim compares both the window reader and the classifier with `parse(bits(xs), …)` at the fixed-symbol stage. Reversing the next octet starts the code in wire order. The low bit of the following octet completes a nine-bit code and its seven higher bits remain available. These results concern the source equations. Linked loads and writes need separate evidence.
 
