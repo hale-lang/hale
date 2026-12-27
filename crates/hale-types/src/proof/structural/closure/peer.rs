@@ -308,6 +308,42 @@ impl<'a> Plan<'a> {
             *order = deps;
             return Ok(Some(proof));
         }
+        // Aligned callers may depend on a guarded reader whose two
+        // implementations use different initial states. A focused
+        // lookup can recover the reader proof from another module.
+        // Rebuild just this pair, never the entire caller's order.
+        if expansions.fallback
+            && !self
+                .matching(batch, |f, g| (f, g) == (target, spec))
+                .is_empty()
+        {
+            let mut deps = Vec::new();
+            if visit(self.selection.ir, target, &mut deps, &mut BTreeSet::new()).is_ok()
+                && visit(self.selection.ir, spec, &mut deps, &mut BTreeSet::new()).is_ok()
+            {
+                let result = self.aligned_calls(
+                    (target, spec),
+                    &mut deps,
+                    &mut BTreeSet::new(),
+                    &mut 1,
+                    Some((batch, expansions)),
+                );
+                match result {
+                    Ok(Some(proof)) => {
+                        for i in deps {
+                            if !order.contains(&i) {
+                                order.push(i);
+                            }
+                        }
+                        return Ok(Some(proof));
+                    }
+                    Err(budget) => {
+                        exhausted.get_or_insert(budget);
+                    }
+                    _ => (),
+                }
+            }
+        }
         exhausted.map_or(Ok(None), Err)
     }
 
@@ -564,7 +600,7 @@ fn changed_callees(ir: &Program, f: usize, g: usize) -> Option<BTreeMap<usize, u
     (!replacements.is_empty()).then_some(replacements)
 }
 
-impl Plan<'_> {
+impl<'a> Plan<'a> {
     pub(super) fn aligned(
         &self,
         target: usize,
@@ -576,8 +612,13 @@ impl Plan<'_> {
         }
         let mut deps = order.clone();
         let mut used = 1;
-        let proof =
-            self.aligned_calls((target, spec), &mut deps, &mut BTreeSet::new(), &mut used)?;
+        let proof = self.aligned_calls(
+            (target, spec),
+            &mut deps,
+            &mut BTreeSet::new(),
+            &mut used,
+            None,
+        )?;
         if proof.is_some() {
             *order = deps;
         }
@@ -592,10 +633,56 @@ impl Plan<'_> {
         order: &mut Vec<usize>,
         pending: &mut BTreeSet<(usize, usize)>,
         used: &mut usize,
+        mut local: Option<(&Evaluation<'a, '_>, &mut PeerSearch)>,
     ) -> Result<Option<Derivation>, ProofBudget> {
         let ir = self.selection.ir;
         let Some(heads) = changed_callees(ir, pair.0, pair.1) else {
-            return Ok(None);
+            let Some((batch, work)) = local else {
+                return Ok(None);
+            };
+            // An initialized worker may require several proved equations
+            // rather than the ordinary one-step prefix induction.
+            let mut left = BTreeSet::new();
+            let Ok(Equations::Return(body @ Branch(..))) = &ir.functions[pair.0].equations else {
+                return Ok(None);
+            };
+            // Match only calls of the actual guard and its arms.
+            // Transitive dependencies may examine an unrelated prefix.
+            super::super::callees(body, &mut left);
+            let candidates = self.matching(batch, |f, _| {
+                f != pair.0
+                    && left.contains(&f)
+                    && ir.functions[f].result == ir.functions[pair.0].result
+            });
+            if candidates.is_empty() {
+                return Ok(None);
+            }
+            if candidates.len() > MAX_PAIRS {
+                return Err(limit("closure_pairs", MAX_PAIRS, candidates.len()));
+            }
+            let mut exhausted = None;
+            let proof = reduce::prefix::inspect_with(
+                ir,
+                pair.0,
+                pair.1,
+                &candidates,
+                order,
+                |f, g, deps| match self.lookup(Some(batch), f, g, deps, work) {
+                    Ok(proof) => proof,
+                    Err(b) => {
+                        exhausted.get_or_insert(b);
+                        None
+                    }
+                },
+            );
+            if let Some(proof) = proof {
+                *used += proof.extra_inductions();
+                if *used > MAX_USES {
+                    return Err(limit("closure_replay_uses", MAX_USES, *used));
+                }
+                return Ok(Some(proof));
+            }
+            return exhausted.map_or(Ok(None), Err);
         };
         pending.insert(pair);
         let mut steps = Vec::new();
@@ -606,25 +693,54 @@ impl Plan<'_> {
             if a.inputs != b.inputs
                 || a.result != b.result
                 || !matches!(a.inputs.first(), Some(Sort::Data(_)))
-                || !self.selection.candidates.contains(&edge)
                 || pending.contains(&edge)
             {
+                return Ok(None);
+            }
+            let selected = if let Some((batch, _)) = &local {
+                !self.matching(batch, |a, b| (a, b) == edge).is_empty()
+            } else {
+                self.selection.candidates.contains(&edge)
+            };
+            if !selected {
                 return Ok(None);
             }
             *used += 1;
             if *used > MAX_USES {
                 return Err(limit("closure_replay_uses", MAX_USES, *used));
             }
-            let proof = if let Some(lemma) = self.known(entry, reference, order)? {
+            // A truncated selection can still have a complete proof
+            // through the direct callees. Preserve its diagnostic if
+            // that alternative does not prove the equation.
+            let mut truncated = None;
+            let candidate = if let Some((batch, work)) = &mut local {
+                match self.lookup(Some(batch), entry, reference, order, work) {
+                    Ok(v) => v,
+                    Err(budget) if budget.name == "closure_pairs" => {
+                        truncated = Some(budget);
+                        None
+                    }
+                    Err(budget) => return Err(budget),
+                }
+            } else {
+                self.known(entry, reference, order)?
+            };
+            let proof = if let Some(lemma) = candidate {
                 *used += lemma.extra_inductions();
                 if *used > MAX_USES {
                     return Err(limit("closure_replay_uses", MAX_USES, *used));
                 }
                 lemma
-            } else if let Some(sub) = self.aligned_calls(edge, order, pending, used)? {
+            } else if let Some(sub) = self.aligned_calls(
+                edge,
+                order,
+                pending,
+                used,
+                local.as_mut().map(|(b, w)| (*b, &mut **w)),
+            )? {
                 sub
             } else {
-                return Ok(None);
+                return truncated.map_or(Ok(None), Err);
             };
             let call = |k| Apply(k, (0..a.inputs.len()).map(Slot).collect());
             steps.push(super::super::FoldStep {

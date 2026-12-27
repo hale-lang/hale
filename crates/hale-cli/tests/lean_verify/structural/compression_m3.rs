@@ -4693,16 +4693,11 @@ fn route_prices_keep_independent_replacements_in_the_guard_and_the_body() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-fn unaligned_symbol_reader(dir: &Path) -> String {
+fn symbol_widths(dir: &Path) -> String {
     let driver = unaligned_widths(dir);
     let table = dir.join("width_groups.hl");
     let widths = fs::read_to_string(&table).unwrap();
     fs::rename(&table, dir.join("old_widths.hl")).unwrap();
-    fs::write(
-        dir.join("old_driver.hl"),
-        driver.replace("./width_groups", "./old_widths"),
-    )
-    .unwrap();
     fs::copy(
         repo().join("tests/lean/verification/symbol_reader.hl"),
         dir.join("symbol_reader.hl"),
@@ -4726,6 +4721,112 @@ claims {{
 }}
 group parsers{claims}"#
         ),
+    )
+    .unwrap();
+    driver
+}
+
+// Compare the guarded entry directly with the original scalar reader.
+// No prior driver, alternate caller or change to the claims is required.
+#[test]
+fn unaligned_widths_use_the_composed_reader_at_the_initialized_operands() {
+    let dir = scratch("m3-composed-widths");
+    let src = symbol_widths(&dir);
+    let m = project(&dir, &src, true, 22, &(0..22).collect::<Vec<_>>());
+    assert_eq!(m["theorems"][0]["name"], "lengths");
+    assert_eq!(m["theorems"][7]["name"], "result");
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert!(proof.contains("namespace Reader_"));
+    let kept = (8..22).collect::<Vec<_>>();
+    for (from, to, verdict) in [
+        ("4 + (s >> 10)", "5 + (s >> 10)", "uncertified"),
+        (
+            "available(s, cap) == 0",
+            "available(s, cap) == 1",
+            "violated",
+        ),
+        (
+            "Octets { node: Item::End })",
+            "put(0, Octets { node: Item::End }))",
+            "uncertified",
+        ),
+    ] {
+        let changed = src.replacen(from, to, 1);
+        assert_ne!(src, changed);
+        let m = project(&dir, &changed, true, 22, &kept);
+        assert_eq!(m["not_emitted"][0]["name"], "lengths");
+        assert_eq!(m["not_emitted"][0]["verdict"], verdict);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_guarded_journal_reuses_only_the_proved_initial_state() {
+    let dir = scratch("m3-guarded-ledger");
+    let src = guarded_journal();
+    let (workers, _) = src.split_once("group batches").unwrap();
+    let entries = r#"fn displayed(xs: Feed, n: Int) -> Feed { return account(xs, Feed { row: Entry::End }, n); }
+fn actual(xs: Feed, n: Int) -> Feed { return reconcile(xs, Feed { row: Entry::End }, n); }
+fn estimate(xs: Feed, n: Int) -> Feed {
+    return if n < 0 { xs } else { actual(xs, n) };
+}
+fn published(xs: Feed, n: Int) -> Feed {
+    return if n < 0 { xs } else { account(xs, Feed { row: Entry::End }, n) };
+}
+group summaries = { estimate };
+group runs = { reconcile };
+group bills = { actual };
+group batches = { ledger };
+group routes = { live };
+claims {
+    full: require refines(all summaries, published);
+    charges: require refines(all bills, displayed);
+    account: require refines(all runs, account);
+    interim: require refines(all routes, checked);
+    allEntries: require refines(all batches, books);
+}
+"#;
+    let src = format!("{workers}{entries}fn main() {{}}\n");
+    project(&dir, &src, false, 5, &[]);
+    for input in [&src, &reverse_laws(&src)] {
+        let proof = check(&dir, input);
+        assert!(proof.contains("namespace Reader_"));
+        assert!(proof.contains("Aligned_"));
+        audit_clean(&dir, "pkg", "audit", 5);
+    }
+    for (from, to) in [
+        ("actual(xs, n)", "actual(xs, n + 1)"),
+        ("n < 0 { xs } else { actual", "n <= 0 { xs } else { actual"),
+        (
+            "n < 0 { xs } else { actual",
+            "n < 0 { post(0, xs) } else { actual",
+        ),
+        (
+            "else { account(xs, Feed { row: Entry::End",
+            "else { account(xs, Feed { row: Entry::Suspend",
+        ),
+    ] {
+        let changed = src.replace(from, to);
+        assert_ne!(changed, src);
+        let m = project(&dir, &changed, true, 5, &[1, 2, 3, 4]);
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    }
+    let missing = src.replace("charges: require refines(all bills, displayed);", "");
+    let m = project(&dir, &missing, true, 4, &[1, 2, 3]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    let hidden = src.replace("live(t, old, x)", "live(t, old, x + 1)");
+    let m = project(&dir, &hidden, true, 5, &[3, 4]);
+    for row in m["not_emitted"].as_array().unwrap() {
+        assert_eq!(row["verdict"], "violated");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn unaligned_symbol_reader(dir: &Path) -> String {
+    let driver = symbol_widths(dir);
+    fs::write(
+        dir.join("old_driver.hl"),
+        driver.replace("./width_groups", "./old_widths"),
     )
     .unwrap();
     let (implementation, rest) = driver.split_once("fn original(").unwrap();

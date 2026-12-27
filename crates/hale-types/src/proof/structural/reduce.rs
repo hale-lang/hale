@@ -832,7 +832,7 @@ fn tuples(
 mod chain;
 mod measure;
 pub mod modular;
-mod prefix;
+pub(super) mod prefix;
 pub(super) mod rewrite;
 mod staged;
 

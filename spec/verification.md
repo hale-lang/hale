@@ -4485,6 +4485,16 @@ and retains the original comparisons against the bit reader. The
 table construction and payload parser are still shared. These
 source comparisons supply no linked implementation evidence.
 
+A guarded entry may start one reader through a wrapper and the other
+through its worker with explicit initial arguments. If the ordinary
+comparison fails, the final opt-in pass can select reader equations
+for calls made directly in the guarded definition. The compiler
+reconstructs each needed equation in a separate bounded search. It
+checks the initial arguments, the residual input and every outcome
+of the guard. Neither the reader's declared claim nor the guard is a
+premise of that equation. Matching callers can reuse this proof under
+the same limits on lookups and replay uses as the enclosing comparison.
+
 **Replacing a callee in matching definitions.** With `--lean-derive`,
 a comparison between two readers can also follow a change of callee
 through matching wrappers and recursive cases. The compiler compares
