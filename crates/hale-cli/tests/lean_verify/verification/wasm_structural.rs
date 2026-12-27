@@ -3176,7 +3176,10 @@ fn check_arithmetic_steps(dir: &Path, function: u64) {
     // Replace i64.const 31 and rem_u by local.get phase and shl. This
     // keeps the first remainder live at slot 2 and the new result at 3.
     let mut shifted = unsigned;
-    let offset = shifted.windows(3).position(|b| b == [0x42, 31, 0x82]).unwrap();
+    let offset = shifted
+        .windows(3)
+        .position(|b| b == [0x42, 31, 0x82])
+        .unwrap();
     shifted[offset..offset + 3].copy_from_slice(&[0x20, 2, 0x86]);
     fs::write(probe.join("shift.wasm"), shifted).unwrap();
     let check = probe.join("Step.lean");

@@ -200,18 +200,43 @@ example : ∀ x, HaleWasm.Heap.Spine.Preparation.BeforeSecond ({pair}.Input.imag
             if let Some(guard) = frame.get("guarded_return") {
                 let j = index(&guard["deferred"])?;
                 let checked = format!("{initial}.checked");
+                let callee = functions
+                    .iter()
+                    .find(|f| f["index"] == j)
+                    .ok_or_else(fail)?;
                 if j == i
-                    || !functions.iter().any(|f| f["index"] == j)
                     || guard["theorem"] != checked
                     || !dep(root, &checked)
                     || !dep(&checked, &format!("{initial}.secondWord"))
                 {
                     return Err(fail());
                 }
+                let request = if let Some(link) = guard.get("request") {
+                    let send = format!("{initial}.send");
+                    if link != &send
+                        || !dep(&checked, &send)
+                        || !dep(&checked, &format!("{initial}.reply"))
+                    {
+                        return Err(fail());
+                    }
+                    let name = theorem(callee, "name")?;
+                    writeln!(
+                        tests,
+                        "example : {initial}.callee = {} := rfl",
+                        lean_list(name.as_bytes())
+                    )
+                    .unwrap();
+                    format!(
+                        "HaleWasm.Heap.Spine.Preparation.Launches artifactBytes {ns}.Selector.entry
+      {initial}.symbol {initial}.callee {args} ({pair}.Input.image x) ({pair}.Input.image t) n ∧ "
+                    )
+                } else {
+                    String::new()
+                };
                 writeln!(tests, "
 example : ∀ x, HaleWasm.Heap.Spine.Preparation.Returns artifactBytes {ns}.Selector.entry {initial}.symbol
       {args} ({pair}.Input.image x) ({ns}.Delivery.image ({src}.f{i} x {args})) ∨
-    ∃ t n, HaleIR.Structural.Makes {src}.source (.call ({src}.Request.r{i} x {args}))
+    ∃ t n, {request}HaleIR.Structural.Makes {src}.source (.call ({src}.Request.r{i} x {args}))
       ⟨_,{src}.Request.r{j} t n⟩ ∧ {src}.f{i} x {args} = {src}.f{j} t n := @{checked}").unwrap();
                 first.push(format!("`{checked}"));
             }

@@ -99,6 +99,10 @@ impl<'a> Roots<'a> {
                                             expected["guarded_return"] = serde_json::json!({
                                                 "theorem":g["theorem"],"deferred":g["deferred"]
                                             });
+                                            if let Some(request) = g.get("request") {
+                                                expected["guarded_return"]["request"] =
+                                                    request.clone();
+                                            }
                                         }
                                     }
                                 }

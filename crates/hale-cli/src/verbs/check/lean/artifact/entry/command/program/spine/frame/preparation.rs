@@ -25,12 +25,13 @@ fn mask(v: &Value) -> bool {
 pub(super) struct Evidence {
     pub worker: usize,
     pub terminal: bool,
-    pub deferred: Option<usize>,
+    pub deferred: Option<(usize, bool)>,
 }
 
 pub(super) fn emit(
     out: &mut String,
     ir: &Program,
+    bytes: &[u8],
     header: &Value,
     pair: &Json,
 ) -> Option<Evidence> {
@@ -64,6 +65,7 @@ pub(super) fn emit(
         None
     };
     let mut guarded = None;
+    let mut callee = String::new();
     let mut endings = String::new();
     let mut cases = String::new();
     let mut transitions = String::new();
@@ -164,9 +166,27 @@ pub(super) fn emit(
                         &format!("(some ⟨{k},[]⟩)"),
                     )?;
                 }
+                let target = gate.target(ir, bytes, t, output, result);
+                if let Some(name) = target {
+                    writeln!(
+                        callee,
+                        "def callee : List Nat := {}",
+                        lean_list(name.as_bytes())
+                    )
+                    .unwrap();
+                }
                 guarded = Some((
-                    gate.deferred,
-                    gate.emit(&mut plans, *i, *input, &words, (t, tag, k), &a, &test),
+                    (gate.deferred, target.is_some()),
+                    gate.emit(
+                        &mut plans,
+                        *i,
+                        *input,
+                        &words,
+                        (t, tag, k, result),
+                        &a,
+                        &test,
+                        target.is_some(),
+                    ),
                 ));
             }
             writeln!(endings,"  | c{tag} x3 x4 =>
@@ -203,7 +223,7 @@ pub(super) fn emit(
         out,
         "namespace Initial
 def symbol : List Nat := {}
-set_option cbv.maxSteps 1000000",
+{callee}set_option cbv.maxSteps 1000000",
         lean_list(f.name.as_bytes())
     )
     .unwrap();

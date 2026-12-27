@@ -242,7 +242,7 @@ theorem sameFamily{k} (x : D{k}) : {reader}.Family{k}.image (lift{k} x) = Family
     };
     let first = selector
         .as_ref()
-        .and_then(|_| preparation::emit(out, ir, &operands[0], &pair));
+        .and_then(|_| preparation::emit(out, ir, bytes, &operands[0], &pair));
     let mut step = String::new();
     let mut start = String::new();
     if let Some(evidence) = &first {
@@ -296,9 +296,12 @@ end {ns}"
     }
     if let Some(evidence) = first {
         frame["initial_step"] = json!(evidence.worker);
-        if let Some(i) = evidence.deferred {
+        if let Some((i, linked)) = evidence.deferred {
             frame["guarded_return"] =
                 json!({"theorem":format!("{ns}.Initial.checked"),"deferred":i});
+            if linked {
+                frame["guarded_return"]["request"] = json!(format!("{ns}.Initial.send"));
+            }
         }
         if evidence.terminal {
             frame["terminal_return"] = json!(format!("{ns}.Initial.onEnd"));

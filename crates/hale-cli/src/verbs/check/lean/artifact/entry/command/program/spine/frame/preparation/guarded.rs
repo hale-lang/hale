@@ -81,17 +81,38 @@ pub(super) fn inspect(other: &Value, output: usize, forwarded: &Value) -> Option
 }
 
 impl Gate {
+    // Enumerate at most a byte in the conversion proof. A missing
+    // linked target leaves the earlier source-only alternative intact.
+    pub(super) fn target<'a>(
+        &self,
+        ir: &'a Program,
+        bytes: &[u8],
+        empty: usize,
+        output: usize,
+        terminal_tag: usize,
+    ) -> Option<&'a str> {
+        let callee = &ir.functions[self.deferred];
+        let Equations::Cases(arms) = callee.equations.as_ref().ok()? else {
+            return None;
+        };
+        (self.high <= 255
+            && terminal(arms.get(empty)?, output)? == terminal_tag
+            && candidate(bytes, &callee.name))
+        .then_some(callee.name.as_str())
+    }
+
     pub(super) fn emit(
         &self,
         plans: &mut Vec<String>,
         i: usize,
         input: usize,
         words: &str,
-        tags: (usize, usize, usize),
+        tags: (usize, usize, usize, usize),
         phase: &str,
         test: &str,
+        linked: bool,
     ) -> String {
-        let (empty, tag, bad) = tags;
+        let (empty, tag, bad, end) = tags;
         let Self {
             deferred,
             invalid,
@@ -115,10 +136,8 @@ impl Gate {
             spine::Reach::Next(Slot(4)),
             spine::Reach::Next(Apply(*conversion, vec![Slot(2)])),
         ]);
-        format!("theorem secondWord (x3 y : BitVec 64) (stop : ¬ ({rem} ∧ {clear})) :
-    act [y,{d}] ({read}) =
-      if {rem} then some (.stop ⟨{flagged},[]⟩) else some (.stop ⟨{invalid},[]⟩) := by
-  have hs := congrArg (fun ps : List Plan => ps[{slot}]?.getD .reject) knownStages0
+        let reduce = |slot: usize| {
+            format!("  have hs := congrArg (fun ps : List Plan => ps[{slot}]?.getD .reject) knownStages0
   generalize hm : artifactBytes = b at hs ⊢
   clear hm
   as_aux_lemma =>
@@ -134,7 +153,74 @@ impl Gate {
     change ((y &&& ({low}#64)) ||| ({d} * ({scale}#64))).umod ({divisor}#64) =
       ({d} * ({scale}#64) + (y &&& ({low}#64))).srem ({divisor}#64) at packed
     have full (v : BitVec 64) : v &&& (18446744073709551615#64) = v := BitVec.and_allOnes
-    rw [packed, full]
+    rw [packed, full]")
+        };
+        let mut link = String::new();
+        let mut call = String::new();
+        let mut reached = String::new();
+        let mut short = String::new();
+        if linked {
+            for (name, reply, copy) in [
+                ("send", String::new(), "none".to_string()),
+                (
+                    "reply",
+                    format!(" (some {end})"),
+                    format!("(some ⟨{end},[]⟩)"),
+                ),
+            ] {
+                let read = format!(
+                    "Preparation.toward artifactBytes Selector.entry symbol callee {phase} {tag}{reply}"
+                );
+                let proof = reduce(plans.len());
+                plans.push(read.clone());
+                writeln!(
+                    link,
+                    "set_option maxRecDepth 32768 in
+theorem {name} (x3 y : BitVec 64) (r : {rem}) (c : {clear}) :
+    act [y,{d}] ({read}) = some (.resume [f{conversion} {d}] {copy}) := by
+{proof}
+    simp (config := {{decide := true, ground := true}}) only [r, c, ite_true, List.map_cons,
+      List.map_nil, Option.map_some, Option.map_none, HaleTrace.Term.eval, environment,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some]
+    obtain ⟨b, hb⟩ := Preparation.finiteField x3 {high}
+    rw [hb]
+    clear hb
+    revert b
+    decide +kernel"
+                )
+                .unwrap();
+            }
+            short = format!(
+                "by_cases e : t = .c{empty}
+          · subst t
+            left
+            simp only [f{i}, h, r, c, f{deferred}, ↓reduceIte]
+            refine .copy ⟨{tag},[some x3,none]⟩ (Pair.Input.image (.c{tag} y .c{empty})) {phase} {d}
+              {end} rfl rfl ?_ (.payload callee {tag} {empty} y (f{conversion} {d}) {end} rfl rfl
+                (reply x3 y r c) (by decide +kernel))
+            exact (copy{tag} x3).trans (ite_eq_left h)
+          have more : ∀ j, Pair.Input.image t ≠ .node j [] := by
+            intro j eq
+            cases t with
+            | c{empty} => exact e rfl
+            | c{tag} _ _ => cases eq
+          "
+            );
+            call = format!(
+                "Preparation.Launches artifactBytes Selector.entry symbol callee {words}
+      (Pair.Input.image x0) (Pair.Input.image t) n ∧
+      "
+            );
+            reached = format!(
+                "\n            Preparation.Launches.tail {tag} x3 y {phase} {d} (Pair.Input.image t) _ more rfl
+              ((step{tag} x3).trans (ite_eq_left h)) (send x3 y r c), "
+            );
+        }
+        let second = reduce(slot);
+        format!("{link}theorem secondWord (x3 y : BitVec 64) (stop : ¬ ({rem} ∧ {clear})) :
+    act [y,{d}] ({read}) =
+      if {rem} then some (.stop ⟨{flagged},[]⟩) else some (.stop ⟨{invalid},[]⟩) := by
+{second}
     by_cases r : {rem}
     · have h : ¬ ({clear}) := fun a => stop ⟨r,a⟩
       simp only [r, h, ite_true, ite_false]
@@ -144,7 +230,7 @@ open HaleIR.Structural in
 theorem checked (x0 : D{input}) :
     Preparation.Returns artifactBytes Selector.entry symbol {words} (Pair.Input.image x0)
       (Delivery.image (f{i} x0 {words})) ∨
-    ∃ t n, Makes source (.call (.r{i} x0 {words})) ⟨_,Request.r{deferred} t n⟩ ∧
+    ∃ t n, {call}Makes source (.call (.r{i} x0 {words})) ⟨_,Request.r{deferred} t n⟩ ∧
       f{i} x0 {words} = f{deferred} t n := by
   cases x0 with
   | c{empty} => exact .inl (onEnd _ trivial)
@@ -160,7 +246,7 @@ theorem checked (x0 : D{input}) :
     | c{tag} y t =>
       by_cases r : {rem}
       · by_cases c : {clear}
-        · refine .inr ⟨t, f{conversion} {d}, ?_, ?_⟩
+        · {short}refine .inr ⟨t, f{conversion} {d}, {reached}?_, ?_⟩
           · refine .inside (.next (.ret _) (.next (.ret _) (.yes rfl
               (.next (.bind (.ret _) (.bind (.ret _) (.ret _))) (.next (.ret _) (.yes h ?_))))))
             refine .next (.ret _) (.next (.ret _) (.next (.bind (.ret _) (.bind (.ret _) (.ret _))) ?_))
