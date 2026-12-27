@@ -244,9 +244,7 @@ fn due0(xs: Feed, n: Int) -> Feed { return journal(xs, xs, n); }
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn a_statement_can_recover_the_original_input_inside_the_proved_result() {
-    let dir = scratch("m3-statement");
+fn statement_program() -> String {
     let source = guarded_journal();
     let (workers, _) = source.split_once("group batches").unwrap();
     let entries = r#"type Packet { line: Record = Record::Close; }
@@ -290,7 +288,13 @@ claims {
     allEntries: require refines(all batches, books);
 }
 "#;
-    let src = format!("{workers}{entries}fn main() {{}}\n");
+    format!("{workers}{entries}fn main() {{}}\n")
+}
+
+#[test]
+fn a_statement_can_recover_the_original_input_inside_the_proved_result() {
+    let dir = scratch("m3-statement");
+    let src = statement_program();
     project(&dir, &src, false, 6, &[2]);
     for input in [&src, &reverse_laws(&src)] {
         let proof = check(&dir, input);
@@ -329,5 +333,115 @@ claims {
         assert_eq!(m["not_emitted"][0]["name"], "actualStatement");
         assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
     }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_guarded_statement_preserves_every_arm_and_the_original_amount() {
+    let dir = scratch("m3-guarded-statement");
+    // Keep the recursive reference visible instead of expanding it at xs.
+    let src = statement_program()
+        .replace(
+            "return account(xs, Feed { row: Entry::End }, n);",
+            "return account(original(xs), Feed { row: Entry::End }, n);",
+        )
+        .replace(
+            "fn original(xs: Feed) -> Feed { return xs; }",
+            r#"fn original(xs: Feed) -> Feed {
+    return match xs.row {
+        Entry::End -> Feed { row: Entry::End },
+        Entry::Suspend -> Feed { row: Entry::Suspend },
+        Entry::Post(x, t) -> post(x, original(t)),
+    };
+}"#,
+        )
+        .replace(
+            "group calls =",
+            r#"fn issue(xs: Feed, n: Int) -> Feed {
+    return if n == 0 { Feed { row: Entry::Suspend } } else {
+        post(n, if n == 1 { xs } else { statement(post(4, xs), n - 1) })
+    };
+}
+fn detail(xs: Feed, n: Int) -> Feed {
+    return if n == 1 { xs } else { total(post(4, xs), n - 1) };
+}
+fn confirm(xs: Feed, n: Int) -> Feed {
+    return if n == 0 { Feed { row: Entry::Suspend } } else { post(n, detail(xs, n)) };
+}
+group sent = { issue };
+group calls ="#,
+        )
+        .replace(
+            "    actualStatement:",
+            "    issued: require refines(all sent, confirm);\n    actualStatement:",
+        );
+    for input in [&src, &reverse_laws(&src)] {
+        let proof = check(&dir, input);
+        assert!(proof.contains("congrArg"));
+        audit_clean(&dir, "pkg", "audit", 7);
+    }
+    for (from, to) in [
+        ("statement(post(4, xs)", "statement(post(5, xs)"),
+        ("post(n, detail(xs, n))", "post(n + 1, detail(xs, n))"),
+        (
+            "if n == 1 { xs } else { total",
+            "if n == 1 { post(3, xs) } else { total",
+        ),
+        (
+            "if n == 1 { xs } else { total",
+            "if n == 2 { xs } else { total",
+        ),
+        ("total(post(4, xs), n - 1)", "total(post(4, xs), n + 1)"),
+    ] {
+        let changed = src.replace(from, to);
+        assert_ne!(src, changed);
+        let m = project(&dir, &changed, true, 7, &[1, 2, 3, 4, 5, 6]);
+        assert_eq!(m["not_emitted"][0]["name"], "issued");
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    }
+    let missing = src.replace("actualStatement: require refines(all calls, total);", "");
+    let m = project(&dir, &missing, true, 6, &[1, 2, 3, 4, 5]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn repeated_word_calculations_preserve_the_actual_argument() {
+    let dir = scratch("m3-repeated-rebates");
+    let src = guarded_journal();
+    let (types, _) = src.split_once("fn net(").unwrap();
+    // Each call uses its argument twice. Full expansion exhausts the
+    // ordinary normalization budget even though both sides agree.
+    let amount = (0..11).fold("x".to_string(), |x, _| format!("rebate({x})"));
+    let body = r#"fn rebate(x: Int) -> Int { return (x & 65535) * 3 + ((x >> 16) & 65535); }
+fn amount(x: Int) -> Int { return AMOUNT; }
+fn billed(xs: Feed, n: Int) -> Feed {
+    return match xs.row {
+        Entry::End -> post(n, xs),
+        Entry::Suspend -> xs,
+        Entry::Post(x, t) -> post(amount(x), billed(t, n + amount(x))),
+    };
+}
+fn stated(xs: Feed, n: Int) -> Feed {
+    return match xs.row {
+        Entry::End -> post(n, xs),
+        Entry::Suspend -> xs,
+        Entry::Post(x, t) -> Feed { row: Entry::Post(amount(x), stated(t, n + amount(x))) },
+    };
+}
+group plans = { billed };
+claims {
+    balances: require refines(all plans, stated);
+}
+"#
+    .replace("AMOUNT", &amount);
+    let input = format!("{types}{body}fn main() {{}}\n");
+    let default = project(&dir, &input, false, 1, &[]);
+    assert_eq!(default["not_emitted"][0]["verdict"], "uncertified");
+    check(&dir, &input);
+    audit_clean(&dir, "pkg", "audit", 1);
+    let changed = input.replace("stated(t, n + amount(x))", "stated(t, n + amount(x + 1))");
+    let m = project(&dir, &changed, true, 1, &[]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
     fs::remove_dir_all(dir).unwrap();
 }

@@ -194,7 +194,7 @@ pub(in crate::proof::structural) fn after_call(
     let current = bind_with(Reduction::Conversion, candidate, actual, &mut fuel)?;
     let hole = ir.functions[target].inputs.len();
     for &(entry, reference) in hints {
-        let (Some(pattern @ Apply(..)), Some(result)) = (body(entry), body(reference)) else {
+        let Some(pattern @ Apply(..)) = body(entry) else {
             continue;
         };
         let n = ir.functions[entry].inputs.len();
@@ -206,7 +206,17 @@ pub(in crate::proof::structural) fn after_call(
         let mut context = current.clone();
         holes(&mut context, matched, hole, false);
         let mut slots: Vec<_> = (0..hole).map(Slot).collect();
-        slots.push(bind_with(Reduction::Conversion, result, &args, &mut fuel)?);
+        if let Some(result) = body(reference) {
+            slots.push(bind_with(Reduction::Conversion, result, &args, &mut fuel)?);
+            if bind_with(Reduction::Conversion, &context, &slots, &mut fuel)? == *expected {
+                return Ok(Some((entry, reference, context, args)));
+            }
+            slots.pop();
+        }
+        // The enclosing reference can call the function directly.
+        // Keep the head, every actual argument and the entire context.
+        // This also works when that function matches on a constructor.
+        slots.push(Apply(reference, args.clone()));
         if bind_with(Reduction::Conversion, &context, &slots, &mut fuel)? == *expected {
             return Ok(Some((entry, reference, context, args)));
         }
@@ -706,4 +716,62 @@ fn front_at(ir: &Program, value: &Value, fuel: &mut usize, depth: u8) -> Checked
     let arm = arms.get(*tag).ok_or("missing constructor equation")?;
     let next = bind_with(Reduction::Conversion, arm, &slots, fuel)?;
     expose_at(ir, next, fuel, 64, true).map(Some)
+}
+
+// Find a whole call under an unresolved test. The callee is only a
+// candidate. Its replacement has to recover the *entire* other side by
+// conversion, including the guards, the other arm and every operand.
+pub(in crate::proof::structural) fn guarded_site(
+    ir: &Program,
+    target: usize,
+    spec: usize,
+    hints: impl FnOnce(&BTreeSet<usize>) -> Vec<(usize, usize)>,
+) -> Checked<Option<(usize, usize, Value, Vec<Value>)>> {
+    let mut fuel = NORMALIZATION;
+    let n = ir.functions[target].inputs.len();
+    let slots: Vec<_> = (0..n).map(Slot).collect();
+    let current = expose(ir, Apply(target, slots.clone()), &mut fuel, DEPTH)?;
+    let Branch(..) = current else { return Ok(None) };
+    let mut callees_in_body = BTreeSet::new();
+    callees(&current, &mut callees_in_body);
+    let candidates = hints(&callees_in_body);
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+    let rhs = reduce_with(
+        Reduction::Conversion,
+        ir,
+        Apply(spec, slots.clone()),
+        None,
+        DEPTH,
+        &mut fuel,
+    )?;
+    let mut pending = vec![&current];
+    while let Some(value) = pending.pop() {
+        spend(&mut fuel, 1)?;
+        match value {
+            Branch(_, _, a, b) => pending.extend([a.as_ref(), b.as_ref()]),
+            Construct(_, _, xs) => pending.extend(xs),
+            Apply(i, args) => {
+                pending.extend(args);
+                for &(f, g) in &candidates {
+                    if *i != f {
+                        continue;
+                    }
+                    spend(&mut fuel, size(&current))?;
+                    let mut context = current.clone();
+                    prefix::abstract_value(&mut context, value, n, &mut fuel)?;
+                    let mut actual = slots.clone();
+                    actual.push(Apply(g, args.clone()));
+                    let term = bind_with(Reduction::Conversion, &context, &actual, &mut fuel)?;
+                    if reduce_with(Reduction::Conversion, ir, term, None, DEPTH, &mut fuel)? == rhs
+                    {
+                        return Ok(Some((f, g, context, args.clone())));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(None)
 }

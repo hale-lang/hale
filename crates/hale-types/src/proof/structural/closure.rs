@@ -1432,6 +1432,13 @@ impl<'a> Plan<'a> {
                 exhausted.get_or_insert(budget);
                 None
             })
+            .or_else(|| {
+                self.guarded_call(batch, target, spec, order, &mut work)
+                    .unwrap_or_else(|budget| {
+                        exhausted.get_or_insert(budget);
+                        None
+                    })
+            })
     }
 
     fn in_scope(

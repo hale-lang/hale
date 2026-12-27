@@ -661,7 +661,12 @@ fn guard_words<'a>(mut x: &'a Value, mut y: &'a Value) -> Option<(&'a Value, &'a
 }
 
 // Unlike suffix abstraction, include arithmetic operands and tests.
-fn abstract_value(v: &mut Value, from: &Value, hole: usize, fuel: &mut usize) -> Checked<()> {
+pub(super) fn abstract_value(
+    v: &mut Value,
+    from: &Value,
+    hole: usize,
+    fuel: &mut usize,
+) -> Checked<()> {
     spend(fuel, 1)?;
     if v == from {
         *v = Slot(hole);

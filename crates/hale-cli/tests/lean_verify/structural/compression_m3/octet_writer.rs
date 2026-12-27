@@ -725,3 +725,58 @@ claims { invoice: require refines(all visible, summary); }
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+fn bounded_writer(dir: &Path) -> String {
+    supplied_runs(dir);
+    fs::read_to_string(repo().join("tests/lean/verification/bounded_writer.hl")).unwrap()
+}
+
+#[test]
+fn bounded_writer_keeps_the_split_symbol_header_and_supplied_trailer() {
+    let dir = scratch("m3-bounded-writer");
+    let src = bounded_writer(&dir);
+    let m = project(&dir, &src, true, 62, &(0..62).collect::<Vec<_>>());
+    for (i, argument) in [4, 2, 2, 2, 1, 1, 1, 1].into_iter().enumerate() {
+        assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+            b["ordinal"] == i && b["argument"] == argument && b["word_fit"].is_object()
+        }));
+    }
+    // The two callers never invoke this intermediate directly.
+    // Their nested equalities still need its definition in their own scope.
+    let projections = m["structural_projections"].as_array().unwrap();
+    for (i, reference) in [(4, "plain"), (5, "asBits"), (6, "plain"), (7, "asBits")] {
+        let p = projections.iter().find(|p| p["ordinal"] == i).unwrap();
+        assert!(p["functions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["name"] == reference));
+    }
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_different_trailer_seed_refutes_only_the_header_and_caller() {
+    let dir = scratch("m3-writer-seed");
+    let src = bounded_writer(&dir);
+    let changed = src.replace("adler(rawRuns(xs), 1, 0)", "adler(rawRuns(xs), 2, 0)");
+    assert_ne!(changed, src);
+    let proved = (0..4).chain(8..62).collect::<Vec<_>>();
+    let m = project(&dir, &changed, true, 62, &proved);
+    for claim in m["not_emitted"].as_array().unwrap() {
+        assert_eq!(claim["verdict"], "violated");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_wrong_spill_threshold_keeps_the_independent_encoder_laws() {
+    let dir = scratch("m3-writer-spill");
+    let src = bounded_writer(&dir);
+    let changed = src.replace("if n >= 3 {", "if n >= 4 {");
+    assert_ne!(changed, src);
+    project(&dir, &changed, true, 62, &(8..62).collect::<Vec<_>>());
+    fs::remove_dir_all(dir).unwrap();
+}

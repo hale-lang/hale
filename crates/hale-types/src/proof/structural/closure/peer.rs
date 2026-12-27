@@ -187,6 +187,75 @@ impl<'a> Plan<'a> {
         Ok(Some(proof))
     }
 
+    // Try an independently proved call under a conditional result.
+    // A forwarding comparison can use the ordinary two-step search,
+    // but neither lookup is allowed to request this pass recursively.
+    pub(super) fn guarded_call(
+        &self,
+        batch: &Evaluation<'a, '_>,
+        target: usize,
+        spec: usize,
+        order: &mut Vec<usize>,
+        work: &mut PeerSearch,
+    ) -> Result<Option<Derivation>, ProofBudget> {
+        let ir = self.selection.ir;
+        let mut exhausted = None;
+        let site = reduce::rewrite::guarded_site(ir, target, spec, |heads| {
+            let mut pairs = self.matching(batch, |f, g| {
+                heads.contains(&f)
+                    && f != g
+                    && ![target, spec].contains(&f)
+                    && ![target, spec].contains(&g)
+                    && ir.functions[f].result == ir.functions[target].result
+            });
+            if pairs.len() > MAX_PAIRS {
+                exhausted = Some(limit("closure_pairs", MAX_PAIRS, pairs.len()));
+                pairs.truncate(MAX_PAIRS);
+            }
+            pairs
+        });
+        let (entry, reference, context, args) = match site {
+            Ok(Some(found)) => found,
+            Ok(None) => return exhausted.map_or(Ok(None), Err),
+            Err(error) => return error.budget().or(exhausted).map_or(Ok(None), Err),
+        };
+        let mut deps = order.clone();
+        let mut checked = |r: Result<Option<_>, _>| {
+            r.unwrap_or_else(|b| {
+                exhausted.get_or_insert(b);
+                None
+            })
+        };
+        let proof =
+            checked(self.lookup(Some(batch), entry, reference, &mut deps, work)).or_else(|| {
+                // Unlike a top-level comparison the named reference
+                // can be absent from both original call graphs. Its
+                // declaration and all of its callees must replay too.
+                include_root(ir, reference, &mut deps)?;
+                checked(self.after_call(batch, entry, reference, &mut deps, work))
+            });
+        let Some(proof) = proof else {
+            return exhausted.map_or(Ok(None), Err);
+        };
+        let d = Derivation::Rewrite {
+            steps: vec![Rewrite {
+                entry,
+                reference,
+                args,
+                context,
+                reverse: false,
+                proof: RewriteProof::Universal(proof),
+            }],
+            through_cases: false,
+        };
+        let used = 1 + d.extra_inductions();
+        if used > MAX_USES {
+            return Err(limit("closure_replay_uses", MAX_USES, used));
+        }
+        *order = deps;
+        Ok(Some(d))
+    }
+
     // Replace a complete forwarding call and then one expression
     // inside its result. Check both equations without making the
     // intermediate result or the caller available as a premise.

@@ -3175,6 +3175,18 @@ before the checksum is checked. These are source comparisons. A
 physical output buffer still needs the target adapter and ownership
 checks.
 
+The capacity in `bounded_writer.hl` counts encoded octets. The worker
+starts with arbitrary symbols, pending bits, word, trailer and room.
+It compares the complete result with limiting the packed bytes and
+trailer. On a two-octet emission it consumes one slot and checks
+the remaining room before the second octet. At the end it limits the
+final octets and trailer together. The outer comparisons include both
+header octets, the checksum over the expanded input and the coalescer.
+They cover the same supported batches as `packed_matches.hl`. Each
+result is a sequence of bytes with an `End` or `Full` terminal. The
+capacity is the unsigned interpretation of the room word. Physical
+allocation, publication and ownership require separate evidence.
+
 A recursive word observation can also expose the effect of a builder
 on an arbitrary existing sequence. For a comparison of
 `observe(build(xs, args))` with `observe(xs) + cost(args)`, discovery
@@ -4848,6 +4860,24 @@ Neither can rely on the caller as an assumption. The usual candidate,
 expansion and replay limits apply. Lean checks both equalities and
 their endpoints by congruence and transitivity. This step creates no
 source declaration or worklist fact.
+
+The inner comparison may also finish at the named reference
+applied to its complete argument vector. A final opt-in attempt can
+reuse an unconditional comparison inside a conditional result. It
+opens forwarding definitions, retains the test and both branches in
+the context, and checks the full result after substitution by
+definitional reduction. No assumption about the guard is available
+to the callee. The proof includes the intermediate reference and its
+dependencies even when neither original function invokes it directly.
+This attempt cannot request another guarded substitution.
+
+For a constructor result that exhausted structural normalization,
+opt-in induction can leave pure word functions on word arguments
+unexpanded. Applications compare by function identity and reduced
+operands. A matching initial state can be generalized only if the
+inductive step proves the same equation for every constructor.
+The original functions remain in the replayed program. The
+normalization allowance for this attempt is unchanged.
 
 Lean's runtime permits 244 constructor tags with fields in one inductive
 type. For a larger union of functions the emitter groups requests into
