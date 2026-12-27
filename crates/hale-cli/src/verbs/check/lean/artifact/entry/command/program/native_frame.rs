@@ -471,6 +471,7 @@ theorem {theorem} : HaleNative.Frame.agrees frame_{n}_linked frame_{n}_defs
                 "symbol": r.symbol,
                 "theorem": theorem,
                 "routine": {"symbol": r.symbol, "address": r.window.address,
+                    "offset": r.window.offset,
                     "size": r.window.bytes.len(),
                     "data": data.iter().map(|(a, d)| json!([a, d.len()])).collect::<Vec<_>>()},
                 "linked": linked_row,

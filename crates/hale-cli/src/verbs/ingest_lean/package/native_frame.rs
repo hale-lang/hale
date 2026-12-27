@@ -285,7 +285,7 @@ pub(super) fn input(m: &Value, bytes: &[u8]) -> Result<Option<String>, String> {
         let r = field(row, "routine")?;
         let symbol = r["symbol"].as_str().ok_or("missing caller symbol")?;
         let w = native_window::window_size(spec, bytes, symbol, false, CODE)?;
-        if r["address"] != w.address || r["size"] != w.bytes.len() {
+        if r["address"] != w.address || r["offset"] != w.offset || r["size"] != w.bytes.len() {
             return Err("linked caller window does not match the manifest".into());
         }
         if seen.insert(w.address) {
