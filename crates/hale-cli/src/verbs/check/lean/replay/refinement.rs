@@ -64,6 +64,15 @@ pub(in crate::verbs::check::lean) fn term_has_if(t: &Term) -> bool {
 /// For a finite window the kernel must also unify the independently
 /// substituted bodies with the exact requested equality.
 pub(super) fn bit_equality(inputs: usize, x: &Term, y: &Term) -> Option<String> {
+    bit_equality_with(inputs, x, y, |_| "(by decide +kernel)".to_owned())
+}
+
+pub(super) fn bit_equality_with(
+    inputs: usize,
+    x: &Term,
+    y: &Term,
+    table: impl FnOnce(&hale_types::proof::bits::Window) -> String,
+) -> Option<String> {
     use hale_types::proof::bits;
     if bits::agrees(x, y) {
         return Some(format!(
@@ -73,8 +82,12 @@ pub(super) fn bit_equality(inputs: usize, x: &Term, y: &Term) -> Option<String> 
     }
     let w = bits::window(x, y)?;
     Some(format!(
-        "@HaleIR.Bits.masked {inputs} {} ({} : BitVec 64) {} {} (by decide +kernel)",
-        word(&w.source), w.mask, word(&w.left), word(&w.right)
+        "@HaleIR.Bits.masked {inputs} {} ({} : BitVec 64) {} {} {}",
+        word(&w.source),
+        w.mask,
+        word(&w.left),
+        word(&w.right),
+        table(&w)
     ))
 }
 

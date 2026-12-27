@@ -308,39 +308,73 @@ fn only_typed_structural_pairs_spend_the_same_selection_in_either_order() {
             )
             .unwrap();
             let (code, out, err) = run(&["verify", "main.hl", "--lean-derive", "--json"], &dir);
-            if ty != "Feed" {
-                assert_eq!(code, 0, "{out} {err}");
-                if ty == "Ignored" {
-                    let path = dir.join("main.hl");
-                    let input = fs::read_to_string(&path).unwrap();
-                    let changed = input.replace("join(oldLog, large(xs))", "join(xs, large(xs))");
-                    assert_ne!(input, changed);
-                    fs::write(path, changed).unwrap();
-                    let (code, out, err) =
-                        run(&["verify", "main.hl", "--lean-derive", "--json"], &dir);
-                    assert_eq!(code, 1, "{out} {err}");
-                    assert!(
-                        out.contains("retain") && !out.contains("closure_pairs"),
-                        "{out}"
-                    );
-                }
+            assert_eq!(code, 0, "{out} {err}");
+            if ty == "Int" {
                 continue;
             }
-            assert_eq!(code, 1, "{out} {err}");
-            let rows: Vec<Value> = out
-                .lines()
-                .map(|l| serde_json::from_str(l).unwrap())
-                .collect();
-            assert_eq!(rows.len(), 2, "{out} {err}");
-            for law in rows {
-                let proof = &law["proof"];
-                assert_eq!(proof["kind"], "exhausted", "{law}");
-                let cap = &proof["budgets"][0];
-                assert_eq!(cap["name"], "closure_pairs");
-                assert_eq!(cap["configured"], 32);
-                assert_eq!(cap["consumed"], 32);
-                assert_eq!(cap["requested"], 33);
+            let path = dir.join("main.hl");
+            let input = fs::read_to_string(&path).unwrap();
+            if ty == "Feed" {
+                // The first selection is full, but both formats still
+                // have independent comparisons to the same readings.
+                let proof = check(&dir, &input);
+                assert!(proof.contains("Eq.symm"));
+                assert_eq!(manifest(&dir)["term_proofs"], json!([0, 1, 2, 3, 4]));
             }
+            let changed = input.replace("join(oldLog, large(xs))", "join(xs, large(xs))");
+            assert_ne!(input, changed);
+            fs::write(path, changed).unwrap();
+            let (code, out, err) = run(&["verify", "main.hl", "--lean-derive", "--json"], &dir);
+            assert_eq!(code, 1, "{out} {err}");
+            assert!(
+                out.contains("retain") && !out.contains("closure_pairs"),
+                "{out}"
+            );
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn competing_results_of_the_same_producer_exhaust_both_orders() {
+    use std::fmt::Write;
+    let dir = scratch("packet-results");
+    let packet = example();
+    let (before, rest) = packet.split_once("claims {\n").unwrap();
+    let (rows, after) = rest.split_once("}\n").unwrap();
+    // Fill the narrowed selection too. Each candidate really does
+    // compare small to another result, but none relates it to large.
+    let mut src = String::new();
+    let mut extra = String::new();
+    for i in 0..34 {
+        writeln!(src, "fn aaa{i}(x: Feed) -> Feed {{ return small(x); }}").unwrap();
+        writeln!(extra, "    link{i}: require refines(all compact, aaa{i});").unwrap();
+    }
+    for (first, laws) in [
+        (34, format!("{extra}{rows}")),
+        (0, format!("{rows}{extra}")),
+    ] {
+        fs::write(
+            dir.join("main.hl"),
+            format!("{src}{before}claims {{\n{laws}}}\n{after}"),
+        )
+        .unwrap();
+        let (code, out, err) = run(&["verify", "main.hl", "--lean-derive", "--json"], &dir);
+        assert_eq!(code, 1, "{out} {err}");
+        let rows: Vec<Value> = out
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 2, "{out} {err}");
+        for (i, law) in rows.iter().enumerate() {
+            let proof = &law["proof"];
+            assert_eq!(proof["ordinal"], first + i, "{law}");
+            assert_eq!(proof["kind"], "exhausted", "{law}");
+            let cap = &proof["budgets"][0];
+            assert_eq!(cap["name"], "closure_pairs");
+            assert_eq!(cap["configured"], 32);
+            assert_eq!(cap["consumed"], 32);
+            assert_eq!(cap["requested"], 33);
         }
     }
     fs::remove_dir_all(dir).unwrap();

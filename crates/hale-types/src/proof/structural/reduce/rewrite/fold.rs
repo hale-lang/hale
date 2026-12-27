@@ -1,5 +1,6 @@
 //! Rewrite inside a constructor case before applying the tail hypothesis.
-//! A candidate helper must itself pass direct induction with no hints.
+//! Helpers carry their own induction. A nested map can use a second
+//! fold, whose helper must pass induction without another fold.
 use super::*;
 
 fn inputs(ir: &Program, f: usize) -> Option<usize> {
@@ -48,7 +49,7 @@ pub(super) fn search(
     order: &mut Vec<usize>,
     hints: &[(usize, usize)],
 ) -> Option<Derivation> {
-    attempt(ir, target, spec, order, hints, false, None)
+    attempt(ir, target, spec, order, hints, Mode::Single, None)
 }
 
 pub(super) fn prefixes(
@@ -61,7 +62,7 @@ pub(super) fn prefixes(
     if ir.functions[target].inputs.len() != 1 {
         return None;
     }
-    attempt(ir, target, spec, order, hints, true, None)
+    attempt(ir, target, spec, order, hints, Mode::Grouped, None)
 }
 
 // Never expose a proof about a projected register as an equation on
@@ -74,8 +75,15 @@ pub(super) fn restricted(
     hints: &[(usize, usize)],
     hypothesis: Lemma,
 ) -> Option<RewriteProof> {
-    let Derivation::FoldSteps { steps, outer } =
-        attempt(ir, target, spec, order, hints, false, Some(hypothesis))?
+    let Derivation::FoldSteps { steps, outer } = attempt(
+        ir,
+        target,
+        spec,
+        order,
+        hints,
+        Mode::Single,
+        Some(hypothesis),
+    )?
     else {
         return None;
     };
@@ -85,16 +93,34 @@ pub(super) fn restricted(
     })
 }
 
+pub(super) fn nested(
+    ir: &Program,
+    target: usize,
+    spec: usize,
+    order: &mut Vec<usize>,
+    hints: &[(usize, usize)],
+) -> Option<Derivation> {
+    attempt(ir, target, spec, order, hints, Mode::Nested, None)
+}
+
+#[derive(PartialEq)]
+enum Mode {
+    Single,
+    Grouped,
+    Nested,
+}
+
 fn attempt(
     ir: &Program,
     target: usize,
     spec: usize,
     order: &mut Vec<usize>,
     hints: &[(usize, usize)],
-    grouped: bool,
+    mode: Mode,
     hypothesis: Option<Lemma>,
 ) -> Option<Derivation> {
     let family = inputs(ir, target)?;
+    let grouped = mode == Mode::Grouped;
     let mut fuel = 131072;
     let scoped = hypothesis.is_some();
     let mut outer = match hypothesis {
@@ -157,6 +183,9 @@ fn attempt(
         };
         let under_case = !heads.contains(head);
         if (under_case && !in_cases.contains(head)) || helper.left == helper.right {
+            continue;
+        }
+        if mode == Mode::Nested && !(under_case && moves_input(ir, &helper)) {
             continue;
         }
         attempts += 1;
@@ -268,6 +297,14 @@ fn attempt(
                 helper.right.clone(),
                 Derivation::Direct(helper),
             )
+        } else if mode == Mode::Nested {
+            // Search one level down with ordinary induction only.
+            let Some(proof @ Derivation::Fold { .. }) =
+                search(ir, entry, reference, &mut deps, hints)
+            else {
+                continue;
+            };
+            (helper.left, helper.right, proof)
         } else {
             let Some(plan) = reachable::discover(ir, entry, reference) else {
                 continue;
@@ -291,6 +328,24 @@ fn attempt(
         });
     }
     None
+}
+
+// Only a strict input map moves past the consumer. Its output
+// map must not call back into the consumer or reinstate the pattern.
+fn moves_input(ir: &Program, lemma: &Lemma) -> bool {
+    let (Apply(f, xs), Apply(g, ys)) = (&lemma.left, &lemma.right) else {
+        return false;
+    };
+    let ([Apply(h, inner), tail @ ..], [Apply(other, args)]) = (xs.as_slice(), ys.as_slice())
+    else {
+        return false;
+    };
+    f == other
+        && inner == &[Slot(0)]
+        && args.first() == Some(&Slot(0))
+        && args[1..] == *tail
+        && !reachable_callees(ir, &Apply(*g, vec![])).contains(f)
+        && !reachable_callees(ir, &Apply(*f, vec![])).contains(h)
 }
 
 const MAX_FOLD_STEPS: usize = 4;
@@ -368,6 +423,57 @@ fn rewrite_subterms(
         }
     }
     Ok(rewritten)
+}
+
+// When the caller tests the result of a recursive predicate, a
+// constructor can uncover a conditional inside that test. Lift it in
+// both discovery and replay, even when no helper equation is needed.
+pub(super) fn lifted(ir: &Program, target: usize, spec: usize) -> Option<Derivation> {
+    let family = inputs(ir, target)?;
+    let mut fuel = NORMALIZATION;
+    let mut outer = normal(ir, target, spec, &mut fuel).ok()?;
+    if ![&outer.left, &outer.right]
+        .iter()
+        .any(|v| matches!(v, Branch(Compare::Eq, t, ..) if matches!(t[0], Apply(..))))
+    {
+        return None;
+    }
+    let mut used = false;
+    let open = induct_steps(
+        ir,
+        family,
+        &mut outer,
+        &mut fuel,
+        |left, right, hyp, fuel| {
+            used |= lift_tests(ir, left, right, hyp, fuel)?;
+            Ok(())
+        },
+    )
+    .ok()?;
+    (used && open.is_none() && outer.bits.is_empty() && outer.guarded.is_empty()).then(|| {
+        Derivation::FoldSteps {
+            steps: Vec::new(),
+            outer: Box::new(outer),
+        }
+    })
+}
+
+fn lift_tests(
+    ir: &Program,
+    left: &mut Value,
+    right: &mut Value,
+    hyp: &Hypothesis<'_>,
+    fuel: &mut usize,
+) -> Checked<bool> {
+    let mut used = false;
+    for side in [left, right] {
+        let next = lift_eq_branch(side, fuel)?;
+        if next != *side {
+            *side = reduce_with(Reduction::Induction, ir, next, Some(hyp), DEPTH, fuel)?;
+            used = true;
+        }
+    }
+    Ok(used)
 }
 
 fn lift_eq_branch(v: &Value, fuel: &mut usize) -> Checked<Value> {
@@ -701,28 +807,7 @@ pub(super) fn multi(
                             applied_cand = true;
                         }
                     }
-                    let lifted_l = lift_eq_branch(left, fuel)?;
-                    if &lifted_l != left {
-                        *left = reduce_with(
-                            Reduction::Induction,
-                            ir,
-                            lifted_l,
-                            Some(hyp),
-                            DEPTH,
-                            fuel,
-                        )?;
-                    }
-                    let lifted_r = lift_eq_branch(right, fuel)?;
-                    if &lifted_r != right {
-                        *right = reduce_with(
-                            Reduction::Induction,
-                            ir,
-                            lifted_r,
-                            Some(hyp),
-                            DEPTH,
-                            fuel,
-                        )?;
-                    }
+                    lift_tests(ir, left, right, hyp, fuel)?;
                     Ok(())
                 },
             )

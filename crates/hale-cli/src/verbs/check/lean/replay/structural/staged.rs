@@ -58,9 +58,13 @@ pub(super) fn emit(
         write!(arms, "  | c{tag}{pattern}{call} => ").unwrap();
         for step in &arm.steps {
             let id = format!("stage_{i}_{}", step.lemma);
+            let actual = match &step.arguments {
+                Some(slots) => slots.iter().map(|k| format!(" x{k}")).collect::<String>(),
+                None => pattern.clone(),
+            };
             let next = match &step.actual {
-                Some([a, b]) => format!(" ({id}{pattern} {} {}{call})", term(a), term(b)),
-                None => format!(" {id}{pattern}"),
+                Some([a, b]) => format!(" ({id}{actual} {} {}{call})", term(a), term(b)),
+                None => format!(" {id}{actual}"),
             };
             call = next;
             if !emitted.insert(step.lemma) {

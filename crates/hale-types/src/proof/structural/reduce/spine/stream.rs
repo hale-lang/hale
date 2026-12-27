@@ -12,10 +12,21 @@ pub struct StreamArm {
     pub update: Option<Vec<Value>>,
 }
 
+/// A strict pass on the caller's history precedes the worker.
+/// Each subsequent prepend uses a different, guarded pass.
+pub struct Trimmed {
+    pub prepare: RegisterPass,
+    pub control: usize,
+    pub prepend: Prepend,
+}
+
 pub struct Stream {
+    pub trimmed: Option<Trimmed>,
     pub worker: usize,
     pub state: usize,
-    pub empty: usize,
+    /// None means the caller supplies history in its third argument.
+    /// A retained preparation pass may transform it before the first read.
+    pub empty: Option<usize>,
     pub update: usize,
     pub query: Scalar,
     pub helper: Option<usize>,
@@ -31,6 +42,7 @@ struct Projection<'p> {
     update: Option<usize>,
     query: Option<usize>,
     helper: Option<usize>,
+    controls: usize,
     calls: Calls,
     helpers: BTreeSet<usize>,
     masks: BTreeSet<u64>,
@@ -158,7 +170,7 @@ impl Projection<'_> {
                 .update
                 .replace(*update)
                 .is_some_and(|old| old != *update)
-            || controls.len() != usize::from(self.helper.is_some())
+            || controls.len() != self.controls
             || *state != 2
             || args.len() != self.p.functions[*worker].inputs.len()
         {
@@ -201,12 +213,12 @@ impl StateGuard {
         }
         let update = *self.updates.first()?;
         self.prepend(p, update)?;
-        let flow = Stream::discover(p, member, Some(helper))?;
+        let flow = Stream::discover(p, member, Some(helper), 1)?;
         (flow.worker == self.worker
             && flow.update == update
             && flow.state == self.family
-            && flow.empty == self.empty)
-            .then_some(flow)
+            && flow.empty == Some(self.empty))
+        .then_some(flow)
     }
 }
 
@@ -214,7 +226,7 @@ impl Stream {
     /// A direct prepend keeps the entire old history, so it needs
     /// neither a reset invariant nor an auxiliary arithmetic entry.
     pub fn direct(p: &Program, member: usize) -> Option<Self> {
-        let flow = Self::discover(p, member, None)?;
+        let flow = Self::discover(p, member, None, 0)?;
         flow.direct_head(p)?;
         Some(flow)
     }
@@ -241,59 +253,129 @@ impl Stream {
         Some((*tag, head))
     }
 
-    fn discover(p: &Program, member: usize, helper: Option<usize>) -> Option<Self> {
+    /// The wrapper prepares only the history. Every word has the
+    /// same source slot in the wrapper and in the recursive worker.
+    pub fn trimmed(p: &Program, member: usize) -> Option<Self> {
         let f = p.functions.get(member)?;
-        let [Sort::Data(input), words @ ..] = f.inputs.as_slice() else {
-            return None;
-        };
         let Ok(Equations::Return(Apply(worker, args))) = &f.equations else {
             return None;
         };
         let g = p.functions.get(*worker)?;
+        let Apply(first, xs) = args.get(2)? else {
+            return None;
+        };
+        let [Slot(2), Slot(control)] = xs.as_slice() else {
+            return None;
+        };
+        if f.inputs != g.inputs
+            || f.result != g.result
+            || args.len() != f.inputs.len()
+            || *control < 3
+            || f.inputs.get(*control) != Some(&Sort::Word)
+            || args
+                .iter()
+                .enumerate()
+                .any(|(i, v)| i != 2 && v != &Slot(i))
+            || !matches!(g.equations, Ok(Equations::Cases(_)))
+        {
+            return None;
+        }
+        let mut flow = Self::discover(p, *worker, None, 1)?;
+        let state = Sort::Data(flow.state);
+        let prior = p.functions.get(*first)?;
+        if prior.inputs != [state, Sort::Word]
+            || prior.result != state
+            || flow
+                .arms
+                .iter()
+                .filter_map(|arm| arm.update.as_ref())
+                .any(|args| args.get(1) != Some(&Slot(*control)))
+        {
+            return None;
+        }
+        let Ok(Equations::Return(Branch(_, _, reset, _))) =
+            &p.functions.get(flow.update)?.equations
+        else {
+            return None;
+        };
+        let Construct(_, empty, _) = &**reset else {
+            return None;
+        };
+        let prepend = Prepend::guarded(p, flow.update, flow.state, *empty, 0)?;
+        let prepare = register_pass(p, *first)?;
+        flow.trimmed = Some(Trimmed {
+            prepare,
+            control: *control,
+            prepend,
+        });
+        Some(flow)
+    }
+
+    fn discover(
+        p: &Program,
+        member: usize,
+        helper: Option<usize>,
+        controls: usize,
+    ) -> Option<Self> {
+        let f = p.functions.get(member)?;
+        let (worker, empty, initial) = match f.equations.as_ref().ok()? {
+            Equations::Cases(_) if helper.is_none() => (member, None, vec![]),
+            Equations::Return(Apply(worker, args)) => {
+                let [Sort::Data(_), words @ ..] = f.inputs.as_slice() else {
+                    return None;
+                };
+                let g = p.functions.get(*worker)?;
+                let Construct(state, empty, fields) = args.get(2)? else {
+                    return None;
+                };
+                if !fields.is_empty()
+                    || g.inputs.get(2)? != &Sort::Data(*state)
+                    || g.inputs.first()? != f.inputs.first()?
+                    || f.result != g.result
+                    || words.is_empty()
+                    || words.iter().any(|s| *s != Sort::Word)
+                    || args.len() != g.inputs.len()
+                    || args.first() != Some(&Slot(0))
+                    || args.get(1) != Some(&Slot(1))
+                {
+                    return None;
+                }
+                for slot in 2..f.inputs.len() {
+                    if args.get(slot + 1) != Some(&Slot(slot)) {
+                        return None;
+                    }
+                }
+                let initial = args
+                    .get(f.inputs.len() + 1..)?
+                    .iter()
+                    .map(|x| if let Lit(k) = x { Some(*k) } else { None })
+                    .collect::<Option<Vec<_>>>()?;
+                (*worker, Some(*empty), initial)
+            }
+            _ => return None,
+        };
+        let g = p.functions.get(worker)?;
+        let [Sort::Data(input), Sort::Word, Sort::Data(state), rest @ ..] = g.inputs.as_slice()
+        else {
+            return None;
+        };
         let Sort::Data(output) = g.result else {
             return None;
         };
         let Ok(Equations::Cases(cases)) = &g.equations else {
             return None;
         };
-        let Construct(state, empty, fields) = args.get(2)? else {
-            return None;
-        };
-        if !fields.is_empty()
-            || !linear(p, output)
-            || g.inputs.get(2)? != &Sort::Data(*state)
-            || g.inputs
-                .iter()
-                .enumerate()
-                .skip(1)
-                .any(|(i, t)| i != 2 && *t != Sort::Word)
-            || g.inputs.first()? != &Sort::Data(*input)
-            || f.result != g.result
-            || words.is_empty()
-            || words.iter().any(|s| *s != Sort::Word)
-            || args.len() != g.inputs.len()
-            || !(3..=31).contains(&args.len())
-            || args.first() != Some(&Slot(0))
-            || args.get(1) != Some(&Slot(1))
-        {
+        let arity = g.inputs.len();
+        if !linear(p, output) || arity > 31 || rest.iter().any(|s| *s != Sort::Word) {
             return None;
         }
-        for slot in 2..f.inputs.len() {
-            if args.get(slot + 1) != Some(&Slot(slot)) {
-                return None;
-            }
-        }
-        let initial = args
-            .get(f.inputs.len() + 1..)?
-            .iter()
-            .map(|x| if let Lit(k) = x { Some(*k) } else { None })
-            .collect::<Option<Vec<_>>>()?;
         let mut plan = Projection {
             p,
-            worker: *worker,
+            worker,
             update: None,
             helper,
             query: None,
+            controls,
             calls: Calls::default(),
             fuel: NORMALIZATION,
             helpers: BTreeSet::new(),
@@ -308,7 +390,8 @@ impl Stream {
             let tail = match fields.as_slice() {
                 [] => None,
                 [Sort::Data(j)] if j != input && linear(p, *j) => None,
-                [Sort::Word, Sort::Data(j)] if j == input => Some(args.len() + 1),
+                [Sort::Data(j)] if j == input => Some(arity),
+                [Sort::Word, Sort::Data(j)] if j == input => Some(arity + 1),
                 _ => return None,
             };
             let step = plan.step(rhs, tail, DEPTH)?;
@@ -327,14 +410,15 @@ impl Stream {
         if helper.is_some() && !arms.iter().any(|a| a.helper.is_some()) {
             return None;
         }
-        let query = accumulator::scalar(p, *worker, plan.query?)?;
+        let query = accumulator::scalar(p, worker, plan.query?)?;
         if query.state != *state {
             return None;
         }
         Some(Stream {
-            worker: *worker,
+            trimmed: None,
+            worker,
             state: *state,
-            empty: *empty,
+            empty,
             update: plan.update?,
             query,
             helper,

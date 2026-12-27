@@ -96,6 +96,45 @@ pub(super) fn check(
         .map(|v| Ok(format!("`{src}.f{}", index(v)?)))
         .collect::<Result<Vec<_>, String>>()?;
     let pair = format!("{ns}.Pair");
+    let invocation = if frame.get("parser_call").is_some() {
+        let invoke = format!("{ns}.Invocation.run");
+        if !dep(root, &invoke) || !dep(&invoke, "HaleWasm.Heap.Spine.ParserCall.reaches") {
+            return Err(fail());
+        }
+        let symbol_of = |i: u64| -> Result<String, String> {
+            let f = functions
+                .iter()
+                .find(|v| v["index"] == i)
+                .ok_or_else(fail)?;
+            Ok(lean_list(theorem(f, "name")?.as_bytes()))
+        };
+        let mut source_path = Vec::new();
+        let mut linked_path = Vec::new();
+        for step in rows(frame, "parser_call")? {
+            let id = index(&step["function"])?;
+            let words = rows(step, "words")?
+                .iter()
+                .map(|v| v.as_i64().map(|n| n as u64).ok_or_else(fail))
+                .collect::<Result<Vec<_>, _>>()?;
+            let args = lean_list(&words);
+            source_path.push(format!("(`{src}.f{id}, {args})"));
+            linked_path.push(format!("({}, {args})", symbol_of(id)?));
+        }
+        writeln!(
+            tests,
+            "
+example : {ns}.Invocation.site = ⟨{}, {}, {}⟩ := rfl
+example : HaleWasm.Heap.Spine.ParserCall.Reaches artifactBytes {pair}.entry
+    {ns}.Invocation.site := {invoke}",
+            symbol_of(caller)?,
+            lean_list(&linked_path),
+            symbol_of(join)?
+        )
+        .unwrap();
+        format!("(some (`{invoke}, {}))", lean_list(&source_path))
+    } else {
+        "none".into()
+    };
     let pass = if let Some(stage) = prepared.get("stage") {
         let i = index(&stage["worker"])?;
         let inspect = format!("{ns}.inspect");
@@ -110,6 +149,63 @@ pub(super) fn check(
     } else {
         "none".into()
     };
+    let first = if let Some(step) = frame.get("initial_step") {
+        let i = index(step)?;
+        let [start, _] = rows(frame, "parser_call")? else {
+            return Err(fail());
+        };
+        let initial = format!("{ns}.Initial");
+        let proof = format!("{initial}.run");
+        let words = initial_words(rows(start, "words")?)?;
+        if start["function"] != i
+            || words.len() != 2
+            || frame.get("selector").is_none()
+            || !dep(root, &proof)
+        {
+            return Err(fail());
+        }
+        let worker = functions
+            .iter()
+            .find(|f| f["index"] == i)
+            .ok_or_else(fail)?;
+        let name = theorem(worker, "name")?;
+        writeln!(
+            tests,
+            "
+example : {initial}.symbol = {} := rfl
+example : ∀ x, HaleWasm.Heap.Spine.Preparation.First artifactBytes {ns}.Selector.entry
+    {initial}.symbol {pair}.Input.image {ns}.Delivery.image {src}.source
+    {src}.Request.r{i} {src}.f{i} {} x := @{proof}",
+            lean_list(name.as_bytes()),
+            words.join(" ")
+        )
+        .unwrap();
+        let continuation = if frame.get("terminal_return").is_some() {
+            let run = format!("{initial}.onEnd");
+            if frame["terminal_return"] != run || !dep(root, &run) {
+                return Err(fail());
+            }
+            let args = words.join(" ");
+            writeln!(
+                tests,
+                "
+example : ∀ x, HaleWasm.Heap.Spine.Preparation.BeforeSecond ({pair}.Input.image x) →
+    HaleWasm.Heap.Spine.Preparation.Returns artifactBytes {ns}.Selector.entry {initial}.symbol
+      {args} ({pair}.Input.image x) ({ns}.Delivery.image ({src}.f{i} x {args})) := @{run}"
+            )
+            .unwrap();
+            format!("some `{run}")
+        } else {
+            "none".into()
+        };
+        format!("(some (`{proof}, {continuation}))")
+    } else {
+        "none".into()
+    };
+    let mut selection = "none".to_string();
+    if frame.get("selector").is_some() && frame.get("delivery_worker").is_none() {
+        return Err(fail());
+    }
     let delivery = if let Some(worker) = frame.get("delivery_worker") {
         let i = index(&worker["function"])?;
         let symbol = theorem(worker, "symbol")?;
@@ -129,6 +225,48 @@ pub(super) fn check(
             .iter()
             .map(|c| Ok(format!("`{gate}.Family{}.image", index(c)?)))
             .collect::<Result<Vec<_>, String>>()?;
+        if let Some(selector) = frame.get("selector") {
+            let id = index(&selector["function"])?;
+            let last = rows(frame, "parser_call")?.last().ok_or_else(fail)?;
+            let select = format!("{ns}.Selector");
+            let proof = format!("{select}.run");
+            let copy = format!("{root}_select_copy");
+            if last["function"] != id
+                || !rows(last, "words")?.is_empty()
+                || !dep(root, &proof)
+                || !dep(&proof, &copy)
+            {
+                return Err(fail());
+            }
+            let source = functions
+                .iter()
+                .find(|v| v["index"] == id)
+                .ok_or_else(fail)?;
+            let name = theorem(source, "name")?;
+            let copier = selector["copier"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(fail)?;
+            writeln!(
+                tests,
+                "
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkImage `{gate}.image `{select}.entry `HaleWasm.Heap.Spine.Entry.input {}
+  checkImage `{pair}.Input.image `{select}.entry `HaleWasm.Heap.Spine.Entry.output
+example : {select}.entry.name = {} := rfl
+example : {select}.entry.copier = {} := rfl
+example : {select}.entry.forwarded = 0 := rfl
+example : ∀ x, HaleWasm.Heap.Spine.Runs artifactBytes {select}.entry .copy
+    ({pair}.Input.image x) ({pair}.Input.image x) := @{copy}
+example : ∀ h, HaleWasm.Heap.Spine.Selects artifactBytes {select}.entry
+    ({gate}.image h) ({pair}.Input.image ({src}.f{id} h)) := @{proof}",
+                lean_list(&nested),
+                lean_list(name.as_bytes()),
+                lean_list(copier.as_bytes())
+            )
+            .unwrap();
+            selection = format!("(some (`{src}.f{id}, `{proof}))");
+        }
         writeln!(
             tests,
             "
@@ -181,7 +319,7 @@ example : ∀ x {args}, HaleWasm.Heap.Spine.Streams artifactBytes {reader}.frame
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkFrame `{root} `{src}.source `{src}.stream `{src}.f{caller} `{src}.Request.r{caller}
     `{src}.f{reference} `{src}.f{member} `{src}.Request.r{member} {} `{src}.f{producer}
-    `{src}.f{expand} `{src}.f{join} `{run} `{read} {pass} {delivery} {initialized}",
+    `{src}.f{expand} `{src}.f{join} `{run} `{read} {pass} {delivery} {first} {selection} {invocation} {initialized}",
     lean_list(&children),lean_list(symbol.as_bytes()),lean_list(copier.as_bytes()),lean_list(&words),lean_list(&remaining)).unwrap();
     Ok(())
 }

@@ -9,6 +9,7 @@
 mod wasm;
 pub(in super::super) mod spine;
 pub(in super::super) mod native_spine;
+pub(in super::super) mod native_frame;
 use super::{super::session, *};
 use crate::verbs::check::lean::{replay::structural_calls, structural_functions};
 use hale_model::proof::structural::{Function, Sort};
@@ -147,15 +148,15 @@ fn targets(w: &Window<'_>, arm: bool) -> BTreeSet<u64> {
 /// their types and assertions. The runtime's own are behind `services`
 /// or global, and are not followed.
 fn routines<'a>(
-    source: &Source<'_>,
+    proof: &Proof<'_>,
     target: TargetSpec,
     bytes: &'a [u8],
     file: &object::File<'_>,
     main: &Window<'a>,
     arm: bool,
 ) -> Result<Vec<Routine<'a>>, String> {
-    let program = source.proof.program;
-    let named = structural_functions(&source.proof)
+    let program = proof.program;
+    let named = structural_functions(proof)
         .into_iter()
         .map(|i| (program.functions[i].name.as_str(), i))
         .collect::<BTreeMap<_, _>>();
@@ -524,7 +525,7 @@ pub(in super::super) fn emit(
     let arm = target.arch == TargetArch::Aarch64;
     let file = object::File::parse(bytes).map_err(|e| e.to_string())?;
     let main = window_size(target, bytes, "main", true, WINDOW)?;
-    let routines = routines(source, target, bytes, &file, &main, arm)?;
+    let routines = routines(&source.proof, target, bytes, &file, &main, arm)?;
     let mut roles = Vec::new();
     for (symbol, role) in SERVICES {
         // A service the linker dropped has no caller.

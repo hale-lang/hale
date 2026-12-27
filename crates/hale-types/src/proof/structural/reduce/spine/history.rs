@@ -230,20 +230,32 @@ impl StateGuard {
     /// result of a recursive pass on the original history. The non-reset
     /// branch supplies the same premise as a preceding bounded pass.
     pub fn prepend(&self, p: &Program, i: usize) -> Option<Prepend> {
-        let state = Sort::Data(self.family);
+        if !self.updates.contains(&i) {
+            return None;
+        }
+        Prepend::guarded(p, i, self.family, self.empty, self.stop)
+    }
+}
+
+impl Prepend {
+    // A caller may supply a nonempty history. Only the update and
+    // its own pass are used here, never an entry invariant.
+    pub(super) fn guarded(
+        p: &Program,
+        i: usize,
+        family: usize,
+        empty: usize,
+        stop: i64,
+    ) -> Option<Self> {
+        let state = Sort::Data(family);
         let f = p.functions.get(i)?;
-        if !self.updates.contains(&i)
-            || f.inputs != [Sort::Word, state, Sort::Word]
-            || f.result != state
-        {
+        if f.inputs != [Sort::Word, state, Sort::Word] || f.result != state {
             return None;
         }
         let Ok(Equations::Return(Branch(Compare::Eq, test, reset, keep))) = &f.equations else {
             return None;
         };
-        if **test != [Slot(2), Lit(self.stop)]
-            || **reset != Construct(self.family, self.empty, vec![])
-        {
+        if **test != [Slot(2), Lit(stop)] || **reset != Construct(family, empty, vec![]) {
             return None;
         }
         // Use the actual constructor slots, including any permutation in
@@ -266,7 +278,7 @@ impl StateGuard {
         let [head, Apply(worker, args)] = fields.as_slice() else {
             return None;
         };
-        if *k != self.family
+        if *k != family
             || !straight(head, 0)
             || args != &[Slot(1), Slot(2)]
             || p.functions.get(*worker)?.inputs != [state, Sort::Word]
@@ -275,7 +287,7 @@ impl StateGuard {
         {
             return None;
         }
-        let flow = machine::forward(p, *worker, Some((1, self.stop, self.empty)))?;
+        let flow = machine::forward(p, *worker, Some((1, stop, empty)))?;
         Some(Prepend {
             tag: *tag,
             head: head.clone(),

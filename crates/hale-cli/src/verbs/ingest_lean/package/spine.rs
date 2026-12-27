@@ -74,6 +74,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             && !wrapped
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.Wraps")
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.Streams")
+            && !uses.type_uses.contains("HaleWasm.Heap.Spine.Starts")
             && !scalar
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.ReadAfter")
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.Runs")
@@ -196,7 +197,8 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
                 .filter(|k| (initialized || adapter.is_some()) && *k < forwarded as u64)
                 .ok_or("invalid initializer position")? as usize,
         };
-        let arguments = forwarded + usize::from(accumulating);
+        let supplied = streaming && row["state"].get("argument").is_some();
+        let arguments = forwarded + usize::from(accumulating || supplied);
         let vars = (1..=arguments).map(|i| format!("x{i}")).collect::<Vec<_>>();
         let extra = vars.iter().map(|v| format!(" {v}")).collect::<String>();
         let law = if forwarded == 0 { "f" } else { "entry" };
@@ -301,7 +303,11 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.ReadsWords artifactBytes {ns}.Prior.
             tests.push_str(&check.tests);
             (
                 check.arity,
-                format!("Streams artifactBytes {ns}.frame"),
+                if row["state"].get("start").is_some() {
+                    format!("Starts artifactBytes {ns}.frame {ns}.start")
+                } else {
+                    format!("Streams artifactBytes {ns}.frame")
+                },
                 check.worker,
                 format!("c_{id}_f{f}_all"),
             )
@@ -597,6 +603,8 @@ example : ∀ x{last_args}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage
         };
         let linked_type = if scalar {
             "HaleWasm.Heap.Spine.ReadAfter"
+        } else if streaming && row["state"].get("start").is_some() {
+            "HaleWasm.Heap.Spine.Starts"
         } else if streaming {
             "HaleWasm.Heap.Spine.Streams"
         } else if accumulating {
@@ -672,7 +680,10 @@ example : ∀ x{last_args}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage
         if let Some(b) = bound.filter(|_| forwarded > 0) {
             let slot = b["argument"]
                 .as_u64()
-                .filter(|n| (1 + u64::from(accumulating)..=arguments as u64).contains(n))
+                .filter(|n| {
+                    (1 + u64::from(accumulating)..=arguments as u64).contains(n)
+                        && !(supplied && *n == 2)
+                })
                 .ok_or("invalid recursive capacity argument")?;
             let name = theorem(b, "theorem")?;
             if row["capacity"] != name

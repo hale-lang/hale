@@ -1,0 +1,111 @@
+import "./deflate" as wire {
+    Octets,
+    Item,
+    Output,
+    ResultCode,
+    baseline,
+    observed,
+    put,
+    Envelope,
+    Field,
+    limit,
+    prefix,
+    split,
+    pushBack,
+    allBytes,
+    Tape,
+    bits
+};
+
+// Publication is all or nothing. An incomplete writer result can
+// contain visible bytes but cannot be passed to the frame reader.
+type Transfer { state: Completion = Completion::Short; }
+type Completion = enum { Short, Written(Octets) };
+fn push(t: Transfer, x: Int) -> Transfer {
+    return match t.state {
+        Completion::Short -> Transfer { state: Completion::Short },
+        Completion::Written(rest) -> Transfer { state: Completion::Written(put(x, rest)) },
+    };
+}
+fn publish(xs: Output) -> Transfer {
+    return match xs.node {
+        ResultCode::End -> Transfer { state: Completion::Written(Octets { node: Item::End }) },
+        ResultCode::Byte(x, t) -> push(publish(t), x),
+        ResultCode::Short -> Transfer { state: Completion::Short },
+        ResultCode::Header -> Transfer { state: Completion::Short },
+        ResultCode::Reserved -> Transfer { state: Completion::Short },
+        ResultCode::Distance -> Transfer { state: Completion::Short },
+        ResultCode::Full -> Transfer { state: Completion::Short },
+        ResultCode::Checksum -> Transfer { state: Completion::Short },
+        ResultCode::Dictionary -> Transfer { state: Completion::Short },
+        ResultCode::Trailing -> Transfer { state: Completion::Short },
+        ResultCode::Length -> Transfer { state: Completion::Short },
+    };
+}
+fn staged(xs: Octets, room: Int) -> Transfer { return publish(observed(xs, room)); }
+fn low(xs: Octets) -> Octets {
+    return match xs.node {
+        Item::End -> Octets { node: Item::End },
+        Item::More(x, t) -> put(x & 255, low(t)),
+    };
+}
+// Subtract only after a nonzero room check. Exact fit is successful.
+fn fits(xs: Octets, room: Int) -> Int {
+    return match xs.node {
+        Item::End -> 1,
+        Item::More(x, t) -> if room == 0 { 0 } else { fits(t, room - 1) },
+    };
+}
+fn allowed(xs: Octets, room: Int) -> Transfer {
+    return if fits(xs, room) == 1 { Transfer { state: Completion::Written(low(xs)) } }
+    else { Transfer { state: Completion::Short } };
+}
+// High bits can differ in a stored frame. The header and trailer use
+// low octets, while the payload is observed through its bits.
+fn clean(p: Envelope) -> Envelope {
+    return match p.node {
+        Field::Missing -> Envelope { node: Field::Missing },
+        Field::Pending(n, w) -> Envelope { node: Field::Pending(n, w) },
+        Field::Invalid -> Envelope { node: Field::Invalid },
+        Field::Preset -> Envelope { node: Field::Preset },
+        Field::Body(xs, w, k) -> Envelope { node: Field::Body(low(xs), w, k) },
+    };
+}
+fn pushed(p: Envelope, x: Int, k: Int) -> Envelope { return pushBack(clean(p), x & 255, k); }
+fn masked(p: Envelope, x: Int, k: Int) -> Envelope { return clean(pushBack(p, x, k)); }
+fn unpacked(xs: Octets, k: Int) -> Envelope { return split(low(xs), k); }
+fn copied(xs: Octets, k: Int) -> Envelope { return clean(split(xs, k)); }
+fn parsed(xs: Octets, q: Int, y: Int) -> Envelope { return prefix(low(xs), q, y); }
+fn tagged(xs: Octets, q: Int, y: Int) -> Envelope { return clean(prefix(xs, q, y)); }
+fn fieldBits(xs: Octets) -> Tape { return bits(low(xs)); }
+fn again(p: Envelope) -> Output { return allBytes(clean(p)); }
+fn reload(xs: Octets, n: Int) -> Output { return baseline(low(xs), n); }
+fn start(xs: Octets) -> Envelope { return parsed(xs, 0, 0); }
+fn taggedStart(xs: Octets) -> Envelope { return tagged(xs, 0, 0); }
+fn fetched(xs: Octets, n: Int) -> Output { return limit(allBytes(start(xs)), n); }
+fn received(xs: Octets, n: Int) -> Output { return limit(allBytes(taggedStart(xs)), n); }
+group recovered = { received };
+group obtained = { fetched };
+group starts = { start };
+group holds = { pushed };
+group checks = { unpacked };
+group header = { parsed };
+group bitwise = { fieldBits };
+group readers = { again };
+group repeat = { reload };
+group buffers = { staged };
+claims {
+    octet: require refines(all holds, masked);
+    payload: require refines(all checks, copied);
+    opening: require refines(all header, tagged);
+    fields: require refines(all bitwise, bits);
+    envelope: require refines(all readers, allBytes);
+    unchanged: require refines(all repeat, baseline);
+    transfer: require refines(all buffers, allowed);
+    initial: require refines(all starts, taggedStart);
+    readHead: require refines(all obtained, received);
+    comparable: require refines(all recovered, baseline);
+    unchangedCall: require refines(all repeat, fetched);
+    assembled: require refines(all obtained, baseline);
+}
+fn main() { }

@@ -1,7 +1,11 @@
 //! Compose a checked reader with an enclosing refinement in its own
-//! projection. The enclosing invocation remains a source operation.
+//! projection. A linked caller prefix can reach the parser request.
+//! The remainder of the invocation stays in the source model.
 //! This adds evidence to a strict use, never an artifact binding.
 mod dispatch;
+mod invocation;
+mod preparation;
+mod selector;
 mod transport;
 mod unroll;
 use super::*;
@@ -68,6 +72,12 @@ pub(super) fn emit(
                 unroll::library(out);
                 if frame.get("delivery_worker").is_some() && !out.contains(dispatch::LIBRARY) {
                     out.push_str(dispatch::LIBRARY);
+                }
+                if frame.get("parser_call").is_some() && !out.contains(invocation::LIBRARY) {
+                    out.push_str(invocation::LIBRARY);
+                }
+                if frame.get("initial_step").is_some() && !out.contains(preparation::LIBRARY) {
+                    out.push_str(preparation::LIBRARY);
                 }
                 out.push_str(&proof);
                 let slot = &mut use_row["prepared"]["frames"];
@@ -213,6 +223,36 @@ theorem sameFamily{k} (x : D{k}) : {reader}.Family{k}.image (lift{k} x) = Family
         .join(" ");
     let reaches = replay::reaches(&site.steps);
     let ready = format!("{}_bytes", p.capacity.as_ref()?.theorem(n));
+    let invocation = invocation::emit(out, ir, bytes, caller, &pair, data);
+    let (request, call) = if invocation.is_some() {
+        ("(type_of% Invocation.run) ∧\n    ", "Invocation.run, ")
+    } else {
+        ("", "")
+    };
+    let selector = if invocation.is_some() && delivery.is_some() {
+        selector::emit(out, ir, bytes, data, outer, &root)
+    } else {
+        None
+    };
+    let (selection, selected) = if selector.is_some() {
+        let run = format!("Selector.run {}", term(&operands[0]));
+        (format!("(type_of% ({run})) ∧\n    "), format!("{run}, "))
+    } else {
+        (String::new(), String::new())
+    };
+    let first = selector
+        .as_ref()
+        .and_then(|_| preparation::emit(out, ir, &operands[0], &pair));
+    let (step, start) = if matches!(first, Some((_, true))) {
+        (
+            "(type_of% (Initial.run x0)) ∧\n    (type_of% (Initial.onEnd x0)) ∧\n    ",
+            "Initial.run x0, Initial.onEnd x0, ",
+        )
+    } else if first.is_some() {
+        ("(type_of% (Initial.run x0)) ∧\n    ", "Initial.run x0, ")
+    } else {
+        ("", "")
+    };
     let data = term(data);
     let mut initialized = String::new();
     let mut witness = String::new();
@@ -226,14 +266,14 @@ theorem sameFamily{k} (x : D{k}) : {reader}.Family{k}.image (lift{k} x) = Family
         "open HaleIR.Structural HaleIR.Structural.Output in
 theorem _root_.{root}{bind} :
     {initialized}Makes source (.call (.r{caller}{vars})) ⟨_, Request.r{member} {values}⟩ ∧
-    (type_of% (Pair.run {data})) ∧
+    {request}{step}{selection}(type_of% (Pair.run {data})) ∧
     (type_of% (read {values})) ∧
     {pass}{delivered} = f{reference}{vars} ∧
     (∀ m b off, HaleIR.Structural.Output.Fits 32 b off x1.toNat →
       ∃ after, publish stream {delivered} m 32 b off x1.toNat =
         some (after, span (f{reference}{vars}), terminal (f{reference}{vars})) ∧
         Written stream (f{reference}{vars}) m after 32 b off x1.toNat) :=
-  ⟨{witness}{reaches}, Pair.run {data}, read {values}, {inspected}returns_{caller} (x0, x1) trivial,
+  ⟨{witness}{reaches}, {call}{start}{selected}Pair.run {data}, read {values}, {inspected}returns_{caller} (x0, x1) trivial,
     fun m _ _ fit => ({ready}.1{vars}).write (run_{caller}{vars}) m fit⟩
 end {ns}"
     )
@@ -243,6 +283,18 @@ end {ns}"
     if let Some(worker) = delivery {
         frame["delivery_worker"] = worker;
         frame["open"] = json!(["input_mapping", "outer_caller", "parser", "output_stores"]);
+    }
+    if let Some(path) = invocation {
+        frame["parser_call"] = path;
+    }
+    if let Some(worker) = selector {
+        frame["selector"] = worker;
+    }
+    if let Some((i, ends)) = first {
+        frame["initial_step"] = json!(i);
+        if ends {
+            frame["terminal_return"] = json!(format!("{ns}.Initial.onEnd"));
+        }
     }
     Some(frame)
 }
