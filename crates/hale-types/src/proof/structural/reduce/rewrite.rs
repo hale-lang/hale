@@ -241,6 +241,28 @@ pub(in crate::proof::structural) fn compose_at(
         return None;
     };
     let mut fuel = NORMALIZATION;
+    let result = flatten(arity, steps, &mut fuel)?;
+    let mut proof = Derivation::Rewrite {
+        steps: result,
+        through_cases: false,
+    };
+    if 1 + proof.extra_inductions() > super::super::closure::MAX_USES {
+        inline::shorten(ir, &mut proof, &mut fuel)?;
+        if 1 + proof.extra_inductions() > super::super::closure::MAX_USES {
+            let Derivation::Rewrite { steps, .. } = &mut proof else {
+                return None;
+            };
+            for step in steps {
+                if let RewriteProof::Universal(child) = &mut step.proof {
+                    compact(ir, step.entry, child, &mut fuel)?;
+                }
+            }
+        }
+    }
+    Some(proof)
+}
+
+fn flatten(arity: usize, steps: Vec<Rewrite>, fuel: &mut usize) -> Option<Vec<Rewrite>> {
     let mut pending = steps;
     pending.reverse();
     let mut result = vec![];
@@ -273,28 +295,52 @@ pub(in crate::proof::structural) fn compose_at(
         args.push(Slot(arity));
         for mut child in inner {
             for arg in &mut child.args {
-                *arg = bind_with(Reduction::Conversion, arg, &args[..n], &mut fuel).ok()?;
+                *arg = bind_with(Reduction::Conversion, arg, &args[..n], fuel).ok()?;
             }
             // Slots before n are callee parameters. The hole at n
             // becomes a fresh hole after all the caller parameters.
-            let context =
-                bind_with(Reduction::Conversion, &child.context, &args, &mut fuel).ok()?;
+            let context = bind_with(Reduction::Conversion, &child.context, &args, fuel).ok()?;
             let mut slots: Vec<_> = (0..arity).map(Slot).collect();
             slots.push(context);
-            child.context =
-                bind_with(Reduction::Conversion, &step.context, &slots, &mut fuel).ok()?;
+            child.context = bind_with(Reduction::Conversion, &step.context, &slots, fuel).ok()?;
             child.reverse ^= step.reverse;
             pending.push(child);
         }
     }
-    let mut proof = Derivation::Rewrite {
-        steps: result,
-        through_cases: false,
-    };
-    if 1 + proof.extra_inductions() > super::super::closure::MAX_USES {
-        inline::shorten(ir, &mut proof, &mut fuel)?;
+    Some(result)
+}
+
+// A constructor proof can depend on an entire transitive calculation.
+// Compose only inside that universal equation, in its own slot space.
+// Neither the induction hypothesis nor any branch fact crosses the cut.
+fn compact(ir: &Program, entry: usize, proof: &mut Derivation, fuel: &mut usize) -> Option<()> {
+    spend(fuel, 1).ok()?;
+    match proof {
+        Derivation::Rewrite {
+            steps,
+            through_cases: false,
+        }
+        | Derivation::Closure { steps, .. } => {
+            *steps = flatten(
+                ir.functions[entry].inputs.len(),
+                std::mem::take(steps),
+                fuel,
+            )?;
+            for step in steps {
+                if let RewriteProof::Universal(child) = &mut step.proof {
+                    compact(ir, step.entry, child, fuel)?;
+                }
+            }
+        }
+        Derivation::Aligned(steps) | Derivation::Inline { steps, .. } => {
+            for step in steps {
+                compact(ir, step.entry, &mut step.proof, fuel)?;
+            }
+        }
+        Derivation::Staged(plan) => staged::share(ir, entry, plan, fuel)?,
+        _ => {}
     }
-    Some(proof)
+    Some(())
 }
 
 pub(in crate::proof::structural) fn search(
@@ -332,6 +378,8 @@ pub(in crate::proof::structural) fn seed(
         .or_else(|| attempt(ir, target, spec, order, hints, Pass::Initialized))
         .or_else(|| prefix::inspect(ir, target, spec, hints, order))
         .or_else(|| prefix::with_parameters(ir, target, spec))
+        .or_else(|| fold::lifted(ir, target, spec))
+        .or_else(|| fold::nested(ir, target, spec, order, hints))
 }
 
 pub(in crate::proof::structural) fn directed(
@@ -362,6 +410,7 @@ pub(in crate::proof::structural) fn conditional(
         .or_else(|| supply::derive(ir, target, spec))
         .or_else(|| fold::multi(ir, target, spec, order, hints))
         .or_else(|| prefix::inspect(ir, target, spec, hints, order))
+        .or_else(|| fold::lifted(ir, target, spec))
 }
 
 // A valid inner rewrite can destroy the input pattern of a larger

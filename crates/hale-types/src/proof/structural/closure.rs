@@ -1018,11 +1018,18 @@ impl Scope {
 
 #[derive(Default)]
 struct PeerSearch {
+    // Strict callees of the original implementation, excluding peers.
+    callees: Vec<usize>,
+    path: Vec<(usize, usize)>,
     count: usize,
     fallback: bool,
 }
 
 impl PeerSearch {
+    fn pending(&self, f: usize, g: usize) -> bool {
+        self.path.contains(&(f, g)) || self.path.contains(&(g, f))
+    }
+
     fn charge(&mut self) -> Result<(), ProofBudget> {
         if self.count >= MAX_USES {
             return Err(limit("closure_peer_expansions", MAX_USES, self.count + 1));
@@ -1434,6 +1441,22 @@ impl<'a> Plan<'a> {
             })
             .or_else(|| {
                 self.guarded_call(batch, target, spec, order, &mut work)
+                    .unwrap_or_else(|budget| {
+                        exhausted.get_or_insert(budget);
+                        None
+                    })
+            })
+            .or_else(|| {
+                // Focus deeper aligned lookups on actual dependencies.
+                // A different implementation of the common result must
+                // not spend this budget on its private helpers.
+                let mut deps = Vec::new();
+                if visit(self.selection.ir, target, &mut deps, &mut BTreeSet::new()).is_ok() {
+                    deps.pop(); // target itself
+                    work.callees = deps;
+                }
+                work.path.push((target, spec));
+                self.through_declared(batch, target, spec, order, &mut work)
                     .unwrap_or_else(|budget| {
                         exhausted.get_or_insert(budget);
                         None

@@ -3554,7 +3554,18 @@ fn mixed_blocks(dir: &Path) -> String {
 fn mixed_blocks_replay_both_guarded_arms_and_their_callers() {
     let dir = scratch("m3-mixed-blocks");
     let src = mixed_blocks(&dir);
-    check(&dir, &src);
+    let proof = check(&dir, &src);
+    // The closed bit tables repeat across callers. Keep all the local
+    // applications, with their own arities, operands and proofs.
+    let tables = proof
+        .matches("private theorem _root_.HaleIR.Bits.tableCheck")
+        .count();
+    let uses = proof
+        .lines()
+        .filter(|l| l.contains("@HaleIR.Bits.masked ") && l.contains("HaleIR.Bits.tableCheck"))
+        .count();
+    assert_eq!((tables, uses), (2, 18));
+    assert_eq!(proof.matches("@HaleIR.Bits.masked ").count(), 30);
     audit_clean(&dir, "pkg", "audit", 21);
     fs::remove_dir_all(dir).unwrap();
 }

@@ -187,6 +187,74 @@ impl<'a> Plan<'a> {
         Ok(Some(proof))
     }
 
+    // A strict call can use a declared comparison that itself needed a
+    // guarded replacement or a common result. Rebuild that proof under
+    // the same bounds. A pending pair in either direction is no fact.
+    fn linked_comparison(
+        &self,
+        local: Option<&Evaluation<'a, '_>>,
+        f: usize,
+        g: usize,
+        order: &mut Vec<usize>,
+        work: &mut PeerSearch,
+    ) -> Result<Option<Derivation>, ProofBudget> {
+        let prior = self.lookup(local, f, g, order, work);
+        let Some(batch) = local else {
+            return prior;
+        };
+        if matches!(prior, Ok(Some(_))) || work.path.is_empty() || work.pending(f, g) {
+            return prior;
+        }
+        let bound = SearchLimits::default().depth;
+        if work.path.len() > bound {
+            return Err(limit("closure_depth", bound, work.path.len()));
+        }
+        work.charge()?;
+        let ir = self.selection.ir;
+        let mut deps = Vec::new();
+        let mut visiting = BTreeSet::new();
+        if visit(ir, g, &mut deps, &mut visiting).is_err()
+            || visit(ir, f, &mut deps, &mut visiting).is_err()
+        {
+            return prior;
+        }
+        // A single substitution under a guard cannot ask for another.
+        let path = std::mem::take(&mut work.path);
+        let conditional = [f, g]
+            .iter()
+            .any(|&i| matches!(ir.functions[i].equations, Ok(Equations::Return(Branch(..)))));
+        let direct = if conditional {
+            // Direct conditionals have no unconditional worklist entry.
+            // Retry the same induction that can prove the original row.
+            reduce::discover_with_search(ir, f, g, &mut deps, true).ok()
+        } else {
+            None
+        };
+        let direct = match direct {
+            Some(d) => Ok(Some(d)),
+            None => self.guarded_call(batch, f, g, &mut deps, work),
+        };
+        work.path = path;
+        let proof = if let Ok(Some(d)) = direct {
+            d
+        } else {
+            work.path.push((f, g));
+            let nested = self.through_declared(batch, f, g, &mut deps, work);
+            work.path.pop();
+            let Some(d) = nested? else {
+                direct?;
+                return prior;
+            };
+            d
+        };
+        for i in deps {
+            if !order.contains(&i) {
+                order.push(i);
+            }
+        }
+        Ok(Some(proof))
+    }
+
     // Try an independently proved call under a conditional result.
     // A forwarding comparison can use the ordinary two-step search,
     // but neither lookup is allowed to request this pass recursively.
@@ -394,7 +462,7 @@ impl<'a> Plan<'a> {
     // A private helper can be absent from the reference altogether.
     // Given two declared comparisons f = h and h = g, independently
     // reconstruct both on the entire input tuple. The middle function is
-    // only a hint. Neither leg may choose another middle at this level.
+    // only a hint. Only the bounded final pass can expand another pair.
     pub(super) fn through_declared(
         &self,
         batch: &Evaluation<'a, '_>,
@@ -420,6 +488,9 @@ impl<'a> Plan<'a> {
             proof: RewriteProof::Universal(proof),
         };
         for &(_, middle) in choices.iter().take(MAX_PAIRS) {
+            if expansions.pending(target, middle) || expansions.pending(middle, spec) {
+                continue;
+            }
             // Equality to an explicit common result is usable only after
             // proving both complete comparisons over the same input tuple.
             let edges = self.matching(batch, |a, b| {
@@ -442,7 +513,7 @@ impl<'a> Plan<'a> {
                 })
             };
             let mut link = |f, g, descend: bool| {
-                checked(self.lookup(local, f, g, &mut deps, expansions)).or_else(|| {
+                checked(self.linked_comparison(local, f, g, &mut deps, expansions)).or_else(|| {
                     if !descend {
                         return None;
                     }
@@ -561,6 +632,25 @@ impl<'a> Plan<'a> {
             if peer == target {
                 continue;
             }
+            // In the final pass, avoid proving a callee via a caller
+            // that explicitly names it as the intermediate. This back
+            // edge can consume the entire frontier before the forward
+            // comparison is tried. Ordinary lookup still tries both.
+            if peer != spec && !expansions.path.is_empty() {
+                if expansions.pending(peer, spec)
+                    || local.is_some_and(|b| {
+                        // A peer can point back to an earlier caller of the
+                        // same result, even through a different operand.
+                        !self
+                            .matching(b, |x, y| {
+                                x == peer && (y == target || expansions.pending(y, spec))
+                            })
+                            .is_empty()
+                    })
+                {
+                    continue;
+                }
+            }
             let Some(sites) = comparison(peer) else {
                 continue;
             };
@@ -619,7 +709,11 @@ impl<'a> Plan<'a> {
                 // Without a declared pair, only compose actual declarations
                 // at a strict callee. The caller supplies no premise.
                 let proof = declared
-                    .then(|| available(self.lookup(local, entry, reference, &mut deps, expansions)))
+                    .then(|| {
+                        available(
+                            self.linked_comparison(local, entry, reference, &mut deps, expansions),
+                        )
+                    })
                     .flatten()
                     .or_else(|| {
                         // Only descend to a selected callee of the current
@@ -664,7 +758,8 @@ impl<'a> Plan<'a> {
                 });
             }
             if peer != spec {
-                let Some(proof) = available(self.lookup(local, peer, spec, &mut deps, expansions))
+                let Some(proof) =
+                    available(self.linked_comparison(local, peer, spec, &mut deps, expansions))
                 else {
                     continue;
                 };
@@ -902,7 +997,15 @@ impl<'a> Plan<'a> {
             // that alternative does not prove the equation.
             let mut truncated = None;
             let candidate = if let Some((batch, work)) = &mut local {
-                match self.lookup(Some(batch), entry, reference, order, work) {
+                // A matching constructor may call a guarded producer that
+                // needs a proved comparison outside the caller's scope.
+                // Keep the same pending pairs and total use limit.
+                let proof = if work.callees.contains(&entry) {
+                    self.linked_comparison(Some(batch), entry, reference, order, work)
+                } else {
+                    self.lookup(Some(batch), entry, reference, order, work)
+                };
+                match proof {
                     Ok(v) => v,
                     Err(budget) if budget.name == "closure_pairs" => {
                         truncated = Some(budget);

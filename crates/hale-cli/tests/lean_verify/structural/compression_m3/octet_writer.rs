@@ -780,3 +780,114 @@ fn a_wrong_spill_threshold_keeps_the_independent_encoder_laws() {
     project(&dir, &changed, true, 62, &(8..62).collect::<Vec<_>>());
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_complete_frame_is_decoded_with_its_own_room() {
+    let dir = scratch("m3-two-quotas");
+    let root = repo().join("tests/lean/verification");
+    fs::write(dir.join("bounded_writer.hl"), bounded_writer(&dir)).unwrap();
+    fs::copy(
+        root.join("frame_readback.hl"),
+        dir.join("frame_readback.hl"),
+    )
+    .unwrap();
+    let src = fs::read_to_string(root.join("bounded_transfer.hl")).unwrap();
+    let m = project(&dir, &src, true, 86, &(0..86).collect::<Vec<_>>());
+    let bounds = m["sequence_bounds"].as_array().unwrap();
+    for (i, name) in [
+        (0, "outcome"),
+        (5, "endToEnd"),
+        (8, "written"),
+        (9, "content"),
+    ] {
+        assert_eq!(m["theorems"][i]["name"], name);
+        let bound = bounds.iter().find(|b| b["ordinal"] == i).unwrap();
+        assert_eq!(bound["argument"], 2);
+        assert!(bound["word_fit"].is_object());
+    }
+    let caller = m["structural_projections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["ordinal"] == 0)
+        .unwrap();
+    let functions = caller["functions"].as_array().unwrap();
+    for name in ["send", "publish", "baseline", "compact", "fits", "observed"] {
+        assert!(
+            functions
+                .iter()
+                .any(|f| f["name"].as_str().unwrap().rsplit("__").next() == Some(name)),
+            "{name}"
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_wrong_debit_or_high_bit_does_not_prove_publication() {
+    let dir = scratch("m3-transfer-debit");
+    copy_deflate(&dir);
+    let src = fs::read_to_string(repo().join("tests/lean/verification/frame_readback.hl")).unwrap();
+    let changed = src.replace("fits(t, room - 1)", "fits(t, room - 2)");
+    let others = (0..12).filter(|&i| i != 6).collect::<Vec<_>>();
+    let m = project(&dir, &changed, true, 12, &others);
+    assert_eq!(m["not_emitted"][0]["name"], "transfer");
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    let masked = src.replace("put(x & 255, low(t))", "put(x & 127, low(t))");
+    let m = project(&dir, &masked, true, 12, &[10]);
+    for name in ["fields", "transfer"] {
+        assert!(m["not_emitted"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["name"] == name && row["verdict"] == "violated"));
+    }
+    let missing = src.replace("payload: require refines(all checks, copied);", "");
+    let m = project(&dir, &missing, true, 11, &[0, 2, 3, 5, 8, 9]);
+    for row in m["not_emitted"].as_array().unwrap() {
+        assert_eq!(row["verdict"], "uncertified");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_unaligned_reader_checks_published_frames_and_both_caller_capacities() {
+    let dir = scratch("m3-bounded-codec");
+    packed_stream(&dir);
+    fs::write(dir.join("bounded_writer.hl"), bounded_writer(&dir)).unwrap();
+    let base = repo().join("tests/lean/verification");
+    for module in ["frame_readback.hl", "bounded_transfer.hl"] {
+        fs::copy(base.join(module), dir.join(module)).unwrap();
+    }
+    let src = fs::read_to_string(base.join("bounded_codec.hl")).unwrap();
+    let m = project(&dir, &src, true, 150, &(0..150).collect::<Vec<_>>());
+    for (i, name, capacity) in [(0, "envelope", 1), (3, "outcome", 2), (6, "receipt", 2)] {
+        assert_eq!(m["theorems"][i]["name"], name);
+        assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+            b["ordinal"] == i && b["argument"] == capacity && b["word_fit"].is_object()
+        }));
+    }
+    let caller = m["structural_projections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["ordinal"] == 3)
+        .unwrap();
+    let functions = caller["functions"].as_array().unwrap();
+    for name in [
+        "sendAndRead",
+        "publish",
+        "unaligned",
+        "baseline",
+        "fits",
+        "observed",
+    ] {
+        assert!(
+            functions
+                .iter()
+                .any(|f| f["name"].as_str().unwrap().rsplit("__").next() == Some(name)),
+            "{name}"
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -3187,6 +3187,34 @@ result is a sequence of bytes with an `End` or `Full` terminal. The
 capacity is the unsigned interpretation of the room word. Physical
 allocation, publication and ownership require separate evidence.
 
+In `bounded_transfer.hl` the input to the decoder is a complete
+frame. The caller discards incomplete encodings, including a valid
+prefix with a missing trailer byte. Its specification tests the length
+of the independent encoding against the first capacity and returns
+`Full` with no bytes on failure. On success it returns the original
+low octets limited by the second capacity, preserving the terminal.
+The comparison covers arbitrary finite inputs and both unsigned
+word capacities. The encoder and caller have different observations.
+The separate writer claim retains every partial encoded byte.
+
+In `bounded_codec.hl`, the same publication rule feeds a decoder
+that reads the first block from octets and continues at the remaining
+bit position. Its comparison with the scalar decoder quantifies
+over every input frame and output capacity. The caller equation
+then covers both the complete frame and the failed publication. An
+empty published frame is truncated input, whereas an unsuccessful
+publication returns `Full`. The proof distinguishes these outcomes
+and preserves the decoded bytes preceding a failure.
+
+For this result, `--lean-derive` can infer a capacity through a
+conditional with a terminal on one arm and a bounded call on the
+other. It checks the terminal has no recursive tail and follows the
+callee's budget back to an unchanged public word. Replay splits on
+the actual test. Zero length discharges the terminal arm, and the
+other arm applies the callee's bound at the exact arguments. A
+changed budget expression or a nonterminal exit rules out this
+inference without invalidating an independent equality.
+
 A recursive word observation can also expose the effect of a builder
 on an arbitrary existing sequence. For a comparison of
 `observe(build(xs, args))` with `observe(xs) + cost(args)`, discovery
@@ -3235,6 +3263,13 @@ on the reference side and replay proves that this preserves the original
 value. A failed search leaves other structural comparisons available.
 The observation of the declared claim is the ordinary reader's result.
 A reader can reject mismatches and return the entire remaining suffix.
+
+During structural induction the same finite table may occur at
+several call sites. A package can reuse the closed kernel decision
+only for the same mask and the same ordered pair of expressions
+after substitution. Each application still supplies its own arity
+and operand, recovers the original terms and proves its branch
+result. A different table requires a separate kernel decision.
 
 For these countdowns the compiler also tries to infer one repeated
 constructor from the builder itself. In a separate budget of 32768
@@ -4929,6 +4964,47 @@ definitional reduction. No assumption about the guard is available
 to the callee. The proof includes the intermediate reference and its
 dependencies even when neither original function invokes it directly.
 This attempt cannot request another guarded substitution.
+
+If that guarded equation is itself needed by another comparison,
+the final opt-in pass can reconstruct the declared pair in its
+own dependency scope. A declaration selects candidates only.
+The proof must include the complete derivation at the actual
+arguments. The pass skips back edges to pending comparisons in
+either orientation and shares the existing search depth, expansion
+and replay limits. A guarded substitution cannot recursively ask
+for a guarded substitution.
+
+An aligned constructor can call a function whose comparison itself
+needs a declared intermediate. If the ordinary attempts fail,
+the last pass can reconstruct this comparison for a strict callee
+of the original implementation. Helpers reachable only through a
+different implementation do not spend this additional search
+effort. The same lookup budget applies throughout. A pending
+comparison in either direction supplies no fact. In particular a proposed peer cannot justify a
+result by pointing back to an earlier caller seeking that same result.
+
+When the replay still exceeds 64 uses after unfolding wrappers,
+the compiler can compose unconditional substitutions inside a
+constructor's callee. It uses the callee's parameter slots and keeps
+case hypotheses inside their original proof. Two stages can also
+apply the same universally quantified continuation lemma when one
+substitution matches its premise and both sides of the equation.
+Each constructor field needs an argument of the same sort. Repeated
+fields must agree, parameters remain fixed, and the two suffix slots
+must retain their roles. Lean applies the lemma to the actual fields,
+the two suffixes and their continuation proof at each site. The
+compiler recounts the resulting proof under the original limit.
+
+Two induction cases arise in `frame_readback.hl`. A recursive test
+can expose a conditional inside an equality. The compiler distributes
+the test across both results and checks each constructor case. Lean
+reduces the corresponding decision instance as well as its value.
+A constructor case can also use a map through a consumer when the
+other operands are unchanged. The helper equation can require one
+further fold induction. Its output map cannot reach the consumer,
+and the consumer cannot reintroduce the input map. This proves
+that masking a frame before parsing preserves the observed result,
+including malformed input. No guard is assumed true.
 
 For a constructor result that exhausted structural normalization,
 opt-in induction can leave pure word functions on word arguments
