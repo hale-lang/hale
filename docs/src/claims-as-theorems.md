@@ -313,6 +313,8 @@ What happens when the decoder has room but the encoder runs out first? Run `hale
 
 The `outcome` claim compares `stream(xs, space, n)` with `ideal` for every input and both capacities. The specification checks whether the complete encoded frame fits in `space`. On success it limits the original low octets to `n`. In `MANIFEST.json`, the output bound for this claim names argument 2, counting from zero. Argument 1 controls the encoder. The two capacities can differ.
 
+To check the other reader, run `hale run --lean-derive tests/lean/verification/bounded_codec.hl`. The `complete` claim compares what both readers do with a published frame, even when its bytes are malformed. For instance, an empty frame gives `Short`. If the writer failed to finish the frame, the caller returns `Full` without invoking the reader. The `outcome` claim checks the complete path from `sendAndRead` to the same `ideal` specification, including both capacities.
+
 On `zlib.hl` the `envelope` and `carried` references return the original sequence itself, so `preserves_input` records the stronger field equality. These are source results. They give no physical layout or linked-entry guarantee.
 
 For `padding` in `zlib.hl`, the compiler follows the bit position from the initial call and proves the number of fill bits at every reachable position. The projection records `round_to: 8`. Packing and unpacking `n` bits returns exactly `((n + 7) / 8) * 8` bits using natural-number division. Empty input stays empty and a whole octet needs no fill. The same induction finds a group size of three for the five-bit readings in `triples.hl`. The length theorem accompanies the existing content proof, which still checks the value of every fill bit.

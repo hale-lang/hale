@@ -3197,6 +3197,15 @@ The comparison covers arbitrary finite inputs and both unsigned
 word capacities. The encoder and caller have different observations.
 The separate writer claim retains every partial encoded byte.
 
+In `bounded_codec.hl`, the same publication rule feeds a decoder
+that reads the first block from octets and continues at the remaining
+bit position. Its comparison with the scalar decoder quantifies
+over every input frame and output capacity. The caller equation
+then covers both the complete frame and the failed publication. An
+empty published frame is truncated input, whereas an unsuccessful
+publication returns `Full`. The proof distinguishes these outcomes
+and preserves the decoded bytes preceding a failure.
+
 For this result, `--lean-derive` can infer a capacity through a
 conditional with a terminal on one arm and a bounded call on the
 other. It checks the terminal has no recursive tail and follows the
@@ -4905,6 +4914,27 @@ arguments. The pass skips back edges to pending comparisons in
 either orientation and shares the existing search depth, expansion
 and replay limits. A guarded substitution cannot recursively ask
 for a guarded substitution.
+
+An aligned constructor can call a function whose comparison itself
+needs a declared intermediate. If the ordinary attempts fail,
+the last pass can reconstruct this comparison for a strict callee
+of the original implementation. Helpers reachable only through a
+different implementation do not spend this additional search
+effort. The same lookup budget applies throughout. A pending
+comparison in either direction supplies no fact. In particular a proposed peer cannot justify a
+result by pointing back to an earlier caller seeking that same result.
+
+When the replay still exceeds 64 uses after unfolding wrappers,
+the compiler can compose unconditional substitutions inside a
+constructor's callee. It uses the callee's parameter slots and keeps
+case hypotheses inside their original proof. Two stages can also
+apply the same universally quantified continuation lemma when one
+substitution matches its premise and both sides of the equation.
+Each constructor field needs an argument of the same sort. Repeated
+fields must agree, parameters remain fixed, and the two suffix slots
+must retain their roles. Lean applies the lemma to the actual fields,
+the two suffixes and their continuation proof at each site. The
+compiler recounts the resulting proof under the original limit.
 
 Two induction cases arise in `frame_readback.hl`. A recursive test
 can expose a conditional inside an equality. The compiler distributes

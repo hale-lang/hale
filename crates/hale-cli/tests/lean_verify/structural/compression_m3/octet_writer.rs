@@ -849,3 +849,45 @@ fn a_wrong_debit_or_high_bit_does_not_prove_publication() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn the_unaligned_reader_checks_published_frames_and_both_caller_capacities() {
+    let dir = scratch("m3-bounded-codec");
+    packed_stream(&dir);
+    fs::write(dir.join("bounded_writer.hl"), bounded_writer(&dir)).unwrap();
+    let base = repo().join("tests/lean/verification");
+    for module in ["frame_readback.hl", "bounded_transfer.hl"] {
+        fs::copy(base.join(module), dir.join(module)).unwrap();
+    }
+    let src = fs::read_to_string(base.join("bounded_codec.hl")).unwrap();
+    let m = project(&dir, &src, true, 150, &(0..150).collect::<Vec<_>>());
+    for (i, name, capacity) in [(0, "envelope", 1), (3, "outcome", 2), (6, "receipt", 2)] {
+        assert_eq!(m["theorems"][i]["name"], name);
+        assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
+            b["ordinal"] == i && b["argument"] == capacity && b["word_fit"].is_object()
+        }));
+    }
+    let caller = m["structural_projections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["ordinal"] == 3)
+        .unwrap();
+    let functions = caller["functions"].as_array().unwrap();
+    for name in [
+        "sendAndRead",
+        "publish",
+        "unaligned",
+        "baseline",
+        "fits",
+        "observed",
+    ] {
+        assert!(
+            functions
+                .iter()
+                .any(|f| f["name"].as_str().unwrap().rsplit("__").next() == Some(name)),
+            "{name}"
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
