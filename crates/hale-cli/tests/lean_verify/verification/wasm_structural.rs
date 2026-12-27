@@ -3169,10 +3169,16 @@ def main (args : List String) : IO Unit := do
 // The unsigned operation must be interpreted even though the original
 // signed law will fail. At -10, the first remainder is -3. For the
 // second operation the unsigned interpretation of -13 gives 3 mod 31.
-fn check_unsigned_step(dir: &Path, function: u64) {
+fn check_arithmetic_steps(dir: &Path, function: u64) {
     let unsigned = fs::read(dir.join("app.wasm")).unwrap();
     let probe = scratch("wasm-unsigned-step");
     mutate_word(&probe, &unsigned, &[0x42, 31, 0x82], 1, 0);
+    // Replace i64.const 31 and rem_u by local.get phase and shl. This
+    // keeps the first remainder live at slot 2 and the new result at 3.
+    let mut shifted = unsigned;
+    let offset = shifted.windows(3).position(|b| b == [0x42, 31, 0x82]).unwrap();
+    shifted[offset..offset + 3].copy_from_slice(&[0x20, 2, 0x86]);
+    fs::write(probe.join("shift.wasm"), shifted).unwrap();
     let check = probe.join("Step.lean");
     fs::write(
         &check,
@@ -3180,7 +3186,7 @@ fn check_unsigned_step(dir: &Path, function: u64) {
             r#"import Artifact
 open HaleWasm.Heap.Spine
 def main (args : List String) : IO Unit := do
-  let [modified, zero] := args | throw (IO.userError "expected two modules")
+  let [modified, zero, shift] := args | throw (IO.userError "expected three modules")
   let read := fun path => do
     let data ← IO.FS.readBinFile path
     pure (⟨data.size, data.data.foldr (fun x n => n * 256 + x.toNat) 1⟩ : HaleWasm.Bytes)
@@ -3192,6 +3198,10 @@ def main (args : List String) : IO Unit := do
   let trap ← read zero
   unless (step trap 12).isNone && step trap 15 == some (.stop ⟨0,[]⟩) do
     throw (IO.userError "zero divisor must reject only the taken path")
+  let shifted ← read shift
+  for (n,v) in [(64,-13),(65,-26),(-1,9223372036854775808)] do
+    unless step shifted n == some (.resume [n+1] (some ⟨1,[some v,none]⟩)) do
+      throw (IO.userError "lost shift mask, value or recursive phase")
 "#
         ),
     )
@@ -3202,6 +3212,7 @@ def main (args : List String) : IO Unit := do
         .arg(check)
         .arg(dir.join("app.wasm"))
         .arg(probe.join("app.wasm"))
+        .arg(probe.join("shift.wasm"))
         .output()
         .unwrap();
     assert!(
@@ -3244,7 +3255,7 @@ fn forwarded_words_remain_live_across_two_signed_remainders() {
     let bytes = fs::read(dir.join("app.wasm")).unwrap();
     mutate_word(&dir, &bytes, &[0x42, 31, 0x81], 2, 0x82);
     execute(&dir, 27, 0);
-    check_unsigned_step(&dir, b["function"].as_u64().unwrap());
+    check_arithmetic_steps(&dir, b["function"].as_u64().unwrap());
     let (code, out, err) = verify(&dir);
     assert_ne!(code, 0, "{out} {err}");
     assert!(
