@@ -21,12 +21,18 @@ pub(in super::super) struct Ctx {
     /// More rewrites for a transition: the forms a native file's code
     /// takes for what the source computes, each proved equal.
     rules: &'static str,
+    /// More ways to close a transition's goal once it is rewritten.
+    close: &'static str,
 }
-pub(in super::super) const WASM: Ctx = Ctx { at: "artifactBytes entry", module: true, rules: "" };
+pub(in super::super) const WASM: Ctx =
+    Ctx { at: "artifactBytes entry", module: true, rules: "", close: "" };
 pub(in super::super) const NATIVE: Ctx = Ctx {
     at: "entry",
     module: false,
     rules: ", HaleNative.Arith.shr8Low, HaleNative.Arith.adler, HaleNative.Arith.header31",
+    // LLVM may associate a sum of words differently from the source; the
+    // rewrites order the terms but do not reassociate them.
+    close: " | ac_rfl",
 };
 
 pub(super) fn library(text: &mut String) {
@@ -305,8 +311,8 @@ theorem step{tag}{bind}{guard} :
     {extra}, BitVec.or_comm, BitVec.add_comm, BitVec.sub_eq_add_neg, BitVec.slt_iff_toInt_lt{order}, bias{}{}]
   all_goals
     try simp only [show ∀ a : BitVec 64, a &&& (18446744073709551615#64) = a from fun _ => BitVec.and_allOnes, BitVec.toInt_eq_toNat_cond]
-    repeat' first | (with_reducible rfl){search} | split{rules}
-  all_goals fail \"could not verify the linked transition and its output fields\"",arithmetic(m), ctx.rules);
+    repeat' first | (with_reducible rfl){close}{search} | split{rules}
+  all_goals fail \"could not verify the linked transition and its output fields\"",arithmetic(m), ctx.rules, close = ctx.close);
         for line in proof.lines() {
             writeln!(out, "  {line}").unwrap();
         }

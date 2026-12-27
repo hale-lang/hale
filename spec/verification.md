@@ -8676,8 +8676,10 @@ normalizes a phase's whole plan to connect the two.
   facts `NativeArith.lean` proves for every input: the remainder by
   65521 through the high multiply (`adler`), the header test of a
   remainder by 31 through a multiplicative inverse (`header31`), and a
-  32-bit mask under a shift (`shr8Low`). The Wasm32 proofs do not use
-  them.
+  32-bit mask under a shift (`shr8Low`). They also close a goal whose
+  sides differ only in how a sum's terms are grouped (`ac_rfl`), as the
+  compiler may group a sum of words otherwise than the source. The
+  Wasm32 proofs do neither.
 * The native reading covers a worker whose words all reach the linked
   worker, and whose steps it can write. It takes as many words as there
   are argument registers after the arena and the wrapper: four on
