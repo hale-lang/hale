@@ -8,6 +8,7 @@
 //! still defines, and the copies the compiler emitted for their types.
 mod wasm;
 pub(in super::super) mod spine;
+pub(in super::super) mod native_spine;
 use super::{super::session, *};
 use crate::verbs::check::lean::{replay::structural_calls, structural_functions};
 use hale_model::proof::structural::{Function, Sort};

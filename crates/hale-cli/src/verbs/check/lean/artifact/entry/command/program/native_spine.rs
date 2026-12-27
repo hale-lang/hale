@@ -1,0 +1,291 @@
+//! Bind a recursive constructor map in a linked native file, on Linux
+//! x86-64 or macOS ARM64: the native counterpart of the map case of
+//! `spine`. The worker and its deep copier are read from their windows
+//! in the linked file by `HaleNative.Spine`, which writes the same plans
+//! the Wasm32 reader does, and the proof is the same induction over the
+//! source family. Neither a call from `main` nor a closed request is a
+//! premise.
+use super::*;
+use hale_model::proof::structural::{Program, Value};
+use hale_types::proof::structural::spine::{self, Row};
+use hale_types::target::TargetArch;
+
+const NATIVE: &str =
+    include_str!("../../../../../../../../../../lean/Verification/NativeSpine.lean");
+pub(in super::super::super) const REQUIRES: &str = "linked native file, faithful private symbols, live parent arena, well-formed immutable constructor input, sufficient stack, successful fresh aligned disjoint allocations and noninterfering arena operations";
+/// The runtime routines a worker may call, by role.
+const ALLOCS: [&str; 2] = ["lotus_arena_alloc", "lotus_arena_alloc_reusable"];
+const CREATE: &str = "lotus_arena_create_subregion";
+const SET: &str = "lotus_set_caller_arena";
+const RELEASE: &str = "lotus_arena_destroy";
+/// The most code a worker or its copier may have.
+const CODE: u64 = 16 * 1024;
+
+fn layout(p: &Program, family: usize) -> String {
+    lean_list(
+        &p.families[family]
+            .variants
+            .iter()
+            .map(|(_, fs)| lean_list(&fs.iter().map(|s| *s != Sort::Word).collect::<Vec<_>>()))
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn row(tag: usize, fields: &[Option<Value>]) -> String {
+    let values = fields
+        .iter()
+        .map(|v| match v {
+            Some(t) => format!("some {}", replay::structural_term(t)),
+            None => "none".into(),
+        })
+        .collect::<Vec<_>>();
+    format!("⟨{tag},{}⟩", lean_list(&values))
+}
+
+fn inputs(tag: usize, fs: &[Sort]) -> (String, String, bool) {
+    let mut args = String::new();
+    let mut fields = Vec::new();
+    let mut child = false;
+    for (i, t) in fs.iter().enumerate() {
+        write!(args, " x{}", i + 1).unwrap();
+        fields.push((*t == Sort::Word).then_some(Value::Slot(i + 1)));
+        child |= *t != Sort::Word;
+    }
+    if child {
+        args.push_str(" ih");
+    }
+    (args, row(tag, &fields), child)
+}
+
+/// The image of a value of `family`: a node of its tag over its fields'
+/// images. Only a family whose children are of the same family is read
+/// here.
+fn family_image(text: &mut String, program: &Program, family: usize) -> bool {
+    let variants = &program.families[family].variants;
+    if variants
+        .iter()
+        .any(|(_, fs)| fs.iter().any(|f| matches!(f, Sort::Data(k) if *k != family)))
+    {
+        return false;
+    }
+    writeln!(text, "def image : D{family} → HaleNative.Spine.Image").unwrap();
+    for (tag, (_, fields)) in variants.iter().enumerate() {
+        let args = (0..fields.len()).map(|i| format!(" x{i}")).collect::<String>();
+        let images = fields
+            .iter()
+            .enumerate()
+            .map(|(i, f)| match f {
+                Sort::Word => format!(".word x{i}"),
+                Sort::Data(_) => format!(".ref (image x{i})"),
+            })
+            .collect::<Vec<_>>();
+        writeln!(text, "  | .c{tag}{args} => .node {tag} {}", lean_list(&images)).unwrap();
+    }
+    true
+}
+
+fn copier(p: &Program, j: usize) -> String {
+    format!("__hale_deep_copy.{}.shared", p.families[j].record)
+}
+
+/// The copier on every output image, constructor by constructor.
+fn copy(label: &str, out: &mut String, p: &Program, k: usize) {
+    let mut cases = String::new();
+    for (tag, (_, fs)) in p.families[k].variants.iter().enumerate() {
+        let cells = fs
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                if *t == Sort::Word {
+                    format!("some (.arg {i})")
+                } else {
+                    "none".into()
+                }
+            })
+            .collect::<Vec<_>>();
+        writeln!(out,"theorem layout{tag} : HaleNative.Spine.plan entry .copy {tag} = .done {tag} {} := by decide +kernel",lean_list(&cells)).unwrap();
+        let (args, r, recursive) = inputs(tag, fs);
+        writeln!(cases, "  | c{tag}{args} =>").unwrap();
+        writeln!(cases,"    refine .{} (r := {r}) (s := {r}) rfl ?_ rfl rfl{} (fun _ => rfl) (by intro h; cases h)",
+            if recursive {"next"} else {"leaf"},if recursive {" ih"} else {""}).unwrap();
+        writeln!(cases, "    rw [layout{tag}]\n    rfl").unwrap();
+    }
+    writeln!(out,"theorem _root_.{label}_copy (x : D{k}) : HaleNative.Spine.Runs entry .copy (Output.image x) (Output.image x) := by\n  induction x with\n{cases}").unwrap();
+}
+
+/// The worker on every input image. Only rows that build one node over
+/// the child's result are read here.
+fn worker(label: &str, out: &mut String, p: &Program, k: usize, i: usize, rows: &[Row]) {
+    writeln!(out,"theorem _root_.{label}_map (x : D{k}) : HaleNative.Spine.Runs entry .worker (Input.image x) (Output.image (f{i} x)) := by\n  induction x with").unwrap();
+    for (tag, r) in rows.iter().enumerate() {
+        let fs = &p.families[k].variants[tag].1;
+        let (args, input, recursive) = inputs(tag, fs);
+        let result = row(r.tag, &r.fields);
+        let vars = args.trim_end_matches(" ih");
+        writeln!(out, "  | c{tag}{args} =>").unwrap();
+        writeln!(out,"    refine .{} (r := {input}) (s := {result}) rfl ?_ rfl rfl{} (by intro h; cases h) (fun _ => {label}_copy (f{i} (.c{tag}{vars})))",
+            if recursive {"next"} else {"leaf"},if recursive {" ih"} else {""}).unwrap();
+        if let Some((mask, projected)) = &r.window {
+            writeln!(out,"    exact HaleNative.Spine.checked (p := HaleNative.Spine.plan entry .worker {tag}) {mask}\n      (fun x1 => {}) (by decide +kernel) (by decide +kernel) x1 {}",
+                row(r.tag,projected),if recursive {"[0]"} else {"[]"}).unwrap();
+        } else {
+            writeln!(out, "    decide +kernel").unwrap();
+        }
+    }
+}
+
+/// The rows this reading covers: one node over the child's result, with
+/// its words as expressions of the input's words.
+fn covered(rows: &[Row]) -> bool {
+    rows.iter()
+        .all(|r| r.following.is_empty() && r.suffix.is_none() && r.routed.is_none())
+}
+
+/// A function's window in the linked file, as Lean: its address and the
+/// list of its bytes, and the manifest's record of where it is.
+fn function(
+    target: TargetSpec,
+    bytes: &[u8],
+    name: &str,
+    public: bool,
+) -> Result<(u64, String, serde_json::Value), String> {
+    let w = window_size(target, bytes, name, public, CODE)?;
+    let row = json!({"symbol":name,"address":w.address,"offset":w.offset,"window":w.bytes.len()});
+    Ok((w.address, lean_list(w.bytes), row))
+}
+
+/// The runtime routines' addresses, by role.
+fn roles(target: TargetSpec, bytes: &[u8]) -> Result<(String, serde_json::Value), String> {
+    let at = |name: &str| window(target, bytes, name, true).map(|w| w.address);
+    let allocs = ALLOCS.iter().map(|n| at(n)).collect::<Result<Vec<_>, _>>()?;
+    let (create, set, release) = (at(CREATE)?, at(SET)?, at(RELEASE)?);
+    let lean = format!(
+        "{{ alloc := {}, create := {create}, set := {set}, release := {release} }}",
+        lean_list(&allocs)
+    );
+    let row = json!({
+        "alloc": ALLOCS.iter().zip(&allocs).map(|(n, a)| json!({"symbol":n,"address":a})).collect::<Vec<_>>(),
+        "create": {"symbol":CREATE,"address":create},
+        "set": {"symbol":SET,"address":set},
+        "release": {"symbol":RELEASE,"address":release},
+    });
+    Ok((lean, row))
+}
+
+/// Emit the map members of every `refines` claim whose rows this reading
+/// covers. A member it does not cover stays model-only.
+#[allow(clippy::too_many_arguments)]
+pub(in super::super::super) fn emit(
+    checks: &hale_types::proof::Evaluation<'_, '_>,
+    table: &ClaimIrTable,
+    theorems: &[Theorem],
+    target: TargetSpec,
+    bytes: &[u8],
+    text: &mut String,
+    entries: &mut Vec<serde_json::Value>,
+    bindings: &mut Vec<serde_json::Value>,
+) -> Result<(), String> {
+    let arm = match target.arch {
+        TargetArch::Aarch64 => true,
+        TargetArch::X86_64 => false,
+        _ => return Ok(()),
+    };
+    for t in theorems {
+        let n = t.ordinal;
+        let Some(ClaimIr::Proof(q)) = table.rows.iter().find(|r| r.ordinal == n).map(|r| &r.law)
+        else {
+            continue;
+        };
+        if !matches!(q.predicate, Predicate::Refines(_)) {
+            continue;
+        }
+        let Ok(evidence) = checks.evaluate(q) else {
+            continue;
+        };
+        let [Evidence::Structural(proof)] = evidence.as_slice() else {
+            continue;
+        };
+        let program = proof.program;
+        let k = proof.family;
+        let reference = proof.spec.1;
+        let Sort::Data(j) = program.functions[reference].result else {
+            continue;
+        };
+        // Only a complete group binds, as on Wasm32.
+        let mut plans = Vec::new();
+        for (position, (id, i, _)) in proof.entries.iter().enumerate() {
+            let rows = spine::rows(program, *i).filter(|rows| covered(rows));
+            let arity = program.functions[*i].inputs.len();
+            match rows {
+                Some(rows) if arity == 1 => plans.push((position, id, i, rows)),
+                _ => {}
+            }
+        }
+        if plans.len() != proof.entries.len() {
+            continue;
+        }
+        let mut images = String::new();
+        let mut known = true;
+        for (role, family) in [("Input", k), ("Output", j)] {
+            writeln!(images, "namespace {role}").unwrap();
+            known &= family_image(&mut images, program, family);
+            writeln!(images, "end {role}").unwrap();
+        }
+        if !known {
+            continue;
+        }
+        let copier = copier(program, j);
+        let Ok((copy_at, copy_code, copy_row)) = function(target, bytes, &copier, false) else {
+            continue;
+        };
+        let (roles, role_row) = roles(target, bytes)?;
+        for (position, id, i, rows) in plans {
+            let name = &program.functions[*i].name;
+            let Ok((at, code, worker_row)) = function(target, bytes, name, false) else {
+                continue;
+            };
+            if !text.contains(NATIVE) {
+                session::events(text);
+                text.push_str(NATIVE);
+            }
+            let f = id.index();
+            let ns = format!("NativeMap{n}_{f}");
+            let label = format!("c_{n}_f{f}");
+            let root = format!("{label}_bytes");
+            let entry = json!({"function":f,"symbol":name,"abi":"hale-arena","arity":1,
+                "evidence":"instruction-semantics","requires":REQUIRES,
+                "invocation":format!("{label}_map"),"refinement":format!("{label}_copy"),
+                "worker":worker_row,"copier":copy_row,"runtime":role_row});
+            let binding = json!({"ordinal":n,"function":f,"symbol":name,"theorem":root,
+                "observation":"recursive-image","structural_member":i,
+                "structural_reference":reference,"copier":copier});
+            writeln!(text, "\nnamespace {ns}\nopen HaleIR.Equations{n}").unwrap();
+            text.push_str(&images);
+            // The entry's name carries a digest of its rows, as on Wasm32.
+            let evidence = crate::verbs::lean_evidence::label("native_spine", &json!([binding, entry]));
+            writeln!(
+                text,
+                "def {evidence} : HaleNative.Spine.Entry :=\n  {{ arm := {arm}, worker := {at}, code := {code},\n    copier := {copy_at}, copyCode := {copy_code},\n    roles := {roles},\n    input := {}, output := {} }}\ndef entry := {evidence}",
+                layout(program, k),
+                layout(program, j)
+            )
+            .unwrap();
+            copy(&label, text, program, j);
+            worker(&label, text, program, k, *i, &rows);
+            let member = ".2".repeat(position);
+            writeln!(
+                text,
+                "end {ns}\nopen HaleIR.Equations{n} {ns} in
+theorem {root} (x : D{k}) :
+    HaleNative.Spine.Runs {ns}.entry .worker ({ns}.Input.image x) ({ns}.Output.image (f{reference} x)) := by
+  have same : f{i} x = f{reference} x := c_{n}.2.2{member}.1 x trivial
+  rw [← same]
+  exact {label}_map x"
+            )
+            .unwrap();
+            entries.push(entry);
+            bindings.push(binding);
+        }
+    }
+    Ok(())
+}
