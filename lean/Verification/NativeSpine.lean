@@ -213,21 +213,30 @@ private def Frame.get (s : Frame) : Term → Option Cell
   | .lit n => some (.scalar (.lit n))
   | _ => none
 
+/-- A word under a literal mask, with the mask moved inward where the
+    result is the same 64-bit word. A narrow load is a word under a mask:
+    masked again with fewer bits it is the word under the second mask
+    alone, (t & m) & n = t & n where n's bits are all in m. A shifted
+    word under a mask is the masked word shifted, (t << k) & n =
+    (t & (n >> k)) << k: the low k bits of the shift are zero, and the
+    mask keeps no bit the shift drops. -/
+private def andLit : Term → Nat → Term
+  | .band t (.lit m), n => if n &&& m == n then andLit t n else .band (.band t (.lit m)) (.lit n)
+  | .shl t k, n => .shl (andLit t (n >>> k)) k
+  | t, n => .band t (.lit n)
+
 -- Reindex scalar expressions to the word slots of the input. Neither a
 -- pointer nor an opaque handle is an admissible scalar observation.
 private def scalar (s : Frame) : Term → Option Term
   | .add a b => return .add (← scalar s a) (← scalar s b)
   | .sub a b => return .sub (← scalar s a) (← scalar s b)
   | .mul a b => return .mul (← scalar s a) (← scalar s b)
-  -- A narrow load is a word under a mask. Masked again with fewer bits,
-  -- it is the word under the second mask alone: (t & m) & n = t & n
-  -- where n's bits are all in m.
   | .band a b => do
     let a ← scalar s a
     let b ← scalar s b
-    return match a, b with
-      | .band t (.lit m), .lit n => if n &&& m == n then .band t (.lit n) else .band a b
-      | _, _ => .band a b
+    return match b with
+      | .lit n => andLit a n
+      | _ => .band a b
   | .bor a b => return .bor (← scalar s a) (← scalar s b)
   | .bxor a b => return .bxor (← scalar s a) (← scalar s b)
   | .shl a n => return .shl (← scalar s a) n
