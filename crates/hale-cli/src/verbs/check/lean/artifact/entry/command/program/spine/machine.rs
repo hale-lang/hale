@@ -34,6 +34,25 @@ pub(in super::super) const NATIVE: Ctx = Ctx {
     // rewrites order the terms but do not reassociate them.
     close: " | ac_rfl",
 };
+pub(in super::super) const NATIVE_X86: Ctx = Ctx {
+    rules: ", HaleNative.Arith.shr8Low, HaleNative.Arith.adler, HaleNative.Arith.header31, HaleNative.Arith.X86.div31Right, HaleNative.Arith.X86.div31Left, HaleNative.Arith.X86.header31Shl",
+    ..NATIVE
+};
+
+pub(in super::super) const fn native(arm: bool) -> Ctx {
+    if arm {
+        NATIVE
+    } else {
+        NATIVE_X86
+    }
+}
+
+#[cfg(test)]
+impl Ctx {
+    pub(in super::super) const fn rules(self) -> &'static str {
+        self.rules
+    }
+}
 
 pub(super) fn library(text: &mut String) {
     if !text.contains(STATE) {

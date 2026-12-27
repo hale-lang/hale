@@ -195,6 +195,9 @@ structure Entry where
   output : Layout
   -- How many of the worker's words come before its control word.
   forwarded : Nat := 0
+  -- Verified immutable `.rodata` slices `(address, size, bytes)` for
+  -- System V x86-64 PIC relative jump tables; empty otherwise.
+  tables : List (Nat × Nat × Nat) := []
   deriving DecidableEq, Repr
 
 private inductive Cell where
@@ -618,10 +621,69 @@ private def walkArm (c : Code) (tag : Nat) (fields : List Bool) (base size bytes
                   (walkArm c tag fields base size bytes quiet fuel no {st with facts := (t, false) :: st.facts} s)
     else delegate
 
-/-- The registers that carry the first arguments: RDI, RSI, RDX, RCX,
-    R8 and R9 on x86-64, X0 to X5 on ARM64. -/
+private def walkArms (s : Frame) (k : Nat → HaleTrace.State → Plan)
+    (fallback : Nat) : List (Test × Nat) → HaleTrace.State → Plan
+  | [], st' => k fallback st'
+  | (t, target) :: rest, st' =>
+    if t.hasMarker then .reject
+    else
+      match test s t with
+      | none => .reject
+      | some tt =>
+        if fixed tt.a && fixed tt.b then
+          if tt.holds 128 (fun _ => 8) (environment [])
+          then k target {st' with facts := (t, true) :: st'.facts}
+          else walkArms s k fallback rest {st' with facts := (t, false) :: st'.facts}
+        else
+          .fork tt
+            (k target {st' with facts := (t, true) :: st'.facts})
+            (walkArms s k fallback rest {st' with facts := (t, false) :: st'.facts})
+
+/-- `walk` on System V x86-64, slicing at most 15 instruction bytes out
+    of the Nat-encoded window (`image`) per step and resolving stack
+    arguments, eight-argument recursive calls and verified `.rodata`
+    relative jump tables through `HaleNative.Spine.X86`. -/
+private def walkSysV (c : Code) (tag : Nat) (fields : List Bool) (base size bytes : Nat)
+    (tables : List (Nat × Nat × Nat)) (quiet : List Int) :
+    Nat → Nat → HaleTrace.State → Frame → Plan
+  | 0, _, _, _ => .reject
+  | fuel+1, pc, st, s =>
+    let branch (t : Test) (yes no : Nat) (st' : HaleTrace.State) : Plan :=
+      if t.hasMarker then .reject
+      else
+        match test s t with
+        | none => .reject
+        | some tt =>
+          if fixed tt.a && fixed tt.b then
+            if tt.holds 128 (fun _ => 8) (environment [])
+            then walkSysV c tag fields base size bytes tables quiet fuel yes
+              {st' with facts := (t, true) :: st'.facts} s
+            else walkSysV c tag fields base size bytes tables quiet fuel no
+              {st' with facts := (t, false) :: st'.facts} s
+          else
+            .fork tt
+              (walkSysV c tag fields base size bytes tables quiet fuel yes
+                {st' with facts := (t, true) :: st'.facts} s)
+              (walkSysV c tag fields base size bytes tables quiet fuel no
+                {st' with facts := (t, false) :: st'.facts} s)
+    match X86.stepWindow base size bytes tables quiet pc st with
+    | none => .reject
+    | some (.go pc' st') => walkSysV c tag fields base size bytes tables quiet fuel pc' st' s
+    | some (.events es pc' st') =>
+      if es.any Event.hasMarker then .reject
+      else onEvents c tag fields s es fun u =>
+        walkSysV c tag fields base size bytes tables quiet fuel pc' st' u
+    | some (.fork t yes no st') => branch t yes no st'
+    | some (.table arms fallback st') =>
+      walkArms s (fun pc' st'' => walkSysV c tag fields base size bytes tables quiet fuel pc' st'' s)
+        fallback arms st'
+    | some (.done t) => if t.hasMarker then .reject else follow c tag fields t s
+
+/-- The registers and caller stack slots that carry the first eight
+    arguments: RDI, RSI, RDX, RCX, R8, R9 and `[RSP+8]`, `[RSP+16]` on
+    System V x86-64, X0 to X7 on ARM64. -/
 def Entry.params (e : Entry) : List Nat :=
-  if e.arm then [0,1,2,3,4,5,6,7] else [7,6,2,1,8,9]
+  if e.arm then [0,1,2,3,4,5,6,7] else [7,6,2,1,8,9,500,501]
 
 /-- The routines the worker and its copier call: the runtime's, the
     worker itself and the copier. Each takes its arguments in registers
@@ -657,7 +719,7 @@ def readPlan (e : Entry) (mode : Mode) (tag : Nat) (extra : List Term := []) : O
   let c : Code := ⟨base,copy,e.roles,e.output⟩
   if e.arm then
     return walkArm c tag fields base code.length (image code) e.quiet 256 0 {} {args}
-  return walk c tag fields e.next 256 base code 0 {} {args}
+  return walkSysV c tag fields base code.length (image code) e.tables e.quiet 256 0 X86.entered {args}
 
 -- The kernel already checks the copier on every constructor. Keep
 -- exactly the plans forwarding the same tag and each field in place.

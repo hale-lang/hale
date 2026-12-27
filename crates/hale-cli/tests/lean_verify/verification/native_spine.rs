@@ -416,17 +416,16 @@ fn roster_words(extra: usize, grow: bool) -> String {
     edited
 }
 
-/// The reader reads the words after the input in the argument registers
-/// after the arena and the wrapper: four on x86-64 (RDX, RCX, R8, R9), six
-/// on ARM64 (X2 to X7). A worker with that many words links; with one more,
-/// passed on the stack, the claim stays model-only, and no proof of the
-/// worker is written.
+/// The reader reads six words after the input: X2 to X7 on ARM64, and
+/// RDX, RCX, R8, R9 plus two caller stack words (`[RSP+8]`, `[RSP+16]`)
+/// on System V x86-64. A worker with six words links; with one more, the
+/// claim stays model-only, and no proof of the worker is written.
 #[test]
 fn a_native_worker_links_with_its_register_words_and_stays_model_only_with_one_more() {
     if lake().is_none() {
         return;
     }
-    let words = if ARM { 6 } else { 4 };
+    let words = 6;
     for (extra, linked) in [(words - 2, true), (words - 1, false)] {
         let dir = scratch(&format!("native-spine-words-{}", 2 + extra));
         fs::write(dir.join("main.hl"), roster_with(extra)).unwrap();
@@ -530,85 +529,141 @@ fn native_workers_the_reading_does_not_cover_stay_model_only() {
     unbound(&dir, code, &out, &err);
 }
 
-/// A worker the reader reads on ARM64 and not on x86-64: with six words,
-/// x86-64 passes two of them on the stack. There the worker gets no
-/// binding and no proof of it is written, as for literal_run.hl.
-fn stays_model_only_on_x86(source: &str, tag: &str) {
-    let dir = fixture(source, tag);
-    let mut build = vec!["build", "main.hl", "--lean-derive", "-o", "app"];
-    build.extend(tuning(true));
-    let (code, out, err) = run(&build, &dir);
-    assert_eq!(code, 0, "{out} {err}");
-    let (code, out, err) = verify_with(&dir, "app", "pkg");
-    unbound(&dir, code, &out, &err);
-}
-
 /// The bounded reader of stored.hl: six words, two signed remainders by a
 /// constant (each a high multiply, shifts and a multiply back), byte
 /// compares after a 32-bit exclusive or, the header's remainder tested
 /// through a multiply by the inverse, and a bit test. ARM64 passes the six
-/// words in X2 to X7, and the claim links; its other claims stay with the
-/// model.
+/// words in X2 to X7; System V x86-64 passes four in RDX, RCX, R8, R9 and
+/// two (`b`, `room`) on the stack, dispatching phases through a relative
+/// jump table in `.rodata`. The claim links on both targets; its other
+/// claims stay with the model.
 #[test]
 fn a_native_stream_with_six_words_links_on_arm64() {
     if lake().is_none() {
         return;
     }
-    if !ARM {
-        stays_model_only_on_x86("stored.hl", "native-spine-stored");
-        return;
-    }
     let dir = linked_claim("stored.hl", "native-spine-stored", "initialized-recursive-image", 2, &[0, 1, 3]);
-    let b = &manifest(&dir)["artifact"]["bindings"][0];
+    check_examples(&dir, "native-spine-x86");
+    let m = manifest(&dir);
+    let b = &m["artifact"]["bindings"][0];
     assert_eq!(b["symbol"], "stream");
     assert_eq!(b["initial_words"], serde_json::json!([0, 0, 0, 1, 0]));
     assert_eq!(b["forwarded_words"], 1);
-    // MOV X8,#0xe2e7, the low half of the reciprocal, as #0xe2e8; MOV
-    // W11,#65521, the modulus multiplied back, as #65520; TBNZ W28,#5,
-    // the dictionary bit, as #4; and the copier's tag.
-    let reciprocal: &[(&[u8], &[u8])] = &[(&[0xe8, 0x5c, 0x9c, 0xd2], &[0x08, 0x5d, 0x9c, 0xd2])];
-    let modulus: &[(&[u8], &[u8])] = &[(&[0x2b, 0xfe, 0x9f, 0x52], &[0x0b, 0xfe, 0x9f, 0x52])];
-    let bit: &[(&[u8], &[u8])] = &[(&[0xdc, 0x06, 0x28, 0x37], &[0xdc, 0x06, 0x20, 0x37])];
-    for (key, patterns, name) in [
-        ("worker", reciprocal, "app_reciprocal"),
-        ("worker", modulus, "app_modulus"),
-        ("worker", bit, "app_bit"),
-        ("copier", COPIER_TAG, "app_copy"),
-    ] {
-        refused(&dir, &mutated(&dir, key, patterns, name));
+    if ARM {
+        // MOV X8,#0xe2e7, the low half of the reciprocal, as #0xe2e8; MOV
+        // W11,#65521, the modulus multiplied back, as #65520; TBNZ W28,#5,
+        // the dictionary bit, as #4; and the copier's tag.
+        let reciprocal: &[(&[u8], &[u8])] = &[(&[0xe8, 0x5c, 0x9c, 0xd2], &[0x08, 0x5d, 0x9c, 0xd2])];
+        let modulus: &[(&[u8], &[u8])] = &[(&[0x2b, 0xfe, 0x9f, 0x52], &[0x0b, 0xfe, 0x9f, 0x52])];
+        let bit: &[(&[u8], &[u8])] = &[(&[0xdc, 0x06, 0x28, 0x37], &[0xdc, 0x06, 0x20, 0x37])];
+        for (key, patterns, name) in [
+            ("worker", reciprocal, "app_reciprocal"),
+            ("worker", modulus, "app_modulus"),
+            ("worker", bit, "app_bit"),
+            ("copier", COPIER_TAG, "app_copy"),
+        ] {
+            refused(&dir, &mutated(&dir, key, patterns, name));
+        }
+    } else {
+        // MOVABS RSI,0x800780708697e2e7 as 0x800780708697e2e8; IMUL RAX,RDX,65521
+        // before SUB R12,RAX as 65520; TEST R15B,0x20 as 0x10; MOV R11,[RSP+0x58]
+        // (`room`) as [RSP+0x50] (`b`); and the copier's tag.
+        let reciprocal: &[(&[u8], &[u8])] = &[(
+            &[0x48, 0xbe, 0xe7, 0xe2, 0x97, 0x86, 0x70, 0x80, 0x07, 0x80],
+            &[0x48, 0xbe, 0xe8, 0xe2, 0x97, 0x86, 0x70, 0x80, 0x07, 0x80],
+        )];
+        let modulus: &[(&[u8], &[u8])] = &[(
+            &[0x48, 0x69, 0xc2, 0xf1, 0xff, 0x00, 0x00, 0x49, 0x29, 0xc4],
+            &[0x48, 0x69, 0xc2, 0xf0, 0xff, 0x00, 0x00, 0x49, 0x29, 0xc4],
+        )];
+        let bit: &[(&[u8], &[u8])] = &[(&[0x41, 0xf6, 0xc7, 0x20], &[0x41, 0xf6, 0xc7, 0x10])];
+        let stack_room: &[(&[u8], &[u8])] =
+            &[(&[0x4c, 0x8b, 0x5c, 0x24, 0x58], &[0x4c, 0x8b, 0x5c, 0x24, 0x50])];
+        for (key, patterns, name) in [
+            ("worker", reciprocal, "app_reciprocal"),
+            ("worker", modulus, "app_modulus"),
+            ("worker", bit, "app_bit"),
+            ("worker", stack_room, "app_stack_room"),
+            ("copier", COPIER_TAG, "app_copy"),
+        ] {
+            refused(&dir, &mutated(&dir, key, patterns, name));
+        }
+        // Swapping the first two 32-bit phase offsets in the `.rodata` jump
+        // table is refused by verification; tampering with the manifest's
+        // table address is refused by the audit.
+        let t0 = &m["artifact"]["entries"][0]["tables"][0];
+        let off = t0["offset"].as_u64().unwrap() as usize;
+        let mut bytes = fs::read(dir.join("app")).unwrap();
+        let (first, second) = (
+            bytes[off..off + 4].to_vec(),
+            bytes[off + 4..off + 8].to_vec(),
+        );
+        assert_ne!(first, second);
+        bytes[off..off + 4].copy_from_slice(&second);
+        bytes[off + 4..off + 8].copy_from_slice(&first);
+        fs::write(dir.join("app_table"), bytes).unwrap();
+        refused(&dir, "app_table");
+
+        let mut altered = m.clone();
+        altered["artifact"]["entries"][0]["tables"][0]["address"] =
+            serde_json::json!(t0["address"].as_u64().unwrap() + 4);
+        audit_results(
+            &dir,
+            "app",
+            &altered,
+            "wrong_table",
+            Some("linked recursive table does not match the manifest"),
+        );
     }
 }
 
 /// An unrelated reader with six words: frames, each a flags byte, a
 /// length and a payload under two running sums, then the sums' low bytes,
 /// bounded by `room`. The sums are remainders by 65521, the flags' bit 4 a
-/// bit test, and ARM64 passes `room` in X7.
+/// bit test, and `room` arrives in X7 on ARM64 and at `[RSP+16]` on
+/// System V x86-64.
 #[test]
 fn an_unrelated_native_stream_with_six_words_links_on_arm64() {
     if lake().is_none() {
-        return;
-    }
-    if !ARM {
-        stays_model_only_on_x86("framed_sums.hl", "native-spine-frames");
         return;
     }
     let dir = linked_claim("framed_sums.hl", "native-spine-frames", "initialized-recursive-image", 0, &[]);
     let b = &manifest(&dir)["artifact"]["bindings"][0];
     assert_eq!(b["symbol"], "frames");
     assert_eq!(b["initial_words"], serde_json::json!([0, 0, 0, 1, 0]));
-    // MOV X8,#0xe2e7, the low half of the reciprocal, as #0xe2e8; TBNZ
-    // W28,#4, the flags' test, as #3; SUB X7,X21,#1, the room passed on,
-    // as #2; and the copier's tag.
-    let reciprocal: &[(&[u8], &[u8])] = &[(&[0xe8, 0x5c, 0x9c, 0xd2], &[0x08, 0x5d, 0x9c, 0xd2])];
-    let bit: &[(&[u8], &[u8])] = &[(&[0x5c, 0x02, 0x20, 0x37], &[0x5c, 0x02, 0x18, 0x37])];
-    let room: &[(&[u8], &[u8])] = &[(&[0xa7, 0x06, 0x00, 0xd1], &[0xa7, 0x0a, 0x00, 0xd1])];
-    for (key, patterns, name) in [
-        ("worker", reciprocal, "app_reciprocal"),
-        ("worker", bit, "app_bit"),
-        ("worker", room, "app_room"),
-        ("copier", COPIER_TAG, "app_copy"),
-    ] {
-        refused(&dir, &mutated(&dir, key, patterns, name));
+    if ARM {
+        // MOV X8,#0xe2e7, the low half of the reciprocal, as #0xe2e8; TBNZ
+        // W28,#4, the flags' test, as #3; SUB X7,X21,#1, the room passed on,
+        // as #2; and the copier's tag.
+        let reciprocal: &[(&[u8], &[u8])] = &[(&[0xe8, 0x5c, 0x9c, 0xd2], &[0x08, 0x5d, 0x9c, 0xd2])];
+        let bit: &[(&[u8], &[u8])] = &[(&[0x5c, 0x02, 0x20, 0x37], &[0x5c, 0x02, 0x18, 0x37])];
+        let room: &[(&[u8], &[u8])] = &[(&[0xa7, 0x06, 0x00, 0xd1], &[0xa7, 0x0a, 0x00, 0xd1])];
+        for (key, patterns, name) in [
+            ("worker", reciprocal, "app_reciprocal"),
+            ("worker", bit, "app_bit"),
+            ("worker", room, "app_room"),
+            ("copier", COPIER_TAG, "app_copy"),
+        ] {
+            refused(&dir, &mutated(&dir, key, patterns, name));
+        }
+    } else {
+        // MOVABS RSI,0x800780708697e2e7 as 0x800780708697e2e8; TEST BL,0x10
+        // as 0x08; DEC R11 (`room - 1`) as INC R11 (`room + 1`); and the
+        // copier's tag.
+        let reciprocal: &[(&[u8], &[u8])] = &[(
+            &[0x48, 0xbe, 0xe7, 0xe2, 0x97, 0x86, 0x70, 0x80, 0x07, 0x80],
+            &[0x48, 0xbe, 0xe8, 0xe2, 0x97, 0x86, 0x70, 0x80, 0x07, 0x80],
+        )];
+        let bit: &[(&[u8], &[u8])] = &[(&[0xf6, 0xc3, 0x10], &[0xf6, 0xc3, 0x08])];
+        let room: &[(&[u8], &[u8])] = &[(&[0x49, 0xff, 0xcb], &[0x49, 0xff, 0xc3])];
+        for (key, patterns, name) in [
+            ("worker", reciprocal, "app_reciprocal"),
+            ("worker", bit, "app_bit"),
+            ("worker", room, "app_room"),
+            ("copier", COPIER_TAG, "app_copy"),
+        ] {
+            refused(&dir, &mutated(&dir, key, patterns, name));
+        }
     }
 }
 

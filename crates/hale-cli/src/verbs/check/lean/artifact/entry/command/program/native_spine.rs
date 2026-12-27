@@ -5,6 +5,8 @@
 //! the Wasm32 reader does, and the proof is the same induction over the
 //! source family. Neither a call from `main` nor a closed request is a
 //! premise.
+#[path = "native_spine_x86.rs"]
+mod x86;
 use super::*;
 use hale_model::proof::structural::{Equations, Op, Program, Value};
 use hale_types::proof::structural::spine::{self, Machine, Row, Step};
@@ -173,16 +175,15 @@ const ALLOCS: [&str; 2] = ["lotus_arena_alloc", "lotus_arena_alloc_reusable"];
 const CREATE: &str = "lotus_arena_create_subregion";
 const SET: &str = "lotus_set_caller_arena";
 const RELEASE: &str = "lotus_arena_destroy";
-/// The most words a worker takes after its input: the argument registers
-/// after the arena and the wrapper, X2 to X7 on ARM64 and RDX, RCX, R8 and
-/// R9 on x86-64, as `HaleNative.Spine.readPlan` reads them
-/// (`Entry.params`). A word passed on the stack is not read, so a worker
-/// with more stays model-only.
+/// The most words a worker takes after its input: X2 to X7 on ARM64,
+/// and RDX, RCX, R8, R9 plus two caller stack words (`[RSP+8]` and
+/// `[RSP+16]`) on System V x86-64, as `HaleNative.Spine.readPlan` reads
+/// them (`Entry.params`). A worker with more stays model-only.
 fn words(arm: bool) -> usize {
     if arm {
         6
     } else {
-        4
+        x86::WORDS
     }
 }
 /// The most code a worker or its copier may have.
@@ -319,17 +320,18 @@ fn covered(p: &Program, rows: &[Row]) -> bool {
     })
 }
 
-/// A function's window in the linked file, as Lean: its address and the
-/// list of its bytes, and the manifest's record of where it is.
-fn function(
+/// A function's window in the linked file, as Lean: its address, its
+/// raw bytes, the list of its bytes, and the manifest's record of where
+/// it is.
+fn function<'a>(
     target: TargetSpec,
-    bytes: &[u8],
+    bytes: &'a [u8],
     name: &str,
     public: bool,
-) -> Result<(u64, String, serde_json::Value), String> {
+) -> Result<(u64, &'a [u8], String, serde_json::Value), String> {
     let w = window_size(target, bytes, name, public, CODE)?;
     let row = json!({"symbol":name,"address":w.address,"offset":w.offset,"window":w.bytes.len()});
-    Ok((w.address, lean_list(w.bytes), row))
+    Ok((w.address, w.bytes, lean_list(w.bytes), row))
 }
 
 /// The runtime routines' addresses, by role.
@@ -430,7 +432,7 @@ pub(in super::super::super) fn emit(
             continue;
         }
         let copier = copier(program, j);
-        let Ok((copy_at, copy_code, copy_row)) = function(target, bytes, &copier, false) else {
+        let Ok((copy_at, copy_raw, copy_code, copy_row)) = function(target, bytes, &copier, false) else {
             continue;
         };
         // Every member's window is found before any member is written: a
@@ -449,10 +451,12 @@ pub(in super::super::super) fn emit(
             continue;
         };
         let (roles, role_row) = roles(target, bytes)?;
-        for ((position, id, i, plan), (at, code, worker_row)) in plans.into_iter().zip(windows) {
+        for ((position, id, i, plan), (at, worker_raw, code, worker_row)) in plans.into_iter().zip(windows) {
             if !text.contains(NATIVE) {
                 session::events(text);
                 text.push_str(ARITH);
+                text.push_str(x86::ARITH);
+                text.push_str(x86::SPINE);
                 text.push_str(NATIVE);
             }
             let f = id.index();
@@ -497,6 +501,18 @@ pub(in super::super::super) fn emit(
                 }
                 entry["forwarded"] = json!(m.control);
             }
+            let lean_tables = if arm {
+                String::new()
+            } else {
+                let (lean_tables, table_rows) =
+                    x86::tables(target, bytes, &[(at, worker_raw), (copy_at, copy_raw)])?;
+                if !table_rows.is_empty() {
+                    entry["tables"] = json!(table_rows);
+                    format!(", tables := {lean_tables}")
+                } else {
+                    String::new()
+                }
+            };
             if matches!(plan, Plan::Machine(_)) {
                 // Outside the member's namespace: the lemmas are shared.
                 state(text);
@@ -510,7 +526,7 @@ pub(in super::super::super) fn emit(
             // every byte.
             writeln!(
                 text,
-                "@[irreducible] def workerCode : List Nat := {code}\n@[irreducible] def copierCode : List Nat := {copy_code}\ndef {evidence} : HaleNative.Spine.Entry :=\n  {{ arm := {arm}, worker := {at}, code := workerCode,\n    copier := {copy_at}, copyCode := copierCode,\n    roles := {roles},\n    input := {}, output := {}, forwarded := {forwarded} }}\ndef entry := {evidence}",
+                "@[irreducible] def workerCode : List Nat := {code}\n@[irreducible] def copierCode : List Nat := {copy_code}\ndef {evidence} : HaleNative.Spine.Entry :=\n  {{ arm := {arm}, worker := {at}, code := workerCode,\n    copier := {copy_at}, copyCode := copierCode,\n    roles := {roles},\n    input := {}, output := {}, forwarded := {forwarded}{lean_tables} }}\ndef entry := {evidence}",
                 layout(program, k),
                 layout(program, j)
             )
@@ -525,7 +541,7 @@ pub(in super::super::super) fn emit(
                 Plan::Machine(m) => {
                     writeln!(text, "open HaleNative.Spine").unwrap();
                     let mut stages = machine::Stages::default();
-                    machine::worker(machine::NATIVE, (&mut stages, &label, &ns), &label, &label, text, program, k, *i, m);
+                    machine::worker(machine::native(arm), (&mut stages, &label, &ns), &label, &label, text, program, k, *i, m);
                     format!("HaleNative.Spine.Processes {ns}.entry {}", machine::words(m))
                 }
             };
