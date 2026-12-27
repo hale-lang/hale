@@ -1,0 +1,49 @@
+import "./deflate" as wire {
+    Octets, Output, wrap, limit, baseline, status, put, totalBytes
+};
+import "./checksum" as sums { messageSpec, weightedTrailer };
+import "./overlap_codec" as runs {
+    Runs, rawRuns, encodeRuns, coalesceRuns, inflateSinglePass
+};
+import "./packed_matches" as pack { direct };
+
+// Supply every possible trailer, including incorrect ones, for the
+// exact same match batches. The specification computes its own sum.
+fn slow(xs: Runs, w: Int, n: Int) -> Output {
+    return baseline(wrap(encodeRuns(xs), w), n);
+}
+fn fast(xs: Runs, w: Int, n: Int) -> Output {
+    return inflateSinglePass(wrap(direct(xs), w), n);
+}
+fn observed(xs: Runs, w: Int, n: Int) -> Output {
+    return limit(messageSpec(rawRuns(xs), w & 4294967295), n);
+}
+
+// Compare the caller against the original input before coalescing.
+// A short destination returns the visible prefix before a late error.
+fn receive(xs: Octets, w: Int, n: Int) -> Output {
+    return fast(coalesceRuns(xs), w, n);
+}
+fn expected(xs: Octets, w: Int, n: Int) -> Output {
+    return limit(messageSpec(xs, w & 4294967295), n);
+}
+
+group scalar = { slow };
+group directStream = { fast };
+group readers = { receive };
+claims {
+    independent: require refines(all scalar, observed);
+    agreement: require refines(all directStream, slow);
+    compressed: require refines(all directStream, observed);
+    receipt: require refines(all readers, expected);
+}
+fn main() {
+    let xs = put(65, put(66, put(65, put(66, put(65, put(66, Octets { }))))));
+    let w = weightedTrailer(xs);
+    std::test::assert(status(receive(xs, w, 6)) == 0, "correct");
+    std::test::assert(status(receive(xs, w + 4294967296, 6)) == 0, "low word");
+    std::test::assert(status(receive(xs, w ^ 1, 6)) == 6, "trailer");
+    std::test::assert(totalBytes(receive(xs, w ^ 1, 6)) == 393, "completed prefix");
+    std::test::assert(status(receive(xs, w ^ 1, 5)) == 5, "full");
+    std::test::assert(totalBytes(receive(xs, w ^ 1, 5)) == 327, "short prefix");
+}

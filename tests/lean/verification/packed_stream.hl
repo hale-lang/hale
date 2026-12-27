@@ -1,0 +1,64 @@
+import "./unaligned_decoder" as decoder { unaligned };
+import "./overlap_codec" as runs {
+    inflateSinglePass as live, Runs, wrappedRuns, baselineRuns, singlePassFrameRuns,
+    compactOverlap, scalarOverlapDecode, singlePassOverlapDecode
+};
+import "./packed_matches" as direct {
+    compact as encoded,
+    decode as directReader,
+    checked as codedRuns
+};
+import "./deflate" as wire { Octets, Output, baseline, observed, status, totalBytes, put };
+
+// Compare the existing bitwise writer and the direct octet writer
+// both before and after the coalescer chooses overlapping copies.
+fn batches(xs: Runs, n: Int) -> Output {
+    return unaligned(wrappedRuns(xs), n);
+}
+
+fn compact(xs: Octets, n: Int) -> Output {
+    return unaligned(compactOverlap(xs), n);
+}
+
+fn transferred(xs: Octets, n: Int) -> Output {
+    return unaligned(encoded(xs), n);
+}
+fn written(xs: Runs, n: Int) -> Output {
+    return unaligned(codedRuns(xs), n);
+}
+group writers = { transferred };
+group framed = { written };
+group decoders = { unaligned };
+group explicitRuns = { batches };
+group collected = { compact };
+claims {
+    // The reader comparisons quantify over arbitrary frames,
+    // including malformed input. Later claims specialize the input.
+    baselineAgreement: require refines(all decoders, baseline);
+    onlineAgreement: require refines(all decoders, live);
+    explicitDecode: require refines(all explicitRuns, singlePassFrameRuns);
+    explicitOutput: require refines(all explicitRuns, baselineRuns);
+    compareScalar: require refines(all collected, scalarOverlapDecode);
+    compareStreaming: require refines(all collected, singlePassOverlapDecode);
+    lossless: require refines(all collected, observed);
+
+    // Compare each side separately before composing both changes.
+    readerStep: require refines(all writers, directReader);
+    writerStep: require refines(all writers, compact);
+    unchanged: require refines(all writers, scalarOverlapDecode);
+    streaming: require refines(all writers, singlePassOverlapDecode);
+    result: require refines(all writers, observed);
+
+    frameStep: require refines(all framed, batches);
+    frameStreaming: require refines(all framed, singlePassFrameRuns);
+    frameResult: require refines(all framed, baselineRuns);
+}
+
+fn main() {
+    // The last byte is part of an overlapping back-reference.
+    let xs = put(65, put(66, put(65, put(66, put(65, put(66, Octets { }))))));
+    std::test::assert(totalBytes(transferred(xs, 5)) == 327, "copy prefix");
+    std::test::assert(status(transferred(xs, 5)) == 5, "short room");
+    std::test::assert(totalBytes(transferred(xs, 6)) == 393, "complete copy");
+    std::test::assert(status(transferred(xs, 6)) == 0, "exact room");
+}

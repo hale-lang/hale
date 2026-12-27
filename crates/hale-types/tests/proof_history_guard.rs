@@ -168,6 +168,30 @@ fn direct_history_follows_the_selected_read_and_the_old_tail() {
     assert_eq!(run.empty, None);
     assert_eq!(run.arms[1].query, Some(vec![Value::Slot(3)]));
     assert_eq!(run.worker, p.symbols["copyRunUnbounded"]);
+
+    let bounded = p.symbols["copyRunFromWindow"];
+    assert!(Stream::direct(&p, bounded).is_none());
+    let copy = Stream::trimmed(&p, bounded).unwrap();
+    let trim = copy.trimmed.unwrap();
+    assert_eq!(copy.worker, p.symbols["copyRunWindow"]);
+    assert_eq!(trim.control, 4);
+    assert_eq!(trim.prepend.pass.machine.worker, p.symbols["trimStep"]);
+    assert_eq!(
+        copy.arms[1].query,
+        Some(vec![Value::Slot(3), Value::Slot(4)])
+    );
+    let saved = p.functions[bounded].equations.clone();
+    let Ok(Equations::Return(Value::Apply(_, args))) = &mut p.functions[bounded].equations else {
+        panic!()
+    };
+    let Value::Apply(_, prepare) = &mut args[2] else {
+        panic!()
+    };
+    // Distance and window have identical types. Only one controls trimming.
+    prepare[1] = Value::Slot(3);
+    assert!(Stream::trimmed(&p, bounded).is_none());
+    p.functions[bounded].equations = saved;
+
     assert_eq!(flow.arms[7].update, Some(vec![Value::Slot(4)]));
     assert_eq!(flow.arms[8].query, Some(vec![Value::Slot(4)]));
     assert!(Stream::direct(&p, p.symbols["checkedWindowed"]).is_none());
