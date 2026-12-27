@@ -149,7 +149,8 @@ example : HaleWasm.Heap.Spine.ParserCall.Reaches artifactBytes {pair}.entry
     } else {
         "none".into()
     };
-    let first = if let Some(step) = frame.get("initial_step") {
+    let mut first = Vec::new();
+    if let Some(step) = frame.get("initial_step") {
         let i = index(step)?;
         let [start, _] = rows(frame, "parser_call")? else {
             return Err(fail());
@@ -180,7 +181,8 @@ example : ∀ x, HaleWasm.Heap.Spine.Preparation.First artifactBytes {ns}.Select
             words.join(" ")
         )
         .unwrap();
-        let continuation = if frame.get("terminal_return").is_some() {
+        first.push(format!("`{proof}"));
+        if frame.get("terminal_return").is_some() {
             let run = format!("{initial}.onEnd");
             if frame["terminal_return"] != run || !dep(root, &run) {
                 return Err(fail());
@@ -194,14 +196,28 @@ example : ∀ x, HaleWasm.Heap.Spine.Preparation.BeforeSecond ({pair}.Input.imag
       {args} ({pair}.Input.image x) ({ns}.Delivery.image ({src}.f{i} x {args})) := @{run}"
             )
             .unwrap();
-            format!("some `{run}")
-        } else {
-            "none".into()
-        };
-        format!("(some (`{proof}, {continuation}))")
-    } else {
-        "none".into()
-    };
+            first.push(format!("`{run}"));
+            if let Some(guard) = frame.get("guarded_return") {
+                let j = index(&guard["deferred"])?;
+                let checked = format!("{initial}.checked");
+                if j == i
+                    || !functions.iter().any(|f| f["index"] == j)
+                    || guard["theorem"] != checked
+                    || !dep(root, &checked)
+                    || !dep(&checked, &format!("{initial}.secondWord"))
+                {
+                    return Err(fail());
+                }
+                writeln!(tests, "
+example : ∀ x, HaleWasm.Heap.Spine.Preparation.Returns artifactBytes {ns}.Selector.entry {initial}.symbol
+      {args} ({pair}.Input.image x) ({ns}.Delivery.image ({src}.f{i} x {args})) ∨
+    ∃ t n, HaleIR.Structural.Makes {src}.source (.call ({src}.Request.r{i} x {args}))
+      ⟨_,{src}.Request.r{j} t n⟩ ∧ {src}.f{i} x {args} = {src}.f{j} t n := @{checked}").unwrap();
+                first.push(format!("`{checked}"));
+            }
+        }
+    }
+    let first = lean_list(&first);
     let mut selection = "none".to_string();
     if frame.get("selector").is_some() && frame.get("delivery_worker").is_none() {
         return Err(fail());

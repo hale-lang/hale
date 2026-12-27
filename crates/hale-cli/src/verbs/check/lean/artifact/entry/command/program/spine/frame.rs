@@ -243,16 +243,20 @@ theorem sameFamily{k} (x : D{k}) : {reader}.Family{k}.image (lift{k} x) = Family
     let first = selector
         .as_ref()
         .and_then(|_| preparation::emit(out, ir, &operands[0], &pair));
-    let (step, start) = if matches!(first, Some((_, true))) {
-        (
-            "(type_of% (Initial.run x0)) ∧\n    (type_of% (Initial.onEnd x0)) ∧\n    ",
-            "Initial.run x0, Initial.onEnd x0, ",
-        )
-    } else if first.is_some() {
-        ("(type_of% (Initial.run x0)) ∧\n    ", "Initial.run x0, ")
-    } else {
-        ("", "")
-    };
+    let mut step = String::new();
+    let mut start = String::new();
+    if let Some(evidence) = &first {
+        for (name, enabled) in [
+            ("run", true),
+            ("onEnd", evidence.terminal),
+            ("checked", evidence.deferred.is_some()),
+        ] {
+            if enabled {
+                write!(step, "(type_of% (Initial.{name} x0)) ∧\n    ").unwrap();
+                write!(start, "Initial.{name} x0, ").unwrap();
+            }
+        }
+    }
     let data = term(data);
     let mut initialized = String::new();
     let mut witness = String::new();
@@ -290,9 +294,13 @@ end {ns}"
     if let Some(worker) = selector {
         frame["selector"] = worker;
     }
-    if let Some((i, ends)) = first {
-        frame["initial_step"] = json!(i);
-        if ends {
+    if let Some(evidence) = first {
+        frame["initial_step"] = json!(evidence.worker);
+        if let Some(i) = evidence.deferred {
+            frame["guarded_return"] =
+                json!({"theorem":format!("{ns}.Initial.checked"),"deferred":i});
+        }
+        if evidence.terminal {
             frame["terminal_return"] = json!(format!("{ns}.Initial.onEnd"));
         }
     }

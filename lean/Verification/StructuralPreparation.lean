@@ -59,6 +59,12 @@ private def walk (c : Code) (tag : Nat) (fs : List Bool) (reply : Option Nat) : 
       | .child k =>
         guard (s.child && s.writes.length == 2)
         pure (Plan.resume s.arguments (some (k,[])))).getD .reject
+  | .step ev@(.call (-130) ..) rest,s,l =>
+    -- The nonempty row contributes its word and one register.
+    -- A temporary never replaces the incoming high field.
+    if fs == [false,true] then
+      unsignedStep s 2 ev fun u => walk c tag fs reply rest u l
+    else .reject
   | .step ev t,s,l =>
     let next := match event c tag fs s l ev with
       | none => Plan.reject
@@ -111,6 +117,11 @@ def read (b : Bytes) (w : Entry) (name : List Nat) (p q : W) (tag : Nat) : Plan 
 def continued (b : Bytes) (w : Entry) (name : List Nat) (p q : W) (tag k : Nat) : Plan :=
   (inspectHead b w name (.lit p.toNat) (.lit q.toNat) tag (some k)).getD .reject
 
+-- The phase is fixed by the first call. Keep the next field and
+-- the actual forwarded word in slots 0 and 1 until the check.
+def second (b : Bytes) (w : Entry) (name : List Nat) (p : W) (tag : Nat) : Plan :=
+  (inspectHead b w name (.lit p.toNat) (.arg 1) tag none).getD .reject
+
 -- Leave both incoming words symbolic. Only a constant copied return
 -- establishes the empty child for all arguments, including the exact
 -- words supplied by its caller.
@@ -126,6 +137,10 @@ inductive Returns (b : Bytes) (w : Entry) (name : List Nat) : W → W → Image 
   | stop {p q : W} (r : Row) (x : Image) (k : Nat) :
       Fits w .copy r → act r.words (read b w name p q r.tag) = some (.stop ⟨k,[]⟩) →
       Returns b w name p q (r.image x) (.node k [])
+  | checked {p q : W} (t : Nat) (v : W) (tail : Image) (k : Nat) :
+      w.output[t]? = some [false,true] →
+      act [v,q] (second b w name p t) = some (.stop ⟨k,[]⟩) →
+      Returns b w name p q (.node t [.word v,.ref tail]) (.node k [])
   | copy {p q : W} (r : Row) (x : Image) (a d : W) (k : Nat) :
       Fits w .copy r → r.fields.contains none →
       act r.words (continued b w name p q r.tag k) = some (.resume [a,d] (some ⟨k,[]⟩)) →
@@ -166,5 +181,19 @@ theorem guardedMask {x m k : W} (h : x &&& m = k) {a d : W}
   simp only [BitVec.getLsbD_and, BitVec.getLsbD_xor, BitVec.getLsbD_zero] at *
   cases hx : x.getLsbD i <;> cases ha : a.getLsbD i <;> cases hd : d.getLsbD i <;>
     simp_all
+
+-- Reuse the source packing proof. Shifting disjoint fields permits
+-- OR in place of addition. Neither operand may have the sign bit set.
+open HaleIR.Structural in
+theorem packedRem (x y hi lo k : W) (s : Nat)
+    (apart : (hi <<< s) &&& lo = 0#64)
+    (positive : ((hi <<< s) ||| lo).msb = false) (divisor : k.msb = false) :
+    ((y &&& lo) ||| ((x &&& hi) * BitVec.twoPow 64 s)).umod k =
+      ((x &&& hi) * BitVec.twoPow 64 s + (y &&& lo)).srem k := by
+  have h := Packed.sum (Packed.scale s (Packed.low x hi)) (Packed.low y lo) apart
+  have sign := congrArg BitVec.msb h.2
+  rw [BitVec.msb_and, positive, Bool.and_false] at sign
+  rw [h.value, BitVec.mul_twoPow_eq_shiftLeft, BitVec.or_comm, BitVec.srem_eq, ← sign, divisor]
+  rfl
 
 end HaleWasm.Heap.Spine.Preparation

@@ -1,6 +1,7 @@
 //! An initialized two-word worker can reject immediately or pass
 //! a masked input field to a recursive request on the actual tail.
 //! Never use the model equation as a linked recursive return.
+mod guarded;
 use super::*;
 use hale_model::proof::{structural::Op, Compare};
 use Value::*;
@@ -21,12 +22,18 @@ fn mask(v: &Value) -> bool {
     matches!(v, Binary(Op::BitAnd, x, k) if **x == Slot(3) && matches!(**k, Lit(_)))
 }
 
+pub(super) struct Evidence {
+    pub worker: usize,
+    pub terminal: bool,
+    pub deferred: Option<usize>,
+}
+
 pub(super) fn emit(
     out: &mut String,
     ir: &Program,
     header: &Value,
     pair: &Json,
-) -> Option<(usize, bool)> {
+) -> Option<Evidence> {
     let Apply(i, args) = header else { return None };
     let [Slot(0), p @ Lit(_), q @ Lit(_)] = args.as_slice() else {
         return None;
@@ -56,6 +63,7 @@ pub(super) fn emit(
     } else {
         None
     };
+    let mut guarded = None;
     let mut endings = String::new();
     let mut cases = String::new();
     let mut transitions = String::new();
@@ -80,7 +88,7 @@ pub(super) fn emit(
         }
         // Specialize only the selected phase. The second phase may
         // use instructions for which we have no return proof yet.
-        let Branch(Compare::Eq, phase, active, _) = arm else {
+        let Branch(Compare::Eq, phase, active, other) = arm else {
             return None;
         };
         if **phase != [Slot(1), p.clone()] {
@@ -110,6 +118,9 @@ pub(super) fn emit(
                 .map(spine::Reach::Next)
                 .collect::<Vec<_>>(),
         );
+        let second = (a != p)
+            .then(|| guarded::inspect(other, output, d))
+            .flatten();
         let (a, d) = (term(a), term(d));
         let site = format!("artifactBytes Selector.entry symbol {words} {tag}");
         let mut stage = |name: &str, read: String, reply: &str| -> Option<()> {
@@ -145,6 +156,19 @@ pub(super) fn emit(
                 format!("Preparation.continued {site} {result}"),
                 &format!("(some ⟨{result},[]⟩)"),
             )?;
+            if let Some(gate) = second {
+                for (name, k) in [("invalid", gate.invalid), ("flagged", gate.flagged)] {
+                    stage(
+                        name,
+                        format!("Preparation.continued {site} {k}"),
+                        &format!("(some ⟨{k},[]⟩)"),
+                    )?;
+                }
+                guarded = Some((
+                    gate.deferred,
+                    gate.emit(&mut plans, *i, *input, &words, (t, tag, k), &a, &test),
+                ));
+            }
             writeln!(endings,"  | c{tag} x3 x4 =>
     by_cases h : {test}
     · simp only [f{i}, h, ite_true, ↓reduceIte]
@@ -210,6 +234,14 @@ theorem onEnd (x0 : D{input}) :
         )
         .unwrap();
     }
+    let deferred = guarded.map(|(id, proof)| {
+        writeln!(out, "{proof}").unwrap();
+        id
+    });
     writeln!(out, "end Initial").unwrap();
-    Some((*i, end.is_some()))
+    Some(Evidence {
+        worker: *i,
+        terminal: end.is_some(),
+        deferred,
+    })
 }

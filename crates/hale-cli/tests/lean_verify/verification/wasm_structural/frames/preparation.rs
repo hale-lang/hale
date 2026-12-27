@@ -175,3 +175,62 @@ fn initialized_worker_needs_the_actual_recursive_return() {
     rejects_step(&dir);
     fs::remove_dir_all(dir).unwrap();
 }
+
+// Keep the same zlib definitions and claims. A public caller retains
+// both workers. The closed invalid-header command reaches neither
+// second-word outcome and supplies no premise for this observation.
+#[test]
+fn header_return_defers_only_the_reached_payload_request() {
+    if !available() {
+        return;
+    }
+    let dir = zlib_frame("wasm-header-remainder");
+    let path = dir.join("main.hl");
+    let src = fs::read_to_string(&path)
+        .unwrap()
+        .replacen("    Octets,", "    Octets,\n    Output,", 1)
+        .replacen(
+            "fn main()",
+            r#"@export fn packet_status(mode: Int, x: Int, y: Int, n: Int) -> Int {
+    let xs = put(x, put(y, Octets { node: Item::End }));
+    return status(if mode == 0 { inflate(xs, n) } else { baseline(xs, n) });
+}
+
+fn main()"#,
+            1,
+        );
+    fs::write(path, src).unwrap();
+    build_derived(&dir);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let mut m = manifest(&dir);
+    let a = &m["artifact"];
+    assert!(a["coverage"]["model_only_ordinals"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!(8)));
+    let f = &a["byte_transfers"][1]["source_calls"][0]["prepared"]["frames"][0];
+    assert_eq!(f["ordinal"], 8);
+    assert_eq!(
+        f["open"],
+        serde_json::json!(["input_mapping", "outer_caller", "parser", "output_stores"])
+    );
+    assert!(f["guarded_return"]["theorem"]
+        .as_str()
+        .unwrap()
+        .ends_with(".Initial.checked"));
+    audit_results(&dir, "app.wasm", &m, "audited", None);
+
+    // Substituting the header worker for the deferred call would let
+    // every input defer to the initial request itself.
+    let f = &mut m["artifact"]["byte_transfers"][1]["source_calls"][0]["prepared"]["frames"][0];
+    f["guarded_return"]["deferred"] = f["initial_step"].clone();
+    audit_results(
+        &dir,
+        "app.wasm",
+        &m,
+        "recursive",
+        Some("invalid linked frame"),
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
