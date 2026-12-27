@@ -101,6 +101,41 @@ fn unfolding(p: &Program, equations: &BTreeSet<usize>) -> BTreeSet<usize> {
     }
 }
 
+/// The `Frame.Linked` of a row's linked names, and the quiet targets: the
+/// same addresses. The audit builds both again from the file.
+pub(crate) fn linked_lean(row: &serde_json::Value, arm: bool) -> (String, String) {
+    let list = |k: &str| row[k].as_array().cloned().unwrap_or_default();
+    let order = if arm {
+        "[0,1,2,3,4,5,6,7,500,501,502,503,504,505,506,507]"
+    } else {
+        "[7,6,2,1,8,9,500,501,502,503,504,505,506,507]"
+    };
+    let services = list("services")
+        .iter()
+        .map(|s| format!("({},.{})", s["address"], s["role"].as_str().unwrap_or_default()))
+        .collect::<Vec<_>>();
+    let routines = list("routines")
+        .iter()
+        .map(|r| format!("({},⟨{},{}⟩)", r["address"], r["function"], r["arity"]))
+        .collect::<Vec<_>>();
+    let copies = list("copies").iter().map(|c| c["address"].to_string()).collect::<Vec<_>>();
+    let quiet = list("services")
+        .iter()
+        .chain(list("routines").iter())
+        .chain(list("copies").iter())
+        .map(|x| x["address"].to_string())
+        .collect::<Vec<_>>();
+    (
+        format!(
+            "{{order := {order}, services := {}, routines := {}, copies := {}}}",
+            lean_list(&services),
+            lean_list(&routines),
+            lean_list(&copies)
+        ),
+        lean_list(&quiet),
+    )
+}
+
 /// A function's parameter types, as the source equations write them.
 fn inputs(p: &Program, f: usize) -> Vec<String> {
     p.functions[f]
@@ -210,33 +245,25 @@ pub(in super::super::super) fn emit(
         let mut services = Vec::new();
         for (symbol, role) in FRAME_SERVICES {
             if native_window::defined(target, bytes, symbol, true)? {
-                services.push((window_size(target, bytes, symbol, true, WINDOW)?.address, role));
+                let address = window_size(target, bytes, symbol, true, WINDOW)?.address;
+                services.push(json!({"symbol": symbol, "address": address, "role": role}));
             }
         }
-        let quiet = lean_list(
-            &routines
-                .iter()
-                .map(|r| r.window.address)
-                .chain(services.iter().map(|s| s.0))
-                .collect::<Vec<_>>(),
-        );
-        let order = if arm {
-            "[0,1,2,3,4,5,6,7,500,501,502,503,504,505,506,507]"
-        } else {
-            "[7,6,2,1,8,9,500,501,502,503,504,505,506,507]"
-        };
         let callees = routines
             .iter()
             .filter_map(|r| {
                 let i = r.function?;
-                Some(format!("({},⟨{i},{}⟩)", r.window.address, program.functions[i].inputs.len()))
+                Some(json!({"symbol": r.symbol, "address": r.window.address, "function": i,
+                    "arity": program.functions[i].inputs.len()}))
             })
             .collect::<Vec<_>>();
         let copies = routines
             .iter()
             .filter(|r| r.symbol.starts_with("__hale_deep_copy."))
-            .map(|r| r.window.address)
+            .map(|r| json!({"symbol": r.symbol, "address": r.window.address}))
             .collect::<Vec<_>>();
+        let linked_row = json!({"services": services, "routines": callees, "copies": copies});
+        let (linked_text, quiet) = linked_lean(&linked_row, arm);
         let defs = unfolding(program, &equations);
         let def_terms = defs
             .iter()
@@ -247,33 +274,38 @@ pub(in super::super::super) fn emit(
             "
 /-- What the linked file names for claim {n}'s callers. -/
 def frame_{n}_linked : HaleNative.Frame.Linked :=
-  {{order := {order}, services := {}, routines := {}, copies := {}}}
+  {linked_text}
+
+/-- The targets a caller of claim {n} may call: each leaves its frame. -/
+def frame_{n}_quiet : List Int := {quiet}
 
 /-- The source functions of claim {n} that are one term each. -/
 def frame_{n}_defs : List (Nat × HaleNative.Frame.Val) :=
   {}",
-            lean_list(&services.iter().map(|(a, r)| format!("({a},.{r})")).collect::<Vec<_>>()),
-            lean_list(&callees),
-            lean_list(&copies),
             lean_list(&def_terms),
         )
         .unwrap();
-        // Each definition that unfolds is the source function it names.
-        for &f in &defs {
-            source(text, n, program, f, &format!("frame_{n}_def_{f}"));
-        }
         let reader = if arm { "readArm" } else { "readSys" };
         for (i, r, v) in members {
-            let routine = format!("frame_routine_{}", r.window.address);
-            if !text.contains(&format!("def {routine} ")) {
+            let data = tables(&file, &r.window, arm)?;
+            let code = format!("frame_code_{}", r.window.address);
+            if !text.contains(&format!("def {code} ")) {
                 writeln!(
                     text,
-                    "\n-- `{}`\ndef {routine} : HaleProgram.Routine := HaleProgram.{reader} {quiet}\n  ⟨{},{},{},{}⟩",
+                    "\n-- `{}`\ndef {code} : HaleProgram.Code :=\n  ⟨{},{},{},{}⟩",
                     r.symbol,
                     r.window.address,
                     r.window.bytes.len(),
                     number(r.window.bytes),
-                    constants(&file, &r.window, arm)?
+                    lean_list(&data.iter().map(|(a, d)| format!("({a},{},{})", d.len(), number(d))).collect::<Vec<_>>())
+                )
+                .unwrap();
+            }
+            let routine = format!("frame_{n}_routine_{}", r.window.address);
+            if !text.contains(&format!("def {routine} ")) {
+                writeln!(
+                    text,
+                    "def {routine} : HaleProgram.Routine := HaleProgram.{reader} frame_{n}_quiet {code}"
                 )
                 .unwrap();
             }
@@ -307,6 +339,10 @@ theorem {theorem} : HaleNative.Frame.agrees frame_{n}_linked frame_{n}_defs
                 "name": name,
                 "symbol": r.symbol,
                 "theorem": theorem,
+                "routine": {"symbol": r.symbol, "address": r.window.address,
+                    "size": r.window.bytes.len(),
+                    "data": data.iter().map(|(a, d)| json!([a, d.len()])).collect::<Vec<_>>()},
+                "linked": linked_row,
                 "source": format!("frame_{n}_source_{i}"),
                 "body": member,
                 "inputs": inputs(program, i),
