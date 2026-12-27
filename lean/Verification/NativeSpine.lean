@@ -246,7 +246,14 @@ private def scalar (s : Frame) : Term → Option Term
       | _ => .band a b
   | .bor a b => return .bor (← scalar s a) (← scalar s b)
   | .bxor a b => return .bxor (← scalar s a) (← scalar s b)
-  | .shl a n => return .shl (← scalar s a) n
+  -- A mask that keeps every bit the shift keeps changes nothing:
+  -- (t & m) << n = t << n where the low 64 - n bits of m are all set.
+  | .shl a n => do
+    let a ← scalar s a
+    return match a with
+      | .band t (.lit m) =>
+        if n < 64 && m % 2^(64-n) == 2^(64-n) - 1 then .shl t n else .shl a n
+      | _ => .shl a n
   | .shr a n => return .shr (← scalar s a) n
   | .pick k r a b y n => return .pick k r (← scalar s a) (← scalar s b) (← scalar s y) (← scalar s n)
   -- The native readers write an immediate added to a register as an
