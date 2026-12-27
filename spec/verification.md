@@ -3386,6 +3386,15 @@ The limit is 64 passes and 131072 expression visits in total. An
 unsupported expression or exhausted search leaves the dependent
 range proof open.
 
+A payload can subtract a constant from a masked word, possibly after
+a logical right shift. A signed lower check on the same masked operand
+must hold on the branch that emits the payload. The mask and threshold
+must fit the nonnegative signed range. Lean checks that the shifted
+threshold covers the subtrahend and that subtracting it from the
+shifted mask leaves less than 256. This proves byte fit without assuming
+that wrapping subtraction preserves order. For example, the unaligned
+readers use different thresholds for short and full fixed codes.
+
 The generated `selected_K` definitions state the inferred predicates
 over the same inductive types as the source equations. In the presence
 of remaining input premises, `HaleIR.EquationsN.conditionalReady`

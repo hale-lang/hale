@@ -4796,13 +4796,73 @@ fn full_symbol_readers_compare_both_implementations_and_the_scalar_specification
     let dir = scratch("m3-symbol-envelopes");
     let src = full_symbol_reader(&dir);
     let m = project(&dir, &src, true, 90, &(0..90).collect::<Vec<_>>());
-    for (i, name) in [(3, "changedStream"), (8, "window"), (9, "scalarResult")] {
+    for (i, name) in [
+        (2, "changedEnvelope"),
+        (3, "changedStream"),
+        (8, "window"),
+        (9, "scalarResult"),
+    ] {
         assert_eq!(m["theorems"][i]["name"], name);
-        assert!(m["sequence_bounds"]
+        let bound = m["sequence_bounds"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|b| b["ordinal"] == i && b["argument"] == 1));
+            .find(|b| b["ordinal"] == i && b["argument"] == 1)
+            .unwrap();
+        assert_eq!(
+            bound["word_fit"]["theorem"],
+            format!("c_{i}_capacity_bytes")
+        );
+        assert!(bound.get("conditional_word_fit").is_none());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn offset_bins_require_an_exact_lower_guard_and_a_byte_sized_difference() {
+    let dir = scratch("offset-bins");
+    let source = r#"type Samples { node: Reading = Reading::Done; }
+type Reading = enum { Done, Next(Int, Samples) };
+fn classify(xs: Samples, n: Int) -> Samples {
+    return match xs.node {
+        Reading::Done -> Samples { node: Reading::Done },
+        Reading::Next(x, rest) -> if n == 0 { Samples { node: Reading::Done } }
+        else { if 160 <= (1023 & x) {
+            Samples { node: Reading::Next(((1023 & x) >> 2) - 40, classify(rest, n - 1)) }
+        } else { Samples { node: Reading::Next(0, classify(rest, n - 1)) } } },
+    };
+}
+fn read(xs: Samples, n: Int) -> Samples { return classify(xs, n); }
+group recorders = { read };
+claims {
+    bins: require refines(all recorders, classify);
+}
+fn main() {}
+"#;
+    let proof = check(&dir, source);
+    assert!(proof.contains("theorem c_0_capacity_bytes"));
+    audit_clean(&dir, "pkg", "audit", 1);
+    let original = "160 <= (1023 & x)";
+    let reversed = source.replace(original, "(1023 & x) >= 160");
+    assert!(check(&dir, &reversed).contains("theorem c_0_capacity_bytes"));
+
+    // At 159 the shifted word is 39, so subtracting 40 wraps.
+    // A mask of 2047 allows 511 before subtraction. A guard on the
+    // capacity, even with the same mask, says nothing about the sample.
+    for bad in [
+        source.replace(original, "159 <= (1023 & x)"),
+        source.replace("1023", "2047"),
+        source.replace(original, "160 <= (1023 & n)"),
+        source.replace(original, "-1 <= (1023 & x)"),
+        source.replace(original, "(1023 & x) < 160"),
+        source.replace(">> 2", ">> 3"),
+    ] {
+        assert_ne!(bad, source);
+        let m = project(&dir, &bad, true, 1, &[0]);
+        let row = &m["sequence_bounds"][0];
+        assert_eq!(row["argument"], 1);
+        assert!(row.get("word_fit").is_none());
+        assert!(row.get("conditional_word_fit").is_none());
     }
     fs::remove_dir_all(dir).unwrap();
 }

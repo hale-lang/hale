@@ -91,6 +91,21 @@ impl Replay<'_> {
                 }
             }
             (Fact::Word(rule), _) => bound(rule, value),
+            (Fact::Offset { gate, negated, mask_left, top, shift }, _) => {
+                let lower = if *negated {
+                    format!("(Int.le_of_not_gt _gate{gate})")
+                } else {
+                    format!("_gate{gate}")
+                };
+                let side = if *mask_left { "left" } else { "right" };
+                let value = if shift.is_some() {
+                    "BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow"
+                } else {
+                    "Nat.pow_zero, Nat.div_one"
+                };
+                let shift = shift.unwrap_or(0);
+                format!("(offsetExact {top} {shift} {lower} (by rw [BitVec.toNat_and]; exact Nat.and_le_{side}) (by rw [{value}]) (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel))")
+            }
             (Fact::Narrow(gate, proof), _) => format!(
                 "(Index.low {} _gate{gate} (by decide +kernel))",
                 sub(proof, value, Sort::Word)
