@@ -113,7 +113,7 @@ private def pieces (g : Group) : Tree → Prefix → Option (List (Piece Term))
     return s.rev.reverse
   | _,_ => none
 
-def helper (b : Bytes) (e : Entry) (names : Names) (i : Nat) : Option (List (Piece Term)) := do
+def writerHelper (b : Bytes) (e : Entry) (names : Names) (i : Nat) : Option (List (Piece Term)) := do
   let g ← group b e names (some i)
   pieces g g.tree {}
 
@@ -127,11 +127,11 @@ inductive Builds (b : Bytes) (e : Entry) (names : Names) :
   | copy {x y z rest} : Runs b e .copy x y → Builds b e names rest y z →
       Builds b e names (.copy :: rest) x z
   | invoke {x y z rest i w ops} :
-      helper b e names i = some ops → Builds b e names (ops.map (Piece.atWord w)) x y →
+      writerHelper b e names i = some ops → Builds b e names (ops.map (Piece.atWord w)) x y →
       Builds b e names rest y z → Builds b e names (.invoke i w :: rest) x z
 
 def BuildsWith (b : Bytes) (e : Entry) (names : Names) (i : Nat) (w : W) (x y : Image) : Prop :=
-  ∃ ops, helper b e names i = some ops ∧ Builds b e names (ops.map (Piece.atWord w)) x y
+  ∃ ops, writerHelper b e names i = some ops ∧ Builds b e names (ops.map (Piece.atWord w)) x y
 
 theorem BuildsWith.thenBuild {b e ns i w x y z rest}
     (a : BuildsWith b e ns i w x y) (h : Builds b e ns rest y z) :
@@ -141,9 +141,9 @@ theorem BuildsWith.thenBuild {b e ns i w x y z rest}
 
 
 theorem BuildsWith.ofSteps {b e names i w x y ts}
-    (h : (helper b e names i).map (List.map (Piece.atWord w)) = some ts)
+    (h : (writerHelper b e names i).map (List.map (Piece.atWord w)) = some ts)
     (steps : Builds b e names ts x y) : BuildsWith b e names i w x y := by
-  cases found : helper b e names i with
+  cases found : writerHelper b e names i with
   | none => simp [found] at h
   | some ops =>
     simp only [found, Option.map_some, Option.some.injEq] at h

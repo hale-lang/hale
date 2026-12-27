@@ -6,6 +6,8 @@ use super::*;
 mod writers;
 #[path = "wasm_structural/comparison.rs"]
 mod comparison;
+#[path = "wasm_structural/frames.rs"]
+mod frames;
 #[path = "wasm_structural/passes.rs"]
 mod passes;
 
@@ -1412,7 +1414,8 @@ fn wasm_frame_preserves_the_separate_window_law_and_module_limit() {
         assert!(stage["theorem"].as_str().unwrap().ends_with("_through"));
         assert_eq!(stage["requires"][0], "live_immutable_reader_result");
     }
-    assert!(uses.iter().any(|s| s["path"].as_array().unwrap().len() == 2));
+    let outer = uses.iter().find(|s| s["path"].as_array().unwrap().len() == 2).unwrap();
+    frames::checks(outer, &[8]);
 
     // An empty-name custom section leaves execution unchanged. Count
     // all of its bytes, even though the proof never reads its payload.
@@ -2087,6 +2090,11 @@ fn retained_stream_binds_the_exact_query_update_and_word_helper() {
     assert_eq!(stream["state"]["arity"], 2);
     let open = a["coverage"]["model_only_ordinals"].as_array().unwrap();
     assert!(!open.contains(&serde_json::json!(14)));
+    let transfer = a["byte_transfers"].as_array().unwrap().iter()
+        .find(|t| t["ordinal"] == 14).unwrap();
+    let outer = transfer["source_calls"].as_array().unwrap().iter()
+        .find(|s| s["path"].as_array().unwrap().len() == 2).unwrap();
+    frames::checks(outer, &[18, 19]);
     // The other owner of the same update has a different worker.
     assert!(open.contains(&serde_json::json!(9)));
 }

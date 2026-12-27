@@ -3495,6 +3495,31 @@ supply the required path and delivery evidence. The enclosing caller
 remains a source observation. The worker proofs do not establish a
 linked invocation by that caller or a physical destination write.
 
+A separate enclosing refinement can use the same retained workers.
+Each `prepared.frames` row names that claim by ordinal and records
+`scope: "linked_stages"`. The compiler proves that the workers commute
+with the change of inductive types between the two projections. The
+proof starts with the caller's own input and room, including any
+required initialization. It applies the stream and optional inspection
+to the exact operands at the strict source call. In the caller's
+projection the delivered result equals the reference result, including
+any prefix retained on failure. Publication uses that result's count,
+bytes and terminal, subject to the original destination and room fit.
+
+For a producer that passes the same expansion to two argument slots,
+the `writer` identifies the retained expansion and its source consumer.
+The Wasm proof follows the recursive suffix, ordered pushes and copies
+on arbitrary input. The source proof reaches the consumer after
+evaluating both arguments. Ingestion checks the argument positions
+before specialization, both image maps, the caller and reference
+identities and the exact final observation.
+
+The `open` list keeps the input mapping, outer invocation, parser,
+delivery and physical stores outside these linked stages. For example,
+the expansion of the payload into bits does not establish that the
+linked parser consumes both tapes or that the linked caller supplies
+an arbitrary capacity. A frame cannot fill a claim binding.
+
 In `plan_ranges.hl`, `expand` requires byte-valued `Literal` fields and
 passes unrestricted `Copy` distances to the window and lookup checks.
 An arbitrary public plan may contain a literal of 511. The producer

@@ -1,6 +1,7 @@
 //! Check universal structural bindings against the imported group.
 //! A projection, copy theorem or closed command cannot occupy a member slot.
 mod comparison;
+mod frame;
 mod framed;
 mod publication;
 mod retained;
@@ -770,7 +771,7 @@ example : ∀ w t, {image} ({source}.stream.cons w t) = {cell} w ({image} t) := 
                 return Err(format!("unexpected publication for {root}"));
             }
             publication::check(
-                &mut tests, ds, projected, bound.ok_or("missing publication bound")?, transfer,
+                &mut tests, ds, m, projected, bound.ok_or("missing publication bound")?, transfer,
                 row, &extra, &format!("HaleWasm.Heap.Spine.{relation} ({subject} x){state} ({output} ({source}.f{r} x{extra}))")
             )?;
         }

@@ -1,0 +1,175 @@
+//! A framed telemetry packet uses two nibbles per sample. Keep the
+//! actual stream worker and the outer law in different projections.
+use super::*;
+
+pub(super) fn checks(site: &serde_json::Value, expected: &[u64]) {
+    let frames = site["prepared"]["frames"].as_array().unwrap();
+    assert_eq!(frames.len(), expected.len());
+    for (row, id) in frames.iter().zip(expected) {
+        assert_eq!(row["ordinal"], *id);
+        assert_eq!(row["initialized"], true);
+        assert_eq!(row["scope"], "linked_stages");
+        assert_eq!(
+            row["open"],
+            serde_json::json!([
+                "input_mapping",
+                "outer_caller",
+                "parser",
+                "delivery",
+                "output_stores"
+            ])
+        );
+        assert!(row["writer"]["symbol"]
+            .as_str()
+            .unwrap()
+            .ends_with("__bits"));
+    }
+}
+
+const PACKET: &str = r#"
+fn sample(x: Int, xs: Readings) -> Readings {
+    return Readings { node: SampleCell::Push(x & 15, xs) };
+}
+
+fn nibbles(xs: Readings) -> Readings {
+    return match xs.node {
+        SampleCell::Empty -> Readings { node: SampleCell::Empty },
+        SampleCell::Push(x, t) -> sample(x, sample(x >> 4, nibbles(t))),
+    };
+}
+
+fn finishSamples(xs: Readings) -> Events {
+    return match xs.node {
+        SampleCell::Empty -> Events { node: EventStep::Done },
+        SampleCell::Push(x,t) -> if x == 15 { Events { node: EventStep::Corrupt } }
+            else { Events { node: EventStep::Done } },
+    };
+}
+
+fn consumeSamples(xs: Readings, ys: Readings) -> Events {
+    return match xs.node {
+        SampleCell::Empty -> finishSamples(ys),
+        SampleCell::Push(x, t) -> Events {
+            node: EventStep::Record(x & 15, consumeSamples(t, ys)),
+        },
+    };
+}
+
+fn packet(xs: Readings) -> Events {
+    return consumeSamples(nibbles(xs), nibbles(xs));
+}
+
+fn receive(xs: Readings, data: Trace) -> Trace {
+    return match xs.node {
+        SampleCell::Empty -> Trace { node: TraceOutcome::Corrupt },
+        SampleCell::Push(x,t) -> data,
+    };
+}
+
+fn playback(xs: Readings, n: Int) -> Trace {
+    return receive(xs, unboundedReplay(packet(xs), n, 10));
+}
+
+fn playbackSpec(xs: Readings, n: Int) -> Trace {
+    return receive(xs, replaySpec(packet(xs), n, 10));
+}
+
+group streaming = { unboundedReplay };
+group frames = { playback };
+claims {
+    quotaLaw: require refines(all streaming, replaySpec);
+    packetLaw: require refines(all frames, playbackSpec);
+}
+
+fn main() {
+    let xs = pushReading(14, Readings { node: SampleCell::Empty });
+    println(traceDigest(playback(xs, 1)) + traceDigest(unboundedReplay(packet(xs), 2, 1)));
+}
+"#;
+
+#[test]
+fn framed_telemetry_keeps_the_writer_and_the_exact_caller_separate() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("ring_telemetry.hl", "wasm-frame-writer");
+    let path = dir.join("main.hl");
+    let src = fs::read_to_string(&path).unwrap();
+    // Let the producer discharge the literal bound. The stream still
+    // accepts arbitrary event words under its explicit range premise.
+    let (base, _) = src.split_once("group ringSlices").unwrap();
+    let mut code = base.to_owned();
+    for name in ["expandTelemetry", "streamUnbounded"] {
+        let start = code.find(&format!("fn {name}(")).unwrap();
+        let end = start + code[start..].find("\n}").unwrap();
+        code.replace_range(start..end, &code[start..end].replace("x & 255", "x"));
+    }
+    fs::write(path, code + PACKET).unwrap();
+    build_derived(&dir);
+    execute(&dir, 313, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let mut m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([1]));
+    let frame = &a["byte_transfers"][0]["source_calls"][0]["prepared"]["frames"][0];
+    assert_eq!(frame["ordinal"], 1);
+    assert_eq!(frame["writer"]["symbol"], "nibbles");
+    assert_eq!(frame["initialized"], false);
+    audit_results(&dir, "app.wasm", &m, "graph", None);
+    // A frame must never fill the enclosing claim's binding slot.
+    let mut forged = m.clone();
+    forged["artifact"]["bindings"][0]["theorem"] = frame["theorem"].clone();
+    audit_results(
+        &dir,
+        "app.wasm",
+        &forged,
+        "forged",
+        Some("cannot certify another role"),
+    );
+    // Rehash a definitionally equal projection which wraps just the
+    // second call. The equations still check but there is no longer a
+    // direct expansion in that operand of the consumer.
+    let path = dir.join("pkg/Proofs.lean");
+    let original = fs::read_to_string(&path).unwrap();
+    let ns = format!("namespace HaleIR.Equations{}\n", frame["ordinal"]);
+    let (before, claim) = original.split_once(&ns).unwrap();
+    let writer = &frame["writer"];
+    let join = &writer["consumer"];
+    let copy = format!("(f{} x0)", writer["function"]);
+    let both = format!("(f{join} {copy} {copy})");
+    let indirect = format!("(f{join} {copy} (id {copy}))");
+    let changed = format!("{before}{ns}{}", claim.replacen(&both, &indirect, 1));
+    assert_ne!(changed, original);
+    fs::write(&path, &changed).unwrap();
+    let mut altered = m.clone();
+    let digest: String = openssl::sha::sha256(changed.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    altered["files"]["Proofs.lean"] = digest.into();
+    audit_results(
+        &dir,
+        "app.wasm",
+        &altered,
+        "indirect",
+        Some("wrong paired arguments"),
+    );
+    fs::write(path, original).unwrap();
+    let frame = &mut m["artifact"]["byte_transfers"][0]["source_calls"][0]["prepared"]["frames"][0];
+    frame["open"] = serde_json::json!([]);
+    audit_results(&dir, "app.wasm", &m, "closed", Some("invalid linked frame"));
+    // Both shifts give zero for this command. The higher nibble still
+    // has to be read at the right position for every other sample.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(
+        &dir,
+        &bytes,
+        &[0x42, 4, 0x88, 0x42, 15, 0x83, 0x37, 0, 4],
+        1,
+        5,
+    );
+    execute(&dir, 313, 0);
+    rejects(&dir);
+    fs::remove_dir_all(dir).unwrap();
+}
