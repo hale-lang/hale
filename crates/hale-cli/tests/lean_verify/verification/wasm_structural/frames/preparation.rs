@@ -87,6 +87,10 @@ fn initialized_worker_checks_its_returned_header() {
     assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([1]));
     assert_eq!(f["parser_call"][0]["words"], serde_json::json!([2, 5]));
     assert_eq!(f["initial_step"], f["parser_call"][0]["function"]);
+    assert!(f["terminal_return"]
+        .as_str()
+        .unwrap()
+        .ends_with(".Initial.onEnd"));
     assert_eq!(
         f["open"],
         serde_json::json!(["input_mapping", "outer_caller", "parser", "output_stores"])
@@ -94,6 +98,15 @@ fn initialized_worker_checks_its_returned_header() {
     audit_results(&dir, "app.wasm", &m, "checked", None);
     let f = &mut m["artifact"]["byte_transfers"][0]["source_calls"][0]["prepared"]["frames"][0];
     let bogus = f["selector"]["function"].clone();
+    f.as_object_mut().unwrap().remove("terminal_return");
+    audit_results(
+        &dir,
+        "app.wasm",
+        &m,
+        "missing-return",
+        Some("wrong frame observation"),
+    );
+    let f = &mut m["artifact"]["byte_transfers"][0]["source_calls"][0]["prepared"]["frames"][0];
     f.as_object_mut().unwrap().remove("initial_step");
     audit_results(
         &dir,
@@ -136,6 +149,27 @@ fn initialized_worker_preserves_the_guarded_recursive_operand() {
         &bytes,
         &[0x20, 6, 0x42, 3, 0x20, 7, 0x42, 7, 0x83, 0x10],
         7,
+        6,
+    );
+    rejects_step(&dir);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn initialized_worker_needs_the_actual_recursive_return() {
+    if !available() {
+        return;
+    }
+    let dir = prepared("wasm-header-continuation");
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    // Change local.set immediately after the recursive call. Keep
+    // the call, both arguments and the leaf's copied result intact.
+    // Only the parent fails to use the returned header for the copy.
+    mutate_word(
+        &dir,
+        &bytes,
+        &[0x21, 5, 0x0c, 2, 0x0b, 0x20, 0, 0x42, 4, 0x42, 16, 0x10],
+        1,
         6,
     );
     rejects_step(&dir);

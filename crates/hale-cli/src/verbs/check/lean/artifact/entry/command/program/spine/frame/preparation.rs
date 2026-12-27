@@ -21,7 +21,12 @@ fn mask(v: &Value) -> bool {
     matches!(v, Binary(Op::BitAnd, x, k) if **x == Slot(3) && matches!(**k, Lit(_)))
 }
 
-pub(super) fn emit(out: &mut String, ir: &Program, header: &Value, pair: &Json) -> Option<usize> {
+pub(super) fn emit(
+    out: &mut String,
+    ir: &Program,
+    header: &Value,
+    pair: &Json,
+) -> Option<(usize, bool)> {
     let Apply(i, args) = header else { return None };
     let [Slot(0), p @ Lit(_), q @ Lit(_)] = args.as_slice() else {
         return None;
@@ -40,6 +45,18 @@ pub(super) fn emit(out: &mut String, ir: &Program, header: &Value, pair: &Json) 
         return None;
     }
     let words = format!("{} {}", term(p), term(q));
+    // For a spine with a unique end constructor, we can also
+    // discharge the self-call when there is no second word.
+    let variants = &ir.families[*input].variants;
+    let end = if variants.len() == 2 {
+        variants
+            .iter()
+            .position(|(_, fields)| fields.is_empty())
+            .and_then(|t| Some((t, terminal(&arms[t], output)?)))
+    } else {
+        None
+    };
+    let mut endings = String::new();
     let mut cases = String::new();
     let mut transitions = String::new();
     let mut plans = Vec::new();
@@ -53,6 +70,9 @@ pub(super) fn emit(out: &mut String, ir: &Program, header: &Value, pair: &Json) 
     exact .returned ⟨{tag},[]⟩ (.word 0) {k} rfl rfl (by decide +kernel) rfl"
             )
             .unwrap();
+            if end.is_some() {
+                writeln!(endings, "  | c{tag} => exact empty {words}").unwrap();
+            }
             continue;
         }
         if fields != &[Sort::Word, Sort::Data(*input)] {
@@ -91,15 +111,16 @@ pub(super) fn emit(out: &mut String, ir: &Program, header: &Value, pair: &Json) 
                 .collect::<Vec<_>>(),
         );
         let (a, d) = (term(a), term(d));
-        let read = format!("Preparation.read artifactBytes Selector.entry symbol {words} {tag}");
-        let slot = plans.len();
-        if slot >= machine::STAGES_PER_PROOF {
-            return None;
-        }
-        plans.push(read.clone());
-        writeln!(transitions, "theorem step{tag} (x3 : BitVec 64) :
+        let site = format!("artifactBytes Selector.entry symbol {words} {tag}");
+        let mut stage = |name: &str, read: String, reply: &str| -> Option<()> {
+            let slot = plans.len();
+            if slot >= machine::STAGES_PER_PROOF {
+                return None;
+            }
+            plans.push(read.clone());
+            writeln!(transitions, "theorem {name}{tag} (x3 : BitVec 64) :
     act [x3,0] ({read}) =
-      if {test} then some (.resume [{a},{d}] none) else some (.stop ⟨{k},[]⟩) := by
+      if {test} then some (.resume [{a},{d}] {reply}) else some (.stop ⟨{k},[]⟩) := by
   have hs := congrArg (fun ps : List Plan => ps[{slot}]?.getD .reject) knownStages0
   generalize hm : artifactBytes = b at hs ⊢
   clear hm
@@ -115,6 +136,27 @@ pub(super) fn emit(out: &mut String, ir: &Program, header: &Value, pair: &Json) 
     all_goals
       congr 4
       exact Preparation.guardedMask h (by decide) (by decide)").unwrap();
+            Some(())
+        };
+        stage("step", format!("Preparation.read {site}"), "none")?;
+        if let Some((t, result)) = end {
+            stage(
+                "copy",
+                format!("Preparation.continued {site} {result}"),
+                &format!("(some ⟨{result},[]⟩)"),
+            )?;
+            writeln!(endings,"  | c{tag} x3 x4 =>
+    by_cases h : {test}
+    · simp only [f{i}, h, ite_true, ↓reduceIte]
+      cases x4 with
+      | c{t} =>
+        refine .copy ⟨{tag},[some x3,none]⟩ (.node {t} []) {a} {d} {result} rfl rfl ?_ (empty {a} {d})
+        exact (copy{tag} x3).trans (ite_eq_left h)
+      | c{tag} _ _ => exact False.elim short
+    · simp only [f{i}, h, ite_false, ↓reduceIte]
+      refine .stop ⟨{tag},[some x3,none]⟩ (Pair.Input.image x4) {k} rfl ?_
+      exact (step{tag} x3).trans (ite_eq_right h)").unwrap();
+        }
         writeln!(
             cases,
             "  | c{tag} x3 x4 =>
@@ -149,8 +191,25 @@ theorem run (x0 : D{input}) :
     Preparation.First artifactBytes Selector.entry symbol Pair.Input.image Delivery.image
       source Request.r{i} f{i} {words} x0 := by
   cases x0 with
-{cases}end Initial"
+{cases}"
     )
     .unwrap();
-    Some(*i)
+    if let Some((t, k)) = end {
+        writeln!(
+            out,
+            "theorem empty (p q : BitVec 64) :
+    Preparation.Returns artifactBytes Selector.entry symbol p q (.node {t} []) (.node {k} []) :=
+  .empty p q {t} {k} rfl (by decide +kernel)
+theorem onEnd (x0 : D{input}) :
+    Preparation.BeforeSecond (Pair.Input.image x0) →
+    Preparation.Returns artifactBytes Selector.entry symbol {words} (Pair.Input.image x0)
+      (Delivery.image (f{i} x0 {words})) := by
+  intro short
+  cases x0 with
+{endings}"
+        )
+        .unwrap();
+    }
+    writeln!(out, "end Initial").unwrap();
+    Some((*i, end.is_some()))
 }

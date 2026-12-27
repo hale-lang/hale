@@ -180,7 +180,25 @@ example : ∀ x, HaleWasm.Heap.Spine.Preparation.First artifactBytes {ns}.Select
             words.join(" ")
         )
         .unwrap();
-        format!("(some `{proof})")
+        let continuation = if frame.get("terminal_return").is_some() {
+            let run = format!("{initial}.onEnd");
+            if frame["terminal_return"] != run || !dep(root, &run) {
+                return Err(fail());
+            }
+            let args = words.join(" ");
+            writeln!(
+                tests,
+                "
+example : ∀ x, HaleWasm.Heap.Spine.Preparation.BeforeSecond ({pair}.Input.image x) →
+    HaleWasm.Heap.Spine.Preparation.Returns artifactBytes {ns}.Selector.entry {initial}.symbol
+      {args} ({pair}.Input.image x) ({ns}.Delivery.image ({src}.f{i} x {args})) := @{run}"
+            )
+            .unwrap();
+            format!("some `{run}")
+        } else {
+            "none".into()
+        };
+        format!("(some (`{proof}, {continuation}))")
     } else {
         "none".into()
     };

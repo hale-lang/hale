@@ -93,6 +93,9 @@ impl<'a> Roots<'a> {
                                 }
                                 if let Some(i) = frame.get("initial_step") {
                                     expected["initial_step"] = i.clone();
+                                    if let Some(run) = frame.get("terminal_return") {
+                                        expected["terminal_return"] = run.clone();
+                                    }
                                 }
                                 if let Some(worker) = frame.get("selector") {
                                     expected["selector"] = serde_json::json!({

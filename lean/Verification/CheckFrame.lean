@@ -15,7 +15,8 @@ private def frameReach {Req : Type → Type} {A B : Type} (source : Bodies Req)
 
 private def checkFrame (root source stream caller outer reference member request : Name)
     (path : List Name) (producer writer consumer expand readStage : Name)
-    (pass delivery : Option (Name × Name)) (first : Option Name) (selection : Option (Name × Name))
+    (pass delivery : Option (Name × Name)) (first : Option (Name × Option Name))
+    (selection : Option (Name × Name))
     (invocation : Option (Name × List (Name × List Nat))) (initialized : Option Name) : MetaM Unit := do
   let env ← getEnv
   forallTelescope (← getConstInfo caller).type fun xs _ => do
@@ -59,8 +60,10 @@ private def checkFrame (root source stream caller outer reference member request
         input := operands[0]!
       unless input == xs[0]! do throwError "wrong preparation input for {root}"
       goals := goals ++ [(← getConstInfo run).type]
-    if let some run := first then
+    if let some (run,ending) := first then
       goals := goals ++ [← inferType (mkApp (mkConst run) xs[0]!)]
+      if let some onEnd := ending then
+        goals := goals ++ [← inferType (mkApp (mkConst onEnd) xs[0]!)]
     if let some (worker,run) := selection then
       -- The two operands must name the very same preparation, not
       -- merely produce equal header values after reduction.

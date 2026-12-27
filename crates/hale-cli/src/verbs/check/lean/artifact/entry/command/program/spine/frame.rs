@@ -243,7 +243,12 @@ theorem sameFamily{k} (x : D{k}) : {reader}.Family{k}.image (lift{k} x) = Family
     let first = selector
         .as_ref()
         .and_then(|_| preparation::emit(out, ir, &operands[0], &pair));
-    let (step, start) = if first.is_some() {
+    let (step, start) = if matches!(first, Some((_, true))) {
+        (
+            "(type_of% (Initial.run x0)) ∧\n    (type_of% (Initial.onEnd x0)) ∧\n    ",
+            "Initial.run x0, Initial.onEnd x0, ",
+        )
+    } else if first.is_some() {
         ("(type_of% (Initial.run x0)) ∧\n    ", "Initial.run x0, ")
     } else {
         ("", "")
@@ -285,8 +290,11 @@ end {ns}"
     if let Some(worker) = selector {
         frame["selector"] = worker;
     }
-    if let Some(i) = first {
+    if let Some((i, ends)) = first {
         frame["initial_step"] = json!(i);
+        if ends {
+            frame["terminal_return"] = json!(format!("{ns}.Initial.onEnd"));
+        }
     }
     Some(frame)
 }

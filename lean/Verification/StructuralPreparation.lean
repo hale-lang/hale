@@ -5,12 +5,22 @@ namespace HaleWasm.Heap.Spine.Preparation
 open HaleTrace hiding W
 open HaleWord (W)
 
--- The first wrapper is built locally. Its payload load, then its tag
--- load, precede the stores of a distinct wrapper and payload.
+-- A terminal can come from this frame or from the child call.
+-- Keep the two allocation histories separate. A returned terminal
+-- needs a recursive derivation in Returns.copy below.
+private inductive Origin where
+  | built (first : Built)
+  | child (tag : Nat)
+
+private def Origin.tag : Origin → Nat
+  | .built first => first.tag
+  | .child k => k
+
 private inductive Local where
   | building
-  | payload (first : Built)
-  | tagged (first : Built)
+  | returned (tag : Nat)
+  | payload (first : Origin)
+  | tagged (first : Origin)
 
 private def event (c : Code) (tag : Nat) (fs : List Bool) (s : Frame)
     (localCopy : Local) (ev : Event) : Option (Frame × Local) := do
@@ -21,7 +31,11 @@ private def event (c : Code) (tag : Nat) (fs : List Bool) (s : Frame)
       guard (k == 4 && s.writes.length == 2)
       let first ← inspect c.output s v
       guard first.fields.isEmpty
-      return ({s with sites := s.sites ++ [some .held]}, .payload first)
+      return ({s with sites := s.sites ++ [some .held]}, .payload (.built first))
+    | (.result,0) =>
+      let .returned k' := localCopy | none
+      guard (k == 4 && s.writes.isEmpty)
+      return ({s with sites := s.sites ++ [some .held]}, .payload (.child k'))
     | (.held,0) =>
       let .payload first := localCopy | none
       guard (k == 4)
@@ -30,26 +44,36 @@ private def event (c : Code) (tag : Nat) (fs : List Bool) (s : Frame)
   let (v,t) ← step c tag fs s ev
   return ({t with sites := t.sites ++ [v]},localCopy)
 
-private def walk (c : Code) (tag : Nat) (fs : List Bool) : Tree → Frame → Local → Plan
+private def walk (c : Code) (tag : Nat) (fs : List Bool) (reply : Option Nat) : Tree → Frame → Local → Plan
   | .ret v,s,.tagged first =>
     (do
-      guard (!s.live && s.writes.length == 4)
+      guard (!s.live)
       let last ← inspect c.output s (← s.get v)
-      guard (last.tag == first.tag && last.fields.isEmpty &&
-        last.wrapper != first.wrapper && last.wrapper != first.payload &&
-        last.payload != first.wrapper && last.payload != first.payload)
-      pure (Plan.done last.tag [])).getD .reject
+      guard (last.tag == first.tag && last.fields.isEmpty)
+      match first with
+      | .built src =>
+        guard (s.writes.length == 4 &&
+          last.wrapper != src.wrapper && last.wrapper != src.payload &&
+          last.payload != src.wrapper && last.payload != src.payload)
+        pure (Plan.done last.tag [])
+      | .child k =>
+        guard (s.child && s.writes.length == 2)
+        pure (Plan.resume s.arguments (some (k,[])))).getD .reject
   | .step ev t,s,l =>
     let next := match event c tag fs s l ev with
       | none => Plan.reject
-      | some (state,r) => walk c tag fs t state r
+      | some (state,r) => walk c tag fs reply t state r
     if let .call f args [] := ev then
       if f == c.self then
-        -- Stop exactly at the call. Do not model a return as an
-        -- already established image of a recursive result.
         match l, descend s args with
-        | .building, some (_,next) =>
-          if s.writes.isEmpty then .resume next.arguments none else .reject
+        | .building, some (v,state) =>
+          if !s.writes.isEmpty then .reject
+          else match reply with
+          | none => .resume state.arguments none
+          | some k =>
+            if c.output[k]? == some [] then
+              walk c tag fs reply t {state with sites := state.sites ++ [v]} (.returned k)
+            else .reject
         | _,_ => .reject
       else next
     else next
@@ -58,14 +82,15 @@ private def walk (c : Code) (tag : Nat) (fs : List Bool) : Tree → Frame → Lo
     | none => .reject
     | some t =>
       if fixed t.a && fixed t.b then
-        if t.holds 128 (fun _ => 8) (environment []) then walk c tag fs y s l
-        else walk c tag fs n s l
-      else .fork t (walk c tag fs y s l) (walk c tag fs n s l)
+        if t.holds 128 (fun _ => 8) (environment []) then walk c tag fs reply y s l
+        else walk c tag fs reply n s l
+      else .fork t (walk c tag fs reply y s l) (walk c tag fs reply n s l)
   | _,_,_ => .reject
 
 -- The producer consumes the selector's output family and returns
 -- the selector's input family. Keep both i64 operands in ABI order.
-private def inspectHead (b : Bytes) (w : Entry) (name : List Nat) (p q : W) (tag : Nat) : Option Plan := do
+private def inspectHead (b : Bytes) (w : Entry) (name : List Nat) (p q : Term)
+    (tag : Nat) (reply : Option Nat) : Option Plan := do
   let m ← openModule b
   let f ← privateIndex b name
   let roles ← Trace.roles b
@@ -77,11 +102,40 @@ private def inspectHead (b : Bytes) (w : Entry) (name : List Nat) (p q : W) (tag
   let tree ← Trace.structuralBody b f [0] create
   let fs ← w.output[tag]?
   guard (fs.count true ≤ 1)
-  pure (walk ⟨f,none,roles,w.input⟩ tag fs tree
-    {args := [.arena,.wrapper,.scalar (.lit p.toNat),.scalar (.lit q.toNat)]} .building)
+  pure (walk ⟨f,none,roles,w.input⟩ tag fs reply tree
+    {args := [.arena,.wrapper,.scalar p,.scalar q]} .building)
 
 def read (b : Bytes) (w : Entry) (name : List Nat) (p q : W) (tag : Nat) : Plan :=
-  (inspectHead b w name p q tag).getD .reject
+  (inspectHead b w name (.lit p.toNat) (.lit q.toNat) tag none).getD .reject
+
+def continued (b : Bytes) (w : Entry) (name : List Nat) (p q : W) (tag k : Nat) : Plan :=
+  (inspectHead b w name (.lit p.toNat) (.lit q.toNat) tag (some k)).getD .reject
+
+-- Leave both incoming words symbolic. Only a constant copied return
+-- establishes the empty child for all arguments, including the exact
+-- words supplied by its caller.
+def leaf (b : Bytes) (w : Entry) (name : List Nat) (tag k : Nat) : Bool :=
+  match inspectHead b w name (.arg 0) (.arg 1) tag none with
+  | some (.done j []) => j == k
+  | _ => false
+
+inductive Returns (b : Bytes) (w : Entry) (name : List Nat) : W → W → Image → Image → Prop where
+  | empty (p q : W) (t k : Nat) :
+      w.output[t]? = some [] → leaf b w name t k →
+      Returns b w name p q (.node t []) (.node k [])
+  | stop {p q : W} (r : Row) (x : Image) (k : Nat) :
+      Fits w .copy r → act r.words (read b w name p q r.tag) = some (.stop ⟨k,[]⟩) →
+      Returns b w name p q (r.image x) (.node k [])
+  | copy {p q : W} (r : Row) (x : Image) (a d : W) (k : Nat) :
+      Fits w .copy r → r.fields.contains none →
+      act r.words (continued b w name p q r.tag k) = some (.resume [a,d] (some ⟨k,[]⟩)) →
+      Returns b w name a d x (.node k []) →
+      Returns b w name p q (r.image x) (.node k [])
+
+-- Exactly the inputs that terminate before a second word arrives.
+def BeforeSecond : Image → Prop
+  | .node _ [] | .node _ [.word _,.ref (.node _ [])] => True
+  | _ => False
 
 open HaleIR.Structural in
 inductive First {I O : Type} {Req : Type → Type} (b : Bytes) (w : Entry)
