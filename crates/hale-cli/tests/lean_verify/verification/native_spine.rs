@@ -257,3 +257,53 @@ fn an_unrelated_native_map_with_its_child_first_is_held_to_its_reference() {
         refused(&dir, &mutated(&dir, key, WORKER_TAG, name));
     }
 }
+
+/// A group of two maps whose second member `main` never calls: the
+/// linker leaves it out, and the claim stays model-only even though the
+/// first member's window is there. With both members called, both bind.
+#[test]
+fn a_group_with_a_member_missing_from_the_file_stays_model_only() {
+    if lake().is_none() {
+        return;
+    }
+    let source = fs::read_to_string(repo().join("tests/lean/verification/score_adjustment.hl")).unwrap();
+    let again = "
+fn adjustAgain(xs: Scores) -> Results {
+    return match xs.node {
+        Score::End -> Results { node: ResultRow::End },
+        Score::Mark(x, rest) -> Results { node: ResultRow::Rank((x & 255) + 7, adjustAgain(rest)) },
+    };
+}
+";
+    let grouped = source.replace(
+        "group scoreReaders = { adjust };",
+        &format!("{again}\ngroup scoreReaders = {{ adjust, adjustAgain }};"),
+    );
+    assert_ne!(grouped, source);
+    let both = grouped.replace(
+        "println(count(adjust(xs)));",
+        "println(count(adjust(xs)) + count(adjustAgain(xs)));",
+    );
+    assert_ne!(both, grouped);
+    for (tag, text, linked) in [("native-spine-missing", &grouped, false), ("native-spine-both", &both, true)] {
+        let dir = scratch(tag);
+        fs::write(dir.join("main.hl"), text).unwrap();
+        let mut build = vec!["build", "main.hl", "--lean-derive", "-o", "app"];
+        build.extend(tuning(true));
+        let (code, out, err) = run(&build, &dir);
+        assert_eq!(code, 0, "{out} {err}");
+        let (code, out, err) = verify_with(&dir, "app", "pkg");
+        if linked {
+            assert_eq!(code, 0, "{out} {err}");
+            let m = manifest(&dir);
+            assert_eq!(m["artifact"]["coverage"]["model_only_ordinals"], serde_json::json!([]));
+            assert_eq!(m["artifact"]["bindings"].as_array().unwrap().len(), 2);
+        } else {
+            assert_ne!(code, 0, "{out} {err}");
+            assert!(
+                format!("{out}{err}").contains("no artifact proof profile for the selected native claims"),
+                "{out} {err}"
+            );
+        }
+    }
+}

@@ -238,12 +238,18 @@ pub(in super::super::super) fn emit(
         let Ok((copy_at, copy_code, copy_row)) = function(target, bytes, &copier, false) else {
             continue;
         };
+        // Every member's window is found before any member is written: a
+        // member missing from the file leaves the whole claim model-only.
+        let Ok(windows) = plans
+            .iter()
+            .map(|(_, _, i, _)| function(target, bytes, &program.functions[**i].name, false))
+            .collect::<Result<Vec<_>, _>>()
+        else {
+            continue;
+        };
         let (roles, role_row) = roles(target, bytes)?;
-        for (position, id, i, rows) in plans {
+        for ((position, id, i, rows), (at, code, worker_row)) in plans.into_iter().zip(windows) {
             let name = &program.functions[*i].name;
-            let Ok((at, code, worker_row)) = function(target, bytes, name, false) else {
-                continue;
-            };
             if !text.contains(NATIVE) {
                 session::events(text);
                 text.push_str(NATIVE);
