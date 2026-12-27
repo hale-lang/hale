@@ -359,7 +359,7 @@ fn an_unrelated_native_worker_with_words_is_held_to_its_reference() {
     if lake().is_none() {
         return;
     }
-    let dir = linked_as("paired_readings.hl", "native-spine-pairs", "initialized-recursive-image");
+    let dir = linked_as("pair_sums.hl", "native-spine-pairs", "initialized-recursive-image");
     assert_eq!(manifest(&dir)["artifact"]["bindings"][0]["initial_words"], serde_json::json!([1, 0]));
     // The phase the worker passes after the first of a pair, 2, as 3.
     let phase: &[(&[u8], &[u8])] = if ARM {

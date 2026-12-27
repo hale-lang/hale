@@ -1,59 +1,64 @@
-// Sum the readings in pairs and mark an unpaired last reading. The worker
-// carries the phase and the first reading of the open pair; only the
-// number of pairs is printed. Unrelated to the rosters of roster.hl: two
-// phases, and the word written is computed from a carried register.
-type Readings { node: Reading = Reading::End; }
-type Reading = enum { End, Sample(Int, Readings) };
-type Sums { node: Sum = Sum::End; }
-type Sum = enum { End, Pair(Int, Sums), Unpaired };
+// Each pair stores an instrument number and a reading. Reject a
+// negative instrument number and keep every earlier measurement.
+type Samples { item: Item = Item::End; }
+type Item = enum { End, Next(Int, Samples) };
+type Log { row: Row = Row::Done; }
+type Row = enum { Done, Missing, Invalid, Limit, Reading(Int, Log) };
 
-fn pairs(xs: Readings, phase: Int, first: Int) -> Sums {
-    return match xs.node {
-        Reading::End -> if phase == 1 {
-            Sums { node: Sum::End }
+fn collect(xs: Samples, phase: Int) -> Log {
+    return match xs.item {
+        Item::End -> if phase == 0 { Log { row: Row::Done } }
+        else { Log { row: Row::Missing } },
+        Item::Next(w, rest) -> if phase == 0 {
+            if w < 0 { Log { row: Row::Invalid } } else { collect(rest, 1) }
+        } else { Log { row: Row::Reading(w & 4095, collect(rest, 0)) } },
+    };
+}
+fn allReadings(xs: Samples) -> Log { return collect(xs, 0); }
+
+fn restrict(rows: Log, n: Int) -> Log {
+    return match rows.row {
+        Row::Reading(w, rest) -> if n == 0 { Log { row: Row::Limit } }
+        else { Log { row: Row::Reading(w, restrict(rest, n - 1)) } },
+        Row::Done -> Log { row: Row::Done },
+        Row::Missing -> Log { row: Row::Missing },
+        Row::Invalid -> Log { row: Row::Invalid },
+        Row::Limit -> Log { row: Row::Limit },
+    };
+}
+fn expected(xs: Samples, n: Int) -> Log { return restrict(allReadings(xs), n); }
+
+fn sample(xs: Samples, n: Int, phase: Int) -> Log {
+    return match xs.item {
+        Item::End -> if phase == 0 { Log { row: Row::Done } }
+        else { Log { row: Row::Missing } },
+        Item::Next(w, rest) -> if phase == 0 {
+            if w < 0 { Log { row: Row::Invalid } } else { sample(rest, n, 1) }
         } else {
-            Sums { node: Sum::Unpaired }
+            if n == 0 { Log { row: Row::Limit } }
+            else { Log { row: Row::Reading(w & 4095, sample(rest, n - 1, 0)) } }
         },
-        Reading::Sample(x, rest) ->
-            if phase == 1 { pairs(rest, 2, x) } else {
-                Sums { node: Sum::Pair(first + x, pairs(rest, 1, 0)) }
-            },
     };
 }
+fn recording(xs: Samples, n: Int) -> Log { return sample(xs, n, 0); }
+group recorders = { recording };
+claims { readings: require refines(all recorders, expected); }
 
-fn matched(xs: Readings, phase: Int, first: Int) -> Sums {
-    return match xs.node {
-        Reading::End -> if phase != 1 {
-            Sums { node: Sum::Unpaired }
-        } else {
-            Sums { node: Sum::End }
-        },
-        Reading::Sample(x, rest) ->
-            if phase != 1 {
-                Sums { node: Sum::Pair(first + x, matched(rest, 1, 0)) }
-            } else { matched(rest, 2, x) },
+fn total(xs: Log) -> Int {
+    return match xs.row {
+        Row::Done -> 0,
+        Row::Invalid -> -10,
+        Row::Limit -> -20,
+        Row::Missing -> -30,
+        Row::Reading(w, rest) -> w + total(rest),
     };
 }
-
-fn summed(xs: Readings) -> Sums { return pairs(xs, 1, 0); }
-fn expected(xs: Readings) -> Sums { return matched(xs, 1, 0); }
-
-group summers = { summed };
-claims {
-    sums: require refines(all summers, expected);
-}
-
-fn count(xs: Sums) -> Int {
-    return match xs.node {
-        Sum::End -> 0,
-        Sum::Unpaired -> 0,
-        Sum::Pair(s, rest) -> 1 + count(rest),
-    };
-}
-
+fn put(w: Int, rest: Samples) -> Samples { return Samples { item: Item::Next(w, rest) }; }
 fn main() {
-    let tail = Readings { node: Reading::Sample(9, Readings { node: Reading::End }) };
-    let pair = Readings { node: Reading::Sample(5, tail) };
-    let xs = Readings { node: Reading::Sample(-2, pair) };
-    println(count(summed(xs)));
+    let end = Samples { };
+    let readings = put(7, put(50, put(9, put(100, end))));
+    std::test::assert(total(recording(readings, 2)) == 150, "exactly two readings");
+    std::test::assert(total(recording(put(-4, end), 0)) == -10, "invalid before capacity");
+    std::test::assert(total(recording(put(5, end), 0)) == -30, "missing before capacity");
+    println(total(allReadings(readings)) + total(recording(readings, 1)));
 }
