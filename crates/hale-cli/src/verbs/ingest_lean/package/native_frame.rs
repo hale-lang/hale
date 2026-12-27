@@ -27,7 +27,9 @@ fn field<'a>(v: &'a Value, k: &str) -> Result<&'a Value, String> {
 }
 
 fn nat(v: &Value, k: &str) -> Result<u64, String> {
-    field(v, k)?.as_u64().ok_or_else(|| format!("invalid caller {k}"))
+    field(v, k)?
+        .as_u64()
+        .ok_or_else(|| format!("invalid caller {k}"))
 }
 
 /// A row's term as a `Frame.Val`, and as a term of the equations.
@@ -51,7 +53,10 @@ fn render(v: &Value) -> Result<(String, String), String> {
     if let Some([f, xs]) = v.get("app").and_then(Value::as_array).map(Vec::as_slice) {
         let f = f.as_u64().ok_or("invalid caller term")?;
         let (vals, args) = many(xs)?;
-        return Ok((format!("(.app {f} {})", lean_list(&vals)), format!("(f{f}{args})")));
+        return Ok((
+            format!("(.app {f} {})", lean_list(&vals)),
+            format!("(f{f}{args})"),
+        ));
     }
     if let Some([k, t, xs]) = v.get("ctor").and_then(Value::as_array).map(Vec::as_slice) {
         let (k, t) = (
@@ -59,16 +64,31 @@ fn render(v: &Value) -> Result<(String, String), String> {
             t.as_u64().ok_or("invalid caller term")?,
         );
         let (vals, args) = many(xs)?;
-        return Ok((format!("(.ctor {k} {t} {})", lean_list(&vals)), format!("(D{k}.c{t}{args})")));
+        return Ok((
+            format!("(.ctor {k} {t} {})", lean_list(&vals)),
+            format!("(D{k}.c{t}{args})"),
+        ));
     }
     Err("invalid caller term".into())
 }
 
 /// That `f` is `body` in the claim's equations, over typed parameters.
-fn source(out: &mut String, n: u64, f: u64, inputs: &Value, body: &str, theorem: &str) -> Result<(), String> {
+fn source(
+    out: &mut String,
+    n: u64,
+    f: u64,
+    inputs: &Value,
+    body: &str,
+    theorem: &str,
+) -> Result<(), String> {
     let mut binders = String::new();
     let mut args = String::new();
-    for (i, t) in inputs.as_array().ok_or("invalid caller inputs")?.iter().enumerate() {
+    for (i, t) in inputs
+        .as_array()
+        .ok_or("invalid caller inputs")?
+        .iter()
+        .enumerate()
+    {
         let t = t.as_str().ok_or("invalid caller inputs")?;
         // Only the equations' own types.
         if t != "BitVec 64" && !(t.starts_with('D') && t[1..].parse::<u64>().is_ok()) {
@@ -77,7 +97,11 @@ fn source(out: &mut String, n: u64, f: u64, inputs: &Value, body: &str, theorem:
         write!(binders, " (x{i} : {t})").unwrap();
         write!(args, " x{i}").unwrap();
     }
-    let forall = if binders.is_empty() { String::new() } else { format!(" ∀{binders},") };
+    let forall = if binders.is_empty() {
+        String::new()
+    } else {
+        format!(" ∀{binders},")
+    };
     writeln!(
         out,
         "open HaleIR.Equations{n} in\nexample :{forall} f{f}{args} = {body} := {theorem}"
@@ -88,7 +112,12 @@ fn source(out: &mut String, n: u64, f: u64, inputs: &Value, body: &str, theorem:
 
 /// The `Frame.Linked` and quiet targets of a row's linked names.
 fn linked(row: &Value, arm: bool) -> Result<(String, String), String> {
-    let list = |k: &str| row[k].as_array().cloned().ok_or(format!("missing caller {k}"));
+    let list = |k: &str| {
+        row[k]
+            .as_array()
+            .cloned()
+            .ok_or(format!("missing caller {k}"))
+    };
     let order = if arm {
         "[0,1,2,3,4,5,6,7,500,501,502,503,504,505,506,507]"
     } else {
@@ -97,18 +126,29 @@ fn linked(row: &Value, arm: bool) -> Result<(String, String), String> {
     let mut services = Vec::new();
     for s in list("services")? {
         let role = s["role"].as_str().ok_or("invalid caller service")?;
-        if !ROLES.iter().any(|(sym, r)| *r == role && s["symbol"] == *sym) {
+        if !ROLES
+            .iter()
+            .any(|(sym, r)| *r == role && s["symbol"] == *sym)
+        {
             return Err("invalid caller service".into());
         }
         services.push(format!("({},.{role})", nat(&s, "address")?));
     }
     let mut routines = Vec::new();
     for r in list("routines")? {
-        routines.push(format!("({},⟨{},{}⟩)", nat(&r, "address")?, nat(&r, "function")?, nat(&r, "arity")?));
+        routines.push(format!(
+            "({},⟨{},{}⟩)",
+            nat(&r, "address")?,
+            nat(&r, "function")?,
+            nat(&r, "arity")?
+        ));
     }
     let mut copies = Vec::new();
     for c in list("copies")? {
-        if !c["symbol"].as_str().is_some_and(|s| s.starts_with("__hale_deep_copy.")) {
+        if !c["symbol"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("__hale_deep_copy."))
+        {
             return Err("invalid caller copier".into());
         }
         copies.push(nat(&c, "address")?.to_string());
@@ -131,7 +171,9 @@ fn linked(row: &Value, arm: bool) -> Result<(String, String), String> {
 }
 
 fn arm(m: &Value) -> Result<bool, String> {
-    let t = m["artifact"]["target"].as_str().ok_or("missing artifact target")?;
+    let t = m["artifact"]["target"]
+        .as_str()
+        .ok_or("missing artifact target")?;
     match hale_types::target::TargetSpec::parse(t).map(|s| s.arch) {
         Ok(hale_types::target::TargetArch::Aarch64) => Ok(true),
         Ok(hale_types::target::TargetArch::X86_64) => Ok(false),
@@ -140,7 +182,10 @@ fn arm(m: &Value) -> Result<bool, String> {
 }
 
 pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, String> {
-    let rows = m["artifact"]["callers"].as_array().cloned().unwrap_or_default();
+    let rows = m["artifact"]["callers"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     if rows.is_empty() {
         return Ok(String::new());
     }
@@ -181,7 +226,9 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             )
             || !decl(&source_name)?.theorem()
             || !holds(decl(&source_name)?, &[&format!("HaleIR.Equations{n}.f{i}")])
-            || !decl(&routine)?.proof_uses.contains(&format!("HaleProgram.{reader}"))
+            || !decl(&routine)?
+                .proof_uses
+                .contains(&format!("HaleProgram.{reader}"))
             || !decl(&routine)?.proof_uses.contains(&code)
         {
             return Err(format!("native caller evidence mismatch for {theorem}"));
@@ -272,11 +319,16 @@ fn number(bytes: &[u8]) -> String {
 /// The code, read-only data and addresses of each caller, found again in
 /// the supplied linked file, as equalities against the imported package.
 pub(super) fn input(m: &Value, bytes: &[u8]) -> Result<Option<String>, String> {
-    let rows = m["artifact"]["callers"].as_array().cloned().unwrap_or_default();
+    let rows = m["artifact"]["callers"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     if rows.is_empty() {
         return Ok(None);
     }
-    let t = m["artifact"]["target"].as_str().ok_or("missing artifact target")?;
+    let t = m["artifact"]["target"]
+        .as_str()
+        .ok_or("missing artifact target")?;
     let spec = hale_types::target::TargetSpec::parse(t).map_err(|_| "invalid caller target")?;
     let file = object::File::parse(bytes).map_err(|e| e.to_string())?;
     let mut check = String::from("import Main\n");
@@ -291,10 +343,17 @@ pub(super) fn input(m: &Value, bytes: &[u8]) -> Result<Option<String>, String> {
         if seen.insert(w.address) {
             let mut data = Vec::new();
             for d in r["data"].as_array().ok_or("invalid caller data")? {
-                let [a, n] = d.as_array().map(Vec::as_slice).ok_or("invalid caller data")? else {
+                let [a, n] = d
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .ok_or("invalid caller data")?
+                else {
                     return Err("invalid caller data".into());
                 };
-                let (a, n) = (a.as_u64().ok_or("invalid caller data")?, n.as_u64().ok_or("invalid caller data")?);
+                let (a, n) = (
+                    a.as_u64().ok_or("invalid caller data")?,
+                    n.as_u64().ok_or("invalid caller data")?,
+                );
                 data.push(format!("({a},{n},{})", number(&readonly(&file, a, n)?)));
             }
             writeln!(

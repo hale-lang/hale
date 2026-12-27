@@ -13,7 +13,8 @@
 use super::*;
 use hale_model::proof::structural::{Equations, Program, Value};
 
-const FRAME: &str = include_str!("../../../../../../../../../../lean/Verification/NativeFrame.lean");
+const FRAME: &str =
+    include_str!("../../../../../../../../../../lean/Verification/NativeFrame.lean");
 
 /// The arena services a caller may use, by their role in `Frame.Service`.
 const FRAME_SERVICES: [(&str, &str); 4] = [
@@ -129,7 +130,9 @@ fn sites<'a>(v: &'a Value, f: usize, out: &mut Vec<&'a [Value]>) {
 fn specialized(p: &Program, f: usize) -> bool {
     let mut found = Vec::new();
     for g in 0..p.functions.len() {
-        bodies(p, g).into_iter().for_each(|v| sites(v, f, &mut found));
+        bodies(p, g)
+            .into_iter()
+            .for_each(|v| sites(v, f, &mut found));
     }
     if let Some(c) = &p.command {
         for (a, b) in &c.equalities {
@@ -228,13 +231,22 @@ pub(crate) fn linked_lean(row: &serde_json::Value, arm: bool) -> (String, String
     };
     let services = list("services")
         .iter()
-        .map(|s| format!("({},.{})", s["address"], s["role"].as_str().unwrap_or_default()))
+        .map(|s| {
+            format!(
+                "({},.{})",
+                s["address"],
+                s["role"].as_str().unwrap_or_default()
+            )
+        })
         .collect::<Vec<_>>();
     let routines = list("routines")
         .iter()
         .map(|r| format!("({},⟨{},{}⟩)", r["address"], r["function"], r["arity"]))
         .collect::<Vec<_>>();
-    let copies = list("copies").iter().map(|c| c["address"].to_string()).collect::<Vec<_>>();
+    let copies = list("copies")
+        .iter()
+        .map(|c| c["address"].to_string())
+        .collect::<Vec<_>>();
     let quiet = list("services")
         .iter()
         .chain(list("routines").iter())
@@ -271,7 +283,9 @@ fn source(text: &mut String, n: u32, p: &Program, f: usize, theorem: &str) {
         .enumerate()
         .map(|(i, t)| format!(" (x{i} : {t})"))
         .collect::<String>();
-    let args = (0..p.functions[f].inputs.len()).map(|i| format!(" x{i}")).collect::<String>();
+    let args = (0..p.functions[f].inputs.len())
+        .map(|i| format!(" x{i}"))
+        .collect::<String>();
     writeln!(
         text,
         "
@@ -279,7 +293,11 @@ open HaleIR.Equations{n} in
 theorem {theorem} :{forall} f{f}{args} = {} := by
   intros; rfl",
         replay::structural_term(body(p, f).unwrap()),
-        forall = if binders.is_empty() { String::new() } else { format!(" ∀{binders},") },
+        forall = if binders.is_empty() {
+            String::new()
+        } else {
+            format!(" ∀{binders},")
+        },
     )
     .unwrap();
 }
@@ -381,8 +399,10 @@ pub(in super::super::super) fn emit(
             .iter()
             .filter_map(|r| {
                 let i = r.function?;
-                Some(json!({"symbol": r.symbol, "address": r.window.address, "function": i,
-                    "arity": program.functions[i].inputs.len()}))
+                Some(
+                    json!({"symbol": r.symbol, "address": r.window.address, "function": i,
+                    "arity": program.functions[i].inputs.len()}),
+                )
             })
             .collect::<Vec<_>>();
         let copies = routines
@@ -428,7 +448,12 @@ def frame_{n}_defs : List (Nat × HaleNative.Frame.Val) :=
                     r.window.address,
                     r.window.bytes.len(),
                     number(r.window.bytes),
-                    lean_list(&data.iter().map(|(a, d)| format!("({a},{},{})", d.len(), number(d))).collect::<Vec<_>>())
+                    lean_list(
+                        &data
+                            .iter()
+                            .map(|(a, d)| format!("({a},{},{})", d.len(), number(d)))
+                            .collect::<Vec<_>>()
+                    )
                 )
                 .unwrap();
             }

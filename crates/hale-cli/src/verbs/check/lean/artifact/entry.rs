@@ -1614,8 +1614,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
             checks, table, theorems, target, &bytes, &mut text, &mut entries, &mut bindings,
         )?;
         // The straight-line callers among the claims' members.
-        callers =
-            command::program::native_frame::emit(checks, table, theorems, target, &bytes, &mut text)?;
+        callers = command::program::native_frame::emit(
+            checks, table, theorems, target, &bytes, &mut text,
+        )?;
     }
     // Methods that are all open leave nothing to check on the linked
     // file. With no bound claim either, there is no artifact proof to
