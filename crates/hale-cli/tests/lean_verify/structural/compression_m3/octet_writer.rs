@@ -891,3 +891,102 @@ fn the_unaligned_reader_checks_published_frames_and_both_caller_capacities() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+// Exercise the complete selection of imported comparisons, but request
+// proofs only for the changed callers. The package sweep checks all roots.
+#[test]
+fn a_bounded_delivery_preserves_both_capacities_and_the_actual_trailer() {
+    use hale_frontend::{
+        frontend::LoadMode,
+        snapshot::{Config, Snapshot},
+        source::Disk,
+    };
+    use hale_model::ClaimIr;
+    use hale_types::proof::{Evaluation, Evidence, Refusal};
+
+    let dir = scratch("m3-supplied-delivery");
+    packed_stream(&dir);
+    let base = repo().join("tests/lean/verification");
+    for module in [
+        "bounded_writer.hl",
+        "frame_readback.hl",
+        "bounded_transfer.hl",
+        "bounded_codec.hl",
+        "supplied_runs.hl",
+        "checksum.hl",
+    ] {
+        fs::copy(base.join(module), dir.join(module)).unwrap();
+    }
+    let src = fs::read_to_string(base.join("bounded_trailer.hl")).unwrap();
+    let verify = |text: &str, original: bool| {
+        let main = dir.join("main.hl");
+        fs::write(&main, text).unwrap();
+        let Ok(snap) = Snapshot::load(
+            &main,
+            LoadMode::WholeSeed,
+            &Disk,
+            Config::check(true, false),
+        ) else {
+            panic!("bounded trailer program should load")
+        };
+        let model = snap.demand_model().unwrap();
+        let table = hale_types::claim_lowering::lower_claims_over(
+            &snap.bundle(),
+            model,
+            snap.demand_law_selection().unwrap(),
+        );
+        assert_eq!(table.rows.len(), 177);
+        let batch = Evaluation::new(true, &table, model);
+        let goal = |i: usize| {
+            let ClaimIr::Proof(q) = &table.rows[i].law else {
+                panic!("expected comparison {i}")
+            };
+            q
+        };
+        let prove = |i| {
+            let proof = batch.evaluate(goal(i)).unwrap();
+            let [Evidence::Structural(p)] = proof.as_slice() else {
+                panic!("expected structural comparison {i}")
+            };
+            if i == 0 {
+                let names = p
+                    .order
+                    .iter()
+                    .map(|&i| snap.demangler().demangle(&p.program.functions[i].name))
+                    .collect::<Vec<_>>();
+                for name in ["write", "publish", "fits", "unaligned", "messageSpec"] {
+                    assert!(
+                        names.iter().any(|f| f.rsplit("::").next() == Some(name)),
+                        "missing dependency {name} in {names:?}"
+                    );
+                }
+            }
+        };
+        if original {
+            for i in [0, 1, 2, 6, 7] {
+                prove(i);
+            }
+        } else {
+            for i in [0, 3] {
+                assert!(matches!(
+                    batch.evaluate(goal(i)),
+                    Err(Refusal::Violated(_) | Refusal::Open(_))
+                ));
+            }
+        }
+        // Both the reader and writer comparisons are independent of
+        // the arguments passed at this particular delivery site.
+        prove(9);
+        prove(16);
+    };
+    verify(&src, true);
+    for call in [
+        "decode(store(xs, w, space), n + 1)",
+        "decode(store(xs, w, n), space)",
+        "decode(store(xs, w ^ 1, space), n)",
+    ] {
+        let changed = src.replace("decode(store(xs, w, space), n)", call);
+        assert_ne!(changed, src);
+        verify(&changed, false);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

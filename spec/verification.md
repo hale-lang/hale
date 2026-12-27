@@ -3215,6 +3215,18 @@ other arm applies the callee's bound at the exact arguments. A
 changed budget expression or a nonterminal exit rules out this
 inference without invalidating an independent equality.
 
+In `bounded_trailer.hl` the sender can supply any trailer word.
+The writer emits its low 32 bits. A partial frame still yields
+`Full` without decoded bytes. On a complete frame the specification
+computes the checksum independently over the original low octets.
+If the output capacity runs out first, the caller returns the decoded
+prefix followed by `Full`. Otherwise it returns all the octets followed
+by `End` or `Checksum` according to the trailer. The comparison covers
+every finite input, both capacity words and every trailer, including
+words differing only above bit 31. These observations concern the
+source model. Physical buffer safety and linked execution require
+separate evidence.
+
 A recursive word observation can also expose the effect of a builder
 on an arbitrary existing sequence. For a comparison of
 `observe(build(xs, args))` with `observe(xs) + cost(args)`, discovery
@@ -4935,6 +4947,26 @@ fields must agree, parameters remain fixed, and the two suffix slots
 must retain their roles. Lean applies the lemma to the actual fields,
 the two suffixes and their continuation proof at each site. The
 compiler recounts the resulting proof under the original limit.
+
+For a declared comparison, the final opt-in pass can follow different
+numbers of forwarding definitions on the two sides. It substitutes
+each actual tuple in the next application and stops at a repeated
+head or a body other than a returned call. A declared equation may
+connect two such calls only if all their arguments agree by
+definitional conversion. The proof uses the actual arguments and
+the declared orientation, with symmetry when needed. At a strict
+callee the pass can also connect the two ends of a chain through
+one additional unambiguous declared comparison. Every link needs
+a proof in the current scope. The existing limits on candidates,
+expansion, normalization and depth apply.
+
+If the resulting proof still exceeds 64 uses, the compiler can
+remove adjacent applications of one universal equation in opposite
+directions. The functions, complete argument tuple and enclosing
+expression with its result slot must agree up to definitional
+conversion. Restricted applications stay in place. Lean checks
+the remaining chain at the original endpoints and the compiler
+counts all remaining uses against the same limit.
 
 Two induction cases arise in `frame_readback.hl`. A recursive test
 can expose a conditional inside an equality. The compiler distributes
