@@ -139,3 +139,114 @@ fn packet_reader_preserves_the_terminal_and_input_child() {
     args[0] = Slot(0);
     assert!(register_pass(&p, restrict).is_none());
 }
+
+#[test]
+fn each_argument_has_its_own_evaluation_path() {
+    use hale_types::proof::structural::spine::{strict_call, Reach::*};
+    let mut p = program("zlib.hl");
+    let caller = symbol(&p, "framedBlock");
+    let bits = symbol(&p, "bits");
+    let parse = Apply(bits, vec![Slot(0)]);
+    let root = strict_call(&p, caller, &[]).unwrap();
+    assert_eq!(root.function, symbol(&p, "blocks"));
+    assert_eq!(root.arguments, &[parse.clone(), parse.clone()]);
+    assert!(matches!(&root.steps[..], [Inside, Next(a), Next(b)] if *a == parse && *b == parse));
+
+    let first = strict_call(&p, caller, &[0]).unwrap();
+    let second = strict_call(&p, caller, &[1]).unwrap();
+    for edge in [&first, &second] {
+        assert_eq!(edge.function, bits);
+        assert_eq!(edge.arguments, &[Slot(0)]);
+    }
+    assert!(matches!(&first.steps[..], [Inside, First, Next(Slot(0))]));
+    assert!(matches!(&second.steps[..],
+        [Inside, Next(before), First, Next(Slot(0))] if *before == parse));
+    assert!(strict_call(&p, caller, &[2]).is_none());
+    assert!(strict_call(&p, caller, &[1, 0]).is_none());
+    assert!(strict_call(&p, bits, &[]).is_none());
+
+    // Keep the same callee, but give its second occurrence a different
+    // input. A proof of the first occurrence cannot supply this one.
+    let changed = Apply(symbol(&p, "encode"), vec![Slot(0)]);
+    let Ok(Equations::Return(Apply(_, args))) = &mut p.functions[caller].equations else {
+        panic!()
+    };
+    args[1] = Apply(bits, vec![changed.clone()]);
+    let other = strict_call(&p, caller, &[1]).unwrap();
+    assert_eq!(other.arguments, &[changed]);
+    assert_ne!(
+        other.arguments,
+        strict_call(&p, caller, &[0]).unwrap().arguments
+    );
+}
+
+#[test]
+fn strict_calls_stop_at_the_selected_argument_in_the_same_frame() {
+    use hale_types::proof::structural::spine::{strict_call, Reach::*};
+    let p = program("staged_stream.hl");
+    let caller = symbol(&p, "group4");
+    let mark = symbol(&p, "mark");
+    let inner = strict_call(&p, caller, &[0, 0, 0]).unwrap();
+    assert_eq!(inner.function, mark);
+    assert_eq!(inner.arguments, &[Slot(0), Slot(1)]);
+    assert!(matches!(
+        &inner.steps[..],
+        [Inside, First, First, First, Next(Slot(0)), Next(Slot(1))]
+    ));
+    assert!(strict_call(&p, caller, &[0, 0, 0, 0]).is_none());
+    assert!(strict_call(&p, caller, &[0, 0, 1]).is_none());
+    assert!(strict_call(&p, mark, &[]).is_none());
+}
+
+#[test]
+fn framing_uses_the_inspected_result_and_original_budget() {
+    use hale_types::proof::structural::spine::{strict_call, Reach::*};
+    let mut p = program("zlib.hl");
+    let caller = symbol(&p, "readBytes");
+    let reader = symbol(&p, "windowed");
+    let selected = strict_call(&p, caller, &[1, 0]).unwrap();
+    assert_eq!(selected.function, reader);
+    assert_eq!(selected.arguments[1], Slot(1));
+    assert_eq!(
+        selected.arguments[2],
+        Apply(symbol(&p, "allowance"), vec![Slot(0)])
+    );
+    assert!(matches!(
+        &selected.steps[..],
+        [
+            Inside,
+            Next(Slot(0)),
+            First,
+            First,
+            Next(_),
+            Next(Slot(1)),
+            Next(_)
+        ]
+    ));
+    let consumer = strict_call(&p, caller, &[1]).unwrap();
+    assert_eq!(consumer.function, symbol(&p, "inspect"));
+    assert_eq!(
+        consumer.arguments[0],
+        Apply(reader, selected.arguments.to_vec())
+    );
+    assert_eq!(&consumer.arguments[2..], &[Lit(1), Lit(0)]);
+    assert_eq!(
+        strict_call(&p, caller, &[1, 1]).unwrap().function,
+        symbol(&p, "trailer")
+    );
+
+    // Even when the same call is present under a guard, its execution
+    // cannot be inferred by stepping into an arbitrary arm.
+    let Ok(Equations::Return(Apply(_, args))) = &mut p.functions[caller].equations else {
+        panic!()
+    };
+    let left = args[1].clone();
+    args[1] = Value::Branch(
+        hale_model::proof::Compare::Eq,
+        Box::new([Slot(1), Lit(0)]),
+        Box::new(left.clone()),
+        Box::new(left),
+    );
+    assert!(strict_call(&p, caller, &[1]).is_none());
+    assert!(strict_call(&p, caller, &[1, 0]).is_none());
+}
