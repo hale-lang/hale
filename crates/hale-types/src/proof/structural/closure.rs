@@ -1419,10 +1419,20 @@ impl<'a> Plan<'a> {
                     return None;
                 }
                 let mut cached = batch.reuse.focused.borrow_mut();
-                if !cached.as_ref().is_some_and(|p| p.same_frontier(pairs)) {
-                    *cached = Self::new(ir, pairs);
-                }
-                derive(cached.as_ref()?)
+                // Alternating between producers would otherwise saturate
+                // the same sets over and over. A key includes the ordered
+                // pairs and overflow state in this immutable program.
+                const RECENT: usize = 8;
+                let plan = if let Some(i) = cached.iter().rposition(|p| p.same_frontier(pairs)) {
+                    cached.remove(i)
+                } else {
+                    if cached.len() == RECENT {
+                        cached.remove(0);
+                    }
+                    Self::new(ir, pairs)?
+                };
+                cached.push(plan);
+                derive(cached.last()?)
             };
             if local_only {
                 let local = self.declared_together(batch, target, spec)?;

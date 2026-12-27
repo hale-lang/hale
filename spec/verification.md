@@ -4774,6 +4774,12 @@ exact call site. This lookup cannot descend further in reverse or
 reverse a conditional induction hypothesis. The unchanged siblings,
 full argument tuple and result type are still checked.
 
+Within one evaluation of an immutable model and claim table, the
+compiler can reuse up to eight recent focused worklists. Reuse
+requires the same ordered selection of pairs and the same overflow
+state. Each caller still reconstructs its own proof and dependencies
+under its own limits. Independent replay starts with a fresh evaluation.
+
 A declared comparison with a third implementation can connect two
 readers that use different private helpers. To prove `f(xs, n) = g(xs, n)`
 through `h`, the compiler reconstructs both `f = h` and `h = g` for the

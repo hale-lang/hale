@@ -243,6 +243,8 @@ The separate `bits` claim checks how `symbols` describes each supported overlapp
 
 In `packed_stream.hl`, start with `onlineAgreement`. Each reader must return the entire scalar result on the same input and room, even for a malformed frame. The compiler reverses the second equality to compare the readers. Two separate bounds on the length would still allow different bytes or different failures.
 
+Several callers can ask for the same comparisons. During one verification run the compiler can reuse that search. It still checks each caller at its actual operands. For instance, replacing a saved history with the new input can invalidate the caller even when the two packet readers agree.
+
 Then follow `transferred(xs, n)`, which sends the directly packed frame to the unaligned reader. The `readerStep` and `writerStep` claims change one call at a time. The `result` claim compares the complete output with `observed(xs, n)`. For the six bytes `ABABAB`, room for five preserves the prefix `ABABA` and reports a full output. Room for six returns all six and finishes normally. The proof covers arbitrary inputs and room values in the source model. The compiled reader and physical output buffer require separate evidence.
 
 The packed stream regression also changes how the dynamic reader looks up symbols. The same `result` claim now depends on both lookups and their callers. In `Proofs.lean`, an `eq_def` step opens a wrapper at its actual operands. This lets the proof compare the calls inside the wrapper while preserving the guard and the other branch. Recursive calls still need induction.
