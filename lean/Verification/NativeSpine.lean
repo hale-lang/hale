@@ -197,7 +197,8 @@ private inductive Cell where
   deriving DecidableEq, Repr
 
 private structure Frame where
-  args : List Cell
+  -- The cells the entry's registers hold, by register number.
+  args : List (Nat × Cell)
   sites : List (Option Cell) := []
   writes : List ((Nat × Nat) × Cell) := []
   scopes : List (Nat × Bool) := []
@@ -207,7 +208,7 @@ private structure Frame where
 private def Frame.live (s : Frame) : Bool := !s.scopes.isEmpty
 
 private def Frame.get (s : Frame) : Term → Option Cell
-  | .arg j => s.args[j]?
+  | .arg j => s.args.lookup j
   | .read i | .result i => s.sites[i]?.join
   | .lit n => some (.scalar (.lit n))
   | _ => none
@@ -424,6 +425,11 @@ private def follow (c : Code) (tag : Nat) (fields : List Bool) : Tree → Frame 
       else .fork t (follow c tag fields y s) (follow c tag fields n s)
   | _,_ => .reject
 
+/-- The registers that carry the first arguments: RDI, RSI, RDX, RCX,
+    R8 and R9 on x86-64, X0 to X5 on ARM64. -/
+def Entry.params (e : Entry) : List Nat :=
+  if e.arm then [0,1,2,3,4,5] else [7,6,2,1,8,9]
+
 /-- The tree of the code at `base` on the entry's target. -/
 def Entry.tree (e : Entry) (base : Nat) (code : List Nat) : Tree :=
   if e.arm then followARM base [] [] code else followSysV base [] [] code
@@ -436,6 +442,7 @@ def readPlan (e : Entry) (mode : Mode) (tag : Nat) : Option Plan := do
   let (base,code,layout,copy,args) := match mode with
     | .worker => (e.worker,e.code,e.input,some (e.copier : Int),[Cell.arena,.wrapper])
     | .copy => (e.copier,e.copyCode,e.output,none,[Cell.wrapper,.arena])
+  let args := e.params.zip args
   let fields ← layout[tag]?
   guard (fields.count true ≤ 1)
   return follow ⟨base,copy,e.roles,e.output⟩ tag fields (e.tree base code) {args}
