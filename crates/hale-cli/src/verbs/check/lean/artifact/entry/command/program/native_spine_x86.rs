@@ -164,3 +164,25 @@ pub(super) fn tables(
     }
     Ok((lean_list(&lean_rows), json_rows))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::machine;
+
+    #[test]
+    fn target_specific_native_transition_rules_exclude_x86_lemmas_on_arm64() {
+        let arm = machine::native(true);
+        let x86 = machine::native(false);
+        assert_eq!(arm.rules(), machine::NATIVE.rules());
+        assert!(!arm.rules().contains("HaleNative.Arith.X86."));
+        assert!(arm.rules().contains("HaleNative.Arith.header31"));
+        for rule in [
+            "HaleNative.Arith.header31",
+            "HaleNative.Arith.X86.div31Right",
+            "HaleNative.Arith.X86.div31Left",
+            "HaleNative.Arith.X86.header31Shl",
+        ] {
+            assert!(x86.rules().contains(rule), "missing {rule}");
+        }
+    }
+}

@@ -541,7 +541,7 @@ pub(in super::super::super) fn emit(
                 Plan::Machine(m) => {
                     writeln!(text, "open HaleNative.Spine").unwrap();
                     let mut stages = machine::Stages::default();
-                    machine::worker(machine::NATIVE, (&mut stages, &label, &ns), &label, &label, text, program, k, *i, m);
+                    machine::worker(machine::native(arm), (&mut stages, &label, &ns), &label, &label, text, program, k, *i, m);
                     format!("HaleNative.Spine.Processes {ns}.entry {}", machine::words(m))
                 }
             };
