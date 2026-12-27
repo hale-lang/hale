@@ -8407,6 +8407,40 @@ the observation is the complete returned image.
   evidence label binds each entry, its assumptions and the binding row.
   An absent member prevents group credit.
 
+On Linux x86-64 and macOS ARM64 a `recursive-image` binding proves
+the same map from the linked native file. `NativeSpine.lean` reads the
+worker and its copier from their windows, the bytes at the two private
+symbols, on the event trees of the native readers (`followSysV`,
+`followARM`), and writes the same plans as the Wasm32 interpreter.
+`HaleNative.Spine.Runs` is the interpretation, with the same cases.
+On both targets a wrapper is an eight-byte pointer, and a node has a
+four-byte tag at offset 0 and field j in the eight bytes at 4 + 8j. The
+worker takes the parent arena and the input wrapper in the first two
+argument registers (RDI and RSI, or X0 and X1) and returns its
+copier's result. The copier takes the value, then the arena. The
+allocators (`lotus_arena_alloc`, `lotus_arena_alloc_reusable`),
+`lotus_arena_create_subregion`, `lotus_set_caller_arena` and
+`lotus_arena_destroy` are recognized by address.
+
+* A word loaded in fewer than eight bytes is the word under that
+  width's mask. Masked again with fewer bits it is the word under the
+  second mask, so the finite table above applies.
+* The rows covered are the table case: one node over the child's
+  result. A row that builds several nodes, a closed suffix or a routed
+  word expression keeps the member model-only on these targets.
+* The entry row adds `worker` and `copier` (symbol, address, file
+  offset and window length) and `runtime` (each routine's symbol and
+  address). The assumptions are a linked native file, faithful private
+  symbols, a live parent arena, a well-formed immutable input, sufficient
+  stack, and successful fresh aligned disjoint allocations with
+  noninterfering arena operations. What the runtime routines do is not
+  proved here.
+* Ingestion checks the same identities, theorem types and image
+  equations as for Wasm32, over `HaleNative.Spine.Image`. Given the
+  linked file, it finds each window and routine again, and requires the
+  imported entry's addresses and bytes to equal them. Without the file
+  the theorems are about the windows the package states.
+
 If a projected word sequence has an unconditional
 `structural_projections[].word_fit` proof, a recursive image binding
 can carry `returned_bytes`. It records that range root, the nonterminal
