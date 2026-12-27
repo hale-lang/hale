@@ -3504,6 +3504,41 @@ supply the required path and delivery evidence. The enclosing caller
 remains a source observation. The worker proofs do not establish a
 linked invocation by that caller or a physical destination write.
 
+A separate enclosing refinement can use the same retained workers.
+Each `prepared.frames` row names that claim by ordinal and records
+`scope: "linked_stages"`. The compiler proves that the workers commute
+with the change of inductive types between the two projections. The
+proof starts with the caller's own input and room, including any
+required initialization. It applies the stream and optional inspection
+to the exact operands at the strict source call. In the caller's
+projection the delivered result equals the reference result, including
+any prefix retained on failure. Publication uses that result's count,
+bytes and terminal, subject to the original destination and room fit.
+
+For a producer that passes the same expansion to two argument slots,
+the `writer` identifies the retained expansion and its source consumer.
+The Wasm proof follows the recursive suffix, ordered pushes and copies
+on arbitrary input. The source proof reaches the consumer after
+evaluating both arguments. Ingestion checks the argument positions
+before specialization, both image maps, the caller and reference
+identities and the exact final observation.
+
+When the outer delivery worker survives linking, `delivery_worker`
+names its checked body. The worker takes the parent arena, a header
+image and the reader or inspection result. Every input tag either
+selects a fresh nullary terminal or retains the entire supplied result.
+The copy into the parent must use that selection. In particular a
+retained prefix on failure passes through the same deep copy as a
+successful result. Ingestion checks the header image, the two operands
+in the caller and the output copier from the same linked module.
+
+The `open` list records the remaining input mapping, outer invocation,
+parser and destination stores. It also includes delivery when that
+worker is unavailable. The bit expansion alone cannot establish that
+the linked parser consumes both tapes. Even a checked delivery worker
+leaves its invocation with the right operands to be proved separately.
+A frame cannot fill a claim binding.
+
 In `plan_ranges.hl`, `expand` requires byte-valued `Literal` fields and
 passes unrestricted `Copy` distances to the window and lookup checks.
 An arbitrary public plan may contain a literal of 511. The producer
