@@ -170,6 +170,74 @@ fn site<'a>(
     Ok(None)
 }
 
+// Compose unconditional transitivity steps at the caller's actual
+// operands. Each leaf, including repeated uses of the same equation,
+// is still checked and counted separately. Keep restricted applications
+// and proofs that depend on a case split at their original scope.
+pub(in crate::proof::structural) fn compose_at(
+    arity: usize,
+    proof: Derivation,
+) -> Option<Derivation> {
+    let Derivation::Rewrite {
+        steps,
+        through_cases: false,
+    } = proof
+    else {
+        return None;
+    };
+    let mut fuel = NORMALIZATION;
+    let mut pending = steps;
+    pending.reverse();
+    let mut result = vec![];
+    while let Some(step) = pending.pop() {
+        let mut inner = match step.proof {
+            RewriteProof::Universal(
+                Derivation::Rewrite {
+                    steps,
+                    through_cases: false,
+                }
+                | Derivation::Closure { steps, .. },
+            ) if !steps.is_empty()
+                && steps
+                    .iter()
+                    .all(|s| matches!(s.proof, RewriteProof::Universal(_))) =>
+            {
+                steps
+            }
+            _ => {
+                result.push(step);
+                continue;
+            }
+        };
+        // The stack already reverses the order of a symmetric chain.
+        if !step.reverse {
+            inner.reverse();
+        }
+        let mut args = step.args;
+        let n = args.len();
+        args.push(Slot(arity));
+        for mut child in inner {
+            for arg in &mut child.args {
+                *arg = bind_with(Reduction::Conversion, arg, &args[..n], &mut fuel).ok()?;
+            }
+            // Slots before n are callee parameters. The hole at n
+            // becomes a fresh hole after all the caller parameters.
+            let context =
+                bind_with(Reduction::Conversion, &child.context, &args, &mut fuel).ok()?;
+            let mut slots: Vec<_> = (0..arity).map(Slot).collect();
+            slots.push(context);
+            child.context =
+                bind_with(Reduction::Conversion, &step.context, &slots, &mut fuel).ok()?;
+            child.reverse ^= step.reverse;
+            pending.push(child);
+        }
+    }
+    Some(Derivation::Rewrite {
+        steps: result,
+        through_cases: false,
+    })
+}
+
 pub(in crate::proof::structural) fn search(
     ir: &Program,
     target: usize,

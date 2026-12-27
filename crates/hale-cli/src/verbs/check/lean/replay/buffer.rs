@@ -273,6 +273,7 @@ pub(super) fn statement(
         out,
         Some((id, src)),
         None,
+        &Default::default(),
     );
     let name = format!("compute_{ordinal}_{member}");
     let e = word(&src.value);

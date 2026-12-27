@@ -6,20 +6,48 @@ use std::fmt::Write;
 
 const BLOCK: usize = 64;
 
-/// One theorem per table definition. Split only the decisions within a
-/// definition, leaving the entire last remainder for the final decision.
+/// A single declaration can exhaust elaboration heartbeats even when
+/// each individual kernel decision fits. Check the exact head and tail
+/// of each split separately, leaving the final remainder untruncated.
+fn decisions(out: &mut String, part: &str, table: &str, predicate: &str, len: usize) -> String {
+    if len <= BLOCK {
+        return "(by decide +kernel)".to_string();
+    }
+    let mut rest = table.to_string();
+    let mut proof = String::new();
+    let count = len.div_ceil(BLOCK);
+    for i in 0..count {
+        let last = i + 1 == count;
+        let rows = if last {
+            rest.clone()
+        } else {
+            format!("({rest}.take {BLOCK})")
+        };
+        let name = format!("{part}_block_{i}");
+        writeln!(
+            out,
+            "private theorem {name} : {rows}.all ({predicate}) = true := by decide +kernel"
+        )
+        .unwrap();
+        if last {
+            proof.push_str(&name);
+        } else {
+            write!(proof, "(HaleSlice.split {BLOCK} {name} ").unwrap();
+            rest = format!("({rest}.drop {BLOCK})");
+        }
+    }
+    proof + &")".repeat(count - 1)
+}
+
 fn all(out: &mut String, table: &str, len: usize, name: &str, predicate: &str) -> String {
     let mut proof = String::new();
     for (i, start) in (0..len).step_by(CHUNK).enumerate() {
         let part = format!("{name}_{i}");
-        let count = (len - start).min(CHUNK).div_ceil(BLOCK);
-        let mut check = "(by decide +kernel)".to_string();
-        for _ in 1..count {
-            check = format!("(HaleSlice.split {BLOCK} (by decide +kernel) {check})");
-        }
+        let rows = format!("{table}_{i}");
+        let check = decisions(out, &part, &rows, predicate, (len - start).min(CHUNK));
         writeln!(
             out,
-            "private theorem {part} : {table}_{i}.all ({predicate}) = true :=\n  {check}"
+            "private theorem {part} : {rows}.all ({predicate}) = true :=\n  {check}"
         )
         .unwrap();
         proof = if i == 0 {

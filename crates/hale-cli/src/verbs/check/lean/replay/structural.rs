@@ -14,6 +14,8 @@ use std::{
 
 mod execution;
 pub(in crate::verbs::check::lean) use execution::{calls, reaches};
+mod phases;
+pub(in crate::verbs::check::lean) use phases::PhaseRoutes;
 mod guarded;
 mod modular;
 mod measure;
@@ -214,6 +216,16 @@ fn routes(out: &mut String, i: &str, laws: &[BitLaw], guards: &str) -> String {
 }
 
 fn route_rules(out: &mut String, i: &str, laws: &[BitLaw], finish: &str) -> Vec<(usize, String)> {
+    scoped_routes(out, i, laws, finish, "")
+}
+
+fn scoped_routes(
+    out: &mut String,
+    i: &str,
+    laws: &[BitLaw],
+    finish: &str,
+    scope: &str,
+) -> Vec<(usize, String)> {
     let mut rules = Vec::new();
     for (k, law) in laws.iter().enumerate() {
         let width = law.inputs;
@@ -252,6 +264,7 @@ fn route_rules(out: &mut String, i: &str, laws: &[BitLaw], finish: &str) -> Vec<
   {finish}"
         )
         .unwrap();
+        let name = format!("{scope}{name}");
         // Substitute toward the smaller word expression. An expanding
         // rule can match its own result at the same position, for
         // example after inserting a redundant input mask.
@@ -265,7 +278,10 @@ fn route_rules(out: &mut String, i: &str, laws: &[BitLaw], finish: &str) -> Vec<
 }
 
 fn routes_with(out: &mut String, i: &str, laws: &[BitLaw], guards: &str, finish: &str) -> String {
-    let mut rules = route_rules(out, i, laws, finish);
+    route_steps(route_rules(out, i, laws, finish), guards)
+}
+
+fn route_steps(mut rules: Vec<(usize, String)>, guards: &str) -> String {
     // First expose the case equations. Then try the whole word
     // before its children. A route for a payload may otherwise
     // rewrite part of the guard before the guard's own rule fires.
@@ -678,7 +694,7 @@ fn collect_derivation_seeds(derivation: &Derivation, seeds: &mut BTreeSet<usize>
             collect_lemma_fns(helper, seeds);
             collect_lemma_fns(outer, seeds);
         }
-        Derivation::Aligned(step) => collect_step_fns(std::slice::from_ref(step.as_ref()), seeds),
+        Derivation::Aligned(steps) => collect_step_fns(steps, seeds),
         Derivation::FoldSteps { steps, outer } => {
             collect_lemma_fns(outer, seeds);
             collect_step_fns(steps, seeds);
@@ -695,6 +711,11 @@ fn collect_derivation_seeds(derivation: &Derivation, seeds: &mut BTreeSet<usize>
                 for v in &state.witnesses {
                     collect_value_fns(v, seeds);
                 }
+            }
+        }
+        Derivation::Phases(lemmas) => {
+            for l in lemmas {
+                collect_lemma_fns(l, seeds);
             }
         }
         Derivation::Staged(plan) => {
@@ -741,6 +762,7 @@ fn collect_derivation_seeds(derivation: &Derivation, seeds: &mut BTreeSet<usize>
 }
 
 struct Replay<'a> {
+    phase_routes: &'a PhaseRoutes,
     program: &'a hale_model::proof::structural::Program,
     order: &'a [usize],
     top_wrappers: &'a [usize],
@@ -1187,9 +1209,16 @@ end {ns}"
                 let args = induction(out, &i.to_string(), family, outer, stage, &rules, guards);
                 format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
             }
-            Derivation::Aligned(step) => {
-                let ns = format!("Aligned_{i}_{depth}");
-                self.emit_step(out, ns_path, &ns, step, defs, depth);
+            Derivation::Aligned(steps) => {
+                let mut rules = String::new();
+                for (j, step) in steps.iter().enumerate() {
+                    let mut ns = format!("Aligned_{i}_{depth}");
+                    if j != 0 {
+                        write!(ns, "_{j}").unwrap();
+                    }
+                    self.emit_step(out, ns_path, &ns, step, defs, depth);
+                    write!(rules, ", {ns}.step_rule").unwrap();
+                }
                 // Expose the fully applied entries before induction. The
                 // public theorem can package its arguments in a tuple.
                 // Only unfold these two definitions. The nested equality
@@ -1207,16 +1236,18 @@ end {ns}"
                     }
                     start.push_str(" <;> ");
                 }
-                format!("{start}simp only [f{i}, f{reference}, {ns}.step_rule, *]")
+                format!("{start}simp only [f{i}, f{reference}{rules}, *]")
             }
             Derivation::FoldSteps { steps, outer } => {
                 let rules = self.fold_rules(out, ns_path, i, steps, defs, depth);
                 let args = induction(out, &i.to_string(), family, outer, stage, &rules, guards);
                 format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
             }
+            Derivation::Phases(lemmas) => phases::emit(out, self, ns_path, i, family, lemmas, defs),
             Derivation::FoldResults(plan) => reachable::emit(out, self.program, i, reference, plan),
             Derivation::Staged(plan) => {
                 let scoped = Replay {
+                    phase_routes: self.phase_routes,
                     program: self.program,
                     order: self.order,
                     top_wrappers: self.top_wrappers,
@@ -1255,8 +1286,22 @@ end {ns}"
                 } else {
                     ""
                 };
-                let check =
-                    format!("simpa{config} only [{defs}{extra}] using induction_{i} x0{args}");
+                // Specializing a replacement accumulator at its original
+                // value recovers the unchanged result on both branches.
+                let restore = if matches!(&lemma.right,
+                    Value::Branch(hale_model::proof::Compare::Eq, test, yes, no)
+                        if test[0] == **no && **yes == Value::Slot(arity)
+                            && matches!(**no, Value::Apply(f, _) if f == reference)
+                            && lemma.params.last().is_some_and(|(_, seed)| *seed == test[1]))
+                    && lemma.params.len() == arity
+                {
+                    ", show ∀ x k : BitVec 64, (if x = k then k else x) = x from by intro x k; split <;> simp_all"
+                } else {
+                    ""
+                };
+                let check = format!(
+                    "simpa{config} only [{defs}{extra}{restore}] using induction_{i} x0{args}"
+                );
                 // At the public equation a data producer may still be
                 // hidden behind a constructor helper. Unfolding a lookup
                 // in its guard first can prevent branch_i from matching.
@@ -1303,7 +1348,12 @@ end {ns}"
     }
 }
 
-pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, String) {
+pub(super) fn statement(
+    out: &mut String,
+    n: u32,
+    p: &Proof<'_>,
+    phase_routes: &PhaseRoutes,
+) -> (String, String) {
     let ns = format!("HaleIR.Equations{n}");
     // Keep this local to the emitted equations. A single constructor
     // can expose several layers of recursive conditionals.
@@ -1461,6 +1511,7 @@ private theorem atLeastSelf (x : Int) : x ≥ x := Int.le_refl x"
     let guards = "↓ite_eq_left, ↓ite_eq_right, eq_self, ite_self, notDifferent, Int.lt_irrefl, Int.le_refl, notGreater, atLeastSelf, BitVec.reduceEq, ite_true, ite_false, maskAgain, BitVec.reduceAnd, BitVec.reduceOr, BitVec.reduceXOr, BitVec.reduceHShiftLeft, BitVec.reduceHShiftRight, BitVec.reduceAdd, BitVec.reduceSub, BitVec.reduceMul, BitVec.reduceSRem";
     let root_ns = format!("_root_.{ns}");
     let replay = Replay {
+        phase_routes,
         program: p.program,
         order: &p.order,
         top_wrappers: &top_wrappers,

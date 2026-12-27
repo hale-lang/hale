@@ -691,8 +691,29 @@ fn main() {}
                 .replace("        Request::Next(t) -> report(t),\n", "")
         };
         for input in [&src, &reversed(&src)] {
+            // With both calls intact, the two equations are about disjoint
+            // heads. Replay them without unfolding joined or original.
+            let proof = check(&dir, input);
+            assert_eq!(proof.matches("namespace Aligned_").count(), 2);
+            assert_eq!(proof.matches("theorem step_rule").count(), 2);
+
             let helper_rows: &[usize] = if input == &src { &[0, 1] } else { &[1, 2] };
-            let m = project(&dir, input, true, 3, helper_rows);
+            let wrong = input.replace(
+                "Request::Inspect(xs) -> original(xs)",
+                "Request::Inspect(xs) -> original(line(7, xs))",
+            );
+            let m = project(&dir, &wrong, true, 3, helper_rows);
+            assert_eq!(m["not_emitted"][0]["name"], "result");
+            assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+
+            // Inline just the body of joined at the call site. The named
+            // equations no longer align, leaving the same looping rewrite
+            // set described above. Both helpers must still replay.
+            let exposed = input.replace(
+                "Request::Edit(xs) -> joined(xs)",
+                "Request::Edit(xs) -> adjust(batch(xs))",
+            );
+            let m = project(&dir, &exposed, true, 3, helper_rows);
             assert_eq!(m["not_emitted"][0]["name"], "result");
             assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
             let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();

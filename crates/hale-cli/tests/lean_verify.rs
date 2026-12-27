@@ -2283,6 +2283,12 @@ fn main() {{ App {{ }}; scan(); }}
     let proof = std::fs::read_to_string(pkg.join("Derivation.lean")).unwrap();
     assert_eq!(proof.matches("namespace HaleSlice").count(), 1);
     for n in [0, 1] {
+        let (_, rest) = proof.split_once(&format!("namespace Slice_{n}\n")).unwrap();
+        let (slice, _) = rest.split_once(&format!("end Slice_{n}")).unwrap();
+        // Retain every edge, including the tail after three full blocks.
+        assert_eq!(slice.matches("private theorem kept_0_block_").count(), 4);
+        assert!(slice.contains("HaleSlice.split 64 kept_0_block_2 kept_0_block_3"));
+        assert!(slice.contains("private theorem kept_1 : edgesAll_1.all"));
         assert!(proof.contains(&format!("Slice_{n}.ok c_{n}")));
         assert!(proof.contains(&format!("theorem c_{n}_runs ")));
     }

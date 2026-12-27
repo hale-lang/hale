@@ -132,6 +132,9 @@ impl<'a> Plan<'a> {
             return Err(limit("closure_peer_expansions", MAX_USES, *expansions + 1));
         }
         *expansions += 1;
+        if let Some(miss) = self.misses.borrow().get(&(f, g)) {
+            return miss.clone().map_or(Ok(None), Err);
+        }
         // Reconstruct the complete comparison in isolation. Keep the
         // dependency limits on each lookup, including both endpoints.
         // Do not charge the producer for the caller's unrelated code.
@@ -148,6 +151,10 @@ impl<'a> Plan<'a> {
         }
         let mut exhausted = None;
         let Some(proof) = self.in_scope(batch, f, g, &mut own, &mut exhausted) else {
+            let mut misses = self.misses.borrow_mut();
+            if misses.len() < MAX_USES {
+                misses.insert((f, g), exhausted.clone());
+            }
             return exhausted.map_or(Ok(None), Err);
         };
         // Both lists are topologically sorted in the same immutable
@@ -160,6 +167,80 @@ impl<'a> Plan<'a> {
         Ok(Some(proof))
     }
 
+    // A private helper can be absent from the reference altogether.
+    // Given two declared comparisons f = h and h = g, independently
+    // reconstruct both on the entire input tuple. The middle function is
+    // only a hint. Neither lookup calls this transitive fallback again.
+    pub(super) fn through_declared(
+        &self,
+        batch: &Evaluation<'a, '_>,
+        target: usize,
+        spec: usize,
+        order: &mut Vec<usize>,
+        expansions: &mut usize,
+    ) -> Result<Option<Derivation>, ProofBudget> {
+        let local = Some(batch);
+        let mut exhausted = match self.via_peer(target, spec, order, expansions, local, true) {
+            Ok(Some(d)) => return Ok(Some(d)),
+            Ok(None) => None,
+            Err(limit) => Some(limit),
+        };
+        let choices = self.matching(batch, |a, b| a == target && b != target && b != spec);
+        let arity = self.selection.ir.functions[target].inputs.len();
+        let step = |entry, reference, proof| Rewrite {
+            entry,
+            reference,
+            reverse: false,
+            context: Slot(arity),
+            args: (0..arity).map(Slot).collect(),
+            proof: RewriteProof::Universal(proof),
+        };
+        for &(_, middle) in choices.iter().take(MAX_PAIRS) {
+            if self
+                .matching(batch, |a, b| (a, b) == (middle, spec))
+                .is_empty()
+            {
+                continue;
+            }
+            let mut deps = order.clone();
+            let mut checked = |result: Result<Option<Derivation>, ProofBudget>| {
+                result.unwrap_or_else(|budget| {
+                    exhausted.get_or_insert(budget);
+                    None
+                })
+            };
+            let Some(first) = checked(self.lookup(local, target, middle, &mut deps, expansions))
+            else {
+                continue;
+            };
+            let second =
+                checked(self.lookup(local, middle, spec, &mut deps, expansions)).or_else(|| {
+                    if *expansions >= MAX_USES {
+                        return checked(Err(limit(
+                            "closure_peer_expansions",
+                            MAX_USES,
+                            *expansions + 1,
+                        )));
+                    }
+                    *expansions += 1;
+                    checked(self.via_peer(middle, spec, &mut deps, expansions, local, false))
+                });
+            let Some(second) = second else { continue };
+            let proof = Derivation::Rewrite {
+                steps: vec![step(target, middle, first), step(middle, spec, second)],
+                through_cases: false,
+            };
+            let used = 1 + proof.extra_inductions();
+            if used > MAX_USES {
+                exhausted.get_or_insert_with(|| limit("closure_replay_uses", MAX_USES, used));
+                continue;
+            }
+            *order = deps;
+            return Ok(Some(proof));
+        }
+        exhausted.map_or(Ok(None), Err)
+    }
+
     pub(super) fn via_peer(
         &self,
         target: usize,
@@ -167,6 +248,7 @@ impl<'a> Plan<'a> {
         order: &mut Vec<usize>,
         expansions: &mut usize,
         local: Option<&Evaluation<'a, '_>>,
+        allow_intermediate: bool,
     ) -> Result<Option<Derivation>, ProofBudget> {
         let ir = self.selection.ir;
         // For a saturated caller, select only the declared comparisons
@@ -240,13 +322,29 @@ impl<'a> Plan<'a> {
                                 )));
                             }
                             *expansions += 1;
-                            available(self.via_peer(
-                                s.entry,
-                                s.reference,
-                                &mut deps,
-                                expansions,
-                                local,
-                            ))
+                            // A comparison of the actual producer can
+                            // itself need a third implementation. Descend
+                            // only at this strict call site. Once a middle
+                            // function is selected neither leg can pick
+                            // another one, even under a further call.
+                            if let Some(batch) = local.filter(|_| allow_intermediate) {
+                                available(self.through_declared(
+                                    batch,
+                                    s.entry,
+                                    s.reference,
+                                    &mut deps,
+                                    expansions,
+                                ))
+                            } else {
+                                available(self.via_peer(
+                                    s.entry,
+                                    s.reference,
+                                    &mut deps,
+                                    expansions,
+                                    local,
+                                    false,
+                                ))
+                            }
                         });
                 let Some(proof) = proof else { continue 'peers };
                 steps.push(Rewrite {
@@ -279,6 +377,16 @@ impl<'a> Plan<'a> {
             };
             let used = 1 + result.extra_inductions();
             if used > MAX_USES {
+                // Only the bounded, opt-in fallback composes existing
+                // equality chains. Check the actual replacement proof.
+                let arity = ir.functions[target].inputs.len();
+                let shorter = local
+                    .and_then(|_| reduce::rewrite::compose_at(arity, result))
+                    .filter(|d| 1 + d.extra_inductions() <= MAX_USES);
+                if let Some(proof) = shorter {
+                    *order = deps;
+                    return Ok(Some(proof));
+                }
                 exhausted.get_or_insert_with(|| limit("closure_replay_uses", MAX_USES, used));
                 continue;
             }
@@ -289,9 +397,9 @@ impl<'a> Plan<'a> {
     }
 }
 
-// Compare the complete projected definitions, up to exactly one callee
-// equation and recursive calls on the identical constructor child.
-fn changed_callee(ir: &Program, f: usize, g: usize) -> Option<(usize, usize)> {
+// Compare all calls (including tests and siblings) before unfolding
+// helpers. Only recursive calls on the same field may use the IH.
+fn changed_callees(ir: &Program, f: usize, g: usize) -> Option<BTreeMap<usize, usize>> {
     use Value::{Binary, Construct, Lit};
     let (left, right) = (&ir.functions[f], &ir.functions[g]);
     if left.inputs != right.inputs || left.result != right.result {
@@ -300,7 +408,7 @@ fn changed_callee(ir: &Program, f: usize, g: usize) -> Option<(usize, usize)> {
     let Sort::Data(family) = *left.inputs.first()? else {
         return None;
     };
-    let mut replacement = None;
+    let mut replacements = BTreeMap::new();
     let mut check = |x: &Value, y: &Value, fields: &[Sort]| {
         let mut pending = vec![(x, y)];
         while let Some((x, y)) = pending.pop() {
@@ -336,8 +444,14 @@ fn changed_callee(ir: &Program, f: usize, g: usize) -> Option<(usize, usize)> {
                     } else if [*i, *j].iter().any(|&a| a == f || a == g) {
                         return None;
                     } else if i != j {
-                        let pair = (*i, *j);
-                        if replacement.replace(pair).is_some_and(|p| p != pair) {
+                        // Replay uses these equations simultaneously. A
+                        // head cannot change to two targets or rewrite
+                        // the result of another rule in the same case.
+                        if (!replacements.contains_key(i) && replacements.len() == MAX_PAIRS)
+                            || replacements.contains_key(j)
+                            || replacements.values().any(|v| v == i)
+                            || replacements.insert(*i, *j).is_some_and(|k| k != *j)
+                        {
                             return None;
                         }
                     }
@@ -364,65 +478,81 @@ fn changed_callee(ir: &Program, f: usize, g: usize) -> Option<(usize, usize)> {
         }
         _ => return None,
     }
-    replacement
+    (!replacements.is_empty()).then_some(replacements)
 }
 
 impl Plan<'_> {
-    // Every edge must be selected. Walk toward a separately proved
-    // equation, then rebuild in reverse order. No pending comparison
-    // becomes a hypothesis for its own proof or a fact in the worklist.
     pub(super) fn aligned(
         &self,
         target: usize,
         spec: usize,
         order: &mut Vec<usize>,
     ) -> Result<Option<Derivation>, ProofBudget> {
-        use super::super::FoldStep;
-        let ir = self.selection.ir;
-        let mut deps = order.clone();
-        let mut pending = Vec::new();
-        let mut pair = (target, spec);
-        if !self.selection.candidates.contains(&pair) {
+        if !self.selection.candidates.contains(&(target, spec)) {
             return Ok(None);
         }
-        let mut proof = loop {
-            pending.push(pair);
-            let Some((entry, reference)) = changed_callee(ir, pair.0, pair.1) else {
-                return Ok(None);
-            };
-            pair = (entry, reference);
+        let mut deps = order.clone();
+        let mut used = 1;
+        let proof =
+            self.aligned_calls((target, spec), &mut deps, &mut BTreeSet::new(), &mut used)?;
+        if proof.is_some() {
+            *order = deps;
+        }
+        Ok(proof)
+    }
+
+    // Every branch must end at an independently proved equation. Keep
+    // the same replay allowance across siblings and count repeated uses.
+    fn aligned_calls(
+        &self,
+        pair: (usize, usize),
+        order: &mut Vec<usize>,
+        pending: &mut BTreeSet<(usize, usize)>,
+        used: &mut usize,
+    ) -> Result<Option<Derivation>, ProofBudget> {
+        let ir = self.selection.ir;
+        let Some(heads) = changed_callees(ir, pair.0, pair.1) else {
+            return Ok(None);
+        };
+        pending.insert(pair);
+        let mut steps = Vec::new();
+        for (entry, reference) in heads {
             let a = &ir.functions[entry];
             let b = &ir.functions[reference];
+            let edge = (entry, reference);
             if a.inputs != b.inputs
                 || a.result != b.result
                 || !matches!(a.inputs.first(), Some(Sort::Data(_)))
-                || !self.selection.candidates.contains(&pair)
-                || pending.contains(&pair)
+                || !self.selection.candidates.contains(&edge)
+                || pending.contains(&edge)
             {
                 return Ok(None);
             }
-            if let Some(lemma) = self.known(entry, reference, &mut deps)? {
-                break lemma;
+            *used += 1;
+            if *used > MAX_USES {
+                return Err(limit("closure_replay_uses", MAX_USES, *used));
             }
-        };
-        let uses = 1 + pending.len() + proof.extra_inductions();
-        if uses > MAX_USES {
-            return Err(limit("closure_replay_uses", MAX_USES, uses));
-        }
-        while let Some(parent) = pending.pop() {
-            let (entry, reference) = pair;
-            let arity = ir.functions[entry].inputs.len();
-            let call = |k| Apply(k, (0..arity).map(Slot).collect());
-            proof = Derivation::Aligned(Box::new(FoldStep {
+            let proof = if let Some(lemma) = self.known(entry, reference, order)? {
+                *used += lemma.extra_inductions();
+                if *used > MAX_USES {
+                    return Err(limit("closure_replay_uses", MAX_USES, *used));
+                }
+                lemma
+            } else if let Some(sub) = self.aligned_calls(edge, order, pending, used)? {
+                sub
+            } else {
+                return Ok(None);
+            };
+            let call = |k| Apply(k, (0..a.inputs.len()).map(Slot).collect());
+            steps.push(super::super::FoldStep {
                 entry,
                 reference,
                 left: call(entry),
                 right: call(reference),
                 proof,
-            }));
-            pair = parent;
+            });
         }
-        *order = deps;
-        Ok(Some(proof))
+        pending.remove(&pair);
+        Ok(Some(Derivation::Aligned(steps)))
     }
 }

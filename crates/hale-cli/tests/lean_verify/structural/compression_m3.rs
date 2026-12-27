@@ -5,12 +5,18 @@
 use super::{check, deflate_entry, deflate_library, fs, lake, repo, run, scratch, Command, Path};
 use serde_json::{json, Value};
 
+#[path = "compression_m3/octet_writer.rs"]
+mod octet_writer;
 #[path = "compression_m3/traversal.rs"]
 mod traversal;
 
 fn project(dir: &Path, src: &str, derive: bool, count: usize, proved: &[usize]) -> Value {
     fs::write(dir.join("main.hl"), src).unwrap();
-    let mut args = vec!["verify", "main.hl", "--lean", "pkg"];
+    project_entry(dir, "main.hl", derive, count, proved)
+}
+
+fn project_entry(dir: &Path, entry: &str, derive: bool, count: usize, proved: &[usize]) -> Value {
+    let mut args = vec!["verify", entry, "--lean", "pkg"];
     if derive {
         args.push("--lean-derive");
     }
@@ -4556,5 +4562,509 @@ claims { history: require refines(all totals, sequence); }
             assert_eq!(row["verdict"], "uncertified");
         }
     }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn symbol_reader(dir: &Path) -> String {
+    copy_deflate(dir);
+    fs::read_to_string(repo().join("tests/lean/verification/symbol_reader.hl")).unwrap()
+}
+
+#[test]
+fn symbol_reader_replays_the_initialized_lookup_in_both_alphabets() {
+    let dir = scratch("m3-symbol-reader");
+    let src = symbol_reader(&dir);
+    project(&dir, &src, false, 10, &[2]);
+    let proof = check(&dir, &reverse_laws(&src));
+    assert!(proof.contains("Aligned_") && proof.contains(".step_rule"));
+    audit_clean(&dir, "pkg", "audit", 10);
+    project(&dir, &src, true, 10, &(0..10).collect::<Vec<_>>());
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn symbol_reader_requires_the_actual_symbol_and_both_codebooks() {
+    let dir = scratch("m3-symbol-arguments");
+    let src = symbol_reader(&dir);
+    for (from, to, kept) in [
+        // A match can itself carry the invalid value. A preceding
+        // wider entry changes that answer even on this path.
+        ("choose(c, missing)", "c", vec![2, 3]),
+        ("step(d, n, p, x)", "step(l, n, p, x)", (0..4).collect()),
+        ("canonical(dist)", "canonical(lit)", (0..5).collect()),
+        (
+            "step(book, n, p, x)",
+            "step(book, n, p, n)",
+            (0..8).collect(),
+        ),
+    ] {
+        let changed = src.replace(from, to);
+        assert_ne!(src, changed);
+        let m = project(&dir, &changed, true, 10, &kept);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], "uncertified");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+// The seed precedes the key. The two updates disagree with one
+// another and the recursive consumer changes calls in a guard as
+// well as in the arithmetic around its recursive result.
+fn route_prices() -> String {
+    let definitions = r#"type Routes { node: Row = Row::End; }
+type Row = enum { End, Backup(Routes), Offer(Int, Int, Routes), Reroute(Routes) };
+
+fn replaceMissing(cost: Int, other: Int) -> Int {
+    return if cost == 17 { other } else { cost };
+}
+fn quote(xs: Routes, key: Int) -> Int {
+    return match xs.node {
+        Row::End -> 17,
+        Row::Backup(t) -> replaceMissing(quote(t, key), 29),
+        Row::Offer(zone, fee, t) -> if zone == key { fee } else { quote(t, key) },
+        Row::Reroute(t) -> replaceMissing(quote(t, key), 4),
+    };
+}
+fn visit(xs: Routes, next: Int, key: Int) -> Int {
+    return match xs.node {
+        Row::End -> next,
+        Row::Backup(t) -> visit(t, 29, key),
+        Row::Offer(zone, fee, t) -> if zone == key { replaceMissing(fee, next) }
+            else { visit(t, next, key) },
+        Row::Reroute(t) -> visit(t, 4, key),
+    };
+}
+fn cost(xs: Routes, key: Int) -> Int { return visit(xs, 17, key); }
+fn charge(xs: Routes, key: Int) -> Int { return quote(xs, key) + 1; }
+fn price(xs: Routes, key: Int) -> Int { return cost(xs, key) + 1; }
+fn ledger(xs: Routes, key: Int) -> Int {
+    return match xs.node {
+        Row::End -> 0,
+        Row::Backup(t) -> charge(t, key) + ledger(t, key),
+        Row::Offer(zone, fee, t) -> if quote(t, key) == fee { ledger(t, zone) }
+            else { charge(t, zone) + ledger(t, key) },
+        Row::Reroute(t) -> ledger(t, key),
+    };
+}
+fn invoice(xs: Routes, key: Int) -> Int {
+    return match xs.node {
+        Row::End -> 0,
+        Row::Backup(t) -> price(t, key) + invoice(t, key),
+        Row::Offer(zone, fee, t) -> if cost(t, key) == fee { invoice(t, zone) }
+            else { price(t, zone) + invoice(t, key) },
+        Row::Reroute(t) -> invoice(t, key),
+    };
+}
+group providers = { cost };
+group charges = { price };
+group totals = { invoice };
+claims {
+    batch: require refines(all totals, ledger);
+    surcharge: require refines(all charges, charge);
+    prices: require refines(all providers, quote);
+}
+"#;
+    format!("{definitions}fn main() {{}}\n")
+}
+
+#[test]
+fn route_prices_keep_independent_replacements_in_the_guard_and_the_body() {
+    let dir = scratch("m3-route-prices");
+    let src = route_prices();
+    project(&dir, &src, false, 3, &[]);
+    check(&dir, &src);
+    audit_clean(&dir, "pkg", "audit", 3);
+    check(&dir, &reverse_laws(&src));
+    for (from, to, kept) in [
+        ("visit(t, 29, key)", "visit(t, 4, key)", vec![]),
+        ("price(t, zone)", "price(t, key)", vec![1, 2]),
+        ("cost(t, key) == fee", "cost(t, zone) == fee", vec![1, 2]),
+    ] {
+        let changed = src.replace(from, to);
+        assert_ne!(src, changed);
+        let m = project(&dir, &changed, true, 3, &kept);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], "violated");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn unaligned_symbol_reader(dir: &Path) -> String {
+    let driver = unaligned_widths(dir);
+    let table = dir.join("width_groups.hl");
+    let widths = fs::read_to_string(&table).unwrap();
+    fs::rename(&table, dir.join("old_widths.hl")).unwrap();
+    fs::write(
+        dir.join("old_driver.hl"),
+        driver.replace("./width_groups", "./old_widths"),
+    )
+    .unwrap();
+    fs::copy(
+        repo().join("tests/lean/verification/symbol_reader.hl"),
+        dir.join("symbol_reader.hl"),
+    )
+    .unwrap();
+    let (reader, rest) = widths.split_once("fn scalar(").unwrap();
+    let (_, claims) = rest.split_once("group parsers").unwrap();
+    let reader = reader
+        .replace("put, start, reorder", "put, reorder")
+        .replace("start(t,", "openCodes(t,");
+    fs::write(
+        table,
+        format!(
+            r#"import "./old_widths" as old {{ scalar, direct as previous, readWidths as originalWidths }};
+import "./symbol_reader" as alphabet {{ openCodes }};
+{reader}group loops = {{ readWidths }};
+group initialized = {{ direct }};
+claims {{
+    grouped: require refines(all loops, originalWidths);
+    complete: require refines(all initialized, previous);
+}}
+group parsers{claims}"#
+        ),
+    )
+    .unwrap();
+    let (implementation, rest) = driver.split_once("fn original(").unwrap();
+    let (_, claims) = rest.split_once("group streams").unwrap();
+    let mut src = format!("{implementation}group streams{claims}");
+    let mut imports = vec![];
+    for (spec, peer) in [
+        ("enter", "fromCounts"),
+        ("header", "fromTape"),
+        ("highTag", "high"),
+        ("choose", "low"),
+        ("one", "block"),
+        ("blocks", "rest"),
+        ("framedBlock", "readAll"),
+        ("original", "decode"),
+    ] {
+        imports.push(format!("{peer} as prior{peer}"));
+        src = src.replace(&format!(", {spec});"), &format!(", prior{peer});"));
+    }
+    let src = src.replace(
+        "    result:",
+        "    originalResult: require refines(all streams, original);\n    result:",
+    );
+    format!(
+        "import \"./old_driver\" as prior {{ {}, original }};\n{src}",
+        imports.join(", ")
+    )
+}
+
+// Compare with the grouped reader and also with its original scalar
+// specification. Preserve all the old claims in the imported modules.
+#[test]
+fn symbol_lookup_composes_through_unaligned_blocks_and_both_decoder_comparisons() {
+    let dir = scratch("m3-symbol-frames");
+    let src = unaligned_symbol_reader(&dir);
+    let m = project(&dir, &src, true, 31, &(0..31).collect::<Vec<_>>());
+    assert_eq!(m["theorems"][7]["name"], "originalResult");
+    let bounds = m["sequence_bounds"].as_array().unwrap();
+    for ordinal in [7, 8, 17] {
+        assert!(bounds
+            .iter()
+            .any(|b| b["ordinal"] == ordinal && b["argument"] == 1));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn full_symbol_reader(dir: &Path) -> String {
+    mixed_decoder(dir);
+    fs::write(dir.join("transitive.hl"), unaligned_symbol_reader(dir)).unwrap();
+    let source =
+        fs::read_to_string(repo().join("tests/lean/verification/unaligned_decoder.hl")).unwrap();
+    fs::write(
+        dir.join("before.hl"),
+        source.replace("./unaligned_widths", "./old_driver"),
+    )
+    .unwrap();
+    let after = source.replace("./unaligned_widths", "./transitive").replace(
+        "    continuation:",
+        "    changedTail: require refines(all continuations, prior);\n    changedBlocks: require refines(all plans, priorPlan);\n    changedEnvelope: require refines(all deliveries, priorDelivery);\n    changedStream: require refines(all frames, priorDecoder);\n    continuation:",
+    );
+    format!(
+        "import \"./before\" as grouped {{ continued as prior, complete as priorPlan, readEnvelope as priorDelivery, unaligned as priorDecoder }};\n{after}"
+    )
+}
+
+#[test]
+fn full_symbol_readers_compare_both_implementations_and_the_scalar_specification() {
+    let dir = scratch("m3-symbol-envelopes");
+    let src = full_symbol_reader(&dir);
+    let m = project(&dir, &src, true, 90, &(0..90).collect::<Vec<_>>());
+    for (i, name) in [(3, "changedStream"), (8, "window"), (9, "scalarResult")] {
+        assert_eq!(m["theorems"][i]["name"], name);
+        assert!(m["sequence_bounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["ordinal"] == i && b["argument"] == 1));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn transfer_source(dir: &Path, room: &str) {
+    fs::write(dir.join("main.hl"), full_symbol_reader(dir)).unwrap();
+    fs::write(dir.join("octet_writer.hl"), octet_writer::source(dir)).unwrap();
+    let driver = format!(
+        r#"import "./main" as decoder {{ unaligned }};
+import "./octet_writer" as writer {{ framed, bounded }};
+import "./deflate" as wire {{ Octets, Output, put, status, totalBytes, observed, exchange }};
+
+fn transfer(xs: Octets, n: Int) -> Output {{
+    return unaligned(framed(xs), {room});
+}}
+
+group direct = {{ transfer }};
+claims {{
+    decoders: require refines(all direct, bounded);
+    encoders: require refines(all direct, exchange);
+    result: require refines(all direct, observed);
+}}
+
+fn main() {{
+    let xs = put(143, put(144, put(-1, put(256, Octets {{ }}))));
+    std::test::assert(totalBytes(transfer(xs, 3)) == 542, "first three octets");
+    std::test::assert(status(transfer(xs, 3)) == 5, "no room for the fourth octet");
+    std::test::assert(status(transfer(xs, 4)) == 0, "fits exactly");
+}}
+"#
+    );
+    fs::write(dir.join("driver.hl"), driver).unwrap();
+}
+
+#[test]
+fn direct_frame_and_unaligned_reader_preserve_every_imported_comparison() {
+    let dir = scratch("m3-direct-exchange");
+    transfer_source(&dir, "n");
+    let m = project_entry(&dir, "driver.hl", true, 118, &(0..118).collect::<Vec<_>>());
+    assert_eq!(m["sequence_bounds"].as_array().unwrap().len(), 48);
+    for (i, name) in ["decoders", "encoders", "result"].iter().enumerate() {
+        assert_eq!(m["theorems"][i]["name"], *name);
+        let bound = m["sequence_bounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["ordinal"] == i && b["argument"] == 1)
+            .unwrap();
+        assert_eq!(bound["word_fit"]["proves"], "each_word_fits_one_byte");
+        assert_eq!(bound["byte_output"]["conditional"], true);
+    }
+    // Each comparison fits the traversal limit. Their union crosses
+    // Lean's tag bound. Compile the actual data and request declarations
+    // here so an oversized inductive fails even before the full replay.
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    let (_, result) = proof.split_once("namespace HaleIR.Equations2\n").unwrap();
+    let (types, _) = result.split_once("\ndef f").unwrap();
+    let (_, requests) = result.split_once("inductive RequestPart0").unwrap();
+    let (requests, _) = requests.split_once("def source : Bodies Request").unwrap();
+    assert!(requests.contains("inductive RequestPart1"));
+    let projection = m["structural_projections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["ordinal"] == 2)
+        .unwrap();
+    let functions = projection["functions"].as_array().unwrap();
+    assert!(functions.len() > 244);
+    assert_eq!(requests.matches("def Request.r").count(), functions.len());
+    // The source's local options end with its namespace. The projection
+    // must still elaborate the conjunction over the entire family.
+    let (before, projection) = result.split_once("theorem c_2_projection : ").unwrap();
+    let (_, scope) = before.rsplit_once("end HaleIR.Equations2\n").unwrap();
+    assert!(scope.contains("set_option maxRecDepth 4096 in"));
+    assert_eq!(
+        projection
+            .lines()
+            .next()
+            .unwrap()
+            .matches("Projects source ")
+            .count(),
+        functions.len()
+    );
+    if let Some(lake) = lake() {
+        let declarations = format!("{types}\ninductive RequestPart0{requests}");
+        fs::write(dir.join("Requests.lean"), declarations).unwrap();
+        let result = Command::new(lake)
+            .current_dir(dir.join("pkg"))
+            .args(["env", "lean", "../Requests.lean"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn extra_room_invalidates_only_the_three_direct_comparisons() {
+    let dir = scratch("m3-wrong-room");
+    transfer_source(&dir, "n + 1");
+    project_entry(&dir, "driver.hl", true, 118, &(3..118).collect::<Vec<_>>());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+// Compare the invoice to an intermediate computation and then to
+// the ledger. There is deliberately no direct price-to-charge claim.
+// Other methods on the very same types fill the initial selection.
+fn monthly_billing() -> String {
+    use std::fmt::Write;
+    let mut src = String::new();
+    for i in 0..35 {
+        writeln!(src, "fn aaa{i}(x: Routes, n: Int) -> Int {{ return n; }}").unwrap();
+    }
+    let members = (0..34)
+        .map(|i| format!("aaa{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    writeln!(src, "group unrelated = {{ {members} }};").unwrap();
+    let old = route_prices();
+    let (definitions, _) = old.split_once("group providers").unwrap();
+    let (_, bill) = definitions.split_once("fn invoice(").unwrap();
+    let monthly = bill
+        .replace("invoice(", "month(")
+        .replace("price(", "estimate(");
+    format!(
+        r#"{src}{definitions}fn estimate(xs: Routes, key: Int) -> Int {{ return quote(xs, key) + 1; }}
+fn month({monthly}
+group reports = {{ month }};
+group providers = {{ cost }};
+group estimates = {{ estimate }};
+group charges = {{ price }};
+group totals = {{ invoice }};
+claims {{
+    other: require refines(all unrelated, aaa34);
+    months: require refines(all reports, ledger);
+    receipts: require refines(all totals, month);
+    batch: require refines(all totals, ledger);
+    surcharge: require refines(all charges, estimate);
+    matchPrice: require refines(all estimates, charge);
+    prices: require refines(all providers, quote);
+}}
+fn main() {{}}
+"#
+    )
+}
+
+#[test]
+fn invoices_reprove_both_links_in_either_order_without_circular_support() {
+    let dir = scratch("m3-invoice-links");
+    let src = monthly_billing();
+    check(&dir, &src);
+    audit_clean(&dir, "pkg", "audit", 7);
+    check(&dir, &reverse_laws(&src));
+    let missing = src.replace("    receipts: require refines(all totals, month);\n", "");
+    let m = project(&dir, &missing, true, 6, &[0, 1, 3, 4, 5]);
+    assert_eq!(m["not_emitted"][0]["name"], "batch");
+    // Declaring the converse of the first link creates a cycle but
+    // supplies no comparison to the ledger. Keep checking the ledger.
+    let cycle = src.replace(
+        "refines(all reports, ledger)",
+        "refines(all reports, invoice)",
+    );
+    let m = project(&dir, &cycle, true, 7, &[0, 2, 4, 5, 6]);
+    assert_eq!(m["not_emitted"][1]["name"], "batch");
+    assert_eq!(m["not_emitted"][1]["verdict"], "uncertified");
+    let extra = cycle.replace(
+        "charge(t, zone) + ledger(t, key)",
+        "charge(t, zone) + ledger(t, key) + 2",
+    );
+    let m = project(&dir, &extra, true, 7, &[0, 2, 4, 5, 6]);
+    assert_eq!(m["not_emitted"][1]["name"], "batch");
+    assert_eq!(m["not_emitted"][1]["verdict"], "violated");
+    let wrong = src.replace("invoice(t, zone)", "invoice(t, key)");
+    project(&dir, &wrong, true, 7, &[0, 1, 4, 5, 6]);
+    let fee = src.replace("return cost(xs, key) + 1;", "return cost(xs, key) + 2;");
+    let m = project(&dir, &fee, true, 7, &[0, 1, 5, 6]);
+    for row in m["not_emitted"].as_array().unwrap() {
+        assert_eq!(row["verdict"], "violated");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_caller_reuses_both_invoice_links_at_the_forwarded_key() {
+    let dir = scratch("m3-forward-billing");
+    let source = monthly_billing()
+        .replace(
+            "group reports =",
+            concat!(
+                "fn customer(xs: Routes, key: Int) -> Int { return invoice(xs, key + 5); }\n",
+                "fn statement(xs: Routes, key: Int) -> Int { return ledger(xs, key + 5); }\n",
+                "group customers = { customer };\n",
+                "group reports ="
+            ),
+        )
+        .replace(
+            "    months:",
+            "    checkout: require refines(all customers, statement);\n    months:",
+        );
+    check(&dir, &source);
+    audit_clean(&dir, "pkg", "audit", 8);
+    check(&dir, &reverse_laws(&source));
+    let wrong = source.replace("invoice(xs, key + 5)", "invoice(xs, key + 6)");
+    let m = project(&dir, &wrong, true, 8, &[0, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(m["not_emitted"][0]["name"], "checkout");
+    let gap = source.replace("    receipts: require refines(all totals, month);\n", "");
+    let m = project(&dir, &gap, true, 7, &[0, 2, 4, 5, 6]);
+    assert_eq!(m["not_emitted"][0]["name"], "checkout");
+    assert_eq!(m["not_emitted"][1]["name"], "batch");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn invoice_routes(last: usize) -> String {
+    use std::fmt::Write;
+    let mut definitions = String::new();
+    let mut rows = String::new();
+    for i in 1..=4 {
+        for (prefix, leaf) in [("base", "ledger"), ("rate", "invoice")] {
+            let branch = |j: usize| {
+                if j == 0 {
+                    leaf.into()
+                } else {
+                    format!("{prefix}{j}")
+                }
+            };
+            let yes = branch(i - 1);
+            let no = branch(if i == 4 { last } else { i - 1 });
+            writeln!(
+                definitions,
+                "fn {prefix}{i}(xs: Routes, k: Int) -> Int {{ return if k == {i} {{ {yes}(xs, k + 1) }} else {{ {no}(xs, k - 1) }}; }}"
+            )
+            .unwrap();
+        }
+        writeln!(definitions, "group sites{i} = {{ rate{i} }};").unwrap();
+        rows = format!("    branch{i}: require refines(all sites{i}, base{i});\n{rows}");
+    }
+    monthly_billing()
+        .replace("group reports =", &format!("{definitions}group reports ="))
+        .replace("    months:", &format!("{rows}    months:"))
+}
+
+#[test]
+fn compose_invoice_calls_under_unequal_branches_and_count_every_occurrence() {
+    let dir = scratch("m3-route-invoices");
+    // The top test selects eight or two call sites. Expanding the
+    // intermediate equations at those arguments fits the replay limit.
+    let source = invoice_routes(1);
+    check(&dir, &source);
+    audit_clean(&dir, "pkg", "audit", 11);
+    check(&dir, &reverse_laws(&source));
+    let keep = [0, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    let wrong = source.replace(
+        "rate1(xs, k - 1) }; }\ngroup sites4",
+        "rate1(xs, k + 1) }; }\ngroup sites4",
+    );
+    assert_ne!(wrong, source);
+    project(&dir, &wrong, true, 11, &keep);
+    // Four sites in the second branch no longer fit. Each occurrence
+    // needs its own substitution even when the lemma is the same.
+    let larger = invoice_routes(2);
+    let m = project(&dir, &larger, true, 11, &keep);
+    assert_eq!(m["not_emitted"][0]["name"], "branch4");
+    assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
     fs::remove_dir_all(dir).unwrap();
 }
