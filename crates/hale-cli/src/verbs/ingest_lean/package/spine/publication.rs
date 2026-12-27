@@ -6,6 +6,7 @@ use crate::verbs::ingest_lean::package::byte_output;
 pub(super) fn check(
     tests: &mut String,
     ds: &BTreeMap<String, Decl>,
+    m: &Value,
     projected: &[Value],
     bound: &Value,
     transfer: &Value,
@@ -112,6 +113,9 @@ pub(super) fn check(
                 if let Some(pass) = prepared.get("stage") {
                     stage =
                         super::retained::check(tests, ds, projected, row, term, delivery, pass)?;
+                }
+                for frame in prepared["frames"].as_array().into_iter().flatten() {
+                    super::frame::check(tests, ds, m, row, site, frame)?;
                 }
                 format!("some (`{delivery}, `{ns}.words)")
             } else {

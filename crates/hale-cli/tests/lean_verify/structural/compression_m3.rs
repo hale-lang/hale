@@ -5,6 +5,8 @@
 use super::{check, deflate_entry, deflate_library, fs, lake, repo, run, scratch, Command, Path};
 use serde_json::{json, Value};
 
+#[path = "compression_m3/journal.rs"]
+mod journal;
 #[path = "compression_m3/octet_writer.rs"]
 mod octet_writer;
 #[path = "compression_m3/traversal.rs"]
@@ -4693,16 +4695,11 @@ fn route_prices_keep_independent_replacements_in_the_guard_and_the_body() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-fn unaligned_symbol_reader(dir: &Path) -> String {
+fn symbol_widths(dir: &Path) -> String {
     let driver = unaligned_widths(dir);
     let table = dir.join("width_groups.hl");
     let widths = fs::read_to_string(&table).unwrap();
     fs::rename(&table, dir.join("old_widths.hl")).unwrap();
-    fs::write(
-        dir.join("old_driver.hl"),
-        driver.replace("./width_groups", "./old_widths"),
-    )
-    .unwrap();
     fs::copy(
         repo().join("tests/lean/verification/symbol_reader.hl"),
         dir.join("symbol_reader.hl"),
@@ -4726,6 +4723,50 @@ claims {{
 }}
 group parsers{claims}"#
         ),
+    )
+    .unwrap();
+    driver
+}
+
+// Compare the guarded entry directly with the original scalar reader.
+// No prior driver, alternate caller or change to the claims is required.
+#[test]
+fn unaligned_widths_use_the_composed_reader_at_the_initialized_operands() {
+    let dir = scratch("m3-composed-widths");
+    let src = symbol_widths(&dir);
+    let m = project(&dir, &src, true, 22, &(0..22).collect::<Vec<_>>());
+    assert_eq!(m["theorems"][0]["name"], "lengths");
+    assert_eq!(m["theorems"][7]["name"], "result");
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert!(proof.contains("namespace Reader_"));
+    let kept = (8..22).collect::<Vec<_>>();
+    for (from, to, verdict) in [
+        ("4 + (s >> 10)", "5 + (s >> 10)", "uncertified"),
+        (
+            "available(s, cap) == 0",
+            "available(s, cap) == 1",
+            "violated",
+        ),
+        (
+            "Octets { node: Item::End })",
+            "put(0, Octets { node: Item::End }))",
+            "uncertified",
+        ),
+    ] {
+        let changed = src.replacen(from, to, 1);
+        assert_ne!(src, changed);
+        let m = project(&dir, &changed, true, 22, &kept);
+        assert_eq!(m["not_emitted"][0]["name"], "lengths");
+        assert_eq!(m["not_emitted"][0]["verdict"], verdict);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn unaligned_symbol_reader(dir: &Path) -> String {
+    let driver = symbol_widths(dir);
+    fs::write(
+        dir.join("old_driver.hl"),
+        driver.replace("./width_groups", "./old_widths"),
     )
     .unwrap();
     let (implementation, rest) = driver.split_once("fn original(").unwrap();

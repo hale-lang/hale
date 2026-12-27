@@ -212,6 +212,19 @@ pub(super) fn inspect(
     hints: &[(usize, usize)],
     order: &mut Vec<usize>,
 ) -> Option<Derivation> {
+    inspect_with(ir, target, spec, hints, order, |a, b, _| {
+        with_parameters(ir, a, b)
+    })
+}
+
+pub(in crate::proof::structural) fn inspect_with(
+    ir: &Program,
+    target: usize,
+    spec: usize,
+    hints: &[(usize, usize)],
+    order: &mut Vec<usize>,
+    mut prove: impl FnMut(usize, usize, &mut Vec<usize>) -> Option<Derivation>,
+) -> Option<Derivation> {
     let f = &ir.functions[target];
     let output @ Sort::Data(_) = f.result else {
         return None;
@@ -284,7 +297,7 @@ pub(super) fn inspect(
         if visit(ir, reference, &mut deps, &mut BTreeSet::new()).is_err() {
             continue;
         }
-        let Some(proof) = with_parameters(ir, entry, reference) else {
+        let Some(proof) = prove(entry, reference, &mut deps) else {
             continue;
         };
         *order = deps;
@@ -648,7 +661,12 @@ fn guard_words<'a>(mut x: &'a Value, mut y: &'a Value) -> Option<(&'a Value, &'a
 }
 
 // Unlike suffix abstraction, include arithmetic operands and tests.
-fn abstract_value(v: &mut Value, from: &Value, hole: usize, fuel: &mut usize) -> Checked<()> {
+pub(super) fn abstract_value(
+    v: &mut Value,
+    from: &Value,
+    hole: usize,
+    fuel: &mut usize,
+) -> Checked<()> {
     spend(fuel, 1)?;
     if v == from {
         *v = Slot(hole);

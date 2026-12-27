@@ -68,6 +68,56 @@ impl<'a> Roots<'a> {
                         }
                         source["prepared"]["delivery"] = serde_json::json!(delivery);
                         self.0.insert(delivery);
+                        if let Some(frames) = prepared.get("frames") {
+                            let items = super::rows(prepared, "frames")?;
+                            if items.is_empty() {
+                                return Err(format!("empty frame list for {root}"));
+                            }
+                            for frame in items {
+                                let n = super::ordinal(frame)?;
+                                let name = super::theorem(frame, "theorem")?;
+                                let writer = &frame["writer"];
+                                let mut expected = serde_json::json!({
+                                    "theorem":format!("{root}_frame_{n}"),
+                                    "ordinal":n, "function":frame["function"],"reference":frame["reference"],
+                                    "writer":{"function":writer["function"],"symbol":writer["symbol"],
+                                        "copier":writer["copier"],"consumer":writer["consumer"]},
+                                    "initialized":frame["initialized"], "scope":"linked_stages",
+                                    "open":["input_mapping","outer_caller","parser","delivery","output_stores"]
+                                });
+                                if frame.get("parser_call").is_some() {
+                                    let path = super::rows(frame, "parser_call")?;
+                                    expected["parser_call"] = serde_json::json!(path.iter().map(|step|
+                                        serde_json::json!({"function":step["function"],"words":step["words"]})
+                                    ).collect::<Vec<_>>());
+                                }
+                                if let Some(worker) = frame.get("selector") {
+                                    expected["selector"] = serde_json::json!({
+                                        "function":worker["function"], "copier":worker["copier"]
+                                    });
+                                }
+                                if let Some(worker) = frame.get("delivery_worker") {
+                                    expected["delivery_worker"] = serde_json::json!({
+                                        "function":worker["function"], "symbol":worker["symbol"],
+                                        "nested":worker["nested"]
+                                    });
+                                    expected["open"] = serde_json::json!([
+                                        "input_mapping",
+                                        "outer_caller",
+                                        "parser",
+                                        "output_stores"
+                                    ]);
+                                }
+                                if !frame["initialized"].is_boolean()
+                                    || frame != &expected
+                                    || !roots.insert(name)
+                                {
+                                    return Err(format!("invalid linked frame for {root}"));
+                                }
+                                self.0.insert(name);
+                            }
+                            source["prepared"]["frames"] = frames.clone();
+                        }
                         if let Some(stage) = prepared.get("stage") {
                             let through = super::theorem(stage, "theorem")?;
                             if through != format!("{root}_through") || !roots.insert(through) {

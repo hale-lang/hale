@@ -36,8 +36,8 @@ fn size(v: &Value) -> usize {
 
 fn spend(fuel: &mut usize, n: usize) -> Checked<()> {
     *fuel = fuel.checked_sub(n).ok_or_else(|| {
-        // Only failures from equation reach the caller. Auxiliary
-        // searches use their own allowances and discard errors.
+        // Charge the operations actually performed, even when a
+        // closure search needs a separate normalization allowance.
         let used = NORMALIZATION.saturating_sub(*fuel);
         Failure::spent(
             "structural_normalization",
@@ -60,9 +60,13 @@ enum Reduction<'a> {
         helpers: &'a [(usize, usize)],
     },
     Induction,
+    // Phase induction reduces call arguments before entering the body.
+    // Keep those results in the current equation's local slot space.
+    Phase(Option<&'a [Value]>),
     DefaultWord,
     Conversion,
     KeepBuilders(Sort),
+    KeepWordCalls,
     Retain(&'a BTreeSet<usize>, Sort, u8),
     Advance(usize, u8),
     // Unfold just these readers on the prefix. Keep other computations
@@ -108,8 +112,14 @@ fn bind_with(mode: Reduction<'_>, term: &Value, args: &[Value], fuel: &mut usize
     Ok(match term {
         Slot(i) => {
             let x = args.get(*i).ok_or("missing equation argument")?;
-            spend(fuel, size(x))?;
-            x.clone()
+            if matches!(mode, Reduction::Phase(_)) && !matches!(x, Lit(_)) {
+                // Substitute literals now to select the control branch.
+                // The reducer will read every other slot from this frame.
+                Slot(*i)
+            } else {
+                spend(fuel, size(x))?;
+                x.clone()
+            }
         }
         Lit(k) => Lit(*k),
         Binary(op, x, y) => Binary(*op, sub(x)?.into(), sub(y)?.into()),
@@ -255,6 +265,11 @@ fn reduce_with(
             return Ok(term);
         }
     }
+    if let (Reduction::Phase(Some(frame)), Slot(i)) = (mode, &term) {
+        let value = frame.get(*i).ok_or("missing phase argument")?;
+        spend(fuel, size(value))?;
+        return Ok(value.clone());
+    }
     let mut sub = |x| reduce_with(mode, ir, x, hyp, d, fuel);
     let (index, args) = match term {
         Apply(f, xs) => (f, xs.into_iter().map(sub).collect::<Checked<Vec<_>>>()?),
@@ -328,6 +343,12 @@ fn reduce_with(
         return Ok(Apply(index, args));
     }
     let f = &ir.functions[index];
+    if mode == Reduction::KeepWordCalls
+        && f.result == Sort::Word
+        && f.inputs.iter().all(|s| *s == Sort::Word)
+    {
+        return Ok(Apply(index, args));
+    }
     // Keep a builder that consumes and returns the result family as
     // an application. Compare its identity and all operands before
     // attempting to expand the result into individual constructors.
@@ -358,8 +379,13 @@ fn reduce_with(
         }
         _ => mode,
     };
-    let body = match f.equations.as_ref().map_err(Clone::clone)? {
-        Equations::Return(body) => bind_with(mode, body, &args, fuel)?,
+    // From here on, arguments and both arms of a distributed call are
+    // in the outer induction scope. Never interpret their free variables
+    // as slots in the frame that just produced them.
+    let phase = matches!(mode, Reduction::Phase(_));
+    let mode = if phase { Reduction::Phase(None) } else { mode };
+    let (body, slots) = match f.equations.as_ref().map_err(Clone::clone)? {
+        Equations::Return(body) => (body, args),
         Equations::Cases(cases) => {
             // A consumer can inspect the result of a conditional
             // producer. Distribute only the first (matched) argument.
@@ -420,10 +446,16 @@ fn reduce_with(
             let arm = cases.get(*tag).ok_or("missing constructor equation")?;
             let mut slots = args.clone();
             slots.extend_from_slice(fields);
-            bind_with(mode, arm, &slots, fuel)?
+            (arm, slots)
         }
     };
-    reduce_with(mode, ir, body, hyp, d, fuel)
+    let body = bind_with(mode, body, &slots, fuel)?;
+    if phase {
+        reduce_with(Reduction::Phase(Some(&slots)), ir, body, hyp, d, fuel)
+    } else {
+        drop(slots);
+        reduce_with(mode, ir, body, hyp, d, fuel)
+    }
 }
 
 // A residual word equality in a constructor case can use the scalar
@@ -807,9 +839,34 @@ fn tuples(
 mod chain;
 mod measure;
 pub mod modular;
-mod prefix;
+pub(super) mod prefix;
 pub(super) mod rewrite;
 mod staged;
+
+// Keep pure computations on words intact while comparing their
+// enclosing constructors. Equality still requires all operands.
+fn word_calls(ir: &Program, target: usize, spec: usize) -> Option<Lemma> {
+    let Sort::Data(family) = *ir.functions[target].inputs.first()? else {
+        return None;
+    };
+    let mode = Reduction::KeepWordCalls;
+    let mut fuel = NORMALIZATION;
+    let mut lemma = normal_with(mode, ir, target, spec, &mut fuel).ok()?;
+    let mut a = lemma.params.clone();
+    let mut b = lemma.params.clone();
+    let left = abstract_context(ir, &lemma.left, &mut a).ok()?;
+    let right = abstract_context(ir, &lemma.right, &mut b).ok()?;
+    if a == b && a.len() > lemma.params.len() {
+        lemma.left = left;
+        lemma.right = right;
+        lemma.params = a;
+    }
+    let tag = induct_case(ir, family, &mut lemma, &mut fuel, false, mode, |_, _, _| {
+        Ok(None)
+    })
+    .ok()?;
+    tag.is_none().then_some(lemma)
+}
 
 // Rewriting and intermediate composition only use ordinary discovery.
 fn discover(
@@ -856,12 +913,23 @@ pub(super) fn discover_with_search(
                 if !search {
                     return None;
                 }
-                under_constructors(ir, target, spec, dependencies).or_else(|| {
-                    reachable::discover(ir, target, spec)
-                        .map(|p| Derivation::FoldResults(Box::new(p)))
-                        .or_else(|| fallback::discover(ir, target, spec))
-                        .or_else(|| phases::discover(ir, target, spec, &mut why))
-                })
+                let exhausted = why
+                    .budget()
+                    .is_some_and(|b| b.name == "structural_normalization");
+                under_constructors(ir, target, spec, dependencies)
+                    .or_else(|| {
+                        reachable::discover(ir, target, spec)
+                            .map(|p| Derivation::FoldResults(Box::new(p)))
+                            .or_else(|| fallback::discover(ir, target, spec))
+                            .or_else(|| phases::discover(ir, target, spec, &mut why))
+                    })
+                    .or_else(|| {
+                        if exhausted && matches!(ir.functions[target].result, Sort::Data(_)) {
+                            word_calls(ir, target, spec).map(Derivation::Direct)
+                        } else {
+                            None
+                        }
+                    })
             })
             .ok_or(why),
     }

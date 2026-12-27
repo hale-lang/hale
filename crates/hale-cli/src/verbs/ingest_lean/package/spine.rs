@@ -1,6 +1,7 @@
 //! Check universal structural bindings against the imported group.
 //! A projection, copy theorem or closed command cannot occupy a member slot.
 mod comparison;
+mod frame;
 mod framed;
 mod publication;
 mod retained;
@@ -195,7 +196,8 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
                 .filter(|k| (initialized || adapter.is_some()) && *k < forwarded as u64)
                 .ok_or("invalid initializer position")? as usize,
         };
-        let arguments = forwarded + usize::from(accumulating);
+        let supplied = streaming && row["state"].get("argument").is_some();
+        let arguments = forwarded + usize::from(accumulating || supplied);
         let vars = (1..=arguments).map(|i| format!("x{i}")).collect::<Vec<_>>();
         let extra = vars.iter().map(|v| format!(" {v}")).collect::<String>();
         let law = if forwarded == 0 { "f" } else { "entry" };
@@ -671,7 +673,10 @@ example : ∀ x{last_args}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage
         if let Some(b) = bound.filter(|_| forwarded > 0) {
             let slot = b["argument"]
                 .as_u64()
-                .filter(|n| (1 + u64::from(accumulating)..=arguments as u64).contains(n))
+                .filter(|n| {
+                    (1 + u64::from(accumulating)..=arguments as u64).contains(n)
+                        && !(supplied && *n == 2)
+                })
                 .ok_or("invalid recursive capacity argument")?;
             let name = theorem(b, "theorem")?;
             if row["capacity"] != name
@@ -770,7 +775,7 @@ example : ∀ w t, {image} ({source}.stream.cons w t) = {cell} w ({image} t) := 
                 return Err(format!("unexpected publication for {root}"));
             }
             publication::check(
-                &mut tests, ds, projected, bound.ok_or("missing publication bound")?, transfer,
+                &mut tests, ds, m, projected, bound.ok_or("missing publication bound")?, transfer,
                 row, &extra, &format!("HaleWasm.Heap.Spine.{relation} ({subject} x){state} ({output} ({source}.f{r} x{extra}))")
             )?;
         }

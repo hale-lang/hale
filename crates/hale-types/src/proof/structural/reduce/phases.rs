@@ -130,7 +130,7 @@ impl Machine<'_> {
                 slots.extend((1..n).map(Slot));
                 let mut eval = |v| {
                     let x = bind(v, &slots, fuel).ok()?;
-                    reduce(ir, x, None, DEPTH, fuel).ok()
+                    reduce_with(Reduction::Phase(None), ir, x, None, DEPTH, fuel).ok()
                 };
                 let mut a = eval(&left)?;
                 let mut b = eval(&right)?;

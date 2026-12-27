@@ -62,7 +62,7 @@ def entry : HaleWasm.Heap.Spine.Entry := {entry}"
     )
     .unwrap();
     copy(&scalar, out, p, j);
-    machine::worker(
+    machine::worker(machine::WASM,
         (stages, &entry, &scope),
         &scalar,
         &scalar,

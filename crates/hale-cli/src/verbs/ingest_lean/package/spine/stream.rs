@@ -31,7 +31,6 @@ pub(super) fn check(
     let query = index(s, "query")?;
     let count = index(s, "arity")?;
     let family = index(s, "family")?;
-    let empty = index(s, "empty")?;
     let name = s["symbol"]
         .as_str()
         .filter(|n| !n.is_empty())
@@ -41,13 +40,28 @@ pub(super) fn check(
     let prefix = format!("c_{id}_f{f}");
     let initial = initial_words(rows(row, "initial_words")?)?;
     let mut regs = vars.to_vec();
-    regs.extend(initial);
+    let seed = if let Some(slot) = s.get("argument") {
+        if slot != 2
+            || worker != i
+            || vars.len() < 2
+            || !initial.is_empty()
+            || s.get("empty").is_some()
+        {
+            return Err(format!("invalid supplied history for {prefix}"));
+        }
+        regs.remove(1)
+    } else {
+        if worker == i {
+            return Err(format!("missing supplied history for {prefix}"));
+        }
+        regs.extend(initial);
+        format!("{src}.D{family}.c{}", index(s, "empty")?)
+    };
     let width = regs.len();
     if vars.is_empty()
         || !(1..=29).contains(&width)
         || !(1..=30).contains(&count)
         || [worker, i].contains(&query)
-        || worker == i
         || !functions
             .iter()
             .any(|x| x["index"] == query && x["name"] == name)
@@ -66,18 +80,57 @@ pub(super) fn check(
             })
             .ok_or_else(|| format!("missing stream {kind} for {prefix}"))
     };
-    let update = component("update", "state_updates", "update_execution")?;
-    let update_id = index(update, "structural_helper")?;
-    let prior = format!("LinkedUpdate{id}_{i}_{update_id}");
-    let update_key = label("update", update);
-    let (word_key, word_count) = match index(update, "arity")? {
-        2 if s.get("word").is_none() => ("[]".to_string(), 0),
-        3 => {
-            let word = component("word", "word_helpers", "word_execution")?;
-            (label("words", word), index(word, "arity")?)
-        }
-        _ => return Err(format!("invalid stream helper for {prefix}")),
-    };
+    let mut tests = String::new();
+    let (prior, update_key, dependency, word_key, word_count) =
+        if let Some(inline) = s.get("inline") {
+            let helper = index(inline, "helper")?;
+            let prior = format!("LinkedUpdate{id}_{i}_{helper}");
+            let copier = inline["copier"]
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .ok_or("missing inline copier")?;
+            let dep = theorem(inline, "theorem")?;
+            if worker != i
+                || s.get("update").is_some()
+                || s.get("word").is_some()
+                || dep != format!("{prefix}_history_copy")
+                || !functions.iter().any(|x| x["index"] == helper)
+                || !ds
+                    .get(&format!("{src}.run_{i}"))
+                    .is_some_and(|d| d.proof_uses.contains(&format!("{src}.run_{helper}")))
+            {
+                return Err(format!("invalid inline history for {prefix}"));
+            }
+            writeln!(
+                tests,
+                "
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkImage `{prior}.Input.image `{prior}.entry `HaleWasm.Heap.Spine.Entry.input
+  checkImage `{prior}.Output.image `{prior}.entry `HaleWasm.Heap.Spine.Entry.output
+example : {prior}.entry.name = {ns}.entry.name := rfl
+example : {prior}.entry.copier = {} := rfl
+example : {prior}.entry.forwarded = 0 := rfl
+example : ∀ y, HaleWasm.Heap.Spine.Runs artifactBytes {prior}.entry .copy
+    ({prior}.Output.image y) ({prior}.Output.image y) := @{dep}",
+                lean_list(copier.as_bytes())
+            )
+            .unwrap();
+            (prior, "[]".to_string(), dep, "[]".to_string(), 0)
+        } else {
+            let update = component("update", "state_updates", "update_execution")?;
+            let update_id = index(update, "structural_helper")?;
+            let prior = format!("LinkedUpdate{id}_{i}_{update_id}");
+            let key = format!("{prior}.{}", label("update", update));
+            let (word_key, word_count) = match index(update, "arity")? {
+                2 if s.get("word").is_none() => ("[]".to_string(), 0),
+                3 if worker != i => {
+                    let word = component("word", "word_helpers", "word_execution")?;
+                    (label("words", word), index(word, "arity")?)
+                }
+                _ => return Err(format!("invalid stream helper for {prefix}")),
+            };
+            (prior, key, theorem(s, "update")?, word_key, word_count)
+        };
     let induction = format!("{prefix}_all");
     let requires = |a: &str, b: &str| ds.get(a).is_some_and(|d| d.proof_uses.contains(b));
     let calls = |dep: &str| {
@@ -90,9 +143,9 @@ pub(super) fn check(
     // A word helper can be inlined. Its arithmetic is then checked by
     // evalStream directly. Only an actual call can use Calls.word.
     if !requires(&format!("{prefix}_map"), &induction)
-        || !requires(&format!("{src}.f{i}"), &format!("{src}.f{worker}"))
+        || (i != worker && !requires(&format!("{src}.f{i}"), &format!("{src}.f{worker}")))
         || !calls(&format!("{prefix}_query"))
-        || !calls(theorem(s, "update")?)
+        || !calls(dependency)
     {
         return Err(format!("missing stream dependencies for {prefix}"));
     }
@@ -105,20 +158,19 @@ pub(super) fn check(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let args = vars.join(" ");
-    let seed = format!("{src}.D{family}.c{empty}");
     let qs = (1..=count).map(|j| format!("q{j}")).collect::<Vec<_>>();
     let ws = (1..=width).map(|j| format!("w{j}")).collect::<Vec<_>>();
     let state = format!(" ({prior}.Output.image {seed}) {}", lean_list(&regs));
-    let tests = format!(
+    write!(tests,
         "
 example : {ns}.entry.forwarded = {width} := rfl
 example : {ns}.Reader.entry.name = {} := rfl
 example : {ns}.Reader.entry.arity = {count} := rfl
 example : {ns}.frame = ⟨{ns}.entry, {prior}.entry, {ns}.Reader.entry,
-    {prior}.{update_key}, ⟨{word_key}, {word_count}⟩⟩ := rfl
+    {update_key}, ⟨{word_key}, {word_count}⟩⟩ := rfl
 example : ∀ x {args}, {src}.f{i} x {args} =
     {src}.f{worker} x x1 {seed} {} := fun x {args} => rfl
-example : ∀ h {}, HaleWasm.Heap.Spine.ReadsWords artifactBytes {prior}.entry {ns}.Reader.entry
+example : ∀ (h : {src}.D{family}) {}, HaleWasm.Heap.Spine.ReadsWords artifactBytes {prior}.entry {ns}.Reader.entry
     ({prior}.Output.image h) {} ({src}.f{query} h {}) := @{prefix}_query
 example : ∀ x w1 h {}, HaleWasm.Heap.Spine.Streams artifactBytes {ns}.frame
     ({ns}.Input.image x) ({prior}.Output.image h) {}
@@ -131,7 +183,7 @@ example : ∀ x w1 h {}, HaleWasm.Heap.Spine.Streams artifactBytes {ns}.frame
         ws[1..].join(" "),
         lean_list(&ws),
         ws[1..].join(" ")
-    );
+    ).unwrap();
     Ok(Checked {
         worker,
         arity: width + 2,

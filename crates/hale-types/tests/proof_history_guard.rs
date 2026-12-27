@@ -164,6 +164,10 @@ fn direct_history_follows_the_selected_read_and_the_old_tail() {
     );
     assert_eq!(flow.helper, None);
     assert!(flow.initial.is_empty());
+    let run = Stream::direct(&p, p.symbols["copyRunUnbounded"]).unwrap();
+    assert_eq!(run.empty, None);
+    assert_eq!(run.arms[1].query, Some(vec![Value::Slot(3)]));
+    assert_eq!(run.worker, p.symbols["copyRunUnbounded"]);
     assert_eq!(flow.arms[7].update, Some(vec![Value::Slot(4)]));
     assert_eq!(flow.arms[8].query, Some(vec![Value::Slot(4)]));
     assert!(Stream::direct(&p, p.symbols["checkedWindowed"]).is_none());
@@ -173,7 +177,7 @@ fn direct_history_follows_the_selected_read_and_the_old_tail() {
     else {
         panic!()
     };
-    fields[1] = Value::Construct(flow.state, flow.empty, vec![]);
+    fields[1] = Value::Construct(flow.state, flow.empty.unwrap(), vec![]);
     assert!(Stream::direct(&p, member).is_none());
     p.functions[update].equations = orig;
     let Ok(Equations::Cases(cases)) = &mut p.functions[worker].equations else {
