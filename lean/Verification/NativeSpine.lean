@@ -219,7 +219,15 @@ private def scalar (s : Frame) : Term → Option Term
   | .add a b => return .add (← scalar s a) (← scalar s b)
   | .sub a b => return .sub (← scalar s a) (← scalar s b)
   | .mul a b => return .mul (← scalar s a) (← scalar s b)
-  | .band a b => return .band (← scalar s a) (← scalar s b)
+  -- A narrow load is a word under a mask. Masked again with fewer bits,
+  -- it is the word under the second mask alone: (t & m) & n = t & n
+  -- where n's bits are all in m.
+  | .band a b => do
+    let a ← scalar s a
+    let b ← scalar s b
+    return match a, b with
+      | .band t (.lit m), .lit n => if n &&& m == n then .band t (.lit n) else .band a b
+      | _, _ => .band a b
   | .bor a b => return .bor (← scalar s a) (← scalar s b)
   | .bxor a b => return .bxor (← scalar s a) (← scalar s b)
   | .shl a n => return .shl (← scalar s a) n
