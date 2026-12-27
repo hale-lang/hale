@@ -19,7 +19,7 @@ fn close(mark: Int) -> Int { return if mark == 1 { 5 } else { 0 }; }
 fn scan(xs: Octets, phase: Int, mark: Int, count: Int, a: Int, b: Int) -> Output {
     return match xs.node {
         Cell::End -> if phase == 5 { Output { node: Event::End } }
-            else { Output { node: Event::Short } },
+        else { Output { node: Event::Short } },
         Cell::Next(x, rest) ->
             if phase == 0 {
                 if (x & 16) == 0 { scan(rest, 1, x & 1, 0, a, b) }
@@ -62,7 +62,7 @@ fn reference(xs: Octets, room: Int) -> Output { return limit(read(xs), room); }
 fn frames(xs: Octets, phase: Int, mark: Int, count: Int, a: Int, b: Int, room: Int) -> Output {
     return match xs.node {
         Cell::End -> if phase == 5 { Output { node: Event::End } }
-            else { Output { node: Event::Short } },
+        else { Output { node: Event::Short } },
         Cell::Next(x, rest) ->
             if phase == 0 {
                 if (x & 16) == 0 { frames(rest, 1, x & 1, 0, a, b, room) }
@@ -115,9 +115,15 @@ fn main() {
     std::test::assert(status(framing(one, 1)) == 5, "one slot");
     std::test::assert(data(framing(one, 1)) == 7, "one byte kept");
     std::test::assert(status(framing(put(16, end), 4)) == 2, "flagged");
-    std::test::assert(status(framing(put(1, put(2, put(7, put(9, put(25, put(18, end)))))), 4)) == 3, "bad sum");
+    std::test::assert(
+        status(framing(put(1, put(2, put(7, put(9, put(25, put(18, end)))))), 4)) == 3,
+        "bad sum",
+    );
     std::test::assert(status(framing(put(1, put(0, put(0, put(1, end)))), 0)) == 0, "empty frame");
-    std::test::assert(status(framing(put(1, put(0, put(0, put(1, put(5, end))))), 0)) == 4, "extra");
+    std::test::assert(
+        status(framing(put(1, put(0, put(0, put(1, put(5, end))))), 0)) == 4,
+        "extra",
+    );
     std::test::assert(status(framing(put(1, put(2, put(7, end))), 4)) == 1, "short");
     // A first frame of 7 that is not the last, then the last frame of 9.
     let two = put(0, put(1, put(7, put(8, put(8,
