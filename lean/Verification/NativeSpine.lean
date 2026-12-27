@@ -44,6 +44,8 @@ inductive Plan where
   -- A worker with words goes on with the child and the words it passes,
   -- and puts a row of its own over the child's result, or none.
   | resume (args : List Term) (emit : Option (Nat × List (Option Term)))
+  -- The high word of a signed product, named as the variable `slot`.
+  | mulh (slot : Nat) (a b : Term) (next : Plan)
   | expand (rows : List (Nat × List (Option Term)))
   | suffix (head tail : Row)
   | reject
@@ -56,7 +58,7 @@ def Plan.eval (xs : List W) : Plan → Option Row
     some ⟨tag,fs.map (Option.map (Term.eval 128 (fun _ => 8) (environment xs)))⟩
   | .fork c l r =>
     if c.holds 128 (fun _ => 8) (environment xs) then l.eval xs else r.eval xs
-  | .expand .. | .suffix .. | .resume .. | .reject => none
+  | .expand .. | .suffix .. | .resume .. | .mulh .. | .reject => none
 
 inductive Mode where
   | worker | copy
@@ -103,12 +105,12 @@ private theorem limited_eval {k : Nat} (x : W) (xs : List W) {t : Term} (h : lim
 def Plan.limitedTo (k : Nat) : Plan → Bool
   | .done _ fs => fs.all fun f => f.all (limited k)
   | .fork t y n => limited k t.a && limited k t.b && y.limitedTo k && n.limitedTo k
-  | .expand .. | .suffix .. | .resume .. | .reject => false
+  | .expand .. | .suffix .. | .resume .. | .mulh .. | .reject => false
 
 private theorem factor {k : Nat} (x : W) (xs : List W) {p : Plan} (h : p.limitedTo k) :
     p.eval (x::xs) = p.eval [x &&& BitVec.ofNat 64 k] := by
   induction p with
-  | reject | expand | suffix | resume => contradiction
+  | reject | expand | suffix | resume | mulh => contradiction
   | fork t y n ih jh =>
     simp only [Plan.limitedTo,Bool.and_eq_true] at h
     simp only [Plan.eval,Test.holds,limited_eval x xs h.1.1.1,limited_eval x xs h.1.1.2,ih h.1.2,jh h.2]
@@ -210,6 +212,8 @@ private structure Frame where
   child : Bool := false
   -- The words this worker passes to its call on the child.
   arguments : List Term := []
+  -- How many high products are named so far.
+  temporaries : Nat := 0
   result : Option Plan := none
 
 private def Frame.live (s : Frame) : Bool := !s.scopes.isEmpty
@@ -442,6 +446,23 @@ private def follow (c : Code) (tag : Nat) (fields : List Bool) : Tree → Frame 
         | some (.done t xs) => .done t xs
         | _ => .reject
       | _,_,_ => .reject
+  | .step (.call t [a, b] []) rest,s =>
+    if t == mulHigh then
+      -- The next variable after the node's word, the registers and the
+      -- high products named before.
+      let words := s.args.countP fun
+        | (_, .scalar (.arg _)) => true
+        | _ => false
+      let i := words + 1 + s.temporaries
+      match scalar s a, scalar s b with
+      | some x, some y =>
+        .mulh i x y (follow c tag fields rest {s with
+          temporaries := s.temporaries + 1, sites := s.sites ++ [some (.scalar (.arg i))]})
+      | _, _ => .reject
+    else
+      match step c tag fields s (.call t [a, b] []) with
+      | none => .reject
+      | some (r,u) => follow c tag fields rest {u with sites := u.sites ++ [r]}
   | .step e rest,s =>
     match step c tag fields s e with
     | none => .reject
@@ -456,10 +477,142 @@ private def follow (c : Code) (tag : Nat) (fields : List Bool) : Tree → Frame 
       else .fork t (follow c tag fields y s) (follow c tag fields n s)
   | _,_ => .reject
 
+/-- One event of the worker on the frame, then `k` on the frame after it:
+    the reserved high multiply names its result as the next variable;
+    any other event is a step of the frame, as in `follow`. -/
+private def onEvent (c : Code) (tag : Nat) (fields : List Bool) (s : Frame) (e : Event)
+    (k : Frame → Plan) : Plan :=
+  match e with
+  | .call t [a, b] [] =>
+    if t == mulHigh then
+      let words := s.args.countP fun
+        | (_, .scalar (.arg _)) => true
+        | _ => false
+      let i := words + 1 + s.temporaries
+      match scalar s a, scalar s b with
+      | some x, some y =>
+        let u : Frame := {s with temporaries := s.temporaries + 1,
+                                 sites := s.sites ++ [some (.scalar (.arg i))]}
+        .mulh i x y (k u)
+      | _, _ => .reject
+    else
+      match step c tag fields s e with
+      | none => .reject
+      | some (r,u) => k {u with sites := u.sites ++ [r]}
+  | e =>
+    match step c tag fields s e with
+    | none => .reject
+    | some (r,u) => k {u with sites := u.sites ++ [r]}
+
+private def onEvents (c : Code) (tag : Nat) (fields : List Bool) :
+    Frame → List Event → (Frame → Plan) → Plan
+  | s, [], k => k s
+  | s, e :: es, k => onEvent c tag fields s e fun u => onEvents c tag fields u es k
+
+/-- The plan of the code at `pc`, read and followed together: the shared
+    reader's next step at a time, as `explore` takes them, and a test the
+    frame decides goes on to its one side only. A stage then reads only
+    the paths its control word and its node's tag can take, where reading
+    the whole tree first reads every phase's. A finished tree the reader
+    returns is followed as in `follow`. -/
+private def walk (c : Code) (tag : Nat) (fields : List Bool)
+    (next : Nat → List Nat → Nat → HaleTrace.State → Option HaleTrace.Next) :
+    Nat → Nat → List Nat → Nat → HaleTrace.State → Frame → Plan
+  | 0, _, _, _, _, _ => .reject
+  | fuel+1, base, code, pc, st, s =>
+    match next base code pc st with
+    | none => .reject
+    | some (.go pc' st') => walk c tag fields next fuel base code pc' st' s
+    | some (.jump base' code' pc' st') => walk c tag fields next fuel base' code' pc' st' s
+    | some (.emit e pc' st') =>
+      if e.hasMarker then .reject
+      else onEvent c tag fields s e fun u => walk c tag fields next fuel base code pc' st' u
+    | some (.emit2 e₁ e₂ pc' st') =>
+      if e₁.hasMarker || e₂.hasMarker then .reject
+      else onEvents c tag fields s [e₁, e₂] fun u => walk c tag fields next fuel base code pc' st' u
+    | some (.emits es pc' st') =>
+      if es.any Event.hasMarker then .reject
+      else onEvents c tag fields s es fun u => walk c tag fields next fuel base code pc' st' u
+    | some (.fork t yes no st') =>
+      if t.hasMarker then .reject
+      else
+        match test s t with
+        | none => .reject
+        | some tt =>
+          if fixed tt.a && fixed tt.b then
+            if tt.holds 128 (fun _ => 8) (environment [])
+            then walk c tag fields next fuel base code yes {st' with facts := (t, true) :: st'.facts} s
+            else walk c tag fields next fuel base code no {st' with facts := (t, false) :: st'.facts} s
+          else
+            .fork tt (walk c tag fields next fuel base code yes {st' with facts := (t, true) :: st'.facts} s)
+              (walk c tag fields next fuel base code no {st' with facts := (t, false) :: st'.facts} s)
+    | some (.done t) => if t.hasMarker then .reject else follow c tag fields t s
+
+/-- The bytes of a window as one number, the first byte lowest. -/
+def image (code : List Nat) : Nat := code.foldr (fun b n => b % 256 + 256 * n) 0
+
+/-- `walk` on ARM64, with the instruction at each step taken from the
+    window as a number (`image`) and the shared reader handed that
+    instruction alone: a lookup in a long list costs the kernel a step per
+    byte before it. A branch inside the window, and a conditional branch
+    (`HaleTrace.Arm.condBranch`, the same rule the shared reader follows),
+    are taken here; a branch out of the window is a tail call, which the
+    shared reader reads from the instruction alone. -/
+private def walkArm (c : Code) (tag : Nat) (fields : List Bool) (base size bytes : Nat)
+    (quiet : List Int) : Nat → Nat → HaleTrace.State → Frame → Plan
+  | 0, _, _, _ => .reject
+  | fuel+1, pc, st, s =>
+    if size < pc + 4 then .reject else
+    let w := (bytes >>> (8 * pc)) % 2^32
+    let one := [w % 256, (w >>> 8) % 256, (w >>> 16) % 256, w >>> 24]
+    let inside (off : Int) : Option Nat :=
+      let t := (pc : Int) + off
+      if 0 ≤ t && t < size then some t.toNat else none
+    let delegate : Plan :=
+      match HaleTrace.Arm.step (base + pc) [] quiet one 0 st with
+      | some (.go 4 st') => walkArm c tag fields base size bytes quiet fuel (pc+4) st' s
+      | some (.emit e 4 st') =>
+        if e.hasMarker then .reject
+        else onEvent c tag fields s e fun u => walkArm c tag fields base size bytes quiet fuel (pc+4) st' u
+      | some (.emit2 e₁ e₂ 4 st') =>
+        if e₁.hasMarker || e₂.hasMarker then .reject
+        else onEvents c tag fields s [e₁, e₂] fun u => walkArm c tag fields base size bytes quiet fuel (pc+4) st' u
+      | some (.emits es 4 st') =>
+        if es.any Event.hasMarker then .reject
+        else onEvents c tag fields s es fun u => walkArm c tag fields base size bytes quiet fuel (pc+4) st' u
+      | some (.done t) => if t.hasMarker then .reject else follow c tag fields t s
+      | _ => .reject
+    if w >>> 26 == 0x05 then
+      match inside (4 * HaleTrace.signed (w % 2^26) 26) with
+      | some t => walkArm c tag fields base size bytes quiet fuel t st s
+      | none => delegate
+    else if w &&& 0xff000010 == 0x54000000 || w &&& 0x7e000000 == 0x34000000 ||
+        w &&& 0x7e000000 == 0x36000000 then
+      match HaleTrace.Arm.condBranch w st with
+      | none => .reject
+      | some (t, taken, off) =>
+        match inside off with
+        | none => .reject
+        | some target =>
+          let (yes, no) := if taken then (target, pc+4) else (pc+4, target)
+          if t.hasMarker then .reject
+          else
+            match test s t with
+            | none => .reject
+            | some tt =>
+              if fixed tt.a && fixed tt.b then
+                if tt.holds 128 (fun _ => 8) (environment [])
+                then walkArm c tag fields base size bytes quiet fuel yes {st with facts := (t, true) :: st.facts} s
+                else walkArm c tag fields base size bytes quiet fuel no {st with facts := (t, false) :: st.facts} s
+              else
+                .fork tt (walkArm c tag fields base size bytes quiet fuel yes {st with facts := (t, true) :: st.facts} s)
+                  (walkArm c tag fields base size bytes quiet fuel no {st with facts := (t, false) :: st.facts} s)
+    else delegate
+
 /-- The registers that carry the first arguments: RDI, RSI, RDX, RCX,
     R8 and R9 on x86-64, X0 to X5 on ARM64. -/
 def Entry.params (e : Entry) : List Nat :=
-  if e.arm then [0,1,2,3,4,5] else [7,6,2,1,8,9]
+  if e.arm then [0,1,2,3,4,5,6,7] else [7,6,2,1,8,9]
 
 /-- The routines the worker and its copier call: the runtime's, the
     worker itself and the copier. Each takes its arguments in registers
@@ -470,6 +623,11 @@ def Entry.params (e : Entry) : List Nat :=
 def Entry.quiet (e : Entry) : List Int :=
   e.roles.alloc ++ [e.roles.create, e.roles.set, e.roles.release, e.worker, e.copier]
 
+/-- The shared reader of the entry's target, one step at a time. -/
+def Entry.next (e : Entry) : Nat → List Nat → Nat → HaleTrace.State → Option HaleTrace.Next :=
+  if e.arm then fun b c => HaleTrace.Arm.step b [] e.quiet c
+  else fun b c => HaleTrace.step b [] e.quiet c
+
 /-- The tree of the code at `base` on the entry's target. -/
 def Entry.tree (e : Entry) (base : Nat) (code : List Nat) : Tree :=
   if e.arm then followARM base [] e.quiet code else followSysV base [] e.quiet code
@@ -479,7 +637,7 @@ def Entry.tree (e : Entry) (base : Nat) (code : List Nat) : Tree :=
 def readPlan (e : Entry) (mode : Mode) (tag : Nat) (extra : List Term := []) : Option Plan := do
   guard (e.worker != e.copier &&
     (e.roles.lookup (e.worker : Int)).isNone && (e.roles.lookup (e.copier : Int)).isNone)
-  guard (extra.length ≤ 4)
+  guard (extra.length + 2 ≤ e.params.length)
   let (base,code,layout,copy,args) := match mode with
     | .worker => (e.worker,e.code,e.input,some (e.copier : Int),
         [Cell.arena,.wrapper] ++ extra.map Cell.scalar)
@@ -487,7 +645,10 @@ def readPlan (e : Entry) (mode : Mode) (tag : Nat) (extra : List Term := []) : O
   let args := e.params.zip args
   let fields ← layout[tag]?
   guard (fields.count true ≤ 1)
-  return follow ⟨base,copy,e.roles,e.output⟩ tag fields (e.tree base code) {args}
+  let c : Code := ⟨base,copy,e.roles,e.output⟩
+  if e.arm then
+    return walkArm c tag fields base code.length (image code) e.quiet 256 0 {} {args}
+  return walk c tag fields e.next 256 base code 0 {} {args}
 
 -- The kernel already checks the copier on every constructor. Keep
 -- exactly the plans forwarding the same tag and each field in place.
@@ -559,6 +720,11 @@ def act (xs : List W) : Plan → Option Action
   | .resume args emit =>
     let eval := Term.eval 128 (fun _ => 8) (environment xs)
     some (.resume (args.map eval) (emit.map fun (j,fs) => ⟨j,fs.map (Option.map eval)⟩))
+  | .mulh i a b next =>
+    if xs.length = i then
+      let eval := Term.eval 128 (fun _ => 8) (environment xs)
+      act (xs ++ [HaleNative.Arith.smulh (eval a) (eval b)]) next
+    else none
   | p => (p.eval xs).map Action.stop
 
 -- With no fixed argument, all forwarded words stay symbolic. The

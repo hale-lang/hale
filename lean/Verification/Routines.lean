@@ -1043,7 +1043,8 @@ def step (quiet : List Int) (c : Code) (pc : Nat) (s : State) : Option Move := d
     return .next (.go 4 s)
   let quiet := if w >>> 26 == 0x25 then only quiet (offset (c.base+pc) (4*signed (w%2^26) 26)) else []
   if let some n := scalar (HaleTrace.Arm.step (c.base+pc) [] quiet code 0 s) then
-    -- The shared reader lists X0 to X6.
+    -- The shared reader lists X0 to X7. Keep X0 to X6, and X7 with the
+    -- words passed on the stack.
     return .next (← if w >>> 26 == 0x25 then passing s 7 [s.get 7] (some n) else some n)
   more c w pc s
 

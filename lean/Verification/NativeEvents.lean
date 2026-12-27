@@ -9,6 +9,12 @@
    them to a processor. -/
 namespace HaleTrace
 
+/-- The target of the call a native reader writes for a high multiply:
+    ARM64 SMULH, the high word of the signed 128-bit product of its two
+    arguments. No routine has a negative address, so no real call is
+    taken for it. A reader that does not follow it stops there. -/
+def mulHigh : Int := -132
+
 /-- Whether a term mentions a callee-saved preservation marker (`.arg n` with `500000 ≤ n`). -/
 def Term.hasMarker : Term → Bool
   | .arg r => decide (500000 ≤ r)
@@ -1763,6 +1769,42 @@ def simd (w pc : Nat) (s : State) : Option Next := do
   | 0x6e004000 => return .go pc (s.lane rd y u)
   | _ => none
 
+/-- A conditional branch: B.cond, CBZ and CBNZ, TBZ and TBNZ. The test,
+    whether the branch is taken where the test holds, and the offset of
+    its target in bytes. B.EQ and B.NE test equality. B.HS, B.LO, B.HI and
+    B.LS test the unsigned order, which is the carry of a subtraction, and
+    B.LO and B.LS are taken where it holds. B.GE, B.LT, B.GT and B.LE test
+    the signed order of the compare (`Test.signedOrder`). CBZ and CBNZ
+    compare a register with zero. TBZ and TBNZ test one bit of a
+    register, the register under that bit's mask compared with zero, and
+    TBZ is taken where the bit is clear. -/
+def condBranch (w : Nat) (s : State) : Option (Test × Bool × Int) := do
+  if w &&& 0xff000010 == 0x54000000 then
+    let c ← s.flags
+    let off := 4 * field w 5 19
+    let cond := w % 16
+    if cond == 0 then return (c, true, off)
+    if cond == 1 then return (c, false, off)
+    if cond == 2 || cond == 3 || cond == 8 || cond == 9 then
+      let t ← s.unsigned (if cond < 4 then .lt else .le)
+      return (t, cond == 3 || cond == 9, off)
+    match cond with
+    | 10 => return (← c.signedOrder .lt, false, off)
+    | 11 => return (← c.signedOrder .lt, true, off)
+    | 12 => return (← c.signedOrder .le, false, off)
+    | 13 => return (← c.signedOrder .le, true, off)
+    | _ => none
+  if w &&& 0x7e000000 == 0x34000000 then
+    guard (w % 32 != 31)
+    return (s.compare (if w >>> 31 == 1 then 8 else 4) (s.get (w % 32)) 0,
+      (w >>> 24) % 2 == 0, 4 * field w 5 19)
+  if w &&& 0x7e000000 == 0x36000000 then
+    guard (w % 32 != 31)
+    let bit := (w >>> 31) * 32 + (w >>> 19) % 32
+    return (⟨8, .band (s.get (w % 32)) (.lit (2^bit)), .lit 0, .eq⟩,
+      (w >>> 24) % 2 == 0, 4 * field w 5 14)
+  none
+
 /-- Whether a word is an AdvSIMD instruction or a load or store of a
     vector register, but not one of a pair. -/
 def vector (w : Nat) : Bool :=
@@ -1804,7 +1846,7 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
                 callStack := rest}
   if w == 0xd503201f then return .go (pc+4) s
   if w >>> 26 == 0x25 then
-    -- BL. X0 to X6 carry the arguments. SP is 16-byte aligned.
+    -- BL. X0 to X7 carry the arguments. SP is 16-byte aligned.
     let target : Int := ((base + pc : Nat) : Int) + 4 * signed (w % 2^26) 26
     if s.near.contains target then
       -- A call that is followed: X30 takes the address after it, and
@@ -1812,7 +1854,7 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       let there ← inside code (target - (base : Int))
       return .go there (s.put 30 (.image ((base + pc + 4 : Nat) : Int)))
     guard (s.sp % 16 == 0)
-    let args := [0,1,2,3,4,5,6].map s.get
+    let args := [0,1,2,3,4,5,6,7].map s.get
     if let some calleeCode := s.helpers.lookup target then
       let copied := List.range 19
       let copiedTerms := copied.map s.get
@@ -1852,30 +1894,14 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     -- to this function's caller, so the frame has to be gone already.
     guard (s.callStack.isEmpty && s.sp == 0 && (30 :: preserved).all fun r => s.get r == .arg r)
     let target : Int := ((base : Nat) : Int) + near
-    let args := [0,1,2,3,4,5,6].map s.get
+    let args := [0,1,2,3,4,5,6,7].map s.get
     return .done (.step (.call target args [])
       (if noreturn.contains target then .halt else .ret (.result s.site)))
   if w &&& 0xff000010 == 0x54000000 then
-    -- B.EQ and B.NE test equality. B.GE, B.LT, B.GT and B.LE test the
-    -- signed order of the compare (`Test.signedOrder`).
-    let c ← s.flags
-    let target ← inside code ((pc : Int) + 4 * field w 5 19)
-    let cond := w % 16
-    if cond == 0 then return .fork c target (pc+4) s
-    if cond == 1 then return .fork c (pc+4) target s
-    if cond == 2 || cond == 3 || cond == 8 || cond == 9 then
-      -- B.HS, B.LO, B.HI and B.LS test the unsigned order, which is
-      -- the carry of a subtraction. B.LO and B.LS are taken where it
-      -- holds.
-      let t ← s.unsigned (if cond < 4 then .lt else .le)
-      return if cond == 3 || cond == 9 then .fork t target (pc+4) s
-        else .fork t (pc+4) target s
-    match cond with
-    | 10 => return .fork (← c.signedOrder .lt) (pc+4) target s
-    | 11 => return .fork (← c.signedOrder .lt) target (pc+4) s
-    | 12 => return .fork (← c.signedOrder .le) (pc+4) target s
-    | 13 => return .fork (← c.signedOrder .le) target (pc+4) s
-    | _ => none
+    -- B.cond (`condBranch`).
+    let (c, taken, off) ← condBranch w s
+    let target ← inside code ((pc : Int) + off)
+    return if taken then .fork c target (pc+4) s else .fork c (pc+4) target s
   if w &&& 0xff200000 == 0x8b000000 || w &&& 0xff200000 == 0xcb000000 then
     -- Shifted-register ADD and SUB Xd,Xn,Xm,{LSL|LSR|ASR} #amount.
     let rm := (w >>> 16) % 32
@@ -1945,6 +1971,13 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
         else {s.put rd v with flags := some c})
     guard (rd != 31)
     return .go (pc+4) (s.put rd v)
+  if w &&& 0xffe0fc00 == 0x9b407c00 then
+    -- SMULH Xd,Xn,Xm: the high word of the signed product, as the
+    -- reserved call `mulHigh`, whose result is named like a load's.
+    let rm := (w >>> 16) % 32
+    guard (rd != 31 && rn != 31 && rm != 31)
+    return .emit (.call mulHigh [s.get rn, s.get rm] []) (pc+4)
+      ({s with site := s.site+1}.put rd (.result s.site))
   if [0x9b000000, 0x9b200000, 0x9ba00000].contains (w &&& 0xffe00000) then
     -- MADD/MSUB Xd,Xn,Xm,Xa, and SMADDL/SMSUBL and UMADDL/UMSUBL Xd,Wn,Wm,Xa.
     let rm := (w >>> 16) % 32
@@ -2040,19 +2073,15 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     guard (o ≥ s.sp + 16 && o ≤ 0 && o % 16 == 0)
     return .go (pc+4) (((s.put rd a).put rt2 b).raise o)
   if w &&& 0x7e000000 == 0x34000000 then
-    -- CBZ and CBNZ compare a register with zero.
-    guard (rd != 31)
-    let c := s.compare (if w >>> 31 == 1 then 8 else 4) (s.get rd) 0
-    let target ← inside code ((pc : Int) + 4 * field w 5 19)
-    return if (w >>> 24) % 2 == 0 then .fork c target (pc+4) s else .fork c (pc+4) target s
+    -- CBZ and CBNZ (`condBranch`).
+    let (c, taken, off) ← condBranch w s
+    let target ← inside code ((pc : Int) + off)
+    return if taken then .fork c target (pc+4) s else .fork c (pc+4) target s
   if w &&& 0x7e000000 == 0x36000000 then
-    -- TBZ and TBNZ test one bit of a register: the register under that
-    -- bit's mask compared with zero. TBZ is taken where the bit is clear.
-    guard (rd != 31)
-    let bit := (w >>> 31) * 32 + (w >>> 19) % 32
-    let c : Test := ⟨8, .band (s.get rd) (.lit (2^bit)), .lit 0, .eq⟩
-    let target ← inside code ((pc : Int) + 4 * field w 5 14)
-    return if (w >>> 24) % 2 == 0 then .fork c target (pc+4) s else .fork c (pc+4) target s
+    -- TBZ and TBNZ (`condBranch`).
+    let (c, taken, off) ← condBranch w s
+    let target ← inside code ((pc : Int) + off)
+    return if taken then .fork c target (pc+4) s else .fork c (pc+4) target s
   if w &&& 0xbfc00000 == 0x11000000 then
     -- ADD and SUB Wd,Wn,#imm12: the low half of the sum or difference,
     -- with the upper half cleared.
