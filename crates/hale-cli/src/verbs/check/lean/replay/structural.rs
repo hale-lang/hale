@@ -1451,8 +1451,10 @@ pub(super) fn statement(
     out: &mut String,
     n: u32,
     p: &Proof<'_>,
-    phase_routes: &PhaseRoutes,
+    modules: &mut super::equations::Modules,
 ) -> (String, String) {
+    let phase_routes = modules.start();
+    let start = out.len();
     let ns = format!("HaleIR.Equations{n}");
     // Keep this local to the emitted equations. A single constructor
     // can expose several layers of recursive conditionals.
@@ -1660,8 +1662,11 @@ private theorem atLeastSelf (x : Int) : x ≥ x := Int.le_refl x"
         }
     }
     writeln!(out, "end {ns}\n").unwrap();
+    let equations = start..out.len();
     capacity(out, n, p, &ns);
-    execution::emit(out, p, n, &ns);
+    let start = out.len();
+    let end = execution::emit(out, p, n, &ns);
+    modules.record(equations, start..end);
     output::emit(out, n, p, &ns);
     let entries = p
         .entries

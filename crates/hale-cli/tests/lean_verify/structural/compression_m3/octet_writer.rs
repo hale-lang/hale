@@ -564,7 +564,7 @@ fn packed_writers_keep_both_reader_comparisons_with_a_second_symbol_lookup() {
     let src = packed_stream(&dir);
     fs::write(dir.join("unaligned_widths.hl"), super::symbol_widths(&dir)).unwrap();
     let m = project(&dir, &src, true, 139, &(0..139).collect::<Vec<_>>());
-    let proofs = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    let proofs = super::equation_sources(&dir, &m);
     for (i, name) in [
         (10, "streaming"),
         (11, "result"),
@@ -861,6 +861,15 @@ fn the_unaligned_reader_checks_published_frames_and_both_caller_capacities() {
     }
     let src = fs::read_to_string(base.join("bounded_codec.hl")).unwrap();
     let m = project(&dir, &src, true, 150, &(0..150).collect::<Vec<_>>());
+    let pkg = dir.join("pkg");
+    assert!(m["files"]["HaleEquations1.lean"].is_string());
+    let declarations = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
+    let lines = declarations.lines().collect::<Vec<_>>();
+    for t in m["theorems"].as_array().unwrap() {
+        let index = t["line"].as_u64().unwrap() as usize - 1;
+        let name = t["theorem"].as_str().unwrap();
+        assert!(lines[index].starts_with(&format!("theorem {name} ")));
+    }
     for (i, name, capacity) in [
         (0, "envelope", 1),
         (1, "complete", 1),
@@ -908,8 +917,22 @@ fn the_unaligned_reader_checks_published_frames_and_both_caller_capacities() {
             "{name}"
         );
     }
+    // Re-emitting a small package removes only previously generated
+    // parts that still match their digest.
+    let modified = pkg.join("HaleEquations1.lean");
+    fs::write(&modified, "-- keep this edit").unwrap();
+    let unrelated = pkg.join("HaleEquations01.lean");
+    fs::write(&unrelated, "-- user file").unwrap();
+    let small = "fn a() {} fn b() {} group aa = { a }; group bb = { b }; claims { ok: forbid reaches(aa, bb); } fn main() {}";
+    fs::write(dir.join("small.hl"), small).unwrap();
+    let (code, out, err) = run(&["verify", "small.hl", "--lean", "pkg"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(!pkg.join("HaleEquations0.lean").exists());
+    assert_eq!(fs::read_to_string(modified).unwrap(), "-- keep this edit");
+    assert_eq!(fs::read_to_string(unrelated).unwrap(), "-- user file");
     fs::remove_dir_all(dir).unwrap();
 }
+
 // Exercise the complete selection of imported comparisons, but request
 // proofs only for the changed callers. The package sweep checks all roots.
 #[test]

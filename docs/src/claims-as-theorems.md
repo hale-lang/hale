@@ -39,6 +39,7 @@ shop.lean/
   Model.lean                def model_<n> : Model := { ... }  (per-claim slices + shared tables)
   Claims.lean               def claim_<n> : Claim := ...      (certified law rows)
   Certs.lean                def cert_<n>  : Cert  := ...      (compiler-emitted certificates)
+  HaleEquations<N>.lean     optional numbered modules for large sets of equations and call proofs
   Proofs.lean               theorem c_<n> : ...               (model, functional, inductive & buffer theorems)
   Lower.lean, Derivation.lean
                             (--lean-derive) lower site rows, `derivation_checked`, and `c_<n>_runs`

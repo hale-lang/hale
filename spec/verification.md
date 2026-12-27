@@ -7096,12 +7096,23 @@ evaluating `check` on the stated rows.
   Certs.lean                def cert_<ordinal> : Cert, and def certs : List Cert
                             Closure certificates over 256 functions append lists of at most
                             256 indices in the original order. The kernel checks the full list.
+  HaleEquations<N>.lean     optional support modules for large structural proofs
   Proofs.lean               theorem c_<ordinal> : claim_<ordinal>.holds model :=
                               check_sound claim_<ordinal> model cert_<ordinal> (by decide +kernel)
                             and, when the model has any `groupDefs`,
                             theorem groups_defined : groupDefsOk model = true
   Main.lean                 imports the evidence and exposes source names
 ```
+
+For large structural packages, equation definitions, local induction
+helpers and individual call proofs move to numbered modules. A new
+module starts at the next comparison after at least 6 MiB of this
+support code. One comparison stays together regardless of size.
+Each module imports its predecessor. Closed finite table checks can
+be reused by qualified name across these imports. Local phase
+proofs stay within their module. The claim, projection, capacity and
+byte-output roots stay in `Proofs.lean`, with the same dependency and
+origin checks. The manifest includes every generated module digest.
 
 After `import Main`, use `#check HaleClaims.Demo.once` for the claim
 named `once` in `main locus Demo`. A library alias or constitution

@@ -19,6 +19,16 @@ struct Routes {
 }
 
 impl PhaseRoutes {
+    pub(in crate::verbs::check::lean::replay) fn next_module(&mut self) {
+        *self.last.get_mut() = None;
+    }
+
+    pub(in crate::verbs::check::lean::replay) fn table_modifiers(
+        &self,
+    ) -> Vec<std::ops::Range<usize>> {
+        self.tables.modifiers.borrow().clone()
+    }
+
     fn steps(
         &self,
         out: &mut String,
