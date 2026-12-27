@@ -29,11 +29,11 @@ pub(super) fn library(text: &mut String) {
     }
 }
 
-pub(super) fn params(count: usize) -> Vec<String> {
+pub(in super::super) fn params(count: usize) -> Vec<String> {
     (1..=count).map(|i| format!("x{i}")).collect()
 }
 
-pub(super) fn words(m: &Machine) -> String {
+pub(in super::super) fn words(m: &Machine) -> String {
     let mut v = params(m.forwarded);
     v.splice(
         m.control..m.control,

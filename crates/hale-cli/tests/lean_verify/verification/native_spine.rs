@@ -36,6 +36,10 @@ fn audit(dir: &Path, name: &str, with_file: bool) -> (i32, String, String) {
 /// without the linked file, and replay its roots with an independent
 /// checker where one is installed.
 fn linked(source: &str, tag: &str) -> PathBuf {
+    linked_as(source, tag, "recursive-image")
+}
+
+fn linked_as(source: &str, tag: &str, observation: &str) -> PathBuf {
     let dir = fixture(source, tag);
     let mut build = vec!["build", "main.hl", "--lean-derive", "-o", "app"];
     build.extend(tuning(true));
@@ -47,8 +51,9 @@ fn linked(source: &str, tag: &str) -> PathBuf {
     let a = &m["artifact"];
     assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
     let b = &a["bindings"][0];
-    assert_eq!(b["observation"], "recursive-image");
-    assert_eq!(b["theorem"], "c_0_f0_bytes");
+    assert_eq!(b["observation"], observation);
+    let root = b["theorem"].as_str().unwrap().to_owned();
+    assert!(root.starts_with("c_0_f") && root.ends_with("_bytes"), "{root}");
     let e = &a["entries"][0];
     assert_eq!(e["requires"], REQUIRES);
     assert_eq!(e["evidence"], "instruction-semantics");
@@ -63,13 +68,13 @@ fn linked(source: &str, tag: &str) -> PathBuf {
         assert!(format!("{out}{err}").contains("1 linked claims"), "{out} {err}");
         assert!(format!("{out}{err}").contains(" 0 flagged"), "{out} {err}");
     }
-    replay(&dir);
+    replay(&dir, &root);
     dir
 }
 
 /// The audit's roots, exported and checked again by `leanchecker` and
 /// `lean4lean`, each where it is installed.
-fn replay(dir: &Path) {
+fn replay(dir: &Path, root: &str) {
     let pkg = dir.join("pkg");
     let available = |tool: &str| {
         Command::new(lake().unwrap())
@@ -89,7 +94,7 @@ fn replay(dir: &Path) {
         .iter()
         .map(|r| r.as_str().unwrap().to_owned())
         .collect();
-    assert!(roots.iter().any(|r| r == "c_0_f0_bytes"), "{roots:?}");
+    assert!(roots.iter().any(|r| r == root), "{roots:?}");
     let exported = Command::new(lake().unwrap())
         .current_dir(&pkg)
         .args(["env", "leanexport", "Main", "--"])
@@ -163,6 +168,17 @@ const WORKER_TAG: &[(&[u8], &[u8])] = if ARM {
     ]
 };
 
+/// The tag a copier writes for a constructor with a child, 1, as 2.
+const COPIER_TAG: &[(&[u8], &[u8])] = if ARM {
+    // MOV W9,#1 or MOV W8,#1 before the tag store, as #2.
+    &[
+        (&[0x29, 0x00, 0x80, 0x52], &[0x49, 0x00, 0x80, 0x52]),
+        (&[0x28, 0x00, 0x80, 0x52], &[0x48, 0x00, 0x80, 0x52]),
+    ]
+} else {
+    WORKER_TAG
+};
+
 #[test]
 fn a_linked_native_map_is_held_to_its_reference_on_every_input() {
     if lake().is_none() {
@@ -180,7 +196,7 @@ fn a_linked_native_map_is_held_to_its_reference_on_every_input() {
     for (key, patterns, name) in [
         ("worker", plus, "app_plus"),
         ("worker", WORKER_TAG, "app_tag"),
-        ("copier", WORKER_TAG, "app_copy"),
+        ("copier", COPIER_TAG, "app_copy"),
     ] {
         refused(&dir, &mutated(&dir, key, patterns, name));
     }
@@ -210,7 +226,7 @@ fn a_linked_native_map_is_held_to_its_reference_on_every_input() {
     // window is another.
     let artifact = dir.join("pkg/Artifact.lean");
     let text = fs::read_to_string(&artifact).unwrap();
-    let (head, rest) = text.split_once(", code := [").unwrap();
+    let (head, rest) = text.split_once("def workerCode : List Nat := [").unwrap();
     let (code, tail) = rest.split_once(']').unwrap();
     let mut bytes: Vec<u8> = code.split(',').map(|b| b.trim().parse().unwrap()).collect();
     // MOV X0,#0 as MOV X0,#1; XOR EDI,EDI as XOR ESI,ESI.
@@ -228,7 +244,7 @@ fn a_linked_native_map_is_held_to_its_reference_on_every_input() {
     assert_eq!(at.len(), 1, "{at:?}");
     bytes[at[0]..at[0] + to.len()].copy_from_slice(to);
     let edited = format!(
-        "{head}, code := [{}]{tail}",
+        "{head}def workerCode : List Nat := [{}]{tail}",
         bytes.iter().map(u8::to_string).collect::<Vec<_>>().join(", ")
     );
     fs::write(&artifact, &edited).unwrap();
@@ -253,8 +269,8 @@ fn an_unrelated_native_map_with_its_child_first_is_held_to_its_reference() {
         return;
     }
     let dir = linked("tap_gains.hl", "native-spine-gains");
-    for (key, name) in [("worker", "app_tag"), ("copier", "app_copy")] {
-        refused(&dir, &mutated(&dir, key, WORKER_TAG, name));
+    for (key, patterns, name) in [("worker", WORKER_TAG, "app_tag"), ("copier", COPIER_TAG, "app_copy")] {
+        refused(&dir, &mutated(&dir, key, patterns, name));
     }
 }
 
@@ -306,4 +322,52 @@ fn adjustAgain(xs: Scores) -> Results {
             );
         }
     }
+}
+
+/// A worker that carries a control word and a forwarded word, entered by
+/// the member with its initial words: each phase of the linked worker is
+/// held to the source's step, and the member to the reference.
+#[test]
+fn a_linked_native_worker_with_words_is_held_to_its_reference_on_every_input() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = linked_as("roster.hl", "native-spine-roster", "initialized-recursive-image");
+    let m = manifest(&dir);
+    assert_eq!(m["artifact"]["bindings"][0]["initial_words"], serde_json::json!([4, 0]));
+    // The next seat the worker passes, 8, as 9; and the copier's tag.
+    let seat: &[(&[u8], &[u8])] = if ARM {
+        // MOV W2,#8 as #9.
+        &[(&[0x02, 0x01, 0x80, 0x52], &[0x22, 0x01, 0x80, 0x52])]
+    } else {
+        // MOV EDX,8 as 9.
+        &[(&[0xba, 0x08, 0x00, 0x00, 0x00], &[0xba, 0x09, 0x00, 0x00, 0x00])]
+    };
+    for (key, patterns, name) in [("worker", seat, "app_seat"), ("copier", COPIER_TAG, "app_copy")] {
+        refused(&dir, &mutated(&dir, key, patterns, name));
+    }
+    // Initial words the member does not pass.
+    let mut altered = m.clone();
+    altered["artifact"]["bindings"][0]["initial_words"] = serde_json::json!([8, 0]);
+    audit_results(&dir, "app", &altered, "wrong_initial", Some("native recursive image evidence mismatch"));
+}
+
+/// An unrelated worker with words: two phases, and a word written from a
+/// carried register and the input's word.
+#[test]
+fn an_unrelated_native_worker_with_words_is_held_to_its_reference() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = linked_as("paired_readings.hl", "native-spine-pairs", "initialized-recursive-image");
+    assert_eq!(manifest(&dir)["artifact"]["bindings"][0]["initial_words"], serde_json::json!([1, 0]));
+    // The phase the worker passes after the first of a pair, 2, as 3.
+    let phase: &[(&[u8], &[u8])] = if ARM {
+        // MOV W2,#2 as #3.
+        &[(&[0x42, 0x00, 0x80, 0x52], &[0x62, 0x00, 0x80, 0x52])]
+    } else {
+        // MOV EDX,2 as 3.
+        &[(&[0xba, 0x02, 0x00, 0x00, 0x00], &[0xba, 0x03, 0x00, 0x00, 0x00])]
+    };
+    refused(&dir, &mutated(&dir, "worker", phase, "app_phase"));
 }
