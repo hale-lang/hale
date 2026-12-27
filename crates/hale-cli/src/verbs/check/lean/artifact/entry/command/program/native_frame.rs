@@ -348,7 +348,7 @@ theorem {theorem} : HaleNative.Frame.agrees frame_{n}_linked frame_{n}_defs
             let mut open = BTreeSet::new();
             remaining(program, &defs, v, &mut open);
             rows.push(json!({
-                "claim": n,
+                "ordinal": n,
                 "function": i,
                 "name": name,
                 "symbol": r.symbol,

@@ -786,6 +786,33 @@ fn inventory_with_origins<'a>(
                 claim["partial_group"] = group.clone();
             }
         }
+        // A native caller reduces a member to its callees. The claim's
+        // linked verdict does not follow from it; its theorems are replayed.
+        if a.get("callers").is_some() {
+            for caller in rows(a, "callers")? {
+                let id = ordinal(caller)?;
+                let claim = claims
+                    .get_mut(&id)
+                    .filter(|r| r["model"].is_string())
+                    .ok_or_else(|| format!("native caller without a model theorem for {id}"))?;
+                for key in ["theorem", "source"] {
+                    if !roots.insert(origins.read(caller, key)?) {
+                        return Err(format!("duplicate native caller theorem for {id}"));
+                    }
+                }
+                for d in rows(caller, "defs")? {
+                    roots.insert(origins.read(d, "theorem")?);
+                }
+                claim
+                    .as_object_mut()
+                    .unwrap()
+                    .entry("native_callers")
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut()
+                    .unwrap()
+                    .push(caller.clone());
+            }
+        }
         if let Some(command) = a.get("command") {
             roots.insert(origins.read(command, "theorem")?);
             for key in ["prints", "input_frame", "calls"] {

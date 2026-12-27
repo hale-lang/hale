@@ -149,7 +149,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
     let mut out = String::new();
     let mut claims = BTreeMap::new();
     for row in &rows {
-        let (n, i) = (nat(row, "claim")?, nat(row, "function")?);
+        let (n, i) = (nat(row, "ordinal")?, nat(row, "function")?);
         let theorem = format!("frame_{n}_{i}");
         let source_name = format!("frame_{n}_source_{i}");
         let address = nat(field(row, "routine")?, "address")?;
