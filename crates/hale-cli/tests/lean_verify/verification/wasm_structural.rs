@@ -10,6 +10,8 @@ mod comparison;
 mod frames;
 #[path = "wasm_structural/passes.rs"]
 mod passes;
+#[path = "wasm_structural/history.rs"]
+mod history;
 
 fn available() -> bool {
     // Match the compiler's lookup on distributions with only lld-18.
@@ -2118,11 +2120,23 @@ fn partially_inlined_updates_keep_the_copy_and_named_call_separate() {
     .unwrap();
     // Echo retains the update call, but Record copies a newly
     // constructed row inline. A named helper proof cannot cover both.
-    observed_command(&dir, 752, 4, &[0, 1, 2, 3, 6, 7, 8, 9, 10], &[4, 5]);
+    // streamRingInv now covers the retained worker for any prior log.
+    // Only ringBridge and quotaLaw enter it with an empty log.
+    observed_command(&dir, 752, 4, &[0, 1, 2, 6, 7, 8, 9, 10], &[3, 4, 5]);
     let m = manifest(&dir);
     let report: serde_json::Value =
         serde_json::from_slice(&fs::read(dir.join("graph/coverage.json")).unwrap()).unwrap();
     for b in m["artifact"]["bindings"].as_array().unwrap() {
+        if b["ordinal"] == 3 {
+            assert_eq!(b["structural_member"], b["structural_worker"]);
+            assert_eq!(b["state"]["argument"], 2);
+            assert!(b["state"].get("empty").is_none());
+            assert_eq!(b["capacity"], "c_3_capacity");
+        } else {
+            assert_ne!(b["structural_member"], b["structural_worker"]);
+            assert_eq!(b["state"]["empty"], 0);
+            assert!(b["state"].get("argument").is_none());
+        }
         let update = b["state"]["update"].as_str().unwrap();
         let uses = |tag| {
             let arm = format!("LinkedMap{}_{}.branch{tag}", b["ordinal"], b["function"]);

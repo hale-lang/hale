@@ -46,7 +46,7 @@ def evalStream (xs : List W) : StreamPlan → Option (List (StreamCall W) × Act
 private structure StreamCode where
   code : Code
   query : Nat
-  update : Nat
+  update : Option Nat
   word : Option Nat
   historyCopy : Option (Nat × Layout)
 
@@ -81,7 +81,7 @@ private def helper (c : StreamCode) (s : StreamFrame) (f : Int) (args : List Ter
     let xs ← rest.mapM (scalar t)
     return (some (.scalar (.arg (t.args.length-1))),
       {s with hasWord := true, events := .word xs :: s.events})
-  if f == c.update then
+  if c.update.any (fun i => f == i) then
     guard s.updated.isNone
     let v::h::ws := rest | none
     let some .held := t.get h | none
@@ -100,7 +100,7 @@ private def streamStep (c : StreamCode) (tag : Nat) (fs : List Bool) (s : Stream
     (e : Event) : Option (Option Cell × StreamFrame) := do
   let t := s.frame
   if let .call f args [] := e then
-    if f == c.query || f == c.update || c.isWord f || f == c.code.self then
+    if f == c.query || c.update.any (fun i => f == i) || c.isWord f || f == c.code.self then
       return ← helper c s f args
     -- An inlined constructor calls the history copier itself. Check
     -- the stored head and old link before retiring the writable blocks.
@@ -166,8 +166,8 @@ private def streamWalk (c : StreamCode) (tag : Nat) (fs : List Bool) :
       else .fork t (streamWalk c tag fs y s) (streamWalk c tag fs n s)
   | _,_ => .reject
 
--- The history pointer follows the first word register in the ABI. A
--- pointer-only field can be ignored by a terminal arm, never traversed.
+-- The history pointer follows the first word register in the ABI.
+-- Slot zero is reserved even for constructors without an input word.
 def readStream (b : Bytes) (s : Stream) (tag : Nat) : Option StreamPlan := do
   let e := s.worker
   let n := e.forwarded
@@ -179,7 +179,12 @@ def readStream (b : Bytes) (s : Stream) (tag : Nat) : Option StreamPlan := do
   let f ← privateIndex b e.name
   let g ← privateIndex b e.copier
   let q ← privateIndex b s.query.name
-  let u ← privateIndex b s.update
+  -- An inline-only prepend has no target of its own. Resolve the
+  -- history copier under this worker and require the stored row.
+  let u ← if s.update.isEmpty then do
+    guard (k == 0 && s.history.name == e.name)
+    pure none
+  else do pure (some (← privateIndex b s.update))
   -- An absent word helper has no target index. It cannot authorize a
   -- call, even if the module happens to contain an unnamed function.
   let w ← if s.word.name.isEmpty then do
@@ -191,19 +196,21 @@ def readStream (b : Bytes) (s : Stream) (tag : Nat) : Option StreamPlan := do
     pure (some i)
   let rt ← Trace.roles b
   let historyCopy ← if k == 0 then do
-    guard (s.update == s.history.name && s.history.input == s.history.output)
+    guard ((u.isNone || s.update == s.history.name) && s.history.input == s.history.output)
     let i ← privateIndex b s.history.copier
     -- A shared output copier cannot distinguish the two destinations.
     if i == g then pure none else do
       let _ ← entryBody m i [96,2,127,127,1,127]
       pure (some (i,s.history.output))
   else pure none
-  let ids := [f,g,q,u] ++ w.toList ++ (historyCopy.map Prod.fst).toList
+  guard (u.isSome || historyCopy.isSome)
+  let ids := [f,g,q] ++ u.toList ++ w.toList ++ (historyCopy.map Prod.fst).toList
   guard (ids.eraseDups.length == ids.length && ids.all fun i => (rt.lookup (i : Int)).isNone)
   let _ ← entryBody m f ([96,3+n,127,127,126,127] ++ List.replicate (n-1) 126 ++ [1,127])
   let _ ← entryBody m g [96,2,127,127,1,127]
   let _ ← entryBody m q ([96,2+s.query.arity,127,127] ++ List.replicate s.query.arity 126 ++ [1,126])
-  let _ ← entryBody m u ([96,3+k,127,126,127] ++ List.replicate k 126 ++ [1,127])
+  if let some i := u then
+    let _ ← entryBody m i ([96,3+k,127,126,127] ++ List.replicate k 126 ++ [1,127])
   let create := rt.findSome? fun (i,r) => match r with
     | .create => some i.toNat
     | _ => none
@@ -239,9 +246,9 @@ inductive Calls (b : Bytes) (s : Stream) (state : Image) (readValue wordValue : 
     Calls b s state readValue wordValue rest next →
     Calls b s state readValue wordValue (.word args :: rest) next
 
--- Only a word followed by a child can recurse. A terminal constructor
--- can have an unused child of a different family. No proof about that
--- child's contents is required or inferred.
+-- A unary step has a child at offset 4, a payload step at offset 12.
+-- Both require a derivation on that exact child. Terminal arms may
+-- ignore a child from another family without traversing it.
 inductive Streams (b : Bytes) (s : Stream) : Image → Image → List W → Image → Prop where
   | stop {r : Row} {child state} {regs : List W} {readValue wordValue events row out} :
     Fits s.worker .worker r → regs.length = s.worker.forwarded →
@@ -253,7 +260,7 @@ inductive Streams (b : Bytes) (s : Stream) : Image → Image → List W → Imag
     Streams b s (r.image child) state regs out
   | emit {r : Row} {child state} {regs : List W} {readValue wordValue events more row next tail out} :
     Fits s.worker .worker r → regs.length = s.worker.forwarded →
-    r.fields.map Option.isNone = [false,true] →
+    (r.fields.map Option.isNone == [false,true] || r.fields == [none]) = true →
     evalStream ((r.words.headD 0 :: regs) ++ [readValue,wordValue]) (streamPlan b s r.tag) =
       some (events,.resume more (some row)) →
     Calls b s state readValue wordValue events (some next) →
