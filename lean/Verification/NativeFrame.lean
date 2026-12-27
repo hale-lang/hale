@@ -62,8 +62,10 @@ structure Callee where
   deriving DecidableEq, Repr
 
 /-- What the linked file names: services, routines and copiers, by
-    address. -/
+    address, and the registers arguments arrive in, in order (then the
+    stack's words). The first is the caller's arena. -/
 structure Linked where
+  order : List Nat
   services : List (Int × Service)
   routines : List (Int × Callee)
   copies : List Int
@@ -100,12 +102,20 @@ def State.written (s : State) (b off bytes : Nat) : Option Term :=
   | [w] => if w.2.2.1 == bytes then some w.2.2.2 else none
   | _ => none
 
+/-- The caller's arena, as a word. -/
+def Linked.arena (l : Linked) : Term := .arg (l.order.headD 0)
+
+/-- The source parameter a register at entry holds. The arena is none. -/
+def Linked.param (l : Linked) (r : Nat) : Option Nat :=
+  match l.order.idxOf? r with
+  | some (i+1) => some i
+  | _ => none
+
 /-- A word as a source term. The arena is no value. A block is a value
     only as a constructor: an eight-byte cell holding the address of a
     block with a tag and every field written, and nothing else. -/
-def State.value (s : State) : Nat → Term → Option Val
-  | _, .arg 0 => none
-  | _, .arg (i+1) => some (.param i)
+def State.value (l : Linked) (s : State) : Nat → Term → Option Val
+  | _, .arg r => (l.param r).map .param
   | _, .lit n => some (.word n)
   | 0, _ => none
   | fuel+1, .result k => match s.slots.lookup k with
@@ -120,7 +130,7 @@ def State.value (s : State) : Nat → Term → Option Val
       guard ((s.writes.filter (·.1 == k)).length == 1)
       let .lit tag ← s.written n 0 4 | none
       let vs ← (List.range fields).mapM fun j => do
-        s.value fuel (← s.written n (4 + 8*j) 8)
+        s.value l fuel (← s.written n (4 + 8*j) 8)
       return .ctor tag vs
     | _ => none
   | _, _ => none
@@ -152,10 +162,10 @@ def step (l : Linked) (s : State) : Event → Option State
   | .call t args _ =>
     match l.services.lookup t with
     | some .create => do
-      guard (args.head? == some (.arg 0))
+      guard (args.head? == some l.arena)
       return {s.put .region with scopes := s.site :: s.scopes}
     | some .caller => do
-      guard (args.head? == some (.arg 0))
+      guard (args.head? == some l.arena)
       return s.put .done
     | some .release => do
       let r :: rest := s.scopes | none
@@ -163,18 +173,20 @@ def step (l : Linked) (s : State) : Event → Option State
       return {s.put .done with scopes := rest}
     | some .alloc => do
       -- Allocations are in the caller's arena.
-      let .arg 0 :: .lit n :: _ := args | none
+      let a :: .lit n :: _ := args | none
+      guard (a == l.arena)
       return s.put (.block n)
     | none =>
       if l.copies.contains t then do
         -- A copy into the caller's arena is the image it copies.
-        let x :: .arg 0 :: _ := args | none
-        return s.put (.val (← s.value 64 x))
+        let x :: a :: _ := args | none
+        guard (a == l.arena)
+        return s.put (.val (← s.value l 64 x))
       else do
         let c ← l.routines.lookup t
-        let .arg 0 :: rest := args | none
-        guard (rest.length ≥ c.arity)
-        let vs ← (rest.take c.arity).mapM (s.value 64)
+        let a :: rest := args | none
+        guard (a == l.arena && rest.length ≥ c.arity)
+        let vs ← (rest.take c.arity).mapM (s.value l 64)
         return s.put (.val (.app c.fn vs))
 
 /-- The source term a caller returns, with every subregion closed. -/
@@ -183,7 +195,7 @@ def run (l : Linked) : Nat → State → Tree → Option Val
   | fuel+1, s, .step e rest => do run l fuel (← step l s e) rest
   | _, s, .ret v => do
     guard s.scopes.isEmpty
-    s.value 64 v
+    s.value l 64 v
   | _, _, _ => none
 
 def evaluate (l : Linked) (t : Tree) : Option Val := run l 4096 {} t
