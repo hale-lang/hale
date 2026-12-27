@@ -1,5 +1,7 @@
 //! A framed telemetry packet uses two nibbles per sample. Keep the
 //! actual stream worker and the outer law in different projections.
+#[path = "frames/preparation.rs"]
+mod preparation;
 use super::*;
 
 pub(super) fn checks(site: &serde_json::Value, expected: &[u64]) {
