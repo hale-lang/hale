@@ -461,9 +461,18 @@ private def follow (c : Code) (tag : Nat) (fields : List Bool) : Tree → Frame 
 def Entry.params (e : Entry) : List Nat :=
   if e.arm then [0,1,2,3,4,5] else [7,6,2,1,8,9]
 
+/-- The routines the worker and its copier call: the runtime's, the
+    worker itself and the copier. Each takes its arguments in registers
+    and leaves the caller's frame as it was, unless an address in the
+    frame reaches it, so a word spilled to the frame across a call is
+    still there after it. That is the calling convention, taken on trust
+    with the rest of this reading. -/
+def Entry.quiet (e : Entry) : List Int :=
+  e.roles.alloc ++ [e.roles.create, e.roles.set, e.roles.release, e.worker, e.copier]
+
 /-- The tree of the code at `base` on the entry's target. -/
 def Entry.tree (e : Entry) (base : Nat) (code : List Nat) : Tree :=
-  if e.arm then followARM base [] [] code else followSysV base [] [] code
+  if e.arm then followARM base [] e.quiet code else followSysV base [] e.quiet code
 
 /-- The plan of the worker (or of the copier) on an input node with
     `tag`: what it writes for that node, as words of the node's fields. -/
