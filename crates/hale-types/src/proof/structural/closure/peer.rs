@@ -110,6 +110,21 @@ pub(super) fn guarded_pair(ir: &Program, f: usize, g: usize) -> bool {
         && sites(ir, f, g).is_some()
 }
 
+// Independent orders are topological in one immutable program.
+// Never use a partially visited root or skip a failed projection.
+fn include_root(ir: &Program, root: usize, order: &mut Vec<usize>) -> Option<()> {
+    if !order.contains(&root) {
+        let mut own = Vec::new();
+        visit(ir, root, &mut own, &mut BTreeSet::new()).ok()?;
+        for i in own {
+            if !order.contains(&i) {
+                order.push(i);
+            }
+        }
+    }
+    Some(())
+}
+
 impl<'a> Plan<'a> {
     // Normal discovery consults only this plan. During the overflow
     // fallback an exact callee gets its own ordinary discovery pass.
@@ -172,10 +187,37 @@ impl<'a> Plan<'a> {
         Ok(Some(proof))
     }
 
+    // The operands of a forwarding comparison can fit individually
+    // while their union does not. Only substitute checked equations at
+    // the actual call sites. Never resume ordinary discovery on this
+    // larger order or admit an opaque or unchecked function.
+    pub(in crate::proof::structural) fn forwarding(
+        &self,
+        batch: &Evaluation<'a, '_>,
+        target: usize,
+        spec: usize,
+        order: &mut Vec<usize>,
+    ) -> Option<Derivation> {
+        let ir = self.selection.ir;
+        if ![target, spec]
+            .iter()
+            .all(|&i| matches!(ir.functions[i].equations, Ok(Equations::Return(Apply(..)))))
+        {
+            return None;
+        }
+        include_root(ir, target, order)?;
+        let mut work = PeerSearch {
+            fallback: true,
+            ..PeerSearch::default()
+        };
+        self.via_peer(target, spec, order, &mut work, Some(batch), true)
+            .ok()?
+    }
+
     // A private helper can be absent from the reference altogether.
     // Given two declared comparisons f = h and h = g, independently
     // reconstruct both on the entire input tuple. The middle function is
-    // only a hint. Neither lookup calls this transitive fallback again.
+    // only a hint. Neither leg may choose another middle at this level.
     pub(super) fn through_declared(
         &self,
         batch: &Evaluation<'a, '_>,
@@ -192,21 +234,29 @@ impl<'a> Plan<'a> {
         };
         let choices = self.matching(batch, |a, b| a == target && b != target && b != spec);
         let arity = self.selection.ir.functions[target].inputs.len();
-        let step = |entry, reference, proof| Rewrite {
+        let step = |entry, reference, reverse, proof| Rewrite {
             entry,
             reference,
-            reverse: false,
+            reverse,
             context: Slot(arity),
             args: (0..arity).map(Slot).collect(),
             proof: RewriteProof::Universal(proof),
         };
         for &(_, middle) in choices.iter().take(MAX_PAIRS) {
-            if self
-                .matching(batch, |a, b| (a, b) == (middle, spec))
-                .is_empty()
-            {
+            // Equality to an explicit common result is usable only after
+            // proving both complete comparisons over the same input tuple.
+            let edges = self.matching(batch, |a, b| {
+                (a, b) == (middle, spec) || (expansions.fallback && (a, b) == (spec, middle))
+            });
+            let reverse = !edges.contains(&(middle, spec));
+            if reverse && !edges.contains(&(spec, middle)) {
                 continue;
             }
+            let (right, end) = if reverse {
+                (spec, middle)
+            } else {
+                (middle, spec)
+            };
             let mut deps = order.clone();
             let mut checked = |result: Result<Option<Derivation>, ProofBudget>| {
                 result.unwrap_or_else(|budget| {
@@ -214,24 +264,44 @@ impl<'a> Plan<'a> {
                     None
                 })
             };
-            let Some(first) = checked(self.lookup(local, target, middle, &mut deps, expansions))
-            else {
-                continue;
-            };
-            let second =
-                checked(self.lookup(local, middle, spec, &mut deps, expansions)).or_else(|| {
+            let mut link = |f, g, descend: bool| {
+                checked(self.lookup(local, f, g, &mut deps, expansions)).or_else(|| {
+                    if !descend {
+                        return None;
+                    }
                     if let Err(budget) = expansions.charge() {
                         return checked(Err(budget));
                     }
-                    checked(self.via_peer(middle, spec, &mut deps, expansions, local, false))
-                });
-            let Some(second) = second else { continue };
+                    // A common reference may require an intermediate
+                    // equality inside a proper callee of the left side.
+                    // Never choose another middle at the same level.
+                    let nested = reverse && f == target;
+                    checked(self.via_peer(f, g, &mut deps, expansions, local, nested))
+                })
+            };
+            let Some(first) = link(target, middle, reverse) else {
+                continue;
+            };
+            let Some(second) = link(right, end, true) else {
+                continue;
+            };
             let proof = Derivation::Rewrite {
-                steps: vec![step(target, middle, first), step(middle, spec, second)],
+                steps: vec![
+                    step(target, middle, false, first),
+                    step(right, end, reverse, second),
+                ],
                 through_cases: false,
             };
             let used = 1 + proof.extra_inductions();
             if used > MAX_USES {
+                if expansions.fallback {
+                    if let Some(shorter) = reduce::rewrite::compose_at(arity, proof)
+                        .filter(|p| 1 + p.extra_inductions() <= MAX_USES)
+                    {
+                        *order = deps;
+                        return Ok(Some(shorter));
+                    }
+                }
                 exhausted.get_or_insert_with(|| limit("closure_replay_uses", MAX_USES, used));
                 continue;
             }
@@ -300,7 +370,15 @@ impl<'a> Plan<'a> {
                 oriented.push((site, reverse));
             }
             let mut deps = order.clone();
-            if visit(ir, peer, &mut deps, &mut BTreeSet::new()).is_err() {
+            // Only the opt-in substitution pass has independent
+            // boundaries. A nested call may refer to a peer that the
+            // enclosing caller never reaches. Project it in full before
+            // using any of its sites, even if it is itself the reference.
+            if expansions.fallback && local.is_some() {
+                if include_root(ir, peer, &mut deps).is_none() {
+                    continue;
+                }
+            } else if visit(ir, peer, &mut deps, &mut BTreeSet::new()).is_err() {
                 continue;
             }
             // Keep a failed alternative's diagnostic, never its proof
@@ -330,10 +408,8 @@ impl<'a> Plan<'a> {
                             return available(Err(budget));
                         }
                         // A comparison of the actual producer can
-                        // itself need a third implementation. Descend
-                        // only at this strict call site. Once a middle
-                        // function is selected neither leg can pick
-                        // another one, even under a further call.
+                        // itself need a third implementation. Only the
+                        // strict call site can start a new comparison.
                         if let Some(batch) = local.filter(|_| allow_intermediate) {
                             available(self.through_declared(
                                 batch,

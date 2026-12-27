@@ -1034,6 +1034,12 @@ pub(super) fn try_refinement<'a>(
             };
             ids.insert(id);
         }
+        let single = ids.len() == 1;
+        let plan = || {
+            batch.reuse.plan.get_or_init(|| {
+                closure::Plan::new(ir, &hints(model, table, ir, true, |_, _, _| true))
+            }).as_ref()
+        };
         for id in ids {
             let f = key(id).ok_or_else(|| Missing("unresolved inductive implementation".into()))?;
             let imp = &ir.functions[f];
@@ -1043,7 +1049,23 @@ pub(super) fn try_refinement<'a>(
                     imp.name, decl.name
                 )));
             }
-            visit(ir, f, &mut proof.order, &mut active)?;
+            let start = proof.order.len();
+            if let Err(reason) = visit(ir, f, &mut proof.order, &mut active) {
+                // Keep the ordinary refusal unless both roots fit
+                // separately and we can prove a call-site substitution.
+                let overflow = matches!(&reason, Refusal::Open(d)
+                    if d.budgets.iter().any(|b| b.name == "structural_dependency_count"));
+                if batch.search && single && overflow {
+                    proof.order.truncate(start);
+                    if let Some(d) =
+                        plan().and_then(|p| p.forwarding(batch, f, spec, &mut proof.order))
+                    {
+                        proof.entries.push((id, f, d));
+                        continue;
+                    }
+                }
+                return Err(reason);
+            }
             let mut exhausted = None;
             let lemma = reduce::discover_with_search(ir, f, spec, &mut proof.order, batch.search)
                 .or_else(|why| {
@@ -1056,10 +1078,7 @@ pub(super) fn try_refinement<'a>(
                             if !batch.search {
                                 return None;
                             }
-                            let plan = batch.reuse.plan.get_or_init(|| {
-                                closure::Plan::new(ir, &hints(model, table, ir, true, |_, _, _| true))
-                            });
-                            plan.as_ref()?.prove(batch, f, spec, &mut proof.order, &mut exhausted)
+                            plan()?.prove(batch, f, spec, &mut proof.order, &mut exhausted)
                         })
                         .ok_or(why)
                 })

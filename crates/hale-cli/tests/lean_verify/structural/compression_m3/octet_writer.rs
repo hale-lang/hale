@@ -347,3 +347,170 @@ fn main() {{}}
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+// The caller adds a shared tax to two independently computed schedules.
+// Each side and the rate comparison fit separately. Their union exceeds
+// a single traversal even though they have identical shared operands.
+fn invoices() -> String {
+    use std::fmt::Write;
+    let mut s = String::from(
+        r#"type Log { row: Entry = Entry::End; }
+type Entry = enum { End, Charge(Int, Log) };
+fn post(x: Int, xs: Log) -> Log { return Log { row: Entry::Charge(x, xs) }; }
+"#,
+    );
+    for (name, count) in [("fees", 48), ("payout", 48), ("tax", 104)] {
+        for i in 0..count {
+            write!(s, "fn {name}{i}(x: Int) -> Int {{ return x * {}", i + 1).unwrap();
+            for child in [2 * i + 1, 2 * i + 2] {
+                if child < count {
+                    write!(s, " + {name}{child}(x)").unwrap();
+                }
+            }
+            s.push_str("; }\n");
+        }
+    }
+    s.push_str(
+        r#"fn computed(xs: Log, n: Int) -> Log { return post(fees0(n), xs); }
+fn due(xs: Log, n: Int) -> Log { return post(payout0(n), xs); }
+fn record(xs: Log, n: Int) -> Log { return post(tax0(n), computed(xs, n)); }
+fn stated(xs: Log, n: Int) -> Log { return post(tax0(n), due(xs, n)); }
+group bills = { record };
+group charges = { computed };
+claims {
+    invoices: require refines(all bills, stated);
+    detail: require refines(all charges, due);
+}
+"#,
+    );
+    s.push_str("fn main() {}\n");
+    s
+}
+
+#[test]
+fn separate_schedules_require_the_original_arguments_and_independent_proofs() {
+    let dir = scratch("m3-billing-closure");
+    let src = invoices();
+    let original = project(&dir, &src, false, 2, &[1]);
+    assert_eq!(original["not_emitted"][0]["verdict"], "uncertified");
+    for input in [src.clone(), reverse_laws(&src)] {
+        let proof = check(&dir, &input);
+        assert!(proof.contains("exact (congrArg (fun x2 :"));
+        audit_clean(&dir, "pkg", "audit", 2);
+    }
+    for bad in [
+        src.replace("computed(xs, n)", "computed(xs, n + 1)"),
+        src.replace("tax0(n), computed", "tax0(n + 1), computed"),
+        // Adding the separate pay schedule on both sides overflows
+        // the caller alone, even with identical surrounding operands.
+        src.replace("post(tax0(n),", "post(tax0(n) + payout0(n),"),
+    ] {
+        assert_ne!(bad, src);
+        let m = project(&dir, &bad, true, 2, &[1]);
+        assert_eq!(m["not_emitted"][0]["name"], "invoices");
+    }
+    let double = src.replace("fees0(n), xs", "fees0(n) + payout0(n), xs");
+    let m = project(&dir, &double, true, 2, &[]);
+    assert_eq!(m["not_emitted"][1]["verdict"], "violated");
+    let missing = src.replace("detail: require refines(all charges, due);", "");
+    project(&dir, &missing, true, 1, &[]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_common_ledger_requires_both_equations_at_the_same_arguments() {
+    let dir = scratch("m3-shared-rate");
+    // Use the same public calculation for both implementations. One
+    // side substitutes in the guard as well as in the two charge sites.
+    let base = super::monthly_billing();
+    let (left, monthly) = base.split_once("fn month(").unwrap();
+    let right = monthly
+        .replace("cost(t, key) == fee", "quote(t, key) == fee")
+        .replace("group reports = { month };", "group reports = { ledger };")
+        .replace(
+            "group estimates = { estimate };",
+            "group estimates = { charge };",
+        )
+        .replace("all reports, ledger", "all reports, month")
+        .replace("all estimates, charge", "all estimates, estimate");
+    let src = format!("{left}fn month({right}");
+    for input in [src.clone(), reverse_laws(&src)] {
+        let proof = check(&dir, &input);
+        assert!(proof.contains("Eq.symm"));
+        audit_clean(&dir, "pkg", "audit", 7);
+    }
+    let missing = src.replace("months: require refines(all reports, month);", "");
+    let m = project(&dir, &missing, true, 6, &[0, 1, 3, 4, 5]);
+    assert_eq!(m["not_emitted"][0]["name"], "batch");
+    let changed = src.replace("charge(t, zone)", "charge(t, key)");
+    let m = project(&dir, &changed, true, 7, &[0, 2, 4, 5, 6]);
+    for row in m["not_emitted"].as_array().unwrap() {
+        assert_eq!(row["verdict"], "violated");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn packed_stream(dir: &Path) -> String {
+    super::mixed_decoder(dir);
+    fs::write(
+        dir.join("unaligned_widths.hl"),
+        super::unaligned_widths(dir),
+    )
+    .unwrap();
+    fs::write(dir.join("octet_writer.hl"), source(dir)).unwrap();
+    let base = repo().join("tests/lean/verification");
+    for module in [
+        "unaligned_decoder.hl",
+        "packed_matches.hl",
+        "overlap_codec.hl",
+    ] {
+        fs::copy(base.join(module), dir.join(module)).unwrap();
+    }
+    fs::read_to_string(base.join("packed_stream.hl")).unwrap()
+}
+
+#[test]
+fn unaligned_reader_composes_both_packed_writers_in_the_same_model() {
+    let dir = scratch("m3-joint-reader");
+    let src = packed_stream(&dir);
+    let m = project(&dir, &src, true, 126, &(0..126).collect::<Vec<_>>());
+    for (i, name) in [
+        (1, "onlineAgreement"),
+        (7, "readerStep"),
+        (8, "writerStep"),
+        (10, "streaming"),
+        (11, "result"),
+        (13, "frameStreaming"),
+        (14, "frameResult"),
+    ] {
+        assert_eq!(m["theorems"][i]["name"], name);
+    }
+    let result = m["structural_projections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["ordinal"] == 11)
+        .unwrap();
+    assert!(result["functions"].as_array().unwrap().len() > 192);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_extra_byte_of_room_loses_only_the_five_dependent_comparisons() {
+    let dir = scratch("m3-joint-reader-room");
+    let src = packed_stream(&dir);
+    let changed = src.replace("unaligned(encoded(xs), n)", "unaligned(encoded(xs), n + 1)");
+    assert_ne!(src, changed);
+    let kept = (0..7).chain(12..126).collect::<Vec<_>>();
+    let m = project(&dir, &changed, true, 126, &kept);
+    for (row, name) in m["not_emitted"].as_array().unwrap().iter().zip([
+        "readerStep",
+        "writerStep",
+        "unchanged",
+        "streaming",
+        "result",
+    ]) {
+        assert_eq!(row["name"], name);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

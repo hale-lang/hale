@@ -3834,8 +3834,8 @@ obligations.
 The search budget limits expressions and candidate lemmas, never the trees
 quantified over by an accepted law. Two unequal evaluations on a closed
 tree refute the claim. Lack of a lemma or unsupported code leaves it open.
-Discovery visits at most 192 distinct definitions per comparison
-and at most 64 active dependencies along one path. Reusing a callee
+Each traversal visits at most 192 distinct definitions with at most
+64 active dependencies along one path. Reusing a callee
 does not count it a second time. See [dynamic DEFLATE block evidence](dynamic-deflate.md)
 for a parser, dictionary builder and bounded decoder checked together.
 
@@ -4733,12 +4733,33 @@ A declared comparison with a third implementation can connect two
 readers that use different private helpers. To prove `f(xs, n) = g(xs, n)`
 through `h`, the compiler reconstructs both `f = h` and `h = g` for the
 entire input tuple. A caller can use this argument at the particular
-operands of a nested call. Once a middle implementation is chosen,
-neither leg can invoke this extra transitivity step. Both proofs share
-the 64-lookup allowance with the callee search, and every use still
-counts toward the replay limit. A repeated isolated lookup on this
+operands of a nested call. The last opt-in pass can also reconstruct
+`f = h` and `g = h` and use symmetry for the second equality. Both are
+universal equations for the complete result. Proving selected predicates
+about `f` and `g` does not suffice. Neither leg can pick a new middle
+at the same level. On the first leg of a comparison with a common
+reference, a strict callee can itself use an intermediate equality.
+Both proofs share the 64-lookup allowance with the callee search,
+and every use still counts toward the replay limit. A repeated isolated lookup on this
 model can return a cached failure with its original diagnostic. Each
 lookup still consumes budget.
+
+For a single implementation forwarding a call to another function,
+the two bodies together can exceed 192 definitions. When both bodies
+are applications, the opt-in pass can visit each root independently
+and attempt only the call substitutions described above. Each
+traversal checks every dependency of its root, including both arms
+of every conditional. New intermediate functions must pass the same
+checks. Only complete orders are combined. If a root exceeds a limit
+or there is no substitution proof, the original refusal stands.
+
+In `packed_stream.hl`, `onlineAgreement` compares the unaligned and
+single-pass readers through the scalar reader on arbitrary input,
+including malformed frames. The `streaming` claim also changes the
+writer. Both writer outputs must be equal at the original arguments.
+The `result` claim specifies the emitted prefix and termination for
+every finite input to the coalescer and every room word. Separate
+claims start from an arbitrary stream of supported match batches.
 
 When a caller proof exceeds 64 uses, the compiler can substitute
 its actual operands into an unconditional chain of equalities. It
