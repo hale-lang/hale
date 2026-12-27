@@ -68,6 +68,17 @@ impl<'a> Roots<'a> {
                         }
                         source["prepared"]["delivery"] = serde_json::json!(delivery);
                         self.0.insert(delivery);
+                        if let Some(stage) = prepared.get("stage") {
+                            let through = super::theorem(stage, "theorem")?;
+                            if through != format!("{root}_through") || !roots.insert(through) {
+                                return Err(format!("invalid retained pass for {root}"));
+                            }
+                            self.0.insert(through);
+                            source["prepared"]["stage"] = serde_json::json!({
+                                "theorem":through,"worker":stage["worker"],"symbol":stage["symbol"],
+                                "forwarded_words":stage["forwarded_words"],
+                                "requires":["live_immutable_reader_result"]});
+                        }
                     }
                 }
                 if path.len() > 16

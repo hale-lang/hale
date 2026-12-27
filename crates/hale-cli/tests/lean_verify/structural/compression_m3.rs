@@ -3548,6 +3548,17 @@ fn mixed_blocks(dir: &Path) -> String {
 fn mixed_blocks_replay_both_guarded_arms_and_their_callers() {
     let dir = scratch("m3-mixed-blocks");
     let src = mixed_blocks(&dir);
+    check(&dir, &src);
+    audit_clean(&dir, "pkg", "audit", 21);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+// Order and runtime checks consume only Hale source. Keep the full
+// generated package and dependency audit together in the replay test.
+#[test]
+fn mixed_blocks_keep_the_default_subset_and_run_with_both_arms() {
+    let dir = scratch("m3-mixed-blocks-orders");
+    let src = mixed_blocks(&dir);
     project(&dir, &src, false, 21, &[6, 8, 11, 16, 18, 19]);
     project(
         &dir,
@@ -3556,8 +3567,7 @@ fn mixed_blocks_replay_both_guarded_arms_and_their_callers() {
         21,
         &(0..21).collect::<Vec<_>>(),
     );
-    check(&dir, &src);
-    audit_clean(&dir, "pkg", "audit", 21);
+    fs::write(dir.join("main.hl"), &src).unwrap();
     let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
     assert_eq!(code, 0, "{out} {err}");
     fs::remove_dir_all(dir).unwrap();
@@ -4918,6 +4928,20 @@ fn direct_frame_and_unaligned_reader_preserve_every_imported_comparison() {
     let functions = projection["functions"].as_array().unwrap();
     assert!(functions.len() > 244);
     assert_eq!(requests.matches("def Request.r").count(), functions.len());
+    // The source's local options end with its namespace. The projection
+    // must still elaborate the conjunction over the entire family.
+    let (before, projection) = result.split_once("theorem c_2_projection : ").unwrap();
+    let (_, scope) = before.rsplit_once("end HaleIR.Equations2\n").unwrap();
+    assert!(scope.contains("set_option maxRecDepth 4096 in"));
+    assert_eq!(
+        projection
+            .lines()
+            .next()
+            .unwrap()
+            .matches("Projects source ")
+            .count(),
+        functions.len()
+    );
     if let Some(lake) = lake() {
         let declarations = format!("{types}\ninductive RequestPart0{requests}");
         fs::write(dir.join("Requests.lean"), declarations).unwrap();

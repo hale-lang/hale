@@ -164,8 +164,9 @@ fn body(
 // comparisons, so the traversal limit on a single comparison is not
 // a limit on the size of this family. Keep the same indexed requests
 // and patterns, grouping only when the flat declaration would fail.
+const TAGS: usize = 244;
+
 fn requests(out: &mut String, p: &Proof<'_>, functions: &[usize]) {
-    const TAGS: usize = 244;
     let grouped = functions.len() > TAGS;
     for (part, chunk) in functions.chunks(TAGS).enumerate() {
         let name = if grouped {
@@ -265,7 +266,15 @@ pub(super) fn emit(out: &mut String, p: &Proof<'_>, ordinal: u32, ns: &str) {
         goals = format!("(∀{vars} value, Runs source (.call (.r{i}{xs})) value ↔ Runs source (.call (.r{reference}{xs})) value) ∧ {goals}");
         proofs = format!("And.intro (fun{xs} => Projects.substitute (run_{i}{xs}).projects (run_{reference}{xs}).projects (returns_{i} {value} trivial)) ({proofs})");
     }
-    writeln!(out, "{runs}end {ns}\n{guards}open {ns} HaleIR.Structural in\ntheorem c_{ordinal}_projection : {goals} := {proofs}").unwrap();
+    // The projection collects every run in one conjunction. With a
+    // grouped family keep the source's elaboration depth in scope for
+    // this theorem too, without changing its type or the order of runs.
+    let scope = if functions.len() > TAGS {
+        "set_option maxRecDepth 4096 in\n"
+    } else {
+        ""
+    };
+    writeln!(out, "{runs}end {ns}\n{guards}{scope}open {ns} HaleIR.Structural in\ntheorem c_{ordinal}_projection : {goals} := {proofs}").unwrap();
 
     if let Some(entry) = structural_command(p) {
         command::emit(out, entry, p, ordinal, ns);

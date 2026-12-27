@@ -12,7 +12,7 @@ pub struct ReaderUse {
     pub steps: Vec<Reach>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Reach {
     Inside,
     First,
@@ -71,6 +71,27 @@ pub(super) fn strict(body: &Value, worker: usize) -> Option<(Vec<Value>, Vec<Rea
     let mut steps = vec![Reach::Inside];
     let args = replace(&mut body.clone(), worker, 0, &mut steps)?;
     Some((args, steps))
+}
+
+impl ReaderUse {
+    /// Reuse the enclosing calls, then evaluate every argument of the
+    /// consumer in its own frame. Substituted arguments can have a
+    /// different evaluation trace from the local parameter they fill.
+    pub fn consumer_steps(&self, p: &Program, member: usize, worker: usize) -> Option<Vec<Reach>> {
+        let Equations::Return(body) = p.functions[*self.path.last()?].equations.as_ref().ok()?
+        else {
+            return None;
+        };
+        let (args, tail) = strict(body, worker)?;
+        if !matches!(args.first(), Some(Apply(i, _)) if *i == member) {
+            return None;
+        }
+        let frame = self
+            .steps
+            .iter()
+            .rposition(|r| matches!(r, Reach::Inside))?;
+        Some(self.steps[..frame].iter().cloned().chain(tail).collect())
+    }
 }
 
 fn route(

@@ -6,6 +6,8 @@ use super::*;
 mod writers;
 #[path = "wasm_structural/comparison.rs"]
 mod comparison;
+#[path = "wasm_structural/passes.rs"]
+mod passes;
 
 fn available() -> bool {
     // Match the compiler's lookup on distributions with only lld-18.
@@ -455,6 +457,12 @@ fn literal_run_keeps_capacity_universal() {
         assert_eq!(b["initial_words"], serde_json::json!([0, 0]));
         assert_eq!(a["entries"][ordinal]["arity"], arity);
     }
+    assert_eq!(a["bindings"][1]["map_size"], "c_1_map_size");
+    assert_eq!(
+        a["bindings"][1]["returned_bytes"],
+        serde_json::json!({"word_fit":"c_1_word_fit", "tag":5, "tail":1})
+    );
+    assert!(a["bindings"][2].get("returned_bytes").is_none());
     assert_eq!(a["bindings"][2]["forwarded_words"], 1);
     assert_eq!(a["bindings"][2]["capacity"], "c_2_capacity");
     let b = &a["bindings"][0];
@@ -1044,7 +1052,18 @@ fn unsigned_halfword_loads_preserve_the_exact_slot_and_width() {
         assert_eq!(row["observation"], "composed-recursive-image");
         assert_eq!(row["prior"]["symbol"], "encode");
     }
+    assert!(length.get("returned_bytes").is_none());
+    assert_eq!(accepted["returned_bytes"]["word_fit"], "c_2_word_fit");
     audit_results(&dir, "app.wasm", &m, "halfwords", None);
+    let mut moved = m.clone();
+    moved["artifact"]["bindings"][2]["returned_bytes"]["tail"] = serde_json::json!(0);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &moved,
+        "wrong_tail",
+        Some("recursive image evidence"),
+    );
 
     let bytes = fs::read(dir.join("app.wasm")).unwrap();
     // The command supplies two nonnegative, 16-bit values. Loading
@@ -1337,12 +1356,8 @@ fn main() {
     rejects_returned(&dir);
 }
 
-#[test]
-fn wasm_frame_preserves_the_separate_window_law_and_module_limit() {
-    if !available() {
-        return;
-    }
-    let dir = window_modules("wasm-zlib");
+fn zlib_frame(tag: &str) -> PathBuf {
+    let dir = window_modules(tag);
     let source = fs::read_to_string(repo().join("tests/lean/verification/zlib.hl")).unwrap();
     let (definitions, _) = source.split_once("fn main()").unwrap();
     let definitions = definitions.replacen("    Octets,", "    Octets,\n    Item,", 1);
@@ -1358,6 +1373,15 @@ fn main() {{
         ),
     )
     .unwrap();
+    dir
+}
+
+#[test]
+fn wasm_frame_preserves_the_separate_window_law_and_module_limit() {
+    if !available() {
+        return;
+    }
+    let dir = zlib_frame("wasm-zlib");
     // The invalid header never reaches a copy. Expansion and the
     // window-size calculation have separate all-input bindings.
     observed_command(&dir, 2, 8, &[0, 1, 2, 3, 4, 5, 6, 8, 9, 11, 12], &[10, 7]);
@@ -1382,6 +1406,11 @@ fn main() {{
         assert_eq!(site["prepared"]["requires"], serde_json::json!(["address_and_room_fit"]));
         assert_eq!(site["prepared"]["producer"], uses[0]["prepared"]["producer"]);
         assert!(site["prepared"]["delivery"].is_string());
+        let stage = &site["prepared"]["stage"];
+        assert!(stage["symbol"].as_str().unwrap().ends_with("__inspect"));
+        assert_eq!(stage["forwarded_words"], 3);
+        assert!(stage["theorem"].as_str().unwrap().ends_with("_through"));
+        assert_eq!(stage["requires"][0], "live_immutable_reader_result");
     }
     assert!(uses.iter().any(|s| s["path"].as_array().unwrap().len() == 2));
 
@@ -1389,6 +1418,7 @@ fn main() {{
     // all of its bytes, even though the proof never reads its payload.
     let path = dir.join("app.wasm");
     let mut bytes = fs::read(&path).unwrap();
+    check_checksum_frames(&dir.join("pkg"), &bytes, &m, stream);
     let size = 65537 - bytes.len() - 4;
     assert!((16384..65536).contains(&size));
     bytes.extend([
@@ -2320,6 +2350,75 @@ fn overlapping_copies_preserve_the_previous_history_and_capacity() {
 }
 
 #[test]
+fn returned_bytes_follow_the_tail_first_log_and_preserve_the_alarm() {
+    if !available() {
+        return;
+    }
+    let dir = scratch("wasm-returned-log");
+    let src = r#"
+type Input { node: Raw = Raw::Done; }
+type Raw = enum { Done, Next(Int, Input) };
+type Log { node: Event = Event::Done; }
+type Event = enum { Done, Alarm(Int), Sample(Log, Int) };
+fn channel(xs: Input) -> Log {
+    return match xs.node {
+        Raw::Done -> Log { node: Event::Alarm(5000) },
+        Raw::Next(x, t) -> Log { node: Event::Sample(channel(t), x & 63) },
+    };
+}
+fn visible(value: Int) -> Int { return value & 63; }
+fn expected(xs: Input) -> Log {
+    return match xs.node {
+        Raw::Done -> Log { node: Event::Alarm(5000) },
+        Raw::Next(x, t) -> Log { node: Event::Sample(expected(t), visible(x)) },
+    };
+}
+fn total(xs: Log) -> Int {
+    return match xs.node {
+        Event::Done -> 0,
+        Event::Alarm(code) -> code,
+        Event::Sample(t, x) -> x + total(t),
+    };
+}
+group filters = { channel };
+claims { level: require refines(all filters, expected); }
+fn main() {
+    let xs = Input { node: Raw::Next(515, Input { node: Raw::Next(8, Input { }) }) };
+    println(total(channel(xs)));
+}
+"#;
+    // 515 has the same low six and low nine bits. Both commands
+    // include a terminal payload far outside the byte range.
+    for width in [63, 511] {
+        fs::write(
+            dir.join("main.hl"),
+            src.replace("& 63", &format!("& {width}")),
+        )
+        .unwrap();
+        build(&dir);
+        check_export(&dir, "5011\n0\n");
+        let (code, out, err) = verify(&dir);
+        assert_eq!(code, 0, "{out} {err}");
+        let m = manifest(&dir);
+        let b = &m["artifact"]["bindings"][0];
+        assert_eq!(b["map_size"], "c_0_map_size");
+        if width == 63 {
+            assert_eq!(
+                b["returned_bytes"],
+                serde_json::json!({
+                    "tag":2, "tail":0, "word_fit":"c_0_word_fit"
+                })
+            );
+        } else {
+            assert!(b.get("returned_bytes").is_none());
+            assert!(m["structural_projections"][0].get("word_fit").is_none());
+        }
+        audit_results(&dir, "app.wasm", &m, &format!("data_{width}"), None);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn wrong_state_update_fails_even_if_only_the_first_level_is_printed() {
     if !available() {
         return;
@@ -2336,6 +2435,34 @@ fn wrong_state_update_fails_even_if_only_the_first_level_is_printed() {
     assert_eq!(b["query"]["argument"], 2);
     assert_eq!(b["forwarded_words"], 1);
     audit_results(&dir, "app.wasm", &m, "accepted", None);
+
+    assert_eq!(b["returned_bytes"]["word_fit"], "c_0_word_fit");
+    // Nine bits would also suffice. Keep a valid proof and all its
+    // dependencies, but check the specific eight-bit observation.
+    let path = dir.join("pkg/Artifact.lean");
+    let original = fs::read_to_string(&path).unwrap();
+    let changed = original
+        .replace("BitVec.ofNat 8 w.toNat", "BitVec.ofNat 9 w.toNat")
+        .replace(
+            "Nat.mod_eq_of_lt (headExact h)",
+            "Nat.mod_eq_of_lt (Nat.lt_trans (headExact h) (by decide))",
+        );
+    assert_ne!(original, changed);
+    let mut wide = m.clone();
+    let digest: String = openssl::sha::sha256(changed.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    wide["files"]["Artifact.lean"] = digest.into();
+    fs::write(&path, changed).unwrap();
+    audit_results(
+        &dir,
+        "app.wasm",
+        &wide,
+        "wide",
+        Some("could not confirm linked reference or structural observations"),
+    );
+    fs::write(path, original).unwrap();
 
     // The next state changes, even though the first visible level
     // is computed from the old state and remains unchanged.
@@ -2638,7 +2765,13 @@ fn stored_compositions_keep_all_original_laws_and_capacity_slots() {
         assert_eq!(rows[n]["ordinal"], n);
         assert_eq!(rows[n]["symbol"], name);
         assert_eq!(a["entries"][n]["arity"], arity);
-        if n >= 2 {
+        if n < 2 {
+            assert_eq!(
+                rows[n]["returned_bytes"],
+                serde_json::json!({"word_fit":format!("c_{n}_word_fit"), "tag":1, "tail":1})
+            );
+        } else {
+            assert!(rows[n].get("returned_bytes").is_none());
             let t = &transfers[n - 2];
             assert_eq!(t["ordinal"], n);
             assert_eq!(t["binding"], rows[n]["theorem"]);
@@ -2933,6 +3066,120 @@ fn the_second_pass_only_requires_inputs_reachable_from_the_first() {
     assert_ne!(code, 0, "{out} {err}");
     assert!(
         format!("{out}{err}").contains("could not verify the linked transition"),
+        "{out} {err}"
+    );
+}
+
+// Exercise the reader on a retained checksum pass independently of
+// whether its caller, producer or a complete group survived linking.
+fn check_checksum_frames(
+    pkg: &Path,
+    bytes: &[u8],
+    manifest: &serde_json::Value,
+    stream: &serde_json::Value,
+) {
+    let dir = scratch("wasm-checksum-frames");
+    let name = manifest["structural_projections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|p| p["functions"].as_array().unwrap())
+        .filter_map(|f| f["name"].as_str())
+        .find(|s| s.ends_with("__inspect"))
+        .unwrap();
+    let copier = stream["copier"].as_str().unwrap();
+    // Find the start of the recursive argument list. Immediately before
+    // it, a nested helper creates a subregion and closes it first.
+    let args = [0x20, 0, 0x20, 7, 0x20, 2, 0x20, 8, 0x42, 0xff, 1, 0x83];
+    let at = bytes.windows(args.len()).position(|w| w == args).unwrap();
+    let calls = &bytes[at - 22..at + args.len()];
+    // Use the worker's older handle for either the child creation or
+    // the inner release. Never run a module with a damaged lifetime.
+    for (pos, file) in [(0, "parent.wasm"), (14, "release.wasm")] {
+        assert_eq!(&calls[pos..pos + 3], &[0x20, 1, 0x10]);
+        mutate_word(&dir, bytes, calls, pos + 1, 5);
+        fs::rename(dir.join("app.wasm"), dir.join(file)).unwrap();
+    }
+
+    let check = dir.join("CheckFrames.lean");
+    fs::write(
+        &check,
+        r#"import Artifact
+open HaleWasm.Heap.Spine
+def main (args : List String) : IO Unit := do
+  let [path, name, copier] := args | throw (IO.userError "expected module directory and symbols")
+  let read := fun file => do
+    let data ← IO.FS.readBinFile (path ++ "/" ++ file)
+    pure (⟨data.size, data.data.foldr (fun x n => n * 256 + x.toNat) 1⟩ : HaleWasm.Bytes)
+  let layout := List.replicate 10 [] ++ [[false,true]]
+  let e : Entry := ⟨name.toList.map Char.toNat, copier.toList.map Char.toNat, layout, layout, 3⟩
+  let b := artifactBytes
+  for tag in [0:10] do
+    unless advance b e ⟨tag,[]⟩ [131073,1,2] == some (.stop ⟨tag,[]⟩) do
+      throw (IO.userError s!"wrong terminal {tag}")
+  unless advance b e ⟨0,[]⟩ [131072,1,2] == some (.stop ⟨6,[]⟩) do
+    throw (IO.userError "lost checksum mismatch")
+  let step := fun m => advance m e ⟨10,[some 261,none]⟩ [19,-65529,17]
+  unless step b == some (.resume [19,-3,14] (some ⟨10,[some 261,none]⟩)) do
+    throw (IO.userError "wrong word, trailer or running sums")
+  for file in ["parent.wasm","release.wasm"] do
+    unless (step (← read file)).isNone do throw (IO.userError file)
+"#,
+    )
+    .unwrap();
+    let result = std::process::Command::new(lake().unwrap())
+        .current_dir(pkg)
+        .args(["env", "lean", "--run"])
+        .arg(check)
+        .arg(dir)
+        .arg(name)
+        .arg(copier)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
+fn forwarded_words_remain_live_across_two_signed_remainders() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("calibrated_line.hl", "wasm-forwarded-remainders");
+    let path = dir.join("main.hl");
+    let source = fs::read_to_string(&path)
+        .unwrap()
+        .replace(
+            "fn item(",
+            "fn bias(x: Int) -> Int { return (x + 7) % 257; }\n\
+             fn adjust(x: Int) -> Int { return (x + bias(x)) % 31; }\nfn item(",
+        )
+        .replace("item(x + 7,", "item(adjust(x),");
+    fs::write(path, source).unwrap();
+    build(&dir);
+    execute(&dir, 27, 0);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let b = &m["artifact"]["bindings"][0];
+    assert_eq!(b["symbol"], "release");
+    assert_eq!(b["prior"]["symbol"], "calibrate");
+    assert_eq!(b["prior"]["forwarded_words"], 1);
+    audit_results(&dir, "app.wasm", &m, "signed", None);
+
+    // Both remainders see positive dividends in main. Changing the
+    // second instruction to rem_u changes a negative sample's result.
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    mutate_word(&dir, &bytes, &[0x42, 31, 0x81], 2, 0x82);
+    execute(&dir, 27, 0);
+    let (code, out, err) = verify(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("linked transition"),
         "{out} {err}"
     );
 }

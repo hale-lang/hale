@@ -3,13 +3,14 @@
 mod accumulator;
 mod builder;
 mod caller;
-mod delivery;
 mod comparison;
 mod component;
+mod delivery;
 mod framed;
 mod lookup;
 mod machine;
 mod publication;
+mod retained;
 mod stream;
 mod update;
 use super::*;
@@ -20,6 +21,8 @@ const TRACE: &str =
     include_str!("../../../../../../../../../../lean/Verification/StructuralTrace.lean");
 const FIELDS: &str =
     include_str!("../../../../../../../../../../lean/Verification/StructuralFields.lean");
+const OCTETS: &str =
+    include_str!("../../../../../../../../../../lean/Verification/ReturnedBytes.lean");
 const REQUIRES: &str = "validated Wasm32 module, faithful private symbols, live parent arena, well-formed immutable constructor input, sufficient stack and memory, successful fresh aligned disjoint allocations and noninterfering arena operations";
 
 fn layout(p: &Program, family: usize) -> String {
@@ -392,6 +395,20 @@ pub(in super::super::super) fn emit(
                         "artifactBytes LinkedMap{n}_{f}.Prior.entry LinkedMap{n}_{f}.entry"
                     );
                     match &c.second {
+                        spine::Reader::Registers(pass) => {
+                            machine::library(text);
+                            let count = pass.machine.forwarded;
+                            let (left, right) = params.split_at(forwarded - count);
+                            (
+                                c.outer,
+                                1 + count,
+                                format!(
+                                    "ProcessPair {pair} {} {}",
+                                    lean_list(left),
+                                    lean_list(right)
+                                ),
+                            )
+                        }
                         spine::Reader::Guarded(_) => {
                             machine::library(text);
                             (
@@ -490,6 +507,10 @@ pub(in super::super::super) fn emit(
                         binding["prior"]["frame"]["reader_symbol"] = json!(reader_name);
                     }
                 }
+                if let spine::Producer::Registers(pass) = &c.first {
+                    binding["prior"]["arguments"] =
+                        json!((1..=pass.machine.forwarded).collect::<Vec<_>>());
+                }
                 if matches!(&c.first, spine::Producer::Forwarded(_)) {
                     binding["prior"]["forwarded_words"] = json!(forwarded);
                 }
@@ -528,7 +549,7 @@ pub(in super::super::super) fn emit(
             // Carry the already proved unsigned sequence bound onto
             // the very same returned image. No byte-store claim follows.
             let mut limit = String::new();
-            let mut establish = String::new();
+            let mut facts = String::new();
             if let Some(c) = proof
                 .capacity
                 .as_ref()
@@ -538,7 +559,7 @@ pub(in super::super::super) fn emit(
                 let suffix = ".2".repeat(proof.entries.len());
                 binding["capacity"] = json!(capacity);
                 limit = format!(" ∧\n    span (f{reference} x{args}) ≤ x{}.toNat", c.budget);
-                establish = format!("  refine ⟨?_, {capacity}{suffix} x{args}⟩\n");
+                facts = format!(", {capacity}{suffix} x{args}");
             }
             if let Some(w) = proof.expansion.as_ref().filter(|w| {
                 w.member == *i && unbound.is_empty() && matches!(plan, ProofPlan::Wrapped(_))
@@ -548,7 +569,7 @@ pub(in super::super::super) fn emit(
                 let size = format!("inputSpan x * {} + {}", w.stride, w.overhead());
                 binding["writer_size"] = json!(root);
                 limit = format!(" ∧\n    span (f{reference} x) = {size} ∧\n    HaleIR.Structural.Output.{contract} source (.r{i} x) stream (f{reference} x) ({size})");
-                establish = format!("  refine ⟨?_, {root} x⟩\n");
+                facts = format!(", {root} x");
             }
             if let Some(c) = proof.consumption.as_ref().filter(|c| {
                 c.member == *i && unbound.is_empty() && matches!(plan, ProofPlan::Initialized(_))
@@ -557,15 +578,47 @@ pub(in super::super::super) fn emit(
                 let size = format!("inputSpan x / {}", c.stride);
                 binding["reader_bound"] = json!(root);
                 limit = format!(" ∧\n    span (f{reference} x) ≤ {size} ∧\n    HaleIR.Structural.Output.Provides source (.r{i} x) stream (f{reference} x) ({size})");
-                establish = format!("  refine ⟨?_, {root} x⟩\n");
+                facts = format!(", {root} x");
             }
             if let Some(m) = &proof.map_size {
                 let root = format!("c_{n}_map_size");
                 binding["map_size"] = json!(root);
                 let count = replay::map_count(&m.count, "inputSpan x");
                 limit = format!(" ∧\n    span (f{reference} x{args}) = {count}");
-                establish = format!("  refine ⟨?_, ({root} x{args}).1⟩\n");
+                facts = format!(", ({root} x{args}).1");
             }
+            // Rebuild the same returned image from low bytes and its
+            // original terminal. The existing bound, if any, stays intact.
+            if let Some(range) = proof.bytes.as_ref().filter(|_| proof.capacity.is_none()) {
+                if !text.contains(OCTETS) {
+                    text.push_str(OCTETS);
+                }
+                let tag = range.cell.tag;
+                let tail = range.cell.tail;
+                let fit = format!("c_{n}_word_fit");
+                binding["returned_bytes"] = json!({"word_fit":fit, "tag":tag, "tail":tail});
+                let fields = if tail == 1 {
+                    ".word w, .ref t"
+                } else {
+                    ".ref t, .word w"
+                };
+                let cons = format!("(fun w t => HaleWasm.Heap.Image.node {tag} [{fields}])");
+                let result = format!("(f{reference} x{args})");
+                limit = format!(
+                    " ∧\n    ((words {result}).map (fun w => BitVec.ofNat 8 w.toNat)).foldr
+      (fun b t => {cons} (BitVec.ofNat 64 b.toNat) t)
+      (Output.image (terminal {result})) = Output.image {result}{limit}"
+                );
+                facts = format!(
+                    ", HaleIR.Structural.Output.imageFromBytes stream {result}
+      Output.image {cons} (fun _ _ => rfl) ({fit} x{args}).1{facts}"
+                );
+            }
+            let establish = if facts.is_empty() {
+                String::new()
+            } else {
+                format!("  refine ⟨?_{facts}⟩\n")
+            };
             let comparison = match (&plan, &proof.observed_reader) {
                 (ProofPlan::Initialized(m), Some(r)) if unbound.is_empty() => {
                     comparison::bind(&mut binding, &label, program, m, r, bytes)
@@ -584,6 +637,7 @@ pub(in super::super::super) fn emit(
                 writeln!(text, "namespace Prior").unwrap();
                 let (prior_worker, prior_words) = match &c.first {
                     spine::Producer::Forwarded(_) => (c.inner, forwarded),
+                    spine::Producer::Registers(pass) => (c.inner, pass.machine.forwarded),
                     spine::Producer::Framed(w) => (w.worker, w.initial.len()),
                     _ => (c.inner, 0),
                 };
@@ -599,6 +653,16 @@ pub(in super::super::super) fn emit(
                 .unwrap();
                 copy(&before, text, program, c.middle);
                 match &c.first {
+                    spine::Producer::Registers(pass) => machine::registers(
+                        &before,
+                        &before,
+                        text,
+                        program,
+                        k,
+                        &pass.machine,
+                        &pass.steps,
+                        None,
+                    ),
                     spine::Producer::Forwarded(g) => {
                         machine::forwarded(&before, &before, text, program, k, g, None)
                     }
@@ -620,6 +684,10 @@ pub(in super::super::super) fn emit(
             // the recursive worker, with its own register vector.
             let (body, words) = match &plan {
                 ProofPlan::Wrapped(w) => (&program.functions[w.worker].name, w.initial.len()),
+                ProofPlan::Composed(spine::Composition {
+                    second: spine::Reader::Registers(pass),
+                    ..
+                }) => (reader_name, pass.machine.forwarded),
                 _ => (reader_name, control),
             };
             let target_entry = format!(
@@ -639,6 +707,24 @@ pub(in super::super::super) fn emit(
                 ProofPlan::Composed(c) => {
                     let after = format!("{label}_last");
                     match &c.second {
+                        spine::Reader::Registers(pass) => {
+                            machine::registers(
+                                &after,
+                                &label,
+                                text,
+                                program,
+                                start,
+                                &pass.machine,
+                                &pass.steps,
+                                None,
+                            );
+                            let (left, right) = params.split_at(forwarded - pass.machine.forwarded);
+                            let before = left.join(" ");
+                            let rest = right.join(" ");
+                            writeln!(text,"theorem _root_.{label}_map (x : D{k}){bind} :
+    ProcessPair artifactBytes Prior.entry entry {} {} (Prior.Input.image x) (Output.image (f{i} x{args})) :=
+  ⟨_, {label}_prior_map x {before}, {after}_map (f{} x {before}) {rest}⟩",lean_list(left),lean_list(right),c.inner).unwrap();
+                        }
                         spine::Reader::Guarded(g) => {
                             machine::forwarded(
                                 &after,
@@ -733,7 +819,13 @@ theorem {root} (x : D{k}){bind} :
             entries.push(entry);
             if unbound.is_empty() {
                 publication::emit(
-                    text, &mut helpers.byte_transfers, proof, n, position, &binding,
+                    text,
+                    bytes,
+                    &mut helpers.byte_transfers,
+                    proof,
+                    n,
+                    position,
+                    &binding,
                     &run,
                 );
                 bindings.push(binding);

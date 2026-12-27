@@ -283,8 +283,9 @@ fn foreign_data(dir: &Path) {
     assert!(!dir.join("foreign/coverage.json").exists());
 }
 
-/// The ray tracer: read, audited, and the audit's refusals.
-fn read_and_audited() {
+/// The ray tracer: read and audited, and the reader's own examples. The
+/// package is left for the audit's refusals.
+fn read_and_audited() -> PathBuf {
     let dir = fixture("rays.hl", "native-render");
     check(&dir);
     // The reader's own steps on code written by hand: what a cell is
@@ -301,8 +302,7 @@ fn read_and_audited() {
     // The numerical contract of a cell, on shades written by hand,
     // against the exact scene of this package's own sweep.
     check_examples(&dir, "raster-numeric");
-    foreign_cell(&dir);
-    foreign_data(&dir);
+    dir
 }
 
 /// The ray tracer with changed bytes, each a reading by the kernel.
@@ -329,7 +329,176 @@ fn payouts() {
     assert!(format!("{out}{err}").contains("sampling"), "{out} {err}");
 }
 
-// On Linux the three are tests of their own: the runner there ends a
+/// The ray tracer's scene shaded in binary64. `rays-shaded.hl` has the
+/// source's members unchanged and a `main` that adds a tenth of each
+/// radiance in a `Float` total and rounds the print back to whole
+/// levels. The integer source is verified against that program's linked
+/// file: the members are bound as before, and `main` is read as the
+/// floating-point numbers the code has and held to the integer sweep.
+fn shaded() {
+    let dir = fixture("rays.hl", "native-render-shaded");
+    fs::copy(
+        repo().join("tests/lean/verification/rays-shaded.hl"),
+        dir.join("shaded.hl"),
+    )
+    .unwrap();
+    let mut build = vec!["build", "shaded.hl", "--lean-derive", "-o", "app"];
+    build.extend(tuning(true));
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--lean-derive",
+            "--lean",
+            "pkg",
+            "--lean-artifact",
+            "app",
+            "--check-lean",
+            "pkg",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let meta = manifest(&dir);
+    let a = &meta["artifact"];
+    let command = &a["command"];
+    assert_eq!(command["theorem"], "command_rendered", "{a}");
+    assert_eq!(command["arithmetic"], "binary64", "{command}");
+    assert!(
+        command["requires"].to_string().contains("rounds each result to the nearest value"),
+        "{command}"
+    );
+    assert_eq!(a["coverage"]["whole_program"], false);
+    assert_eq!(a["bindings"].as_array().unwrap().len(), 2);
+    let (code, out, err) = audit(&dir, "graph");
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(format!("{out}{err}").contains(" 0 flagged"), "{out} {err}");
+    // The row has to say how the cells compute: without it the audit
+    // finds binary64 in the linked file and the row does not agree.
+    let mut m = manifest(&dir);
+    m["artifact"]["command"]
+        .as_object_mut()
+        .unwrap()
+        .remove("arithmetic");
+    fs::write(dir.join("pkg/MANIFEST.json"), serde_json::to_vec(&m).unwrap()).unwrap();
+    let (code, out, err) = audit(&dir, "unnamed");
+    assert_ne!(code, 0, "{out} {err}");
+    fs::write(dir.join("pkg/MANIFEST.json"), serde_json::to_vec(&meta).unwrap()).unwrap();
+    float_controls(&dir);
+}
+
+/// The floating-point reading applied to the shaded `main` with changed
+/// instructions: each is one the program does not make, and the
+/// comparison that accepts the linked file refuses it.
+fn float_controls(dir: &Path) {
+    let pkg = dir.join("pkg");
+    let artifact = fs::read_to_string(pkg.join("Artifact.lean")).unwrap();
+    let (_, rhs) = artifact
+        .split_once("def renderedMachine : Option HaleRaster.Float.Execution :=")
+        .unwrap();
+    let (rhs, _) = rhs.split_once("theorem command_rendered").unwrap();
+    assert_eq!(rhs.matches("commandImage").count(), 1);
+    let (_, image) = artifact
+        .split_once("def commandImage : HaleCommand.Image := ⟨")
+        .unwrap();
+    let mut fields = image.splitn(4, ',');
+    let size: usize = fields.nth(1).unwrap().trim().parse().unwrap();
+    let hex = fields.next().unwrap().trim().strip_prefix("0x").unwrap();
+    let code: Vec<u8> = (0..size)
+        .map(|i| {
+            let end = hex.len() - 2 * i;
+            u8::from_str_radix(&hex[end - 2..end], 16).unwrap()
+        })
+        .collect();
+    let mut test = format!(
+        "import Artifact
+set_option maxRecDepth 8192
+def readImage (im : HaleCommand.Image) := {}
+def valid {{k : Nat}} {{d : HaleIR.Sampling.Sweep k}} {{s : HaleIR.Body k}}
+    (_ : HaleIR.Sampling.Rendered d s) (im : HaleCommand.Image) :=
+  (readImage im).any (HaleRaster.Float.agrees d s)
+example : valid c_0_sampling_0_output commandImage = true := by decide +kernel
+",
+        rhs.replace("commandImage", "im")
+    );
+    let mut flip = |pos: usize, mask: u8, what: &str| {
+        writeln!(
+            test,
+            "-- {what}
+example : valid c_0_sampling_0_output
+    {{commandImage with code := commandImage.code ^^^ ({mask} <<< {shift})}} = false := by
+  decide +kernel",
+            shift = pos * 8
+        )
+        .unwrap();
+    };
+    if cfg!(target_arch = "aarch64") {
+        // The last instruction word under `mask` that is `value`, and the
+        // bits of it to change.
+        let words: Vec<u32> = code
+            .chunks_exact(4)
+            .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
+            .collect();
+        let mut word = |mask: u32, value: u32, bits: u32, what: &str| {
+            let i = words
+                .iter()
+                .rposition(|w| w & mask == value)
+                .unwrap_or_else(|| panic!("no instruction for: {what}"));
+            for (k, b) in bits.to_le_bytes().iter().enumerate() {
+                if *b != 0 {
+                    flip(4 * i + k, *b, what);
+                }
+            }
+        };
+        // FMOV Dd,#0.5 becomes #0.25.
+        word(0xffff_ffe0, 0x1e6c_1000, 0x0006_0000, "the print adds a quarter");
+        // FCMP Dn,Dm compares with another register.
+        word(0xffe0_fc1f, 0x1e60_2000, 0x0001_0000, "a test compares with another number");
+        // The last FADD Dd,Dn,Dm becomes FSUB.
+        word(0xffe0_fc00, 0x1e60_2800, 0x0000_1000, "the last addition subtracts");
+        // MOVK Xd,#0x4036,LSL #48 builds 22.4 with another top half.
+        word(0xffff_ffe0, 0xf2e8_06c0, 0x0000_0020, "the nearest sphere's radiance changes");
+        // SCVTF Dd,Xn converts another register.
+        word(0xffff_fc00, 0x9e62_0000, 0x0000_0020, "a conversion reads another word");
+    } else {
+        let mut change = |part: &[u8], slot: usize, value: u8, what: &str| {
+            let pos = code
+                .windows(part.len())
+                .rposition(|w| w == part)
+                .unwrap_or_else(|| panic!("no instruction for: {what}"))
+                + slot;
+            let mask = code[pos] ^ value;
+            assert_ne!(mask, 0);
+            flip(pos, mask, what);
+        };
+        // VUCOMISD XMM3,XMM2 becomes VUCOMISD XMM2,XMM3.
+        change(&[0xc5, 0xf9, 0x2e, 0xda], 3, 0xd3, "the first test compares the other way");
+        // VMULSD of the total by the scale becomes VADDSD.
+        change(&[0xc5, 0xfb, 0x59, 0x05], 2, 0x58, "the total is added to the scale");
+        // VCMPNLESD becomes VCMPNLTSD: strict where the source is not.
+        change(&[0xc5, 0xfb, 0xc2, 0x05], 8, 0x05, "the second test is strict");
+        // VMOVSD XMM0,[RSP+0x18] reloads the column's slot instead.
+        change(&[0xc5, 0xfb, 0x10, 0x44, 0x24, 0x18], 5, 0x10, "the running total is another slot");
+        // VCVTSI2SD of the draw's half converts the draw.
+        change(&[0xc4, 0xe1, 0xdb, 0x2a, 0xc2], 4, 0xc0, "the row's half of the draw is the draw");
+    }
+    fs::write(dir.join("FloatChanges.lean"), test).unwrap();
+    let result = Command::new(lake().unwrap())
+        .args(["env", "lean", "../FloatChanges.lean"])
+        .current_dir(pkg)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+// On Linux the five are tests of their own: the runner there ends a
 // test at eight minutes, and each has several readings by the kernel.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
@@ -337,7 +506,23 @@ fn a_linked_render_is_read_cell_by_cell_and_held_to_the_source_sweep() {
     if lake().is_none() {
         return;
     }
-    read_and_audited();
+    let dir = read_and_audited();
+    foreign_data(&dir);
+}
+
+// The row that names another cell has a package of its own on Linux:
+// without the linked file the audit runs the reader at the cell the row
+// names, which costs more than the reading above, and the two in one
+// test ran past the runner's limit on a loaded runner.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn a_linked_render_row_naming_another_cell_is_refused() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = fixture("rays.hl", "native-render-cell");
+    verify(&dir);
+    foreign_cell(&dir);
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -358,19 +543,33 @@ fn a_linked_render_of_signed_payouts_is_bound_to_its_own_sweep() {
     payouts();
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn a_linked_render_in_binary64_is_held_to_the_integer_sweep() {
+    if lake().is_none() {
+        return;
+    }
+    shaded();
+}
+
 // On macOS ARM64 they are one test, one after another. The job that
 // checks ARM64 packages runs this binary's tests as threads of one
-// process on a machine with 7 GB, and at its peak each of the three has
-// the kernel hold about 4 GB. No limit ends a long test there.
+// process on a machine with 7 GB, and at its peak each of the four has
+// the kernel hold 4 to 5.5 GB. No limit ends a long test there.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
 fn a_linked_render_is_read_cell_by_cell_and_held_to_the_source_sweep() {
     if lake().is_none() {
         return;
     }
-    read_and_audited();
+    let dir = read_and_audited();
+    // The row first: the package with foreign data is not restored.
+    foreign_cell(&dir);
+    foreign_data(&dir);
     changed();
     payouts();
+    // The shaded ray tracer holds about 5.5 GB.
+    shaded();
     // The commands with workers hold about 3 GB each.
     super::native_crew::linked();
 }

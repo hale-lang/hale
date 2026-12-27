@@ -1,0 +1,122 @@
+// The crew of ray_crew.hl shaded in binary64, for its linked test. The
+// members, claims and crew are ray_crew.hl's, unchanged, so the integer
+// source is verified against this program's linked file. Each worker
+// adds a tenth of each radiance in a Float total and sends the total
+// scaled back and rounded to whole levels; the collector adds whole
+// numbers as before.
+// Orthographic camera looking along +z. The near sphere is in front of
+// the far sphere. A tangent counts as a hit. The code selects one of
+// four integer subpixels within each fixed pixel, with replacement.
+fn lower(code: Int) -> Int {
+    if code < 2 { return 0; }
+    return 1;
+}
+
+fn reference(sum: Int, column: Int, row: Int, code: Int) -> Int {
+    let first = lower(code);
+    let x = column * 2 + (code - 2 * first);
+    let y = row * 2 + first;
+    let dx = x - 5;
+    let dy = y - 8;
+    if dx * dx + dy * dy <= 16 { return sum + 224; }
+    let u = x - 10;
+    let v = y - 7;
+    if u * u + v * v <= 25 { return sum + 96; }
+    return sum + 16;
+}
+
+fn square(t: Int) -> Int { return t * t; }
+
+fn intensity(px: Int, py: Int, draw: Int) -> Int {
+    let j = lower(draw);
+    let i = draw - 2 * j;
+    let x = px * 2 + i;
+    let y = py * 2 + j;
+    if square(x - 5) + square(y - 8) > 16 {
+        if square(x - 10) + square(y - 7) > 25 { return 16; }
+        return 96;
+    }
+    return 224;
+}
+
+fn trace(total: Int, x: Int, y: Int, draw: Int) -> Int {
+    return total + intensity(x, y, draw);
+}
+
+group sensors = { intensity };
+group rays = { trace };
+
+// The same scene shaded in binary64: each radiance is a tenth of the
+// integer one, a cell's draws are added in a Float total, and the
+// message scales it back and rounds to the nearest level.
+fn glow(px: Int, py: Int, draw: Int) -> Float {
+    let j: Float = draw / 2;
+    let i: Float = draw - 2 * (draw / 2);
+    let x: Float = px * 2;
+    let y: Float = py * 2;
+    let dx = x + i - 5.0;
+    let dy = y + j - 8.0;
+    if dx * dx + dy * dy <= 16.0 { return 224.0 * 0.1; }
+    let u = x + i - 10.0;
+    let v = y + j - 7.0;
+    if u * u + v * v <= 25.0 { return 96.0 * 0.1; }
+    return 16.0 * 0.1;
+}
+
+fn expose(total: Float, x: Int, y: Int, draw: Int) -> Float {
+    return total + glow(x, y, draw);
+}
+
+type Shade { x: Int; y: Int; light: Int; }
+topic Shaded { payload: Shade; }
+
+// Every other row. Two of these cover the image.
+locus Tracer {
+    params { first: Int = 0; }
+    bus { publish Shaded; }
+    run() {
+        for k in 0..4 {
+            let y = k * 2 + self.first;
+            for x in 0..8 {
+                let mut total = 0.0;
+                for i in 0..4 {
+                    let draw = std::rand::next_int(4);
+                    total = expose(total, x, y, draw);
+                }
+                Shaded <- Shade { x: x, y: y, light: Int(total * 10.0 + 0.5) };
+            }
+        }
+    }
+}
+
+// The only locus that stores into the image, or prints.
+locus Image {
+    params { light: [Int; 64] = [0; 64]; seen: Int = 0; }
+    bus { subscribe Shaded as add; }
+    fn add(s: Shade) {
+        let at = s.y * 8 + s.x;
+        self.light[at] = self.light[at] + s.light;
+        self.seen = self.seen + 1;
+        if self.seen == 64 {
+            println("P2");
+            println("8 8");
+            println(1020);
+            for i in 0..64 { println(self.light[i]); }
+        }
+    }
+}
+
+main locus App {
+    claims {
+        radiance: require refines(all rays, reference);
+        exposure: require ensures(all sensors, result >= 16 && result <= 224);
+    }
+    params {
+        image: Image = Image { };
+        even: Tracer = Tracer { first: 0 };
+        odd: Tracer = Tracer { first: 1 };
+    }
+    placement { even: pinned; odd: pinned; }
+}
+
+fn main() { App { }; }
