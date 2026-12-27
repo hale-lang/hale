@@ -81,10 +81,6 @@ claims {
     packetLaw: require refines(all frames, playbackSpec);
 }
 
-fn main() {
-    let xs = pushReading(14, Readings { node: SampleCell::Empty });
-    println(traceDigest(playback(xs, 1)) + traceDigest(unboundedReplay(packet(xs), 2, 1)));
-}
 "#;
 
 #[test]
@@ -104,7 +100,16 @@ fn framed_telemetry_keeps_the_writer_and_the_exact_caller_separate() {
         let end = start + code[start..].find("\n}").unwrap();
         code.replace_range(start..end, &code[start..end].replace("x & 255", "x"));
     }
-    fs::write(path, code + PACKET).unwrap();
+    // The command depends on both the telemetry library and the
+    // packet definitions. Keep them together in the program template.
+    let source = format!(
+        r#"{code}{PACKET}fn main() {{
+    let xs = pushReading(14, Readings {{ node: SampleCell::Empty }});
+    println(traceDigest(playback(xs, 1)) + traceDigest(unboundedReplay(packet(xs), 2, 1)));
+}}
+"#
+    );
+    fs::write(path, source).unwrap();
     build_derived(&dir);
     execute(&dir, 313, 0);
     let (code, out, err) = verify(&dir);
