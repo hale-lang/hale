@@ -44,6 +44,15 @@ pub(super) fn artifact_root<'a>(row: &'a Value, key: &str) -> Result<&'a str, St
     if role.ends_with("_publish") || role.ends_with("_prepared") || role.ends_with("_delivered") {
         return Err(format!("publication {name} cannot certify another role"));
     }
+    if role
+        .strip_prefix('f')
+        .and_then(|s| s.split_once("_write_"))
+        .is_some_and(|(f, w)| f.parse::<u64>().is_ok() && w.parse::<u64>().is_ok())
+    {
+        return Err(format!(
+            "output writer publication {name} cannot certify another role"
+        ));
+    }
     if role.ends_with("_observed") {
         return Err(format!(
             "reader comparison {name} cannot certify another role"
@@ -509,6 +518,7 @@ example : HaleIR.PrintsWord HaleWasm.stdout HaleWasm.status (fun _ : Unit => Tru
         .unwrap();
     }
     let mut references = super::origin::references(m, declarations)?;
+    super::spine::check_output_theories(m, dir)?;
     // Native recursive maps have checks of their own (`native_spine`).
     references.push_str(&if super::native_spine::native(m) {
         super::native_spine::checks(m, declarations)?

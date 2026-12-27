@@ -4,7 +4,10 @@ use super::*;
 use crate::verbs::check::lean::byte_premises;
 use std::fmt::Write;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn emit(
+    programs: &BTreeMap<std::path::PathBuf, hale_syntax::ast::Program>,
+    model: &ApplicationModel,
     out: &mut String,
     bytes: &[u8],
     transfers: &mut Vec<serde_json::Value>,
@@ -96,6 +99,25 @@ theorem {root}{bind} :
     let sites = caller::emit(out, bytes, proof, n, *i, f, &label);
     if !sites.is_empty() {
         row["source_calls"] = sites.into();
+    }
+    let writers = output_buffer::emit(
+        programs,
+        model,
+        out,
+        bytes,
+        proof,
+        n,
+        position,
+        &ready,
+        premises,
+        &bind,
+        &vars,
+        &assumptions,
+        &hypotheses,
+        run,
+    );
+    if !writers.is_empty() {
+        row["output_writers"] = writers.into();
     }
     transfers.push(row);
 }

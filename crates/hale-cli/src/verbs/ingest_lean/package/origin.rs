@@ -148,6 +148,91 @@ impl<'a> Roots<'a> {
             }
             expected["source_calls"] = calls.clone();
         }
+        if let Some(writers) = row.get("output_writers") {
+            let items = super::rows(row, "output_writers")?;
+            if items.is_empty() {
+                return Err(format!("empty output_writers list for {name}"));
+            }
+            let writer_requires = if conditional {
+                serde_json::json!([
+                    "conditional_word_fit",
+                    "validated_wasm32_module",
+                    "declared_bytes_inside_initial_wasm_memory",
+                    "live_disjoint_input_image_and_destination_buffer",
+                    "noninterfering_arena_subregion_operations"
+                ])
+            } else {
+                serde_json::json!([
+                    "validated_wasm32_module",
+                    "declared_bytes_inside_initial_wasm_memory",
+                    "live_disjoint_input_image_and_destination_buffer",
+                    "noninterfering_arena_subregion_operations"
+                ])
+            };
+            let mut seen_wf = BTreeSet::new();
+            for w in items {
+                let wf = w["function"]
+                    .as_u64()
+                    .ok_or("missing output writer function")?;
+                let symbol = w["symbol"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or("missing output writer symbol")?;
+                let cap = w["capacity"]
+                    .as_u64()
+                    .filter(|&c| (1..(1u64 << 31)).contains(&c))
+                    .ok_or("invalid output writer capacity")?;
+                let byte_tag = w["byte_tag"]
+                    .as_u64()
+                    .filter(|&t| t < (1u64 << 32))
+                    .ok_or("invalid output writer byte_tag")?;
+                let tail_slot = w["tail_slot"]
+                    .as_u64()
+                    .filter(|&t| t <= 1)
+                    .ok_or("invalid output writer tail_slot")?;
+                let slots = &w["slots"];
+                let xs = slots["input"].as_u64().ok_or("missing writer input slot")?;
+                let dst = slots["buffer"]
+                    .as_u64()
+                    .ok_or("missing writer buffer slot")?;
+                let off = slots["offset"]
+                    .as_u64()
+                    .ok_or("missing writer offset slot")?;
+                let room = slots["room"].as_u64().ok_or("missing writer room slot")?;
+                let mut perm = [xs, dst, off, room];
+                perm.sort_unstable();
+                let write_root = super::theorem(w, "theorem")?;
+                let expected_w = serde_json::json!({
+                    "function": wf,
+                    "symbol": symbol,
+                    "theorem": format!("c_{id}_f{f}_write_{wf}"),
+                    "writer": format!("c_{id}_f{f}_writer_{wf}"),
+                    "entry": format!("c_{id}_f{f}_writer_{wf}_entry"),
+                    "capacity": cap,
+                    "byte_tag": byte_tag,
+                    "tail_slot": tail_slot,
+                    "slots": {
+                        "input": xs,
+                        "buffer": dst,
+                        "offset": off,
+                        "room": room
+                    },
+                    "bits": 32,
+                    "scope": "linked_stores",
+                    "evidence": "instruction-semantics",
+                    "requires": writer_requires
+                });
+                if perm != [0, 1, 2, 3]
+                    || !seen_wf.insert(wf)
+                    || w != &expected_w
+                    || !roots.insert(write_root)
+                {
+                    return Err(format!("invalid output writer for {name}"));
+                }
+                self.0.insert(write_root);
+            }
+            expected["output_writers"] = writers.clone();
+        }
         if row != &expected {
             return Err(format!("invalid publication contract for {name}"));
         }

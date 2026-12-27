@@ -95,7 +95,10 @@ fn discover(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn emit(
+    programs: &BTreeMap<std::path::PathBuf, hale_syntax::ast::Program>,
+    model: &ApplicationModel,
     n: u32,
     proof: &Proof<'_>,
     bytes: &[u8],
@@ -324,6 +327,8 @@ theorem {root} (x : D{k}) {bind} :
   rw [← same]
   exact {prefix}_map x {vars}").unwrap();
         publication::emit(
+            programs,
+            model,
             out,
             bytes,
             &mut components.byte_transfers,

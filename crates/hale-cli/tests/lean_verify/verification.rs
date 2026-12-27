@@ -76,6 +76,8 @@ mod wasm_calls;
 mod wasm_reference;
 #[path = "verification/wasm_structural.rs"]
 mod wasm_structural;
+#[path = "verification/wasm_output.rs"]
+mod wasm_output;
 #[path = "verification/wasm_render.rs"]
 mod wasm_render;
 #[path = "verification/wasm_quantized.rs"]
