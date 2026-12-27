@@ -8855,7 +8855,8 @@ allocators (`lotus_arena_alloc`, `lotus_arena_alloc_reusable`),
   second mask, so the finite table above applies.
 * The rows covered are the table case: one node over the child's
   result. A row that builds several nodes, a closed suffix or a routed
-  word expression keeps the member model-only on these targets.
+  word expression keeps the member model-only on these targets, and so
+  does one that takes a remainder, which a map's plan does not name.
 * The entry row adds `worker` and `copier` (symbol, address, file
   offset and window length) and `runtime` (each routine's symbol and
   address). The assumptions are a linked native file, faithful private
@@ -8872,7 +8873,7 @@ allocators (`lotus_arena_alloc`, `lotus_arena_alloc_reusable`),
 On the same targets an `initialized-recursive-image` binding proves a
 worker that carries words: a control word, and forwarded words, entered
 by the member with its initial words. The worker takes them in the
-argument registers after the wrapper (X2 onward, or RDX, RCX, R8 and
+argument registers after the wrapper (X2 to X7, or RDX, RCX, R8 and
 R9). `NativeSpine.lean` reads each phase of the linked worker as on
 Wasm32. The self call records the words it passes. A node built over the
 child's result resumes with them, and a worker that hands the child's
@@ -8882,7 +8883,10 @@ result straight to its copier resumes with no row of its own.
 Wasm32 text with the entry in place of the module. The word lemmas
 come from the target-neutral part of `StructuralState.lean`. The
 worker's and the copier's windows are opaque definitions, which the
-kernel reads byte by byte.
+kernel reads byte by byte. Each transition is checked with the entry
+abstract, and the induction states each frame equation through
+`advance_stage`, proved once for every entry, so that no checker
+normalizes a phase's whole plan to connect the two.
 
 * The binding records `structural_worker`, `initial_words`, and, as on
   Wasm32, `forwarded_words` and `initial_offset` where they apply. The
@@ -8891,15 +8895,35 @@ kernel reads byte by byte.
 * Ingestion checks `Processes` at the initial words for the member and
   for the reference, the copy, and that the member is the worker entered
   with exactly those words (`f_member x = f_worker x w₀ …`, by `rfl`).
+  A law over the input and forwarded words names its functions through
+  their uncurried entries, as on Wasm32.
+* A step may take a signed remainder by a constant, which the compiler
+  writes on ARM64 as the high word of a signed product (SMULH), shifts
+  and a multiply back. The reader names the high word as a reserved call
+  and writes it into the plan as `Plan.mulh`, which `act` evaluates with
+  `HaleNative.Arith.smulh`. A test may compare one, two or four bytes in
+  the signed order, the operands sign-extended (`Test.signedOrder`), or
+  a single bit (TBZ, TBNZ). The native transition proofs rewrite with
+  facts `NativeArith.lean` proves for every input: the remainder by
+  65521 through the high multiply (`adler`), the header test of a
+  remainder by 31 through a multiplicative inverse (`header31`), and a
+  32-bit mask under a shift (`shr8Low`). They also close a goal whose
+  sides differ only in how a sum's terms are grouped (`ac_rfl`), as the
+  compiler may group a sum of words otherwise than the source. The
+  Wasm32 proofs do neither.
 * The native reading covers a worker whose words all reach the linked
-  worker, and whose steps it can write. It takes at most four words, the
-  argument registers after the arena and the wrapper. No word may be one
-  that every recursive call passes on unchanged, either as the member's
-  literal or with nothing else reading it: the compiler folds or erases
-  such a word, as on Wasm32 (`carries_register`). And its steps may hold
-  no disjoint bit insertion or shifted mask, whose proof text is written
-  for the Wasm32 reader's forms. Any other worker keeps its claim
-  model-only, and no proof of it is written.
+  worker, and whose steps it can write. It takes as many words as there
+  are argument registers after the arena and the wrapper: four on
+  x86-64 and six on ARM64. A word passed on the stack is not read, so
+  `stored.hl`'s six-word `stream` links on ARM64 and its claim stays
+  model-only on x86-64. A remainder, in a step or in a helper it calls,
+  must be by 65521 or 31. No word may be one that every recursive call
+  passes on unchanged, either as the member's literal or with nothing
+  else reading it: the compiler folds or erases such a word, as on
+  Wasm32 (`carries_register`). And its steps may hold no disjoint bit
+  insertion or shifted mask, whose proof text is written for the Wasm32
+  reader's forms. Any other worker keeps its claim model-only, and no
+  proof of it is written.
 * An emitted worker whose transitions still do not match the linked
   code makes the package fail to build, and ingestion refuses it. A
   changed linked file is refused the same way.

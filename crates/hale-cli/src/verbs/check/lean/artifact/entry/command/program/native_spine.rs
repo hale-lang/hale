@@ -6,13 +6,17 @@
 //! source family. Neither a call from `main` nor a closed request is a
 //! premise.
 use super::*;
-use hale_model::proof::structural::{Program, Value};
+use hale_model::proof::structural::{Equations, Op, Program, Value};
 use hale_types::proof::structural::spine::{self, Machine, Row, Step};
 use super::spine::machine;
 use hale_types::target::TargetArch;
 
 const NATIVE: &str =
     include_str!("../../../../../../../../../../lean/Verification/NativeSpine.lean");
+/// The high multiply the native reader names, and the remainders LLVM
+/// compiles through it, each proved equal to the source's operation.
+const ARITH: &str =
+    include_str!("../../../../../../../../../../lean/Verification/NativeArith.lean");
 /// The target-neutral tail of the Wasm32 worker-with-words theory: the
 /// word lemmas and the elaborators its proofs use. The head reads the
 /// Wasm32 module and stays there.
@@ -38,6 +42,62 @@ fn mentions(v: &Value, slot: usize) -> bool {
         }
         Value::Construct(_, _, xs) | Value::Apply(_, xs) => xs.iter().any(|x| mentions(x, slot)),
     }
+}
+
+/// Whether each signed remainder `v` takes, or a helper it calls, is by
+/// one of `moduli`. The compiler writes a remainder by a constant as a
+/// high multiply, shifts and a multiply back, and a proof of one needs a
+/// fact about that form.
+fn remainders_by(p: &Program, v: &Value, moduli: &[i64], seen: &mut BTreeSet<usize>) -> bool {
+    match v {
+        Value::Slot(_) | Value::Lit(_) => true,
+        Value::Binary(op, a, b) => {
+            (*op != Op::Rem || matches!(**b, Value::Lit(k) if moduli.contains(&k)))
+                && remainders_by(p, a, moduli, seen)
+                && remainders_by(p, b, moduli, seen)
+        }
+        Value::Branch(_, test, a, b) => {
+            test.iter().all(|t| remainders_by(p, t, moduli, seen))
+                && remainders_by(p, a, moduli, seen)
+                && remainders_by(p, b, moduli, seen)
+        }
+        Value::Construct(_, _, xs) => xs.iter().all(|x| remainders_by(p, x, moduli, seen)),
+        Value::Apply(f, xs) => {
+            xs.iter().all(|x| remainders_by(p, x, moduli, seen))
+                && (!seen.insert(*f)
+                    || match &p.functions[*f].equations {
+                        Ok(Equations::Return(v)) => remainders_by(p, v, moduli, seen),
+                        Ok(Equations::Cases(vs)) => vs.iter().all(|v| remainders_by(p, v, moduli, seen)),
+                        Err(_) => true,
+                    })
+        }
+    }
+}
+
+/// The moduli whose native forms have checked facts in `NativeArith.lean`:
+/// 65521 (`adler`) and 31 (`header31`). A worker with words that takes a
+/// remainder by another keeps its claim model-only, and no proof of it is
+/// written.
+const MODULI: &[i64] = &[65521, 31];
+
+fn remainders(p: &Program, m: &Machine) -> bool {
+    fn step(p: &Program, s: &Step, seen: &mut BTreeSet<usize>) -> bool {
+        match s {
+            Step::Test(_, operands, yes, no) => {
+                operands.iter().all(|x| remainders_by(p, x, MODULI, seen))
+                    && step(p, yes, seen)
+                    && step(p, no, seen)
+            }
+            Step::Return { call, output } => {
+                call.iter().flatten().all(|x| remainders_by(p, x, MODULI, seen))
+                    && output
+                        .iter()
+                        .all(|(_, fs)| fs.iter().flatten().all(|x| remainders_by(p, x, MODULI, seen)))
+            }
+        }
+    }
+    let mut seen = BTreeSet::new();
+    m.phases.iter().all(|(_, steps)| steps.iter().all(|s| step(p, s, &mut seen)))
 }
 
 /// Whether the linked worker takes every word the source's worker takes.
@@ -114,10 +174,17 @@ const CREATE: &str = "lotus_arena_create_subregion";
 const SET: &str = "lotus_set_caller_arena";
 const RELEASE: &str = "lotus_arena_destroy";
 /// The most words a worker takes after its input: the argument registers
-/// after the arena and the wrapper (X2 to X5, or RDX, RCX, R8 and R9),
-/// as `HaleNative.Spine.readPlan` reads them (`extra.length ≤ 4`). A
-/// worker with more stays model-only.
-const WORDS: usize = 4;
+/// after the arena and the wrapper, X2 to X7 on ARM64 and RDX, RCX, R8 and
+/// R9 on x86-64, as `HaleNative.Spine.readPlan` reads them
+/// (`Entry.params`). A word passed on the stack is not read, so a worker
+/// with more stays model-only.
+fn words(arm: bool) -> usize {
+    if arm {
+        6
+    } else {
+        4
+    }
+}
 /// The most code a worker or its copier may have.
 const CODE: u64 = 16 * 1024;
 
@@ -236,9 +303,20 @@ fn worker(label: &str, out: &mut String, p: &Program, k: usize, i: usize, rows: 
 
 /// The rows this reading covers: one node over the child's result, with
 /// its words as expressions of the input's words.
-fn covered(rows: &[Row]) -> bool {
-    rows.iter()
-        .all(|r| r.following.is_empty() && r.suffix.is_none() && r.routed.is_none())
+fn covered(p: &Program, rows: &[Row]) -> bool {
+    // A map's plan names no high product (`Plan.eval`), so a row that
+    // takes a remainder stays model-only.
+    let mut seen = BTreeSet::new();
+    rows.iter().all(|r| {
+        r.following.is_empty()
+            && r.suffix.is_none()
+            && r.routed.is_none()
+            && r.fields
+                .iter()
+                .chain(r.window.iter().flat_map(|(_, fs)| fs.iter()))
+                .flatten()
+                .all(|v| remainders_by(p, v, &[], &mut seen))
+    })
 }
 
 /// A function's window in the linked file, as Lean: its address and the
@@ -314,7 +392,7 @@ pub(in super::super::super) fn emit(
         // Only a complete group binds, as on Wasm32.
         let mut plans = Vec::new();
         for (position, (id, i, _)) in proof.entries.iter().enumerate() {
-            let rows = spine::rows(program, *i).filter(|rows| covered(rows));
+            let rows = spine::rows(program, *i).filter(|rows| covered(program, rows));
             let arity = program.functions[*i].inputs.len();
             match rows {
                 Some(rows) if arity == 1 => plans.push((position, id, i, Plan::Map(rows))),
@@ -323,7 +401,7 @@ pub(in super::super::super) fn emit(
                     // with its initial words. Its input is the member's.
                     if let Some(m) = spine::machine(program, *i).filter(|m| {
                         program.functions[m.worker].inputs.first() == Some(&Sort::Data(k))
-                            && m.initial.len() + m.forwarded <= WORDS
+                            && m.initial.len() + m.forwarded <= words(arm)
                             // The proof text rewrites a disjoint bit insertion
                             // or a shifted mask with lemmas written for the
                             // Wasm32 reader's forms (a shift as a product by a
@@ -331,6 +409,7 @@ pub(in super::super::super) fn emit(
                             && m.inserts.is_empty()
                             && m.shifts.is_empty()
                             && carried(m)
+                            && remainders(program, m)
                     }) {
                         plans.push((position, id, i, Plan::Machine(m)));
                     }
@@ -373,6 +452,7 @@ pub(in super::super::super) fn emit(
         for ((position, id, i, plan), (at, code, worker_row)) in plans.into_iter().zip(windows) {
             if !text.contains(NATIVE) {
                 session::events(text);
+                text.push_str(ARITH);
                 text.push_str(NATIVE);
             }
             let f = id.index();

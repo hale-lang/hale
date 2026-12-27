@@ -235,6 +235,63 @@ fn a_linked_program_is_held_to_one_line_and_a_successful_exit() {
     }
 }
 
+/// A routine that takes a remainder by a constant. On ARM64 LLVM writes
+/// it with SMULH, which the command's interpreter executes as its own
+/// high product; on x86-64 with a one-operand IMUL. freight.hl with each
+/// sum taken modulo 65521, and a first haul long enough that the
+/// remainder is not the sum, prints 53610 and is held to it. With the
+/// modulus multiplied back changed in `total`, the file is refused.
+#[test]
+fn a_routine_that_takes_a_remainder_is_held_to_its_line() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = fixture("freight.hl", "program-remainder");
+    let source = edit(
+        &fs::read_to_string(dir.join("main.hl")).unwrap(),
+        &[
+            (
+                "Leg::Haul(km, load, rest) -> km * load + total(rest),",
+                "Leg::Haul(km, load, rest) -> (km * load + total(rest)) % 65521,",
+            ),
+            (
+                "Leg::Haul(km, load, rest) -> km * surcharge(load) + quoted(rest),",
+                "Leg::Haul(km, load, rest) -> (km * surcharge(load) + quoted(rest)) % 65521,",
+            ),
+            ("leg: Leg::Haul(\n            7,", "leg: Leg::Haul(\n            70000,"),
+        ],
+    );
+    fs::write(dir.join("main.hl"), &source).unwrap();
+    build(&dir, "main.hl", "app");
+    assert_eq!(execute(&dir, "app"), (Some(0), "53610\n".into()));
+    let (code, text) = verify(&dir, "app", true);
+    assert_eq!(code, 0, "{text}");
+    let m = manifest(&dir);
+    let c = &m["artifact"]["command"];
+    assert_eq!(c["theorem"], "command_checked");
+    if !cfg!(target_arch = "aarch64") {
+        return;
+    }
+    // SMULH is in `total`, and MOV W10,#65521 there becomes #65520.
+    let total = c["routines"].as_array().unwrap().iter().find(|r| r["symbol"] == "total").unwrap();
+    let (start, size) = (total["offset"].as_u64().unwrap() as usize, total["size"].as_u64().unwrap() as usize);
+    let mut bytes = fs::read(dir.join("app")).unwrap();
+    let window = &bytes[start..start + size];
+    assert!(
+        window.chunks(4).any(|w| u32::from_le_bytes(w.try_into().unwrap()) & 0xffe0fc00 == 0x9b407c00),
+        "no SMULH in total"
+    );
+    let from = [0x2a, 0xfe, 0x9f, 0x52];
+    let at: Vec<usize> = window.windows(4).enumerate().filter(|(_, w)| *w == from).map(|(i, _)| i).collect();
+    assert_eq!(at.len(), 1, "{at:?}");
+    bytes[start + at[0]] = 0x0a;
+    fs::write(dir.join("app_modulus"), bytes).unwrap();
+    let mut args = vec!["verify", "main.hl", "--lean", "pkg_m", "--lean-derive", "--lean-artifact"];
+    args.extend(["app_modulus", "--check-lean", "pkg_m"]);
+    let (code, out, err) = run(&args, &dir);
+    assert_ne!(code, 0, "{out} {err}");
+}
+
 /// A command whose own assertion fails prints nothing, so there is no
 /// line to certify. Alone that is an error. Beside a claim the linked
 /// file does bind, the binding stays and the command is listed open.

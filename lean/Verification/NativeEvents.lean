@@ -9,6 +9,12 @@
    them to a processor. -/
 namespace HaleTrace
 
+/-- The target of the call a native reader writes for a high multiply:
+    ARM64 SMULH, the high word of the signed 128-bit product of its two
+    arguments. No routine has a negative address, so no real call is
+    taken for it. A reader that does not follow it stops there. -/
+def mulHigh : Int := -132
+
 /-- Whether a term mentions a callee-saved preservation marker (`.arg n` with `500000 ≤ n`). -/
 def Term.hasMarker : Term → Bool
   | .arg r => decide (500000 ≤ r)
@@ -135,6 +141,24 @@ def Term.low32 : Term → Term
     weight taken away again. -/
 def Term.wide (t : Term) : Term :=
   .plus (.bxor (.band t (.lit (2^32 - 1))) (.lit (2^31))) (-(2^31))
+
+/-- The signed order `rel` of a compare. Of a whole word it is the order
+    the test reads. Of a record of one, two or four bytes as ARM64 writes
+    it, a 32-bit compare, it is the order of the two operands' low halves
+    sign-extended, read as whole words: a 32-bit compare orders exactly
+    those, and a zero-extended load of one or two bytes is the same under
+    either reading. On x86-64 a record of one or two bytes comes from an
+    instruction of that width, whose sign is bit 7 or 15, so its reader
+    asks this of four and eight bytes only. A record of any other width,
+    as the equality record of a conditional compare, has none. -/
+def Test.signedOrder (c : Test) (rel : Rel) : Option Test :=
+  if c.bytes == 8 then some {c with rel}
+  else if c.bytes == 1 || c.bytes == 2 || c.bytes == 4 then
+    let sx : Term → Term := fun
+      | .lit n => .lit (if n % 2^32 < 2^31 then n % 2^32 else n % 2^32 + (2^64 - 2^32))
+      | t => t.wide
+    some ⟨8, sx c.a, sx c.b, rel⟩
+  else none
 
 /-- A word with its top bit inverted. The signed order of two such
     words is the unsigned order of the two they came from. -/
@@ -1074,10 +1098,11 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let c ← s.flags
     let target ← inside code ((pc + 2 : Nat) + signed (← code[pc+1]?) 8)
     -- JE and JNE test equality. JL, JGE, JLE and JG test the signed
-    -- order of a whole-word compare.
-    let rel ← if b0 < 0x76 then some Rel.eq else
-      if c.bytes == 8 then some (if b0 < 0x7e then Rel.lt else Rel.le) else none
-    let c := {c with rel}
+    -- order of the compare (`Test.signedOrder`), of four or eight bytes:
+    -- an x86-64 compare of one or two bytes takes its sign from bit 7
+    -- or 15, which that order does not read.
+    let c ← if b0 < 0x76 then some {c with rel := .eq} else
+      if c.bytes < 4 then none else c.signedOrder (if b0 < 0x7e then .lt else .le)
     return if b0 % 2 == 0 then .fork c target (pc+2) s else .fork c (pc+2) target s
   if b0 == 0x72 || b0 == 0x73 || b0 == 0x76 || b0 == 0x77 then
     -- JB, JAE, JBE and JA test the unsigned order, which is the carry
@@ -1093,9 +1118,8 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       let t ← s.unsigned (if cc < 4 then .lt else .le)
       return if cc % 2 == 0 then .fork t target (pc+6) s else .fork t (pc+6) target s
     let c ← s.flags
-    let rel ← if cc == 4 || cc == 5 then some Rel.eq else
-      if c.bytes == 8 && 12 ≤ cc then some (if cc < 14 then Rel.lt else Rel.le) else none
-    let c := {c with rel}
+    let c ← if cc == 4 || cc == 5 then some {c with rel := .eq} else
+      if 12 ≤ cc && 4 ≤ c.bytes then c.signedOrder (if cc < 14 then .lt else .le) else none
     return if cc % 2 == 0 then .fork c target (pc+6) s else .fork c (pc+6) target s
   if b0 == 0xc5 || (b0 == 0xc4 && ((← code[pc+1]?) % 32 != 2 ||
       [0x19, 0x28, 0x29, 0x37, 0x45, 0x47, 0x59].contains ((code[pc+3]?).getD 0))) then
@@ -1750,6 +1774,42 @@ def simd (w pc : Nat) (s : State) : Option Next := do
   | 0x6e004000 => return .go pc (s.lane rd y u)
   | _ => none
 
+/-- A conditional branch: B.cond, CBZ and CBNZ, TBZ and TBNZ. The test,
+    whether the branch is taken where the test holds, and the offset of
+    its target in bytes. B.EQ and B.NE test equality. B.HS, B.LO, B.HI and
+    B.LS test the unsigned order, which is the carry of a subtraction, and
+    B.LO and B.LS are taken where it holds. B.GE, B.LT, B.GT and B.LE test
+    the signed order of the compare (`Test.signedOrder`). CBZ and CBNZ
+    compare a register with zero. TBZ and TBNZ test one bit of a
+    register, the register under that bit's mask compared with zero, and
+    TBZ is taken where the bit is clear. -/
+def condBranch (w : Nat) (s : State) : Option (Test × Bool × Int) := do
+  if w &&& 0xff000010 == 0x54000000 then
+    let c ← s.flags
+    let off := 4 * field w 5 19
+    let cond := w % 16
+    if cond == 0 then return (c, true, off)
+    if cond == 1 then return (c, false, off)
+    if cond == 2 || cond == 3 || cond == 8 || cond == 9 then
+      let t ← s.unsigned (if cond < 4 then .lt else .le)
+      return (t, cond == 3 || cond == 9, off)
+    match cond with
+    | 10 => return (← c.signedOrder .lt, false, off)
+    | 11 => return (← c.signedOrder .lt, true, off)
+    | 12 => return (← c.signedOrder .le, false, off)
+    | 13 => return (← c.signedOrder .le, true, off)
+    | _ => none
+  if w &&& 0x7e000000 == 0x34000000 then
+    guard (w % 32 != 31)
+    return (s.compare (if w >>> 31 == 1 then 8 else 4) (s.get (w % 32)) 0,
+      (w >>> 24) % 2 == 0, 4 * field w 5 19)
+  if w &&& 0x7e000000 == 0x36000000 then
+    guard (w % 32 != 31)
+    let bit := (w >>> 31) * 32 + (w >>> 19) % 32
+    return (⟨8, .band (s.get (w % 32)) (.lit (2^bit)), .lit 0, .eq⟩,
+      (w >>> 24) % 2 == 0, 4 * field w 5 14)
+  none
+
 /-- Whether a word is an AdvSIMD instruction or a load or store of a
     vector register, but not one of a pair. -/
 def vector (w : Nat) : Bool :=
@@ -1843,27 +1903,10 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     return .done (.step (.call target args [])
       (if noreturn.contains target then .halt else .ret (.result s.site)))
   if w &&& 0xff000010 == 0x54000000 then
-    -- B.EQ and B.NE test equality. B.GE, B.LT, B.GT and B.LE test the
-    -- signed order of a whole-word compare.
-    let c ← s.flags
-    let target ← inside code ((pc : Int) + 4 * field w 5 19)
-    let cond := w % 16
-    if cond == 0 then return .fork c target (pc+4) s
-    if cond == 1 then return .fork c (pc+4) target s
-    if cond == 2 || cond == 3 || cond == 8 || cond == 9 then
-      -- B.HS, B.LO, B.HI and B.LS test the unsigned order, which is
-      -- the carry of a subtraction. B.LO and B.LS are taken where it
-      -- holds.
-      let t ← s.unsigned (if cond < 4 then .lt else .le)
-      return if cond == 3 || cond == 9 then .fork t target (pc+4) s
-        else .fork t (pc+4) target s
-    guard (c.bytes == 8)
-    match cond with
-    | 10 => return .fork {c with rel := .lt} (pc+4) target s
-    | 11 => return .fork {c with rel := .lt} target (pc+4) s
-    | 12 => return .fork {c with rel := .le} (pc+4) target s
-    | 13 => return .fork {c with rel := .le} target (pc+4) s
-    | _ => none
+    -- B.cond (`condBranch`).
+    let (c, taken, off) ← condBranch w s
+    let target ← inside code ((pc : Int) + off)
+    return if taken then .fork c target (pc+4) s else .fork c (pc+4) target s
   if w &&& 0xff200000 == 0x8b000000 || w &&& 0xff200000 == 0xcb000000 then
     -- Shifted-register ADD and SUB Xd,Xn,Xm,{LSL|LSR|ASR} #amount.
     let rm := (w >>> 16) % 32
@@ -1933,6 +1976,13 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
         else {s.put rd v with flags := some c})
     guard (rd != 31)
     return .go (pc+4) (s.put rd v)
+  if w &&& 0xffe0fc00 == 0x9b407c00 then
+    -- SMULH Xd,Xn,Xm: the high word of the signed product, as the
+    -- reserved call `mulHigh`, whose result is named like a load's.
+    let rm := (w >>> 16) % 32
+    guard (rd != 31 && rn != 31 && rm != 31)
+    return .emit (.call mulHigh [s.get rn, s.get rm] []) (pc+4)
+      ({s with site := s.site+1}.put rd (.result s.site))
   if [0x9b000000, 0x9b200000, 0x9ba00000].contains (w &&& 0xffe00000) then
     -- MADD/MSUB Xd,Xn,Xm,Xa, and SMADDL/SMSUBL and UMADDL/UMSUBL Xd,Wn,Wm,Xa.
     let rm := (w >>> 16) % 32
@@ -2028,11 +2078,15 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     guard (o ≥ s.sp + 16 && o ≤ 0 && o % 16 == 0)
     return .go (pc+4) (((s.put rd a).put rt2 b).raise o)
   if w &&& 0x7e000000 == 0x34000000 then
-    -- CBZ and CBNZ compare a register with zero.
-    guard (rd != 31)
-    let c := s.compare (if w >>> 31 == 1 then 8 else 4) (s.get rd) 0
-    let target ← inside code ((pc : Int) + 4 * field w 5 19)
-    return if (w >>> 24) % 2 == 0 then .fork c target (pc+4) s else .fork c (pc+4) target s
+    -- CBZ and CBNZ (`condBranch`).
+    let (c, taken, off) ← condBranch w s
+    let target ← inside code ((pc : Int) + off)
+    return if taken then .fork c target (pc+4) s else .fork c (pc+4) target s
+  if w &&& 0x7e000000 == 0x36000000 then
+    -- TBZ and TBNZ (`condBranch`).
+    let (c, taken, off) ← condBranch w s
+    let target ← inside code ((pc : Int) + off)
+    return if taken then .fork c target (pc+4) s else .fork c (pc+4) target s
   if w &&& 0xbfc00000 == 0x11000000 then
     -- ADD and SUB Wd,Wn,#imm12: the low half of the sum or difference,
     -- with the upper half cleared.

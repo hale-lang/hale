@@ -1041,6 +1041,11 @@ def step (quiet : List Int) (c : Code) (pc : Nat) (s : State) : Option Move := d
     let some (.go _ s) := s.store (.frame at_) 8 (word (w%32)) 4 | none
     let some (.go _ s) := s.store (.frame (at_+8)) 8 (word (w >>> 10 % 32)) 4 | none
     return .next (.go 4 s)
+  -- SMULH and TBZ/TBNZ keep this reader's own rules (`more`): the
+  -- operation `mulHigh` and a cut on the tested bit. The shared reader
+  -- reads both too, for its own users, as a reserved call and a fork.
+  if w &&& 0xffe0fc00 == 0x9b407c00 || w &&& 0x7e000000 == 0x36000000 then
+    return ← more c w pc s
   let quiet := if w >>> 26 == 0x25 then only quiet (offset (c.base+pc) (4*signed (w%2^26) 26)) else []
   if let some n := scalar (HaleTrace.Arm.step (c.base+pc) [] quiet code 0 s) then
     -- The shared reader lists X0 to X6.
