@@ -4235,10 +4235,7 @@ fn grouped_widths_require_the_exact_reader_equation_and_all_its_operands() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn grouped_journal_generalizes_the_prior_feed_and_checks_both_short_endings() {
-    let dir = scratch("m3-grouped-journal");
-    let src = r#"type Feed { row: Entry = Entry::End; }
+const GROUPED_JOURNAL: &str = r#"type Feed { row: Entry = Entry::End; }
 type Entry = enum { End, Suspend, Post(Int, Feed) };
 fn post(x: Int, t: Feed) -> Feed { return Feed { row: Entry::Post(x, t) }; }
 fn net(xs: Feed, old: Feed, n: Int, phase: Int, a: Int) -> Feed {
@@ -4274,6 +4271,11 @@ claims { latest: require refines(all statements, received); }
 
 fn main() {}
 "#;
+
+#[test]
+fn grouped_journal_generalizes_the_prior_feed_and_checks_both_short_endings() {
+    let dir = scratch("m3-grouped-journal");
+    let src = GROUPED_JOURNAL;
     project(&dir, src, false, 2, &[]);
     let proof = check(&dir, &reverse_laws(src));
     assert!(proof.contains(".step_rule") && proof.contains("termination_by structural x0"));
@@ -4353,6 +4355,200 @@ fn packet_adapters_reading_another_input_do_not_displace_the_history() {
         let m = project(&dir, &changed, true, 8, &kept);
         for row in m["not_emitted"].as_array().unwrap() {
             assert_eq!(row["verdict"], "violated");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn unaligned_widths(dir: &Path) -> String {
+    copy_deflate(dir);
+    let base = repo().join("tests/lean/verification");
+    fs::copy(base.join("width_groups.hl"), dir.join("width_groups.hl")).unwrap();
+    fs::read_to_string(base.join("unaligned_widths.hl")).unwrap()
+}
+
+#[test]
+fn unaligned_widths_reach_the_next_block_and_the_capacity_limited_result() {
+    let dir = scratch("m3-unaligned");
+    let src = unaligned_widths(&dir);
+    project(&dir, &src, false, 9, &[]);
+    let m = project(&dir, &src, true, 9, &(0..9).collect::<Vec<_>>());
+    let bounds = m["sequence_bounds"].as_array().unwrap();
+    assert_eq!(bounds.len(), 1);
+    assert_eq!(bounds[0]["ordinal"], 7);
+    assert_eq!(bounds[0]["argument"], 1);
+    assert!(bounds[0]["word_fit"].is_object());
+    let proof = check(&dir, &reverse_laws(&src));
+    assert!(proof.contains("Aligned_") && proof.contains(".step_rule"));
+    audit_clean(&dir, "pkg", "audit", 9);
+    fs::write(dir.join("main.hl"), src).unwrap();
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn unaligned_widths_keep_the_exact_suffix_guard_and_output_limit() {
+    let dir = scratch("m3-unaligned-changed");
+    let src = unaligned_widths(&dir);
+    // Each change loses its own equation and later callers. The
+    // imported reader is still checked and retained at ordinal 8.
+    for (from, to, preceding) in [
+        ("cap) == 0", "cap) == 1", 0),
+        ("4 + (s >> 10)", "5 + (s >> 10)", 0),
+        ("n == 2", "n == 3", 1),
+        ("w * 2, cap", "w * 2, 30", 1),
+        ("0, 8, 30", "0, 8, 32", 2),
+        ("high(t, x, last)", "high(t, last, x)", 3),
+        ("low(t, x)", "low(t, 1)", 4),
+        ("suffix(block(xs))", "xs", 5),
+        ("finalBit(xs) == 1", "finalBit(xs) == 0", 5),
+        (
+            "rest(bits(xs), bits(xs))",
+            "rest(bits(xs), Tape { node: Bit::End })",
+            6,
+        ),
+        ("fused(readAll(xs), n)", "fused(readAll(xs), 1)", 7),
+    ] {
+        let changed = src.replacen(from, to, 1);
+        assert_ne!(src, changed);
+        let kept: Vec<_> = (0..preceding).chain([8]).collect();
+        project(&dir, &changed, true, 9, &kept);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn guarded_journal() -> String {
+    let (workers, _) = GROUPED_JOURNAL.split_once("group batches").unwrap();
+    let callers = r#"fn live(xs: Feed, old: Feed, n: Int) -> Feed {
+    return if n < 0 { old } else { ledger(xs, old, n) };
+}
+fn checked(xs: Feed, old: Feed, n: Int) -> Feed {
+    return if n < 0 { old } else { books(xs, old, n) };
+}
+fn reconcile(xs: Feed, old: Feed, n: Int) -> Feed {
+    return match xs.row {
+        Entry::End -> old,
+        Entry::Suspend -> post(n, old),
+        Entry::Post(x, t) -> reconcile(t, live(t, old, x), n + 1),
+    };
+}
+fn account(xs: Feed, old: Feed, n: Int) -> Feed {
+    return match xs.row {
+        Entry::End -> old,
+        Entry::Suspend -> post(n, old),
+        Entry::Post(x, t) -> account(t, checked(t, old, x), n + 1),
+    };
+}
+group batches = { ledger };
+group routes = { live };
+group runs = { reconcile };
+claims {
+    integrated: require refines(all runs, account);
+    interim: require refines(all routes, checked);
+    allEntries: require refines(all batches, books);
+}
+"#;
+    format!("{workers}{callers}fn main() {{}}\n")
+}
+
+#[test]
+fn journal_reuses_the_checked_guard_inside_a_recursive_argument() {
+    let dir = scratch("m3-journal-argument");
+    let src = guarded_journal();
+    project(&dir, &src, false, 3, &[]);
+    let proof = check(&dir, &src);
+    assert!(proof.contains("Aligned_"));
+    audit_clean(&dir, "pkg", "audit", 3);
+    project(&dir, &reverse_laws(&src), true, 3, &[0, 1, 2]);
+    for (from, to, kept) in [
+        ("n < 0", "n < 1", vec![2]),
+        ("live(t, old, x)", "live(xs, old, x)", vec![1, 2]),
+        ("live(t, old, x)", "live(old, t, x)", vec![1, 2]),
+        (
+            "live(t, old, x), n + 1",
+            "live(t, old, x), n + 2",
+            vec![1, 2],
+        ),
+        (
+            "post(a - x, old), n + 1, 2",
+            "post(a + x, old), n + 1, 2",
+            vec![],
+        ),
+        (
+            "Entry::Suspend -> post(n, old)",
+            "Entry::Suspend -> old",
+            vec![1, 2],
+        ),
+    ] {
+        let changed = src.replacen(from, to, 1);
+        assert_ne!(src, changed);
+        project(&dir, &changed, true, 3, &kept);
+    }
+    let missing = src.replace("    interim: require refines(all routes, checked);", "");
+    let m = project(&dir, &missing, true, 2, &[1]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn journal_checks_the_consumer_and_the_changed_operand_in_both_orders() {
+    let dir = scratch("m3-journal-consumer");
+    let src = before_main(
+        guarded_journal(),
+        r#"
+fn compact(xs: Feed, saved: Feed, n: Int) -> Feed {
+    return reconcile(xs, live(xs, saved, n), n);
+}
+fn sequence(xs: Feed, saved: Feed, n: Int) -> Feed {
+    return account(xs, checked(xs, saved, n), n);
+}
+group totals = { compact };
+claims { history: require refines(all totals, sequence); }
+"#,
+    );
+    // The four related comparisons must also work in a larger program.
+    // Keep the 34 others in a different family to exercise selection.
+    let names: Vec<_> = (0..34).map(|i| format!("archive{i}")).collect();
+    let mut counters = String::from(
+        "type Counter { digit: Digit = Digit::Stop; }\ntype Digit = enum { Stop, Tick(Counter) };\nfn observed(xs: Counter) -> Counter { return xs; }\n"
+    );
+    for name in &names {
+        counters.push_str(&format!(
+            "fn {name}(xs: Counter) -> Counter {{ return observed(xs); }}\n"
+        ));
+    }
+    counters.push_str(&format!(
+        "group alternatives = {{ {} }};\nclaims {{ archive: require refines(all alternatives, observed); }}\n",
+        names.join(", ")
+    ));
+    let first = format!("{counters}{src}");
+    let last = before_main(reverse_laws(&src), &counters);
+    project(&dir, &first, true, 5, &[0, 1, 2, 3, 4]);
+    check(&dir, &last);
+    audit_clean(&dir, "pkg", "audit", 5);
+    for replacement in [
+        "reconcile(saved, live(xs, saved, n), n)",
+        "reconcile(xs, live(saved, xs, n), n)",
+        "reconcile(xs, live(xs, saved, n), n + 1)",
+        "reconcile(xs, live(xs, saved, n + 1), n)",
+    ] {
+        let changed = src.replace("reconcile(xs, live(xs, saved, n), n)", replacement);
+        assert_ne!(src, changed);
+        let m = project(&dir, &changed, true, 4, &[0, 1, 2]);
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    }
+    for (law, kept) in [
+        (
+            "integrated: require refines(all runs, account);",
+            vec![0, 1],
+        ),
+        ("interim: require refines(all routes, checked);", vec![1]),
+    ] {
+        let changed = src.replace(law, "");
+        let m = project(&dir, &changed, true, 3, &kept);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], "uncertified");
         }
     }
     fs::remove_dir_all(dir).unwrap();

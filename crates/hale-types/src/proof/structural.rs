@@ -221,6 +221,9 @@ pub enum Derivation {
         steps: Vec<FoldStep>,
         outer: Box<Lemma>,
     },
+    /// Every corresponding expression agrees after replacing the
+    /// selected callee and applying the induction hypothesis on a child.
+    Aligned(Box<FoldStep>),
     Measure(Measure),
     /// Rewriting through case equations can leave conversion steps
     /// between consecutive equalities. Replay checks those too.
@@ -260,6 +263,7 @@ impl Derivation {
     fn extra_inductions(&self) -> usize {
         match self {
             Self::Fold { .. } | Self::FoldPrefixes { .. } | Self::Compose(_) => 1,
+            Self::Aligned(step) => 1 + step.proof.extra_inductions(),
             Self::FoldSteps { steps, .. } => steps
                 .iter()
                 .map(|step| 1 + step.proof.extra_inductions())
@@ -321,6 +325,7 @@ impl Derivation {
                 uses(l)
             }
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
+            Self::Aligned(step) => step.proof.uses_offsets(),
             Self::FoldSteps { steps, outer } => {
                 uses(outer) || steps.iter().any(|s| s.proof.uses_offsets())
             }
@@ -350,6 +355,7 @@ impl Derivation {
             }
             Self::Guard(_) => true,
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
+            Self::Aligned(step) => step.proof.uses_bits(),
             Self::FoldSteps { steps, outer } => {
                 uses(outer) || steps.iter().any(|s| s.proof.uses_bits())
             }

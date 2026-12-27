@@ -1,5 +1,5 @@
-//! Reuse an unconditional equation under one unchanged test or at a
-//! forwarding call. The peer must establish the same complete result.
+//! Reuse an unconditional equation under an unchanged test, at a
+//! forwarding call, or through matching structural definitions. The peer must establish the same complete result.
 //! No path assumptions or new equations enter the shared worklist.
 use super::super::{Refusal, RewriteProof};
 use super::*;
@@ -66,6 +66,41 @@ fn sites(ir: &Program, f: usize, g: usize) -> Option<Vec<Site<'_>>> {
     }
 }
 
+// Consecutive equalities for a changed consumer and one changed
+// operand. First compare the consumers with all original operands.
+// Then change the operand in the reference consumer. Every sibling
+// and every nested call argument must still match.
+fn paired_calls(ir: &Program, f: usize, g: usize) -> Option<Vec<Site<'_>>> {
+    let body = |i: usize| match &ir.functions[i].equations {
+        Ok(Equations::Return(Apply(h, xs))) => Some((*h, xs)),
+        _ => None,
+    };
+    let (a, xs) = body(f)?;
+    let (b, ys) = body(g)?;
+    if a == b || xs.len() != ys.len() || ir.functions[a].inputs != ir.functions[b].inputs {
+        return None;
+    }
+    let mut changes = xs.iter().zip(ys).enumerate().filter(|(_, (x, y))| x != y);
+    let (k, (x, y)) = changes.next()?;
+    if changes.next().is_some() {
+        return None;
+    }
+    let hole = ir.functions[f].inputs.len();
+    let mut operand = call(x, y, hole)?;
+    let mut fields = xs.clone();
+    fields[k] = operand.context;
+    operand.context = Apply(b, fields);
+    Some(vec![
+        Site {
+            entry: a,
+            reference: b,
+            args: xs,
+            context: Slot(hole),
+        },
+        operand,
+    ])
+}
+
 pub(super) fn shared_call(ir: &Program, target: usize, peer: usize) -> bool {
     sites(ir, target, peer).is_some_and(|ss| matches!(ss[0].context, Apply(..) | Slot(_)))
 }
@@ -88,7 +123,10 @@ impl<'a> Plan<'a> {
         expansions: &mut usize,
     ) -> Result<Option<Derivation>, ProofBudget> {
         let Some(batch) = local else {
-            return self.known(f, g, order);
+            return match self.known(f, g, order)? {
+                Some(proof) => Ok(Some(proof)),
+                None => self.aligned(f, g, order),
+            };
         };
         if *expansions >= MAX_USES {
             return Err(limit("closure_peer_expansions", MAX_USES, *expansions + 1));
@@ -134,10 +172,11 @@ impl<'a> Plan<'a> {
         // For a saturated caller, select only the declared comparisons
         // with this result and an exact differing call. Each such call
         // must still be proved from its own bounded selection.
+        let comparison = |peer| sites(ir, target, peer).or_else(|| paired_calls(ir, target, peer));
         let scoped;
         let candidates = if let Some(batch) = local {
             scoped = self.matching(batch, |a, b| {
-                b == spec && (a == target || sites(ir, target, a).is_some())
+                b == spec && (a == target || comparison(a).is_some())
             });
             &scoped[..scoped.len().min(MAX_PAIRS)]
         } else {
@@ -156,7 +195,7 @@ impl<'a> Plan<'a> {
             if peer == target {
                 continue;
             }
-            let Some(sites) = sites(ir, target, peer) else {
+            let Some(sites) = comparison(peer) else {
                 continue;
             };
             if !sites.iter().all(|s| {
@@ -247,5 +286,143 @@ impl<'a> Plan<'a> {
             return Ok(Some(result));
         }
         exhausted.map_or(Ok(None), Err)
+    }
+}
+
+// Compare the complete projected definitions, up to exactly one callee
+// equation and recursive calls on the identical constructor child.
+fn changed_callee(ir: &Program, f: usize, g: usize) -> Option<(usize, usize)> {
+    use Value::{Binary, Construct, Lit};
+    let (left, right) = (&ir.functions[f], &ir.functions[g]);
+    if left.inputs != right.inputs || left.result != right.result {
+        return None;
+    }
+    let Sort::Data(family) = *left.inputs.first()? else {
+        return None;
+    };
+    let mut replacement = None;
+    let mut check = |x: &Value, y: &Value, fields: &[Sort]| {
+        let mut pending = vec![(x, y)];
+        while let Some((x, y)) = pending.pop() {
+            match (x, y) {
+                (Slot(a), Slot(b)) if a == b => {}
+                (Lit(a), Lit(b)) if a == b => {}
+                (Binary(p, a, b), Binary(q, c, d)) if p == q => {
+                    pending.push((a, c));
+                    pending.push((b, d));
+                }
+                (Branch(c, xs, a, b), Branch(d, ys, u, v)) if c == d => {
+                    pending.extend(xs.iter().zip(ys.iter()));
+                    pending.push((a, u));
+                    pending.push((b, v));
+                }
+                (Construct(t, k, xs), Construct(u, l, ys))
+                    if (t, k) == (u, l) && xs.len() == ys.len() =>
+                {
+                    pending.extend(xs.iter().zip(ys));
+                }
+                (Apply(i, xs), Apply(j, ys)) if xs.len() == ys.len() => {
+                    if (*i, *j) == (f, g) {
+                        // An induction hypothesis is available only for
+                        // the very same recursive field on both sides.
+                        // Other arguments can use the callee equation.
+                        let Slot(k) = xs.first()? else { return None };
+                        if xs.first() != ys.first()
+                            || fields.get(k.checked_sub(left.inputs.len())?)
+                                != Some(&Sort::Data(family))
+                        {
+                            return None;
+                        }
+                    } else if [*i, *j].iter().any(|&a| a == f || a == g) {
+                        return None;
+                    } else if i != j {
+                        let pair = (*i, *j);
+                        if replacement.replace(pair).is_some_and(|p| p != pair) {
+                            return None;
+                        }
+                    }
+                    pending.extend(xs.iter().zip(ys));
+                }
+                _ => return None,
+            }
+        }
+        Some(())
+    };
+    match (
+        left.equations.as_ref().ok()?,
+        right.equations.as_ref().ok()?,
+    ) {
+        (Equations::Return(x), Equations::Return(y)) => check(x, y, &[])?,
+        (Equations::Cases(xs), Equations::Cases(ys)) => {
+            let tags = &ir.families[family].variants;
+            if xs.len() != tags.len() || ys.len() != tags.len() {
+                return None;
+            }
+            for ((x, y), (_, fields)) in xs.iter().zip(ys).zip(tags) {
+                check(x, y, fields)?;
+            }
+        }
+        _ => return None,
+    }
+    replacement
+}
+
+impl Plan<'_> {
+    // Every edge must be selected. Walk toward a separately proved
+    // equation, then rebuild in reverse order. No pending comparison
+    // becomes a hypothesis for its own proof or a fact in the worklist.
+    pub(super) fn aligned(
+        &self,
+        target: usize,
+        spec: usize,
+        order: &mut Vec<usize>,
+    ) -> Result<Option<Derivation>, ProofBudget> {
+        use super::super::FoldStep;
+        let ir = self.selection.ir;
+        let mut deps = order.clone();
+        let mut pending = Vec::new();
+        let mut pair = (target, spec);
+        if !self.selection.candidates.contains(&pair) {
+            return Ok(None);
+        }
+        let mut proof = loop {
+            pending.push(pair);
+            let Some((entry, reference)) = changed_callee(ir, pair.0, pair.1) else {
+                return Ok(None);
+            };
+            pair = (entry, reference);
+            let a = &ir.functions[entry];
+            let b = &ir.functions[reference];
+            if a.inputs != b.inputs
+                || a.result != b.result
+                || !matches!(a.inputs.first(), Some(Sort::Data(_)))
+                || !self.selection.candidates.contains(&pair)
+                || pending.contains(&pair)
+            {
+                return Ok(None);
+            }
+            if let Some(lemma) = self.known(entry, reference, &mut deps)? {
+                break lemma;
+            }
+        };
+        let uses = 1 + pending.len() + proof.extra_inductions();
+        if uses > MAX_USES {
+            return Err(limit("closure_replay_uses", MAX_USES, uses));
+        }
+        while let Some(parent) = pending.pop() {
+            let (entry, reference) = pair;
+            let arity = ir.functions[entry].inputs.len();
+            let call = |k| Apply(k, (0..arity).map(Slot).collect());
+            proof = Derivation::Aligned(Box::new(FoldStep {
+                entry,
+                reference,
+                left: call(entry),
+                right: call(reference),
+                proof,
+            }));
+            pair = parent;
+        }
+        *order = deps;
+        Ok(Some(proof))
     }
 }

@@ -234,6 +234,7 @@ pub(in crate::proof::structural) fn conditional(
         .or_else(|| transport::derive(ir, target, spec))
         .or_else(|| supply::derive(ir, target, spec))
         .or_else(|| fold::multi(ir, target, spec, order, hints))
+        .or_else(|| prefix::inspect(ir, target, spec, hints, order))
 }
 
 // A valid inner rewrite can destroy the input pattern of a larger

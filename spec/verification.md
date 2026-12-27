@@ -4458,6 +4458,45 @@ and retains the original comparisons against the bit reader. The
 table construction and payload parser are still shared. These
 source comparisons supply no linked implementation evidence.
 
+**Replacing a callee in matching definitions.** With `--lean-derive`,
+a comparison between two readers can also follow a change of callee
+through matching wrappers and recursive cases. The compiler compares
+the complete equations, including every constructor, word operation,
+test and branch. At each level it can use one distinct callee equation
+at any number of sites. Every comparison has to be selected within the
+existing limit. The chain must end at a separately proved equation.
+No pending equality can be used to justify itself.
+
+Induction generalizes the other arguments. Corresponding recursive
+calls must consume the same direct child. Their remaining arguments
+must agree after applying the checked callee equation. Replay unfolds
+the two callers at the matched constructor and uses the same universal
+equation under their guards and nested arguments.
+
+When a wrapper changes both a consumer and one argument, the
+compiler first proves that the consumers agree on the original
+arguments. It can then apply a separate equation to that argument
+under the second consumer. Both steps are checked independently.
+A second differing operand or a change to a nested argument blocks
+this decomposition. This also works when a caller and callee have
+different bounded sets of candidate comparisons.
+
+In `tests/lean/verification/unaligned_widths.hl` the changed width
+reader is used during header decoding, including in later blocks
+that start between octets. The result comparison includes every
+returned byte and terminal status for the supplied capacity. The
+implementations share the table builder, fixed and stored payload
+readers, block combination and bounded output routine. Agreement
+with those functions gives no independent proof of their conformance
+to RFC 1951 or of an implementation's physical memory accesses.
+
+Run `hale verify tests/lean/verification/unaligned_decoder.hl --lean-derive --lean proof --check-lean proof`
+to check the comparison through the zlib envelope. The two readers
+start at the same header state. The first block is read from octets
+and the later blocks start at the exact bit suffix. The comparison
+includes the bytes returned before a bad checksum or a full output
+buffer. The runtime example starts its second block at bit ten.
+
 **Composition of pure calls.** When the implementation
 and specification take the same intermediate input `p(x)` and pass
 the remaining arguments unchanged, the compiler first tries induction

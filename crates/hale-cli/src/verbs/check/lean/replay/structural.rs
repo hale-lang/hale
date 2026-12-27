@@ -678,6 +678,7 @@ fn collect_derivation_seeds(derivation: &Derivation, seeds: &mut BTreeSet<usize>
             collect_lemma_fns(helper, seeds);
             collect_lemma_fns(outer, seeds);
         }
+        Derivation::Aligned(step) => collect_step_fns(std::slice::from_ref(step.as_ref()), seeds),
         Derivation::FoldSteps { steps, outer } => {
             collect_lemma_fns(outer, seeds);
             collect_step_fns(steps, seeds);
@@ -1185,6 +1186,28 @@ end {ns}"
                 let rules = format!("{defs}, induction_{name}");
                 let args = induction(out, &i.to_string(), family, outer, stage, &rules, guards);
                 format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
+            }
+            Derivation::Aligned(step) => {
+                let ns = format!("Aligned_{i}_{depth}");
+                self.emit_step(out, ns_path, &ns, step, defs, depth);
+                // Expose the fully applied entries before induction. The
+                // public theorem can package its arguments in a tuple.
+                // Only unfold these two definitions. The nested equality
+                // must fire at the very calls compared by discovery.
+                let cases = matches!(f.equations, Ok(Equations::Cases(_)));
+                let args = (0..arity).map(|n| format!(" x{n}")).collect::<String>();
+                let mut start = format!("change f{i}{args} = f{reference}{args}\n  ");
+                if cases {
+                    start.push_str("induction x0");
+                    if arity > 1 {
+                        start.push_str(" generalizing");
+                        for j in 1..arity {
+                            write!(start, " x{j}").unwrap();
+                        }
+                    }
+                    start.push_str(" <;> ");
+                }
+                format!("{start}simp only [f{i}, f{reference}, {ns}.step_rule, *]")
             }
             Derivation::FoldSteps { steps, outer } => {
                 let rules = self.fold_rules(out, ns_path, i, steps, defs, depth);

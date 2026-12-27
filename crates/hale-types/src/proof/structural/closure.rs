@@ -1319,10 +1319,14 @@ impl<'a> Plan<'a> {
         exhausted: &mut Option<ProofBudget>,
     ) -> Option<Derivation> {
         let mut derive = |p: &Self| {
-            p.derive(target, spec, order).unwrap_or_else(|budget| {
-                exhausted.get_or_insert(budget);
-                None
-            })
+            let mut checked = |proof: Result<Option<Derivation>, ProofBudget>| {
+                proof.unwrap_or_else(|budget| {
+                    exhausted.get_or_insert(budget);
+                    None
+                })
+            };
+            checked(p.derive(target, spec, order))
+                .or_else(|| checked(p.aligned(target, spec, order)))
         };
         derive(self).or_else(|| {
             let ir = self.selection.ir;
