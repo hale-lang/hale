@@ -3483,6 +3483,22 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                                     "byte_fit": w.bytes
                                 });
                             }
+                            if let Some(t) = &p.traversal {
+                                let mut measure = serde_json::json!({
+                                    "theorem": format!("c_{}_traversal_bound",row.ordinal),
+                                    "scope": "model", "unit": "nonterminal_constructor",
+                                    "reference": p.spec.1,
+                                    "members": p.entries.iter().map(|(_,i,_)| i).collect::<Vec<_>>(),
+                                    "arguments": p.program.functions[p.spec.1].inputs.len(),
+                                    "input": 0
+                                });
+                                if let Some(h) = &t.prepared {
+                                    measure["prepared"] = serde_json::json!({
+                                        "tag":h.tag, "field":h.field, "producer":h.producer
+                                    });
+                                }
+                                projection["traversal_bound"] = measure;
+                            }
                             if let Some(m) = &p.payload {
                                 use hale_types::proof::structural::PayloadProof;
                                 let mut measure = serde_json::json!({
