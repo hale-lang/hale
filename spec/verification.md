@@ -3154,6 +3154,17 @@ image. Other bitstreams need separate laws. With `--lean-derive` both
 comparisons also prove that each output word fits in one byte. Physical
 buffer publication still requires the adapter and ownership obligations.
 
+`tests/lean/verification/supplied_runs.hl` checks the same error
+precedence on overlapping copies. The scalar reader takes the
+bitwise encoding and the single-pass reader takes the direct octet
+encoding. For arbitrary supported match batches, both must return
+the output of the independently weighted checksum specification on
+the expanded payload, clipped to the unsigned room word. Only the
+low 32 bits of the supplied trailer are stored. The caller comparison
+starts with arbitrary input words before coalescing. All four results
+include the full visible prefix and the terminal. No assumption that
+the checksum matches enters any of these claims.
+
 A recursive word observation can also expose the effect of a builder
 on an arbitrary existing sequence. For a comparison of
 `observe(build(xs, args))` with `observe(xs) + cost(args)`, discovery
@@ -4790,6 +4801,18 @@ charges definition visits to the normalization budget. Replay uses
 the generated definition equations and proves each remaining helper
 independently. Recursive steps and repeated uses still count toward
 the same 64-use limit.
+
+The final opt-in substitution pass can use a universal comparison
+at a forwarding call, then search its result for one more declared
+equation. It instantiates the reference body with the actual operands.
+All matched parameters must be bound and all occurrences of the same
+term in the selected context receive the same replacement. The entire
+result after substitution must match the requested reference body.
+Both comparisons need independent proofs in the current program.
+Neither can rely on the caller as an assumption. The usual candidate,
+expansion and replay limits apply. Lean checks both equalities and
+their endpoints by congruence and transitivity. This step creates no
+source declaration or worklist fact.
 
 Lean's runtime permits 244 constructor tags with fields in one inductive
 type. For a larger union of functions the emitter groups requests into

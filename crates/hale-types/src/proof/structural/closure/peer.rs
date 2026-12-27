@@ -187,6 +187,109 @@ impl<'a> Plan<'a> {
         Ok(Some(proof))
     }
 
+    // Replace a complete forwarding call and then one expression
+    // inside its result. Check both equations without making the
+    // intermediate result or the caller available as a premise.
+    pub(super) fn after_call(
+        &self,
+        batch: &Evaluation<'a, '_>,
+        target: usize,
+        spec: usize,
+        order: &mut Vec<usize>,
+        work: &mut PeerSearch,
+    ) -> Result<Option<Derivation>, ProofBudget> {
+        let ir = self.selection.ir;
+        let caller = &ir.functions[target];
+        let Ok(Equations::Return(Apply(f, inputs))) = &caller.equations else {
+            return Ok(None);
+        };
+        if *f == target || !inputs.iter().any(|v| matches!(v, Apply(..))) {
+            return Ok(None);
+        }
+        let choices = self.matching(batch, |a, b| a == *f && b != target && b != a);
+        let mut exhausted =
+            (choices.len() > MAX_PAIRS).then(|| limit("closure_pairs", MAX_PAIRS, choices.len()));
+        for &(entry, next) in choices.iter().take(MAX_PAIRS) {
+            let Ok(Equations::Return(body @ Apply(..))) = &ir.functions[next].equations else {
+                continue;
+            };
+            work.charge()?;
+            let mut heads = BTreeSet::new();
+            super::super::callees(body, &mut heads);
+            let pairs = self.matching(batch, |a, b| {
+                a != b
+                    && ![a, b].contains(&target)
+                    && a != entry
+                    && matches!(
+                        &ir.functions[a].equations,
+                        Ok(Equations::Return(Apply(h, _))) if heads.contains(h)
+                    )
+            });
+            if pairs.len() > MAX_PAIRS {
+                exhausted.get_or_insert_with(|| limit("closure_pairs", MAX_PAIRS, pairs.len()));
+            }
+            let (a, b, context, args) = match reduce::rewrite::after_call(
+                ir,
+                target,
+                spec,
+                next,
+                &pairs[..pairs.len().min(MAX_PAIRS)],
+            ) {
+                Ok(Some(site)) => site,
+                Ok(None) => continue,
+                Err(error) => {
+                    exhausted = exhausted.or_else(|| error.budget());
+                    continue;
+                }
+            };
+            let mut deps = order.clone();
+            if include_root(ir, next, &mut deps).is_none() {
+                continue;
+            }
+            let mut checked = |proof: Result<Option<Derivation>, ProofBudget>| {
+                proof.unwrap_or_else(|budget| {
+                    exhausted.get_or_insert(budget);
+                    None
+                })
+            };
+            let Some(second) = checked(self.lookup(Some(batch), a, b, &mut deps, work)) else {
+                continue;
+            };
+            let first = checked(self.lookup(Some(batch), entry, next, &mut deps, work))
+                .or_else(|| checked(self.through_declared(batch, entry, next, &mut deps, work)));
+            let Some(first) = first else { continue };
+            let proof = Derivation::Rewrite {
+                steps: vec![
+                    Rewrite {
+                        entry,
+                        reference: next,
+                        args: inputs.clone(),
+                        context: Slot(caller.inputs.len()),
+                        reverse: false,
+                        proof: RewriteProof::Universal(first),
+                    },
+                    Rewrite {
+                        entry: a,
+                        reference: b,
+                        args,
+                        context,
+                        reverse: false,
+                        proof: RewriteProof::Universal(second),
+                    },
+                ],
+                through_cases: false,
+            };
+            let used = 1 + proof.extra_inductions();
+            if used > MAX_USES {
+                exhausted.get_or_insert_with(|| limit("closure_replay_uses", MAX_USES, used));
+                continue;
+            }
+            *order = deps;
+            return Ok(Some(proof));
+        }
+        exhausted.map_or(Ok(None), Err)
+    }
+
     // The operands of a forwarding comparison can fit individually
     // while their union does not. Only substitute checked equations at
     // the actual call sites. Never resume ordinary discovery on this

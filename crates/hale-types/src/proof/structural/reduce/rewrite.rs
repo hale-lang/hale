@@ -171,6 +171,49 @@ fn site<'a>(
     Ok(None)
 }
 
+// A forwarding call has an independently proved result. Look for a
+// nested equation in that result at the actual operands, without
+// requiring a second declaration of the specialized reference.
+pub(in crate::proof::structural) fn after_call(
+    ir: &Program,
+    target: usize,
+    spec: usize,
+    next: usize,
+    hints: &[(usize, usize)],
+) -> Checked<Option<(usize, usize, Value, Vec<Value>)>> {
+    let body = |i: usize| match &ir.functions[i].equations {
+        Ok(Equations::Return(v)) => Some(v),
+        _ => None,
+    };
+    let (Some(Apply(_, actual)), Some(candidate), Some(expected)) =
+        (body(target), body(next), body(spec))
+    else {
+        return Ok(None);
+    };
+    let mut fuel = NORMALIZATION;
+    let current = bind_with(Reduction::Conversion, candidate, actual, &mut fuel)?;
+    let hole = ir.functions[target].inputs.len();
+    for &(entry, reference) in hints {
+        let (Some(pattern @ Apply(..)), Some(result)) = (body(entry), body(reference)) else {
+            continue;
+        };
+        let n = ir.functions[entry].inputs.len();
+        let Some((matched, args)) = site(pattern, &current, n, Some(expected), false, &mut fuel)?
+        else {
+            continue;
+        };
+        spend(&mut fuel, size(&current))?;
+        let mut context = current.clone();
+        holes(&mut context, matched, hole, false);
+        let mut slots: Vec<_> = (0..hole).map(Slot).collect();
+        slots.push(bind_with(Reduction::Conversion, result, &args, &mut fuel)?);
+        if bind_with(Reduction::Conversion, &context, &slots, &mut fuel)? == *expected {
+            return Ok(Some((entry, reference, context, args)));
+        }
+    }
+    Ok(None)
+}
+
 // Compose unconditional transitivity steps at the caller's actual
 // operands. Each leaf, including repeated uses of the same equation,
 // is still checked and counted separately. Keep restricted applications

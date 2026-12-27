@@ -36,8 +36,8 @@ fn size(v: &Value) -> usize {
 
 fn spend(fuel: &mut usize, n: usize) -> Checked<()> {
     *fuel = fuel.checked_sub(n).ok_or_else(|| {
-        // Only failures from equation reach the caller. Auxiliary
-        // searches use their own allowances and discard errors.
+        // Charge the operations actually performed, even when a
+        // closure search needs a separate normalization allowance.
         let used = NORMALIZATION.saturating_sub(*fuel);
         Failure::spent(
             "structural_normalization",

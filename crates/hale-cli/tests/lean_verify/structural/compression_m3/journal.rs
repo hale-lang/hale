@@ -167,3 +167,91 @@ fn paired_calls_can_unfold_their_acyclic_wrappers_without_losing_guards() {
     assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_statement_can_recover_the_original_input_inside_the_proved_result() {
+    let dir = scratch("m3-statement");
+    let source = guarded_journal();
+    let (workers, _) = source.split_once("group batches").unwrap();
+    let entries = r#"type Packet { line: Record = Record::Close; }
+type Record = enum { Close, Pause, Line(Int, Packet) };
+fn save(xs: Feed) -> Packet {
+    return match xs.row {
+        Entry::End -> Packet { line: Record::Close },
+        Entry::Suspend -> Packet { line: Record::Pause },
+        Entry::Post(x, t) -> Packet { line: Record::Line(x, save(t)) },
+    };
+}
+fn restore(xs: Packet) -> Feed {
+    return match xs.line {
+        Record::Close -> Feed { row: Entry::End },
+        Record::Pause -> Feed { row: Entry::Suspend },
+        Record::Line(x, t) -> post(x, restore(t)),
+    };
+}
+fn prepared(xs: Feed) -> Feed { return restore(save(xs)); }
+fn original(xs: Feed) -> Feed { return xs; }
+fn charge(xs: Packet, n: Int) -> Feed {
+    return reconcile(restore(xs), Feed { row: Entry::End }, n);
+}
+fn audit(xs: Packet, n: Int) -> Feed {
+    return account(restore(xs), Feed { row: Entry::End }, n);
+}
+fn statement(xs: Feed, n: Int) -> Feed { return charge(save(xs), n); }
+fn total(xs: Feed, n: Int) -> Feed { return account(xs, Feed { row: Entry::End }, n); }
+group calls = { statement };
+group charged = { charge };
+group entries = { prepared };
+group batches = { ledger };
+group routes = { live };
+group runs = { reconcile };
+claims {
+    actualStatement: require refines(all calls, total);
+    billed: require refines(all charged, audit);
+    whole: require refines(all entries, original);
+    integrated: require refines(all runs, account);
+    interim: require refines(all routes, checked);
+    allEntries: require refines(all batches, books);
+}
+"#;
+    let src = format!("{workers}{entries}fn main() {{}}\n");
+    project(&dir, &src, false, 6, &[2]);
+    for input in [&src, &reverse_laws(&src)] {
+        let proof = check(&dir, input);
+        assert!(proof.contains("Eq.trans"));
+        audit_clean(&dir, "pkg", "audit", 6);
+    }
+    for (from, to, kept) in [
+        (
+            "charge(save(xs), n)",
+            "charge(save(xs), n + 1)",
+            vec![1, 2, 3, 4, 5],
+        ),
+        (
+            "return account(xs, Feed { row: Entry::End }, n);",
+            "return account(xs, Feed { row: Entry::End }, n + 1);",
+            vec![1, 2, 3, 4, 5],
+        ),
+        (
+            "post(x, restore(t))",
+            "post(x + 1, restore(t))",
+            vec![1, 3, 4, 5],
+        ),
+    ] {
+        let changed = src.replace(from, to);
+        assert_ne!(src, changed);
+        let m = project(&dir, &changed, true, 6, &kept);
+        for miss in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(miss["verdict"], "violated");
+        }
+    }
+    for supporting in [
+        "billed: require refines(all charged, audit);",
+        "whole: require refines(all entries, original);",
+    ] {
+        let m = project(&dir, &src.replace(supporting, ""), true, 5, &[1, 2, 3, 4]);
+        assert_eq!(m["not_emitted"][0]["name"], "actualStatement");
+        assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

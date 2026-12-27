@@ -1373,11 +1373,18 @@ impl<'a> Plan<'a> {
         }
         // A comparison through a common result has the same
         // meaning even if all declarations fit the first selection.
-        let result = self.through_declared(batch, target, spec, order, &mut work);
-        result.unwrap_or_else(|budget| {
-            exhausted.get_or_insert(budget);
-            None
-        })
+        match self.through_declared(batch, target, spec, order, &mut work) {
+            Ok(Some(proof)) => return Some(proof),
+            Err(budget) => {
+                exhausted.get_or_insert(budget);
+            }
+            Ok(None) => {}
+        }
+        self.after_call(batch, target, spec, order, &mut work)
+            .unwrap_or_else(|budget| {
+                exhausted.get_or_insert(budget);
+                None
+            })
     }
 
     fn in_scope(

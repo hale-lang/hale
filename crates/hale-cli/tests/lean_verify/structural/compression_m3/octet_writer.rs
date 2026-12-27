@@ -561,3 +561,49 @@ fn an_extra_byte_of_room_loses_only_the_five_dependent_comparisons() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+fn supplied_runs(dir: &Path) -> String {
+    fs::write(dir.join("octet_writer.hl"), source(dir)).unwrap();
+    let base = repo().join("tests/lean/verification");
+    for module in ["overlap_codec.hl", "packed_matches.hl", "checksum.hl"] {
+        fs::copy(base.join(module), dir.join(module)).unwrap();
+    }
+    fs::read_to_string(base.join("supplied_runs.hl")).unwrap()
+}
+
+#[test]
+fn overlapping_matches_keep_the_supplied_trailer_and_output_room() {
+    let dir = scratch("m3-supplied-runs");
+    let src = supplied_runs(&dir);
+    let m = project(&dir, &src, true, 64, &(0..64).collect::<Vec<_>>());
+    for (i, name) in ["independent", "agreement", "compressed", "receipt"]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(m["theorems"][i]["name"], *name);
+        assert!(m["sequence_bounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| { b["ordinal"] == i && b["argument"] == 2 && b["word_fit"].is_object() }));
+    }
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn changing_the_callers_supplied_trailer_refutes_only_the_last_comparison() {
+    let dir = scratch("m3-wrong-run-trailer");
+    let src = supplied_runs(&dir);
+    let changed = src.replace(
+        "fast(coalesceRuns(xs), w, n)",
+        "fast(coalesceRuns(xs), w ^ 1, n)",
+    );
+    assert_ne!(src, changed);
+    let kept = (0..3).chain(4..64).collect::<Vec<_>>();
+    let m = project(&dir, &changed, true, 64, &kept);
+    assert_eq!(m["not_emitted"][0]["name"], "receipt");
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    fs::remove_dir_all(dir).unwrap();
+}
