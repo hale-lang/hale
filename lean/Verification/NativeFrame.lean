@@ -19,12 +19,15 @@
 namespace HaleNative.Frame
 open HaleTrace
 
-/-- A source term over the caller's parameters. -/
+/-- A source term over the caller's parameters. A constructor names its
+    family, for the source's typing, and its tag. The linked image has
+    the tag alone, so an evaluated constructor names family 0 and two
+    constructors compare by tag and fields. -/
 inductive Val where
   | param (i : Nat)
   | word (n : Nat)
   | app (f : Nat) (args : List Val)
-  | ctor (tag : Nat) (fields : List Val)
+  | ctor (family tag : Nat) (fields : List Val)
   deriving Repr
 
 /- Equality by structural recursion, so that the kernel can decide it.
@@ -34,7 +37,7 @@ def Val.beq : Val → Val → Bool
   | .param i, .param j => i == j
   | .word m, .word n => m == n
   | .app f xs, .app g ys => f == g && Val.beqs xs ys
-  | .ctor s xs, .ctor t ys => s == t && Val.beqs xs ys
+  | .ctor _ s xs, .ctor _ t ys => s == t && Val.beqs xs ys
   | _, _ => false
   termination_by structural x => x
 def Val.beqs : List Val → List Val → Bool
@@ -131,7 +134,7 @@ def State.value (l : Linked) (s : State) : Nat → Term → Option Val
       let .lit tag ← s.written n 0 4 | none
       let vs ← (List.range fields).mapM fun j => do
         s.value l fuel (← s.written n (4 + 8*j) 8)
-      return .ctor tag vs
+      return .ctor 0 tag vs
     | _ => none
   | _, _ => none
 
@@ -215,7 +218,7 @@ def Val.subst (args : List Val) : Val → Val
   | .param i => args.getD i (.param i)
   | .word n => .word n
   | .app f xs => .app f (Val.substs args xs)
-  | .ctor t xs => .ctor t (Val.substs args xs)
+  | .ctor k t xs => .ctor k t (Val.substs args xs)
   termination_by structural v => v
 def Val.substs (args : List Val) : List Val → List Val
   | [] => []
@@ -232,7 +235,7 @@ def Val.unfold (defs : List (Nat × Val)) : Nat → Val → Val
     match defs.lookup f with
     | some body => Val.unfold defs fuel (body.subst ys)
     | none => .app f ys
-  | fuel+1, .ctor t xs => .ctor t (xs.map (Val.unfold defs fuel))
+  | fuel+1, .ctor k t xs => .ctor k t (xs.map (Val.unfold defs fuel))
   | _, v => v
 
 /-- A linked caller computes the term of the source function it was

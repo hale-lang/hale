@@ -29,7 +29,7 @@ fn term(v: &Value) -> Option<String> {
     Some(match v {
         Value::Slot(i) => format!("(.param {i})"),
         Value::Lit(n) => format!("(.word {})", *n as u64),
-        Value::Construct(_, tag, args) => format!("(.ctor {tag} {})", terms(args)?),
+        Value::Construct(family, tag, args) => format!("(.ctor {family} {tag} {})", terms(args)?),
         Value::Apply(f, args) => format!("(.app {f} {})", terms(args)?),
         Value::Binary(..) | Value::Branch(..) => return None,
     })
@@ -47,6 +47,13 @@ fn body(p: &Program, f: usize) -> Option<&Value> {
     }
 }
 
+/// Whether every function a term calls is one of `equations`.
+fn within(v: &Value, equations: &BTreeSet<usize>) -> bool {
+    let mut called = BTreeSet::new();
+    calls(v, &mut called);
+    called.is_subset(equations)
+}
+
 fn calls(v: &Value, out: &mut BTreeSet<usize>) {
     match v {
         Value::Apply(f, args) => {
@@ -58,10 +65,13 @@ fn calls(v: &Value, out: &mut BTreeSet<usize>) {
     }
 }
 
-/// The functions that unfold: one term each, and no cycle among them.
-fn unfolding(p: &Program) -> BTreeSet<usize> {
-    let mut defs = (0..p.functions.len())
-        .filter(|f| body(p, *f).is_some())
+/// The functions that unfold: in the claim's equations, one term each
+/// over functions of those equations, and no cycle among them.
+fn unfolding(p: &Program, equations: &BTreeSet<usize>) -> BTreeSet<usize> {
+    let mut defs = equations
+        .iter()
+        .copied()
+        .filter(|&f| body(p, f).is_some_and(|v| within(v, equations)))
         .collect::<BTreeSet<_>>();
     // Drop a definition that reaches itself through the others.
     loop {
@@ -89,6 +99,38 @@ fn unfolding(p: &Program) -> BTreeSet<usize> {
             None => return defs,
         }
     }
+}
+
+/// A function's parameter types, as the source equations write them.
+fn inputs(p: &Program, f: usize) -> Vec<String> {
+    p.functions[f]
+        .inputs
+        .iter()
+        .map(|s| match s {
+            Sort::Word => "BitVec 64".to_owned(),
+            Sort::Data(j) => format!("D{j}"),
+        })
+        .collect()
+}
+
+/// That a function is its one-term body, in the claim's equations.
+fn source(text: &mut String, n: u32, p: &Program, f: usize, theorem: &str) {
+    let binders = inputs(p, f)
+        .iter()
+        .enumerate()
+        .map(|(i, t)| format!(" (x{i} : {t})"))
+        .collect::<String>();
+    let args = (0..p.functions[f].inputs.len()).map(|i| format!(" x{i}")).collect::<String>();
+    writeln!(
+        text,
+        "
+open HaleIR.Equations{n} in
+theorem {theorem} :{forall} f{f}{args} = {} := by
+  intros; rfl",
+        replay::structural_term(body(p, f).unwrap()),
+        forall = if binders.is_empty() { String::new() } else { format!(" ∀{binders},") },
+    )
+    .unwrap();
 }
 
 /// The functions a member still applies once the definitions unfold.
@@ -143,10 +185,14 @@ pub(in super::super::super) fn emit(
         let program = proof.program;
         let routines = routines(proof, target, bytes, &file, &main, arm)?;
         let linked = |i: usize| routines.iter().find(|r| r.function == Some(i));
+        // The functions the claim's equations define.
+        let equations = proof.order.iter().copied().collect::<BTreeSet<_>>();
         let members = proof
             .entries
             .iter()
+            .filter(|(_, i, _)| equations.contains(i))
             .filter_map(|(_, i, _)| Some((*i, linked(*i)?, body(program, *i)?)))
+            .filter(|(_, _, v)| within(v, &equations))
             .collect::<Vec<_>>();
         if members.is_empty() {
             continue;
@@ -191,7 +237,7 @@ pub(in super::super::super) fn emit(
             .filter(|r| r.symbol.starts_with("__hale_deep_copy."))
             .map(|r| r.window.address)
             .collect::<Vec<_>>();
-        let defs = unfolding(program);
+        let defs = unfolding(program, &equations);
         let def_terms = defs
             .iter()
             .map(|&f| format!("({f},{})", term(body(program, f).unwrap()).unwrap()))
@@ -212,6 +258,10 @@ def frame_{n}_defs : List (Nat × HaleNative.Frame.Val) :=
             lean_list(&def_terms),
         )
         .unwrap();
+        // Each definition that unfolds is the source function it names.
+        for &f in &defs {
+            source(text, n, program, f, &format!("frame_{n}_def_{f}"));
+        }
         let reader = if arm { "readArm" } else { "readSys" };
         for (i, r, v) in members {
             let routine = format!("frame_routine_{}", r.window.address);
@@ -229,16 +279,24 @@ def frame_{n}_defs : List (Nat × HaleNative.Frame.Val) :=
             }
             let name = &program.functions[i].name;
             let theorem = format!("frame_{n}_{i}");
+            let member = term(v).unwrap();
+            writeln!(
+                text,
+                "
+/-- The source body of `{name}`. -/
+def frame_{n}_body_{i} : HaleNative.Frame.Val := {member}"
+            )
+            .unwrap();
+            source(text, n, program, i, &format!("frame_{n}_source_{i}"));
             writeln!(
                 text,
                 "
 /-- The linked `{name}` computes its source body over its callees. -/
 theorem {theorem} : HaleNative.Frame.agrees frame_{n}_linked frame_{n}_defs
-    ({routine}.read 0 {routine}.start) {} = true := by
+    ({routine}.read 0 {routine}.start) frame_{n}_body_{i} = true := by
   first
     | decide +kernel
-    | fail \"the linked `{name}` does not compute its source body over its callees\"",
-                term(v).unwrap()
+    | fail \"the linked `{name}` does not compute its source body over its callees\""
             )
             .unwrap();
             let mut open = BTreeSet::new();
@@ -249,6 +307,13 @@ theorem {theorem} : HaleNative.Frame.agrees frame_{n}_linked frame_{n}_defs
                 "name": name,
                 "symbol": r.symbol,
                 "theorem": theorem,
+                "source": format!("frame_{n}_source_{i}"),
+                "body": member,
+                "inputs": inputs(program, i),
+                "defs": defs.iter().map(|&f| json!({"function": f,
+                    "body": term(body(program, f).unwrap()).unwrap(),
+                    "inputs": inputs(program, f),
+                    "theorem": format!("frame_{n}_def_{f}")})).collect::<Vec<_>>(),
                 "evidence": "instruction-semantics",
                 "observation": "the source term the linked caller computes, over its callees, for every value of its arguments",
                 "status": "reduced",
