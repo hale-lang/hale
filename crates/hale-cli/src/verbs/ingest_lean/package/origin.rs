@@ -91,6 +91,11 @@ impl<'a> Roots<'a> {
                                         serde_json::json!({"function":step["function"],"words":step["words"]})
                                     ).collect::<Vec<_>>());
                                 }
+                                if let Some(worker) = frame.get("selector") {
+                                    expected["selector"] = serde_json::json!({
+                                        "function":worker["function"], "copier":worker["copier"]
+                                    });
+                                }
                                 if let Some(worker) = frame.get("delivery_worker") {
                                     expected["delivery_worker"] = serde_json::json!({
                                         "function":worker["function"], "symbol":worker["symbol"],
