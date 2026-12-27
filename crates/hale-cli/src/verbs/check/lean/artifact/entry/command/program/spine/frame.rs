@@ -4,6 +4,7 @@
 //! This adds evidence to a strict use, never an artifact binding.
 mod dispatch;
 mod invocation;
+mod selector;
 mod transport;
 mod unroll;
 use super::*;
@@ -224,6 +225,17 @@ theorem sameFamily{k} (x : D{k}) : {reader}.Family{k}.image (lift{k} x) = Family
     } else {
         ("", "")
     };
+    let selector = if invocation.is_some() && delivery.is_some() {
+        selector::emit(out, ir, bytes, data, outer, &root)
+    } else {
+        None
+    };
+    let (selection, selected) = if selector.is_some() {
+        let run = format!("Selector.run {}", term(&operands[0]));
+        (format!("(type_of% ({run})) ∧\n    "), format!("{run}, "))
+    } else {
+        (String::new(), String::new())
+    };
     let data = term(data);
     let mut initialized = String::new();
     let mut witness = String::new();
@@ -237,14 +249,14 @@ theorem sameFamily{k} (x : D{k}) : {reader}.Family{k}.image (lift{k} x) = Family
         "open HaleIR.Structural HaleIR.Structural.Output in
 theorem _root_.{root}{bind} :
     {initialized}Makes source (.call (.r{caller}{vars})) ⟨_, Request.r{member} {values}⟩ ∧
-    {request}(type_of% (Pair.run {data})) ∧
+    {request}{selection}(type_of% (Pair.run {data})) ∧
     (type_of% (read {values})) ∧
     {pass}{delivered} = f{reference}{vars} ∧
     (∀ m b off, HaleIR.Structural.Output.Fits 32 b off x1.toNat →
       ∃ after, publish stream {delivered} m 32 b off x1.toNat =
         some (after, span (f{reference}{vars}), terminal (f{reference}{vars})) ∧
         Written stream (f{reference}{vars}) m after 32 b off x1.toNat) :=
-  ⟨{witness}{reaches}, {call}Pair.run {data}, read {values}, {inspected}returns_{caller} (x0, x1) trivial,
+  ⟨{witness}{reaches}, {call}{selected}Pair.run {data}, read {values}, {inspected}returns_{caller} (x0, x1) trivial,
     fun m _ _ fit => ({ready}.1{vars}).write (run_{caller}{vars}) m fit⟩
 end {ns}"
     )
@@ -257,6 +269,9 @@ end {ns}"
     }
     if let Some(path) = invocation {
         frame["parser_call"] = path;
+    }
+    if let Some(worker) = selector {
+        frame["selector"] = worker;
     }
     Some(frame)
 }
