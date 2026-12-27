@@ -82,6 +82,7 @@ pub(super) fn named_condition(c: &Condition<usize>, arg: &dyn Fn(usize) -> Strin
 mod position;
 pub(super) mod quantity;
 mod structural;
+pub(super) use structural::PhaseRoutes;
 pub(super) use structural::{map_count, prefix_lemma};
 pub(super) use structural::{comparison as structural_comparison,term as structural_term};
 pub(in crate::verbs::check::lean) use structural::{calls as structural_calls, reaches};
@@ -287,8 +288,9 @@ pub(super) fn statement(
     ordinal: u32,
     definitions: &mut String,
     routine_sites: Option<&[(usize, usize)]>,
+    phase_routes: &PhaseRoutes,
 ) -> (String, String, Vec<serde_json::Value>) {
-    statements(rows, ordinal, 0, definitions, None, routine_sites)
+    statements(rows, ordinal, 0, definitions, None, routine_sites, phase_routes)
 }
 
 fn statements(
@@ -298,6 +300,7 @@ fn statements(
     definitions: &mut String,
     array: Option<(usize, &hale_model::proof::Buffer)>,
     routine_sites: Option<&[(usize, usize)]>,
+    phase_routes: &PhaseRoutes,
 ) -> (String, String, Vec<serde_json::Value>) {
     let mut adapters = Vec::new();
     assert!(!rows.is_empty());
@@ -381,7 +384,7 @@ fn statements(
                 continue;
             }
             Evidence::Structural(p) => {
-                let (goal, proof) = structural::statement(definitions, ordinal, p);
+                let (goal, proof) = structural::statement(definitions, ordinal, p, phase_routes);
                 goals.push(goal);
                 proofs.push(proof);
                 continue;

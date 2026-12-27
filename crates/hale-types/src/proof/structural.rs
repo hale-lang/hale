@@ -29,7 +29,7 @@ use std::collections::BTreeSet;
 
 use hale_model::proof::{Compare, Condition, Term};
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BitLaw {
     pub inputs: usize,
     pub left: Term,
@@ -224,8 +224,8 @@ pub enum Derivation {
         outer: Box<Lemma>,
     },
     /// Every corresponding expression agrees after replacing the
-    /// selected callee and applying the induction hypothesis on a child.
-    Aligned(Box<FoldStep>),
+    /// selected callees and applying the induction hypothesis on a child.
+    Aligned(Vec<FoldStep>),
     Measure(Measure),
     /// Rewriting through case equations can leave conversion steps
     /// between consecutive equalities. Replay checks those too.
@@ -247,6 +247,8 @@ pub enum Derivation {
         split: Option<(usize, i64)>,
         cases: Vec<Prefix>,
     },
+    /// Simultaneous equations over the reachable values of a word register.
+    Phases(Vec<Lemma>),
     Staged(Staged),
     FoldResults(Box<FoldResults>),
     /// Prove equality on *every* intermediate input, then apply it to
@@ -265,7 +267,7 @@ impl Derivation {
     fn extra_inductions(&self) -> usize {
         match self {
             Self::Fold { .. } | Self::FoldPrefixes { .. } | Self::Compose(_) => 1,
-            Self::Aligned(step) => 1 + step.proof.extra_inductions(),
+            Self::Aligned(steps) => steps.iter().map(|s| 1 + s.proof.extra_inductions()).sum(),
             Self::FoldSteps { steps, .. } => steps
                 .iter()
                 .map(|step| 1 + step.proof.extra_inductions())
@@ -277,6 +279,7 @@ impl Derivation {
             // The step summaries, extension and empty-cursor equation
             // precede the induction comparing the two allowances.
             Self::Supply(plan) => plan.summaries.len() + 2,
+            Self::Phases(lemmas) => lemmas.len(),
             Self::Staged(plan) => plan.lemmas.len(),
             Self::FoldResults(plan) => plan.states.len(),
             Self::Measure(plan) => plan.steps.len(),
@@ -327,7 +330,7 @@ impl Derivation {
                 uses(l)
             }
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
-            Self::Aligned(step) => step.proof.uses_offsets(),
+            Self::Aligned(steps) => steps.iter().any(|s| s.proof.uses_offsets()),
             Self::FoldSteps { steps, outer } => {
                 uses(outer) || steps.iter().any(|s| s.proof.uses_offsets())
             }
@@ -357,7 +360,7 @@ impl Derivation {
             }
             Self::Guard(_) => true,
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
-            Self::Aligned(step) => step.proof.uses_bits(),
+            Self::Aligned(steps) => steps.iter().any(|s| s.proof.uses_bits()),
             Self::FoldSteps { steps, outer } => {
                 uses(outer) || steps.iter().any(|s| s.proof.uses_bits())
             }
@@ -377,6 +380,7 @@ impl Derivation {
             Self::Compose(c) => uses(&c.outer) || uses(&c.inner),
             Self::FoldPrefixes { helper, cases, .. } => uses(helper) || prefixes(cases),
             Self::Prefixes(cs) => prefixes(cs),
+            Self::Phases(lemmas) => lemmas.iter().any(uses),
             Self::Staged(p) => p.lemmas.iter().any(uses),
             Self::FoldResults(p) => p.states.iter().any(|s| s.equality.is_some()),
         }
