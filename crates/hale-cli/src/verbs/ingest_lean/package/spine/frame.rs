@@ -96,6 +96,45 @@ pub(super) fn check(
         .map(|v| Ok(format!("`{src}.f{}", index(v)?)))
         .collect::<Result<Vec<_>, String>>()?;
     let pair = format!("{ns}.Pair");
+    let invocation = if frame.get("parser_call").is_some() {
+        let invoke = format!("{ns}.Invocation.run");
+        if !dep(root, &invoke) || !dep(&invoke, "HaleWasm.Heap.Spine.ParserCall.reaches") {
+            return Err(fail());
+        }
+        let symbol_of = |i: u64| -> Result<String, String> {
+            let f = functions
+                .iter()
+                .find(|v| v["index"] == i)
+                .ok_or_else(fail)?;
+            Ok(lean_list(theorem(f, "name")?.as_bytes()))
+        };
+        let mut source_path = Vec::new();
+        let mut linked_path = Vec::new();
+        for step in rows(frame, "parser_call")? {
+            let id = index(&step["function"])?;
+            let words = rows(step, "words")?
+                .iter()
+                .map(|v| v.as_i64().map(|n| n as u64).ok_or_else(fail))
+                .collect::<Result<Vec<_>, _>>()?;
+            let args = lean_list(&words);
+            source_path.push(format!("(`{src}.f{id}, {args})"));
+            linked_path.push(format!("({}, {args})", symbol_of(id)?));
+        }
+        writeln!(
+            tests,
+            "
+example : {ns}.Invocation.site = ⟨{}, {}, {}⟩ := rfl
+example : HaleWasm.Heap.Spine.ParserCall.Reaches artifactBytes {pair}.entry
+    {ns}.Invocation.site := {invoke}",
+            symbol_of(caller)?,
+            lean_list(&linked_path),
+            symbol_of(join)?
+        )
+        .unwrap();
+        format!("(some (`{invoke}, {}))", lean_list(&source_path))
+    } else {
+        "none".into()
+    };
     let pass = if let Some(stage) = prepared.get("stage") {
         let i = index(&stage["worker"])?;
         let inspect = format!("{ns}.inspect");
@@ -181,7 +220,7 @@ example : ∀ x {args}, HaleWasm.Heap.Spine.Streams artifactBytes {reader}.frame
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkFrame `{root} `{src}.source `{src}.stream `{src}.f{caller} `{src}.Request.r{caller}
     `{src}.f{reference} `{src}.f{member} `{src}.Request.r{member} {} `{src}.f{producer}
-    `{src}.f{expand} `{src}.f{join} `{run} `{read} {pass} {delivery} {initialized}",
+    `{src}.f{expand} `{src}.f{join} `{run} `{read} {pass} {delivery} {invocation} {initialized}",
     lean_list(&children),lean_list(symbol.as_bytes()),lean_list(copier.as_bytes()),lean_list(&words),lean_list(&remaining)).unwrap();
     Ok(())
 }

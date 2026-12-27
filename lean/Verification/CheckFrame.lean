@@ -15,7 +15,8 @@ private def frameReach {Req : Type → Type} {A B : Type} (source : Bodies Req)
 
 private def checkFrame (root source stream caller outer reference member request : Name)
     (path : List Name) (producer writer consumer expand readStage : Name)
-    (pass delivery : Option (Name × Name)) (initialized : Option Name) : MetaM Unit := do
+    (pass delivery : Option (Name × Name))
+    (invocation : Option (Name × List (Name × List Nat))) (initialized : Option Name) : MetaM Unit := do
   let env ← getEnv
   forallTelescope (← getConstInfo caller).type fun xs _ => do
     unless xs.size == 2 do throwError "expected input and room for {root}"
@@ -42,7 +43,23 @@ private def checkFrame (root source stream caller outer reference member request
       goals := [← inferType (mkAppN (mkConst h) xs)]
     let reached ← mkAppM ``frameReach #[mkConst source, mkAppN (mkConst outer) xs,
       mkAppN (mkConst request) args]
-    goals := goals ++ [reached, ← inferType (mkApp (mkConst expand) data),
+    goals := goals ++ [reached]
+    if let some (run,steps) := invocation then
+      -- Retain the application positions. Definitional equality of the
+      -- whole payload would allow a different caller to supply it.
+      let mut input := data
+      for (f,ws) in steps.reverse do
+        unless input.isAppOfArity f (ws.length+1) do throwError "wrong preparation for {root}"
+        let operands := input.getAppArgs
+        for (w,j) in ws.zipIdx do
+          let expected := mkApp2 (mkConst ``BitVec.ofNat) (mkNatLit 64) (mkNatLit w)
+          let actual := operands[j+1]!
+          unless !actual.hasFVar && Kernel.isDefEqGuarded env {} actual expected do
+            throwError "wrong preparation word for {root}"
+        input := operands[0]!
+      unless input == xs[0]! do throwError "wrong preparation input for {root}"
+      goals := goals ++ [(← getConstInfo run).type]
+    goals := goals ++ [← inferType (mkApp (mkConst expand) data),
       ← inferType (mkAppN (mkConst readStage) args)]
     let contains := fun (e : Expr) => (e.find? (·.isConstOf member)).isSome
     let last ← match pass with
