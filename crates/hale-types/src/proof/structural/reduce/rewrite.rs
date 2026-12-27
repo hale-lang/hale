@@ -4,6 +4,7 @@
 use super::*;
 
 mod fold;
+mod inline;
 
 const MAX_STEPS: usize = 8;
 const MAX_TRIALS: usize = 16;
@@ -175,6 +176,7 @@ fn site<'a>(
 // is still checked and counted separately. Keep restricted applications
 // and proofs that depend on a case split at their original scope.
 pub(in crate::proof::structural) fn compose_at(
+    ir: &Program,
     arity: usize,
     proof: Derivation,
 ) -> Option<Derivation> {
@@ -232,10 +234,14 @@ pub(in crate::proof::structural) fn compose_at(
             pending.push(child);
         }
     }
-    Some(Derivation::Rewrite {
+    let mut proof = Derivation::Rewrite {
         steps: result,
         through_cases: false,
-    })
+    };
+    if 1 + proof.extra_inductions() > super::super::closure::MAX_USES {
+        inline::shorten(ir, &mut proof, &mut fuel)?;
+    }
+    Some(proof)
 }
 
 pub(in crate::proof::structural) fn search(

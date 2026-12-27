@@ -295,8 +295,9 @@ impl<'a> Plan<'a> {
             let used = 1 + proof.extra_inductions();
             if used > MAX_USES {
                 if expansions.fallback {
-                    if let Some(shorter) = reduce::rewrite::compose_at(arity, proof)
-                        .filter(|p| 1 + p.extra_inductions() <= MAX_USES)
+                    if let Some(shorter) =
+                        reduce::rewrite::compose_at(self.selection.ir, arity, proof)
+                            .filter(|p| 1 + p.extra_inductions() <= MAX_USES)
                     {
                         *order = deps;
                         return Ok(Some(shorter));
@@ -500,7 +501,7 @@ impl<'a> Plan<'a> {
                 // equality chains. Check the actual replacement proof.
                 let arity = ir.functions[target].inputs.len();
                 let shorter = local
-                    .and_then(|_| reduce::rewrite::compose_at(arity, result))
+                    .and_then(|_| reduce::rewrite::compose_at(ir, arity, result))
                     .filter(|d| 1 + d.extra_inductions() <= MAX_USES);
                 if let Some(proof) = shorter {
                     *order = deps;

@@ -4779,6 +4779,18 @@ stays in its own proof. The compiler counts every remaining use in
 the resulting proof, including repeated occurrences, and applies
 the same limit again.
 
+If the chain is still too large, aligned comparisons can unfold
+nonrecursive wrappers in the constructor proof. Both sides must
+agree after the proposed call replacements. For a single nested
+equation the compiler checks the actual operands, any matching guard
+and its other branch. It may expand a forwarding application at
+those operands. It rejects competing rewrite heads and chains that
+reintroduce a head through the selected definitions. The compiler
+charges definition visits to the normalization budget. Replay uses
+the generated definition equations and proves each remaining helper
+independently. Recursive steps and repeated uses still count toward
+the same 64-use limit.
+
 Lean's runtime permits 244 constructor tags with fields in one inductive
 type. For a larger union of functions the emitter groups requests into
 indexed families of up to 244 constructors each. The original request

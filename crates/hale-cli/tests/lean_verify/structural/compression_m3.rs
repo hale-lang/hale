@@ -4822,6 +4822,110 @@ claims {
     fs::remove_dir_all(dir).unwrap();
 }
 
+// There are two uses of the same established comparison in opposite
+// directions. The intermediate wrappers bring their original proof
+// to 65 uses. The recursive calls must keep their own inductions.
+fn batched_journal() -> String {
+    use std::fmt::Write;
+    let src = guarded_journal();
+    let (workers, _) = src.split_once("group batches").unwrap();
+    let mut s = workers.to_string();
+    s.push_str(r#"fn displayed(xs: Feed, n: Int) -> Feed { return account(xs, Feed { row: Entry::End }, n); }
+fn actual(xs: Feed, n: Int) -> Feed { return reconcile(xs, Feed { row: Entry::End }, n); }
+"#);
+    let mut pairs = [
+        ("ledger", "books"),
+        ("live", "checked"),
+        ("reconcile", "account"),
+        ("actual", "displayed"),
+    ]
+    .map(|(a, b)| (a.to_owned(), b.to_owned()))
+    .to_vec();
+    for i in 0..15 {
+        let (prev, other) = pairs.last().unwrap();
+        for (name, child) in [("record", prev), ("due", other)] {
+            let body = match i % 3 {
+                0 => {
+                    let skip = if i == 12 {
+                        format!("{name}8(xs, n)")
+                    } else {
+                        "xs".to_string()
+                    };
+                    format!("if n == {i} {{ {skip} }} else {{ {child}(xs, n + 1) }}")
+                }
+                kind => {
+                    let call = if kind == 1 {
+                        format!("{child}(t, n + x)")
+                    } else {
+                        format!("{child}({name}{i}(t, n + x), x)")
+                    };
+                    format!("match xs.row {{ Entry::End -> xs, Entry::Suspend -> post(n, xs), Entry::Post(x, t) -> {call}, }}")
+                }
+            };
+            writeln!(
+                s,
+                "fn {name}{i}(xs: Feed, n: Int) -> Feed {{ return {body}; }}"
+            )
+            .unwrap();
+        }
+        pairs.push((format!("record{i}"), format!("due{i}")));
+    }
+    s.push_str("fn report(xs: Feed, n: Int) -> Feed { return record14(due14(xs, n), n); }\n");
+    s.push_str("fn expected(xs: Feed, n: Int) -> Feed { return due14(record14(xs, n), n); }\n");
+    pairs.push(("report".to_owned(), "expected".to_owned()));
+    let mut claims = String::new();
+    for (i, (a, b)) in pairs.iter().rev().enumerate() {
+        writeln!(s, "group g{i} = {{ {a} }};").unwrap();
+        writeln!(claims, "    match{i}: require refines(all g{i}, {b});").unwrap();
+    }
+    format!("{s}claims {{\n{claims}}}\nfn main() {{}}\n")
+}
+
+#[test]
+fn paired_calls_can_unfold_their_acyclic_wrappers_without_losing_guards() {
+    let dir = scratch("m3-batched-journal");
+    let src = batched_journal();
+    for input in [&src, &reverse_laws(&src)] {
+        let proof = check(&dir, input);
+        assert!(proof.contains(".eq_def"));
+        assert!(proof.contains("Eq.symm (Cut_"));
+        audit_clean(&dir, "pkg", "audit", 20);
+    }
+    for (from, to, kept_from, verdict) in [
+        ("record8(xs, n)", "record8(xs, n + 1)", 4, "uncertified"),
+        ("n == 12 { record8", "n == 11 { record8", 4, "uncertified"),
+        (
+            "record13(record14(t, n + x), x)",
+            "record13(record14(t, n), x)",
+            2,
+            "violated",
+        ),
+        (
+            "record14(due14(xs, n), n)",
+            "record14(due14(xs, n + 1), n)",
+            1,
+            "violated",
+        ),
+        (
+            "record14(due14(xs, n), n)",
+            "record14(due14(xs, n), n + 1)",
+            1,
+            "violated",
+        ),
+    ] {
+        let bad = src.replace(from, to);
+        assert_ne!(bad, src);
+        let m = project(&dir, &bad, true, 20, &(kept_from..20).collect::<Vec<_>>());
+        for gap in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(gap["verdict"], verdict);
+        }
+    }
+    let missing = src.replace("match1: require refines(all g1, due14);", "");
+    let m = project(&dir, &missing, true, 19, &(1..19).collect::<Vec<_>>());
+    assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    fs::remove_dir_all(dir).unwrap();
+}
+
 fn unaligned_symbol_reader(dir: &Path) -> String {
     let driver = symbol_widths(dir);
     fs::write(

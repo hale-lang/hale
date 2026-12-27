@@ -10,7 +10,7 @@ use crate::proof::diagnostic::limit;
 use hale_syntax::error::ProofBudget;
 
 pub(super) const MAX_PAIRS: usize = 32;
-const MAX_USES: usize = 64;
+pub(super) const MAX_USES: usize = 64;
 use crate::proof::closure::{
     self, Fact, Limits, Rule, SearchLimits, Source, Statement, Table, Term,
 };

@@ -518,6 +518,30 @@ fn unaligned_reader_composes_both_packed_writers_in_the_same_model() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+// Keep the same public stream laws and change the implementation
+// of the dynamic width reader, including its own independent claims.
+#[test]
+fn packed_writers_keep_both_reader_comparisons_with_a_second_symbol_lookup() {
+    let dir = scratch("m3-packed-symbols");
+    let src = packed_stream(&dir);
+    fs::write(dir.join("unaligned_widths.hl"), super::symbol_widths(&dir)).unwrap();
+    let m = project(&dir, &src, true, 139, &(0..139).collect::<Vec<_>>());
+    let proofs = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    for (i, name) in [
+        (10, "streaming"),
+        (11, "result"),
+        (13, "frameStreaming"),
+        (14, "frameResult"),
+    ] {
+        assert_eq!(m["theorems"][i]["name"], name);
+        let ns = format!("HaleIR.Equations{i}\n");
+        let (_, body) = proofs.split_once(&format!("namespace {ns}")).unwrap();
+        let (body, _) = body.split_once(&format!("end {ns}")).unwrap();
+        assert!(body.contains(".eq_def"), "{name}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn an_extra_byte_of_room_loses_only_the_five_dependent_comparisons() {
     let dir = scratch("m3-joint-reader-room");
