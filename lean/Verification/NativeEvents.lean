@@ -2045,6 +2045,14 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let c := s.compare (if w >>> 31 == 1 then 8 else 4) (s.get rd) 0
     let target ← inside code ((pc : Int) + 4 * field w 5 19)
     return if (w >>> 24) % 2 == 0 then .fork c target (pc+4) s else .fork c (pc+4) target s
+  if w &&& 0x7e000000 == 0x36000000 then
+    -- TBZ and TBNZ test one bit of a register: the register under that
+    -- bit's mask compared with zero. TBZ is taken where the bit is clear.
+    guard (rd != 31)
+    let bit := (w >>> 31) * 32 + (w >>> 19) % 32
+    let c : Test := ⟨8, .band (s.get rd) (.lit (2^bit)), .lit 0, .eq⟩
+    let target ← inside code ((pc : Int) + 4 * field w 5 14)
+    return if (w >>> 24) % 2 == 0 then .fork c target (pc+4) s else .fork c (pc+4) target s
   if w &&& 0xbfc00000 == 0x11000000 then
     -- ADD and SUB Wd,Wn,#imm12: the low half of the sum or difference,
     -- with the upper half cleared.
