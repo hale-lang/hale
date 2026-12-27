@@ -3,6 +3,8 @@
 //! file is supplied, the windows and runtime addresses the reader was
 //! given against that file. A projection, copy theorem or closed command
 //! cannot occupy a member slot.
+#[path = "native_spine_x86.rs"]
+mod x86;
 use super::{native_window, ordinal, rows, theorem, BTreeMap, Decl, Value};
 use crate::verbs::lean_evidence::{label, lean_list};
 use std::fmt::Write;
@@ -44,6 +46,7 @@ fn ns_of(invocation: &str) -> Result<(u64, u64), String> {
 
 pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, String> {
     let a = &m["artifact"];
+    let arm = a["target"].as_str().is_some_and(|t| t.starts_with("aarch64"));
     let mut groups: BTreeMap<u64, (u64, usize, BTreeMap<u64, String>)> = BTreeMap::new();
     let mut tests = String::new();
     for row in a["bindings"].as_array().into_iter().flatten() {
@@ -163,6 +166,7 @@ example : ∀ x{extra}, {run} ({ns}.Input.image x) ({ns}.Output.image ({source}.
 example : ∀ x{extra}, {run} ({ns}.Input.image x) ({ns}.Output.image ({source}.f{r} x{extra})) := @{root}"
         )
         .unwrap();
+        x86::check_entry(arm, entry, &ns, &mut tests)?;
         if initialized {
             // The member is the worker entered with these words.
             writeln!(
@@ -272,6 +276,7 @@ example : {ns}.entry.roles = {{ alloc := {}, create := {}, set := {}, release :=
             roles["release"].1,
         )
         .unwrap();
+        x86::check_input(e, arm, spec, bytes, &ns, &mut check)?;
     }
     Ok(Some(check))
 }

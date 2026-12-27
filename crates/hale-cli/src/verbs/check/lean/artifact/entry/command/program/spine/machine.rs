@@ -29,7 +29,7 @@ pub(in super::super) const WASM: Ctx =
 pub(in super::super) const NATIVE: Ctx = Ctx {
     at: "entry",
     module: false,
-    rules: ", HaleNative.Arith.shr8Low, HaleNative.Arith.adler, HaleNative.Arith.header31",
+    rules: ", HaleNative.Arith.shr8Low, HaleNative.Arith.adler, HaleNative.Arith.header31, HaleNative.Arith.X86.div31Right, HaleNative.Arith.X86.div31Left, HaleNative.Arith.X86.header31Shl",
     // LLVM may associate a sum of words differently from the source; the
     // rewrites order the terms but do not reassociate them.
     close: " | ac_rfl",
