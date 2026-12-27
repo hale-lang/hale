@@ -9,6 +9,19 @@ use replay::{structural_comparison as comparison, structural_term as term};
 const STATE: &str =
     include_str!("../../../../../../../../../../../lean/Verification/StructuralState.lean");
 
+/// How the proof text names the linked reading: Wasm32 reads the module
+/// (`artifactBytes`) and abstracts it in each transition proof, a native
+/// file is read through its entry alone (`HaleNative.Spine`).
+#[derive(Clone, Copy)]
+pub(in super::super) struct Ctx {
+    /// The arguments before the tag of `stage`, `advance` and `Processes`.
+    at: &'static str,
+    /// Whether a transition proof abstracts the module.
+    module: bool,
+}
+pub(in super::super) const WASM: Ctx = Ctx { at: "artifactBytes entry", module: true };
+pub(in super::super) const NATIVE: Ctx = Ctx { at: "entry", module: false };
+
 pub(super) fn library(text: &mut String) {
     if !text.contains(STATE) {
         text.insert_str(0, "import Lean\n");
@@ -122,6 +135,7 @@ pub(super) fn known_stages(out: &mut String, stages: &[String]) {
 }
 
 fn transition(
+    ctx: Ctx,
     out: &mut String,
     m: &Machine,
     tag: usize,
@@ -161,7 +175,18 @@ fn transition(
     let env = lean_list(&vars);
     let rhs = action(step);
     if let Some(phase) = state {
-        writeln!(out,"theorem step{tag}_{phase}{bind} :\n    act {env} (stage artifactBytes entry {tag} ({phase}#64) {arity}) = {rhs} := by").unwrap();
+        writeln!(out,"theorem step{tag}_{phase}{bind} :\n    act {env} (stage {} {tag} ({phase}#64) {arity}) = {rhs} := by", ctx.at).unwrap();
+    } else if !ctx.module {
+        writeln!(
+            out,
+            "private theorem unfoldStep{tag}{bind} :
+    advance {at} {row} {registers} = act {env} (forwardedStage {at} {tag}) := rfl
+theorem step{tag}{bind}{guard} :
+    advance {at} {row} {registers} = {rhs} := by
+  rw [unfoldStep{tag}]",
+            at = ctx.at
+        )
+        .unwrap();
     } else {
         // Prove the frame equation with the module abstract. Repeated
         // conversion between advance and act under a split would force
@@ -181,12 +206,15 @@ theorem step{tag}{bind}{guard} :
     // The auxiliary lemma takes the checked slot equation as a premise.
     let group = index / STAGES_PER_PROOF;
     let slot = index % STAGES_PER_PROOF;
+    let module = if ctx.module {
+        "  generalize hm : artifactBytes = b at hs ⊢\n  clear hm\n"
+    } else {
+        ""
+    };
     writeln!(
         out,
         "  have hs := congrArg (fun ps : List Plan => ps[{slot}]?.getD .reject) knownStages{group}
-  generalize hm : artifactBytes = b at hs ⊢
-  clear hm
-  as_aux_lemma =>
+{module}  as_aux_lemma =>
     simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some] at hs
     rw [hs]
     clear hs"
@@ -388,7 +416,7 @@ impl Case<'_> {
 // and complete phase list. Lean checks the equality again with this
 // binding's own entry. The source inductions remain independent.
 #[derive(Default)]
-pub(super) struct Stages(std::collections::BTreeMap<(String, Vec<String>), String>);
+pub(in super::super) struct Stages(std::collections::BTreeMap<(String, Vec<String>), String>);
 
 impl Stages {
     fn emit(&mut self, out: &mut String, entry: &str, ns: &str, plans: Vec<String>) {
@@ -404,7 +432,8 @@ impl Stages {
     }
 }
 
-pub(super) fn worker(
+pub(in super::super) fn worker(
+    ctx: Ctx,
     reuse: (&mut Stages, &str, &str),
     label: &str,
     copy_label: &str,
@@ -437,8 +466,8 @@ pub(super) fn worker(
     for (state, steps) in &m.phases {
         for tag in 0..steps.len() {
             stages.push(format!(
-                "stage artifactBytes entry {tag} ({}#64) {arity}",
-                *state as u64
+                "stage {} {tag} ({}#64) {arity}",
+                ctx.at, *state as u64
             ));
         }
     }
@@ -447,6 +476,7 @@ pub(super) fn worker(
         let phase = *state as u64;
         for (tag, step) in steps.iter().enumerate() {
             transition(
+                ctx,
                 out,
                 m,
                 tag,
@@ -460,7 +490,8 @@ pub(super) fn worker(
         let mut values = register.clone();
         values.insert(m.control, format!("({phase}#64)"));
         invariant.push(format!(
-            "Processes artifactBytes entry {} (Input.image x) (Output.image (f{} x {}))",
+            "Processes {} {} (Input.image x) (Output.image (f{} x {}))",
+            ctx.at,
             lean_list(&values),
             m.worker,
             values.join(" ")
@@ -541,8 +572,8 @@ pub(super) fn worker(
     );
     let rest = values.iter().map(|x| format!(" {x}")).collect::<String>();
     let first = if m.phases.len() > 1 { ".1" } else { "" };
-    writeln!(out,"theorem _root_.{label}_map (x : D{k}){bind} : Processes artifactBytes entry {initial} (Input.image x) (Output.image (f{i} x{params})) :=
-  ({label}_all x{rest}){first}").unwrap();
+    writeln!(out,"theorem _root_.{label}_map (x : D{k}){bind} : Processes {} {initial} (Input.image x) (Output.image (f{i} x{params})) :=
+  ({label}_all x{rest}){first}", ctx.at).unwrap();
 }
 
 // The second worker can be specialized on the image it receives.
@@ -634,7 +665,7 @@ pub(super) fn registers(
     known_stages(out, &stages);
     for (tag, step) in steps.iter().enumerate() {
         let excluded = guard.filter(|_| !terminal(tag)).map(|g| (g.slot, g.value));
-        transition(out, m, tag, !terminal(tag), None, step, tag, excluded);
+        transition(WASM, out, m, tag, !terminal(tag), None, step, tag, excluded);
     }
     let all = if guarded {
         format!("{label}_all")
