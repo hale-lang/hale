@@ -264,6 +264,64 @@ pub(crate) fn linked_lean(row: &serde_json::Value, arm: bool) -> (String, String
     )
 }
 
+/// The worker a member enters, when its body is one call of a function
+/// that a native `initialized-recursive-image` binding proves from its
+/// initial words: the worker's index, the binding's namespace and its
+/// `_map` theorem. Only the call is this file's to decide; what the
+/// worker computes from those words is the binding's theorem.
+fn entered(
+    p: &Program,
+    n: u32,
+    i: usize,
+    v: &Value,
+    bindings: &[serde_json::Value],
+    entries: &[serde_json::Value],
+) -> Option<(usize, String, String)> {
+    let Value::Apply(w, args) = v else {
+        return None;
+    };
+    if args.first() != Some(&Value::Slot(0))
+        || !args[1..]
+            .iter()
+            .all(|a| matches!(a, Value::Lit(_) | Value::Slot(_)))
+        || p.functions[i].inputs.is_empty()
+    {
+        return None;
+    }
+    let b = bindings.iter().find(|b| {
+        b["observation"] == "initialized-recursive-image"
+            && b["ordinal"] == n
+            && b["structural_member"] == i
+            && b["structural_worker"] == *w
+    })?;
+    // The binding's words, as its audit rebuilds them: the member's
+    // forwarded parameters x1..x{forwarded}, with the initial literals
+    // spliced in at `initial_offset` (at the end when absent). The call
+    // has to pass exactly those, in order.
+    let forwarded = b.get("forwarded_words").map_or(Some(0), |x| x.as_u64())? as usize;
+    let control = b
+        .get("initial_offset")
+        .map_or(Some(forwarded as u64), |x| x.as_u64())? as usize;
+    let initial = b["initial_words"]
+        .as_array()?
+        .iter()
+        .map(|x| x.as_i64().map(Value::Lit))
+        .collect::<Option<Vec<_>>>()?;
+    let mut words = (1..=forwarded).map(Value::Slot).collect::<Vec<_>>();
+    if control > words.len() {
+        return None;
+    }
+    words.splice(control..control, initial);
+    if args[1..] != words[..] {
+        return None;
+    }
+    let f = b["function"].as_u64()?;
+    let map = format!("c_{n}_f{f}_map");
+    entries.iter().find(|e| e["invocation"] == map)?;
+    let ns = format!("NativeMap{n}_{f}");
+    Some((*w, ns.clone(), format!("{ns}.{map}")))
+}
+
 /// A function's parameter types, as the source equations write them.
 /// A function's result type, as the source equations write it.
 fn result(p: &Program, f: usize) -> String {
@@ -335,6 +393,8 @@ pub(in super::super::super) fn emit(
     target: TargetSpec,
     bytes: &[u8],
     text: &mut String,
+    bindings: &[serde_json::Value],
+    entries: &[serde_json::Value],
 ) -> Result<Vec<serde_json::Value>, String> {
     if target.arch == TargetArch::Wasm32 {
         return Ok(Vec::new());
@@ -500,6 +560,30 @@ theorem {theorem} : HaleNative.Frame.agrees frame_{n}_linked frame_{n}_defs
             .unwrap();
             let mut open = BTreeSet::new();
             remaining(program, &defs, v, &mut open);
+            let worker = entered(program, n, i, v, bindings, entries).map(|(w, ns, map)| {
+                let callee = format!("frame_{n}_{i}_worker");
+                let arity = program.functions[w].inputs.len();
+                writeln!(
+                    text,
+                    "
+/-- The linked `{name}` enters `{}` at the address `{ns}` reads, with
+    exactly the words of its source call, and no other address is that
+    function. -/
+theorem {callee} :
+    (HaleNative.Frame.evaluate frame_{n}_linked ({routine}.read 0 {routine}.start)
+        == some {}) = true ∧
+    frame_{n}_linked.routines.lookup ((({ns}.entry.worker : Nat)) : Int) = some ⟨{w}, {arity}⟩ ∧
+    (frame_{n}_linked.routines.filter (·.2.fn == {w})).length = 1 := by
+  first
+    | decide +kernel
+    | fail \"the linked `{name}` does not enter its worker with its source words\"",
+                    program.functions[w].name,
+                    term(v).unwrap(),
+                )
+                .unwrap();
+                json!({"theorem": callee, "function": w,
+                    "entry": format!("{ns}.entry"), "map": map})
+            });
             rows.push(json!({
                 "ordinal": n,
                 "function": i,
@@ -525,6 +609,7 @@ theorem {theorem} : HaleNative.Frame.agrees frame_{n}_linked frame_{n}_defs
                 "status": "reduced",
                 "requires": "the hale arena ABI (the caller's arena first, then the source parameters in order, the result returned), arena services that succeed as contracted",
                 "open": open.iter().map(|f| &program.functions[*f].name).collect::<Vec<_>>(),
+                "worker": worker,
             }));
         }
     }

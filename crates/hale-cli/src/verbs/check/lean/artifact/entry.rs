@@ -1615,7 +1615,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
         )?;
         // The straight-line callers among the claims' members.
         callers = command::program::native_frame::emit(
-            checks, table, theorems, target, &bytes, &mut text,
+            checks, table, theorems, target, &bytes, &mut text, &bindings, &entries,
         )?;
     }
     // Methods that are all open leave nothing to check on the linked
