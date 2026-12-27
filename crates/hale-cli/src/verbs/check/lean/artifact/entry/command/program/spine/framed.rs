@@ -40,13 +40,13 @@ pub(super) fn retained(p: &Program, wrapper: usize, w: &Framed, bytes: &[u8]) ->
 
 // Each copy applies to the entire new prefix and its suffix *before*
 // another push. A copy of the final value alone would be insufficient.
-struct Chain {
-    operations: Vec<String>,
+pub(super) struct Chain {
+    pub(super) operations: Vec<String>,
     result: String,
-    steps: String,
+    pub(super) steps: String,
 }
 
-fn chain(label: &str, middle: usize, pieces: &[Piece], mut suffix: String) -> Chain {
+pub(super) fn chain(label: &str, middle: usize, pieces: &[Piece], mut suffix: String) -> Chain {
     let mut steps = String::new();
     let mut operations = vec![];
     for piece in pieces {
@@ -72,7 +72,7 @@ fn chain(label: &str, middle: usize, pieces: &[Piece], mut suffix: String) -> Ch
     }
 }
 
-fn action(
+pub(super) fn action(
     out: &mut String,
     plans: &[String],
     index: usize,

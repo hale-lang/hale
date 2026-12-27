@@ -2247,6 +2247,18 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       return ← s.load a bytes rd (pc+4)
     -- Register 31 as the source of a store is the zero register.
     return ← s.store a bytes (if rd == 31 then .lit 0 else s.get rd) (pc+4)
+  if w &&& 0x3f200c00 == 0x38000000 then
+    -- LDURB, LDUR, STURB and STUR: the same accesses at a signed,
+    -- unscaled offset of nine bits, as a field four bytes past a tag is.
+    let size := w >>> 30
+    let opc := (w >>> 22) % 4
+    guard ((size == 0 || size == 2 || size == 3) && opc ≤ 1)
+    let bytes := 2^size
+    let a := (if rn == 31 then Term.frame s.sp else s.get rn).offset (field w 12 9)
+    if opc == 1 then
+      guard (rd != 31)
+      return ← s.load a bytes rd (pc+4)
+    return ← s.store a bytes (if rd == 31 then .lit 0 else s.get rd) (pc+4)
   none
 
 end Arm

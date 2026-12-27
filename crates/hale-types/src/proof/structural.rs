@@ -945,8 +945,9 @@ fn visit(
 pub(super) struct Reuse<'a> {
     hints: std::cell::OnceCell<Vec<(usize, usize)>>,
     plan: std::cell::OnceCell<Option<closure::Plan<'a>>>,
-    // Keep at most one additional plan, never a consumer's proof order.
-    focused: std::cell::RefCell<Option<closure::Plan<'a>>>,
+    // Keep the most recent bounded selections in this evaluation only.
+    // Never cache a caller's proof, dependency order or search budget.
+    focused: std::cell::RefCell<Vec<closure::Plan<'a>>>,
 }
 
 // A declaration can suggest a useful intermediate equality without

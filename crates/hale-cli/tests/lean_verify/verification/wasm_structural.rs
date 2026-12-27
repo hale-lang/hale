@@ -6,8 +6,12 @@ use super::*;
 mod writers;
 #[path = "wasm_structural/comparison.rs"]
 mod comparison;
+#[path = "wasm_structural/frames.rs"]
+mod frames;
 #[path = "wasm_structural/passes.rs"]
 mod passes;
+#[path = "wasm_structural/history.rs"]
+mod history;
 
 fn available() -> bool {
     // Match the compiler's lookup on distributions with only lld-18.
@@ -1412,7 +1416,8 @@ fn wasm_frame_preserves_the_separate_window_law_and_module_limit() {
         assert!(stage["theorem"].as_str().unwrap().ends_with("_through"));
         assert_eq!(stage["requires"][0], "live_immutable_reader_result");
     }
-    assert!(uses.iter().any(|s| s["path"].as_array().unwrap().len() == 2));
+    let outer = uses.iter().find(|s| s["path"].as_array().unwrap().len() == 2).unwrap();
+    frames::checks(outer, &[8]);
 
     // An empty-name custom section leaves execution unchanged. Count
     // all of its bytes, even though the proof never reads its payload.
@@ -2087,6 +2092,11 @@ fn retained_stream_binds_the_exact_query_update_and_word_helper() {
     assert_eq!(stream["state"]["arity"], 2);
     let open = a["coverage"]["model_only_ordinals"].as_array().unwrap();
     assert!(!open.contains(&serde_json::json!(14)));
+    let transfer = a["byte_transfers"].as_array().unwrap().iter()
+        .find(|t| t["ordinal"] == 14).unwrap();
+    let outer = transfer["source_calls"].as_array().unwrap().iter()
+        .find(|s| s["path"].as_array().unwrap().len() == 2).unwrap();
+    frames::checks(outer, &[18, 19]);
     // The other owner of the same update has a different worker.
     assert!(open.contains(&serde_json::json!(9)));
 }
@@ -2110,11 +2120,23 @@ fn partially_inlined_updates_keep_the_copy_and_named_call_separate() {
     .unwrap();
     // Echo retains the update call, but Record copies a newly
     // constructed row inline. A named helper proof cannot cover both.
-    observed_command(&dir, 752, 4, &[0, 1, 2, 3, 6, 7, 8, 9, 10], &[4, 5]);
+    // streamRingInv now covers the retained worker for any prior log.
+    // Only ringBridge and quotaLaw enter it with an empty log.
+    observed_command(&dir, 752, 4, &[0, 1, 2, 6, 7, 8, 9, 10], &[3, 4, 5]);
     let m = manifest(&dir);
     let report: serde_json::Value =
         serde_json::from_slice(&fs::read(dir.join("graph/coverage.json")).unwrap()).unwrap();
     for b in m["artifact"]["bindings"].as_array().unwrap() {
+        if b["ordinal"] == 3 {
+            assert_eq!(b["structural_member"], b["structural_worker"]);
+            assert_eq!(b["state"]["argument"], 2);
+            assert!(b["state"].get("empty").is_none());
+            assert_eq!(b["capacity"], "c_3_capacity");
+        } else {
+            assert_ne!(b["structural_member"], b["structural_worker"]);
+            assert_eq!(b["state"]["empty"], 0);
+            assert!(b["state"].get("argument").is_none());
+        }
         let update = b["state"]["update"].as_str().unwrap();
         let uses = |tag| {
             let arm = format!("LinkedMap{}_{}.branch{tag}", b["ordinal"], b["function"]);

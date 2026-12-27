@@ -670,11 +670,14 @@ pub(super) fn emit<'a>(
     let program = command::program::select(checks, table, theorems, target);
     let arrays = buffer::select(model, target);
     // Recursive member proofs do not require an observable main.
-    let recursive = wasm && theorems.iter().any(|t| {
+    let refines = theorems.iter().any(|t| {
         table.rows.iter().any(|r| r.ordinal == t.ordinal && matches!(&r.law,
             ClaimIr::Proof(q) if matches!(q.predicate, Predicate::Refines(_))))
     });
-    if !recursive && selected.is_empty()
+    let recursive = wasm && refines;
+    // The native readers bind recursive maps of their own (`native_spine`).
+    let native_recursive = !wasm && refines;
+    if !recursive && !native_recursive && selected.is_empty()
         && program.is_none()
         && counts.is_empty()
         && states.is_empty()
@@ -1605,6 +1608,11 @@ theorem {label}_bytes : noHost linked_{f} ∧
     } else {
         Default::default()
     };
+    if native_recursive {
+        command::program::native_spine::emit(
+            checks, table, theorems, target, &bytes, &mut text, &mut entries, &mut bindings,
+        )?;
+    }
     // Methods that are all open leave nothing to check on the linked
     // file. With no bound claim either, there is no artifact proof to
     // write, as when the program has no such method at all.

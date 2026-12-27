@@ -38,6 +38,9 @@ pub(super) fn artifact_root<'a>(row: &'a Value, key: &str) -> Result<&'a str, St
     {
         return Err(format!("source reader use {name} cannot certify another role"));
     }
+    if role.contains("_via_") && role.contains("_frame_") {
+        return Err(format!("frame stages {name} cannot certify another role"));
+    }
     if role.ends_with("_publish") || role.ends_with("_prepared") || role.ends_with("_delivered") {
         return Err(format!("publication {name} cannot certify another role"));
     }
@@ -506,7 +509,12 @@ example : HaleIR.PrintsWord HaleWasm.stdout HaleWasm.status (fun _ : Unit => Tru
         .unwrap();
     }
     let mut references = super::origin::references(m, declarations)?;
-    references.push_str(&super::spine::checks(m, declarations)?);
+    // Native recursive maps have checks of their own (`native_spine`).
+    references.push_str(&if super::native_spine::native(m) {
+        super::native_spine::checks(m, declarations)?
+    } else {
+        super::spine::checks(m, declarations)?
+    });
     if checks.is_empty() && references.is_empty() {
         return Ok(());
     }

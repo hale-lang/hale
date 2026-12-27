@@ -3572,6 +3572,59 @@ supply the required path and delivery evidence. The enclosing caller
 remains a source observation. The worker proofs do not establish a
 linked invocation by that caller or a physical destination write.
 
+A separate enclosing refinement can use the same retained workers.
+Each `prepared.frames` row names that claim by ordinal and records
+`scope: "linked_stages"`. The compiler proves that the workers commute
+with the change of inductive types between the two projections. The
+proof starts with the caller's own input and room, including any
+required initialization. It applies the stream and optional inspection
+to the exact operands at the strict source call. In the caller's
+projection the delivered result equals the reference result, including
+any prefix retained on failure. Publication uses that result's count,
+bytes and terminal, subject to the original destination and room fit.
+
+For a producer that passes the same expansion to two argument slots,
+the `writer` identifies the retained expansion and its source consumer.
+The Wasm proof follows the recursive suffix, ordered pushes and copies
+on arbitrary input. The source proof reaches the consumer after
+evaluating both arguments. Ingestion checks the argument positions
+before specialization, both image maps, the caller and reference
+identities and the exact final observation.
+
+When the linked caller retains the path to this consumer, the optional
+`parser_call` list records the ordered preparation functions and their
+literal words. An empty list denotes the original input. The caller,
+expansion and parser are identified by the frame's existing indices.
+The compiler resolves their private symbols and pointer and word
+signatures in the same module. It checks the call sequence against the
+caller trace, allowing scratch creation paired with setting the caller
+arena. For all entry registers and replies, the trace reaches the parser
+with the first and second expansion results in order. Both expansions
+take the same prepared pointer. Ingestion reconstructs the application
+chain from the caller's own projection, down to the input and constants.
+
+This observation ends at the parser request. It does not prove that
+the preparation replies represent the source values, that the parser
+returns the specified plan or that later calls forward the room and
+result. Those obligations stay open. If the caller was specialized
+away, the record has no `parser_call` field.
+
+When the outer delivery worker survives linking, `delivery_worker`
+names its checked body. The worker takes the parent arena, a header
+image and the reader or inspection result. Every input tag either
+selects a fresh nullary terminal or retains the entire supplied result.
+The copy into the parent must use that selection. In particular a
+retained prefix on failure passes through the same deep copy as a
+successful result. Ingestion checks the header image, the two operands
+in the caller and the output copier from the same linked module.
+
+The `open` list records the remaining input mapping, outer invocation,
+parser and destination stores. It also includes delivery when that
+worker is unavailable. The bit expansion alone cannot establish that
+the linked parser consumes both tapes. Even a checked delivery worker
+leaves its invocation with the right operands to be proved separately.
+A frame cannot fill a claim binding.
+
 In `plan_ranges.hl`, `expand` requires byte-valued `Literal` fields and
 passes unrestricted `Copy` distances to the window and lookup checks.
 An arbitrary public plan may contain a literal of 511. The producer
@@ -4815,6 +4868,12 @@ equality in the original direction. Replay applies symmetry at the
 exact call site. This lookup cannot descend further in reverse or
 reverse a conditional induction hypothesis. The unchanged siblings,
 full argument tuple and result type are still checked.
+
+Within one evaluation of an immutable model and claim table, the
+compiler can reuse up to eight recent focused worklists. Reuse
+requires the same ordered selection of pairs and the same overflow
+state. Each caller still reconstructs its own proof and dependencies
+under its own limits. Independent replay starts with a fresh evaluation.
 
 A declared comparison with a third implementation can connect two
 readers that use different private helpers. To prove `f(xs, n) = g(xs, n)`
@@ -7996,6 +8055,20 @@ sender can finish while the message remains pending. This lift applies
 only to a property of the frame itself. It gives no guarantee about
 the current receiver state, delivery time or acknowledgement.
 
+A `forbid reaches` certificate for a group or effects destination can
+itself be large before the execution lift. When the slice exceeds 256
+edges, `Proofs.lean` checks its closure in blocks of at most 64 edges.
+For each edge from a root or closure member, if the edge kind is
+selected and the destination is outside the avoidance set, that
+destination must be a **closure member**. Membership in the roots alone
+would be insufficient. `lean/Verification/Closure.lean` proves
+`closedFrom` from these decisions via `mem_stepTargets`, avoiding a
+fresh scan of the entire edge list at every vertex. The kernel still
+checks the destination exclusion or effect predicate and applies
+`check_sound` to the same claim, model and certificate. This check
+also applies without `--lean-derive`. Globally absent effects retain
+their separate proof from the label rows.
+
 For slices spanning more than one edge table chunk, the kernel checks
 each of the three `sliceOk` conditions in blocks of at most 64 edges.
 Each block has its own proof so that elaborating a whole table does
@@ -8762,6 +8835,75 @@ the observation is the complete returned image.
   evidence label binds each entry, its assumptions and the binding row.
   An absent member prevents group credit.
 
+On Linux x86-64 and macOS ARM64 a `recursive-image` binding proves
+the same map from the linked native file. `NativeSpine.lean` reads the
+worker and its copier from their windows, the bytes at the two private
+symbols, on the event trees of the native readers (`followSysV`,
+`followARM`), and writes the same plans as the Wasm32 interpreter.
+`HaleNative.Spine.Runs` is the interpretation, with the same cases.
+On both targets a wrapper is an eight-byte pointer, and a node has a
+four-byte tag at offset 0 and field j in the eight bytes at 4 + 8j. The
+worker takes the parent arena and the input wrapper in the first two
+argument registers (RDI and RSI, or X0 and X1) and returns its
+copier's result. The copier takes the value, then the arena. The
+allocators (`lotus_arena_alloc`, `lotus_arena_alloc_reusable`),
+`lotus_arena_create_subregion`, `lotus_set_caller_arena` and
+`lotus_arena_destroy` are recognized by address.
+
+* A word loaded in fewer than eight bytes is the word under that
+  width's mask. Masked again with fewer bits it is the word under the
+  second mask, so the finite table above applies.
+* The rows covered are the table case: one node over the child's
+  result. A row that builds several nodes, a closed suffix or a routed
+  word expression keeps the member model-only on these targets.
+* The entry row adds `worker` and `copier` (symbol, address, file
+  offset and window length) and `runtime` (each routine's symbol and
+  address). The assumptions are a linked native file, faithful private
+  symbols, a live parent arena, a well-formed immutable input, sufficient
+  stack, and successful fresh aligned disjoint allocations with
+  noninterfering arena operations. What the runtime routines do is not
+  proved here.
+* Ingestion checks the same identities, theorem types and image
+  equations as for Wasm32, over `HaleNative.Spine.Image`. Given the
+  linked file, it finds each window and routine again, and requires the
+  imported entry's addresses and bytes to equal them. Without the file
+  the theorems are about the windows the package states.
+
+On the same targets an `initialized-recursive-image` binding proves a
+worker that carries words: a control word, and forwarded words, entered
+by the member with its initial words. The worker takes them in the
+argument registers after the wrapper (X2 onward, or RDX, RCX, R8 and
+R9). `NativeSpine.lean` reads each phase of the linked worker as on
+Wasm32. The self call records the words it passes. A node built over the
+child's result resumes with them, and a worker that hands the child's
+result straight to its copier resumes with no row of its own.
+`HaleNative.Spine.Processes` is the interpretation, as
+`HaleWasm.Heap.Spine.Processes` is for Wasm32. The proof text is the
+Wasm32 text with the entry in place of the module. The word lemmas
+come from the target-neutral part of `StructuralState.lean`. The
+worker's and the copier's windows are opaque definitions, which the
+kernel reads byte by byte.
+
+* The binding records `structural_worker`, `initial_words`, and, as on
+  Wasm32, `forwarded_words` and `initial_offset` where they apply. The
+  entry's `forwarded` is the control word's position, and its arity
+  counts the arena-free arguments.
+* Ingestion checks `Processes` at the initial words for the member and
+  for the reference, the copy, and that the member is the worker entered
+  with exactly those words (`f_member x = f_worker x w₀ …`, by `rfl`).
+* The native reading covers a worker whose words all reach the linked
+  worker, and whose steps it can write. It takes at most four words, the
+  argument registers after the arena and the wrapper. No word may be one
+  that every recursive call passes on unchanged, either as the member's
+  literal or with nothing else reading it: the compiler folds or erases
+  such a word, as on Wasm32 (`carries_register`). And its steps may hold
+  no disjoint bit insertion or shifted mask, whose proof text is written
+  for the Wasm32 reader's forms. Any other worker keeps its claim
+  model-only, and no proof of it is written.
+* An emitted worker whose transitions still do not match the linked
+  code makes the package fail to build, and ingestion refuses it. A
+  changed linked file is refused the same way.
+
 If a projected word sequence has an unconditional
 `structural_projections[].word_fit` proof, a recursive image binding
 can carry `returned_bytes`. It records that range root, the nonterminal
@@ -8978,16 +9120,29 @@ component gives no linked credit to its caller or to a length bound.
 A Wasm32 `stateful-recursive-image` binding connects a whole
 structural law to a retained worker over a finite constructor input,
 a history and word registers. Its `state` record identifies the query
-(index, symbol and arity), the history family and empty tag, any
-additional child families and the `update_execution` root. A guarded
-stream also identifies the `word_execution` root of the same member
-and worker. For a direct prepend the `word` key must be absent. The
-checked frame then has an empty helper name and zero helper arity.
-The worker
-receives the input, the first forwarded word, the history, the other
-forwarded words and the literal suffix in `initial_words`. The initial
-history is the indicated empty constructor. Entry arity excludes the
-arena and includes both constructor pointers.
+(index, symbol and arity), the history family and any additional child
+families. The worker receives the input, the first forwarded word,
+the history, the other forwarded words and any literal suffix in
+`initial_words`. Entry arity excludes the arena and includes both
+constructor pointers.
+
+A wrapper initializes history with the constructor in `state.empty`.
+When the member is the worker itself, `state.argument` identifies the
+zero-based source slot 2. The proof then quantifies over the caller's
+entire history. It excludes an empty seed and a literal suffix. A
+unary recursive constructor carries just the child pointer at offset
+4. A constructor with a word before the child uses offset 12 instead.
+In both cases recursion must consume that child.
+
+A named update uses the `update_execution` root. A guarded stream also
+identifies the `word_execution` root of the same member and worker. For
+a direct prepend the `word` key must be absent. The checked frame then
+has an empty word helper name and zero helper arity. For a worker with
+caller-supplied history the optimizer can inline every prepend. In
+that case `state.inline` identifies the source helper and the retained
+history copier and its proof. The worker must construct the row, store
+the checked head and the old history pointer, and pass the copier's
+result to recursion. No separate update invocation is certified.
 
 The member theorem states `HaleWasm.Heap.Spine.Streams` at that
 initialization. Its induction covers arbitrary histories and word

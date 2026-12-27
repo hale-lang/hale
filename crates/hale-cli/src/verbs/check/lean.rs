@@ -4276,6 +4276,22 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         }
     }
     pr.push_str(&structural_definitions);
+    // Keep the public theorems on consecutive lines for source diagnostics.
+    let mut closure_checks = BTreeMap::new();
+    for t in &theorems {
+        if let (Slice::Edges(edges, _), Some(ro)) = (&t.slice, &t.runs) {
+            if edges.len() > CHUNK && !absent(t) {
+                let proof = slice_replay::certificate(
+                    &mut pr,
+                    closure_checks.is_empty(),
+                    t.ordinal,
+                    ro,
+                    edges.len(),
+                );
+                closure_checks.insert(t.ordinal, proof);
+            }
+        }
+    }
     let proofs_header_lines = pr.lines().count();
     let mut manifest_theorems: Vec<String> = Vec::new();
     for (i, t) in theorems.iter().enumerate() {
@@ -4300,7 +4316,11 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                 } else if absent(t) {
                     "absent_effects (by decide +kernel)".to_owned()
                 } else {
-                    format!("check_sound claim_{n} {md} cert_{n} (by decide +kernel)")
+                    let checked = closure_checks
+                        .get(&n)
+                        .map(String::as_str)
+                        .unwrap_or("(by decide +kernel)");
+                    format!("check_sound claim_{n} {md} cert_{n} {checked}")
                 };
                 pr.push_str(&format!("theorem c_{n} : claim_{n}.holds {md} := {proof}\n"));
             }
