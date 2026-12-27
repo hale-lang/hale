@@ -4746,6 +4746,24 @@ same result type or specializing a helper used on one side. The compiler
 only retries a selection that fits in full. Definitions and operands
 stay unchanged.
 
+When imported claims compete for the same frontier, a final retry
+can also select equations declared together. The compiler first
+finds every source unit in this claim table declaring the requested
+ordered pair. It takes the union of the comparisons declared in those
+units in model order. Both the set of units and the full selection
+must fit the 32-entry limit. Definitions can be shared by several
+importers. Provenance selects candidates only. The compiler still
+reconstructs the proofs from their actual equations. This retry and
+the preceding attempts share the 64-lookup allowance.
+
+If a caller changes a consumer and one operand, their declarations
+can run in opposite directions. A final opt-in attempt can use a
+comparison declared in reverse after reconstructing its universal
+equality in the original direction. Replay applies symmetry at the
+exact call site. This lookup cannot descend further in reverse or
+reverse a conditional induction hypothesis. The unchanged siblings,
+full argument tuple and result type are still checked.
+
 A declared comparison with a third implementation can connect two
 readers that use different private helpers. To prove `f(xs, n) = g(xs, n)`
 through `h`, the compiler reconstructs both `f = h` and `h = g` for the
@@ -4824,6 +4842,22 @@ terminal constructors and every argument to the next call. In this
 example all eight positions are reachable. The carried word is arbitrary
 in the induction and initialized by the caller. Bit identities use the
 same wrapping word operations as the original equations.
+
+During this induction each call reduces its arguments before entering
+the body. The reducer can reuse these results when a formal parameter
+occurs repeatedly. It charges each copy to the normalization budget.
+A residual call, or either side of a call distributed over a conditional,
+uses the original induction variables. Callee slots never change the
+identities of these variables. Replay still unfolds the original equations.
+
+In `packed_matches.hl`, the same induction covers fixed literals and
+12-bit and 13-bit fields. The arbitrary-symbol equation compares direct
+packing with a bit stream. An independent comparison specializes the
+fields to the length, distance and extra bits of `overlap_codec.hl`.
+The frame and round-trip equations cover every finite sequence of
+the supported batches, or every finite input to their coalescer, at
+every room word. This does not assert that other fields form legal
+length/distance pairs.
 
 This search admits up to 16 distinct control values, with no bound on
 the input length. A symbolic successor or a case that fails to match

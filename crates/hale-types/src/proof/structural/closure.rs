@@ -1016,6 +1016,22 @@ impl Scope {
     }
 }
 
+#[derive(Default)]
+struct PeerSearch {
+    count: usize,
+    fallback: bool,
+}
+
+impl PeerSearch {
+    fn charge(&mut self) -> Result<(), ProofBudget> {
+        if self.count >= MAX_USES {
+            return Err(limit("closure_peer_expansions", MAX_USES, self.count + 1));
+        }
+        self.count += 1;
+        Ok(())
+    }
+}
+
 pub(super) struct Plan<'a> {
     selection: Selection<'a>,
     saturated: closure::Outcome,
@@ -1023,7 +1039,7 @@ pub(super) struct Plan<'a> {
     last_selected: Option<(usize, usize)>,
     // An isolated lookup starts from the same two definitions every
     // time in this plan. Cache only misses, never a caller's evidence.
-    misses: std::cell::RefCell<BTreeMap<(usize, usize), Option<ProofBudget>>>,
+    misses: std::cell::RefCell<BTreeMap<(usize, usize, bool), Option<ProofBudget>>>,
 }
 
 fn key(f: usize, g: usize) -> String {
@@ -1288,8 +1304,43 @@ impl<'a> Plan<'a> {
             batch.table,
             self.selection.ir,
             true,
-            Some(&accept),
+            |_, a, b| accept(a, b),
         )
+    }
+
+    // Two imports can declare different comparisons on the very same
+    // functions. Use the sources of the claims in this table, including
+    // every declaration of a repeated pair. A source can suggest equations
+    // but cannot establish any of them.
+    fn declared_together(
+        &self,
+        batch: &Evaluation<'a, '_>,
+        target: usize,
+        spec: usize,
+    ) -> Option<Vec<(usize, usize)>> {
+        self.last_selected?;
+        let source = |row: &hale_model::ClaimRow| {
+            let id = row.provenance.index();
+            match batch.table.provenance.records.get(id)? {
+                hale_model::Provenance::Source { source, .. } => Some(*source),
+                _ => None,
+            }
+        };
+        let mut units = BTreeSet::new();
+        let ir = self.selection.ir;
+        hints(batch.model, batch.table, ir, true, |row, a, b| {
+            if (a, b) == (target, spec) && units.len() <= MAX_PAIRS {
+                units.extend(source(row));
+            }
+            false
+        });
+        if units.is_empty() || units.len() > MAX_PAIRS {
+            return None;
+        }
+        let local = hints(batch.model, batch.table, ir, true, |row, _, _| {
+            source(row).is_some_and(|unit| units.contains(&unit))
+        });
+        (local.len() <= MAX_PAIRS && local.contains(&(target, spec))).then_some(local)
     }
 
     pub(super) fn prove(
@@ -1300,18 +1351,35 @@ impl<'a> Plan<'a> {
         order: &mut Vec<usize>,
         exhausted: &mut Option<ProofBudget>,
     ) -> Option<Derivation> {
-        self.in_scope(batch, target, spec, order, exhausted)
-            .or_else(|| {
-                // A caller and its producer can have disjoint sets of
-                // intermediate equations. Only revisit the boundary if the
-                // original worklist actually overflowed.
-                self.last_selected?;
-                self.through_declared(batch, target, spec, order, &mut 0)
-                    .unwrap_or_else(|budget| {
-                        exhausted.get_or_insert(budget);
-                        None
-                    })
-            })
+        // Preserve every earlier proof, including those assembled across
+        // independently focused callees. The last attempt shares the same
+        // expansion limit and can use a declaration in either direction.
+        let mut work = PeerSearch::default();
+        if let Some(d) = self.in_scope(batch, target, spec, order, exhausted, false) {
+            return Some(d);
+        }
+        if self.last_selected.is_some() {
+            match self.through_declared(batch, target, spec, order, &mut work) {
+                Ok(Some(d)) => return Some(d),
+                Err(budget) => {
+                    exhausted.get_or_insert(budget);
+                }
+                Ok(None) => {}
+            }
+        }
+        work.fallback = true;
+        if let Some(d) = self.in_scope(batch, target, spec, order, exhausted, true) {
+            return Some(d);
+        }
+        let result = if self.last_selected.is_some() {
+            self.through_declared(batch, target, spec, order, &mut work)
+        } else {
+            self.via_peer(target, spec, order, &mut work, Some(batch), false)
+        };
+        result.unwrap_or_else(|budget| {
+            exhausted.get_or_insert(budget);
+            None
+        })
     }
 
     fn in_scope(
@@ -1321,6 +1389,7 @@ impl<'a> Plan<'a> {
         spec: usize,
         order: &mut Vec<usize>,
         exhausted: &mut Option<ProofBudget>,
+        local_only: bool,
     ) -> Option<Derivation> {
         let mut derive = |p: &Self| {
             let mut checked = |proof: Result<Option<Derivation>, ProofBudget>| {
@@ -1332,7 +1401,12 @@ impl<'a> Plan<'a> {
             checked(p.derive(target, spec, order))
                 .or_else(|| checked(p.aligned(target, spec, order)))
         };
-        derive(self).or_else(|| {
+        if !local_only {
+            if let Some(proof) = derive(self) {
+                return Some(proof);
+            }
+        }
+        {
             let ir = self.selection.ir;
             let select = |focus: Focus| {
                 self.focused_pairs(target, spec, |scope| {
@@ -1352,6 +1426,10 @@ impl<'a> Plan<'a> {
                 }
                 derive(cached.as_ref()?)
             };
+            if local_only {
+                let local = self.declared_together(batch, target, spec)?;
+                return attempt(&local);
+            }
             // Preserve every successful plan. Only retry a truncated,
             // unsuccessful selection when the entire narrower set fits.
             let pairs = select(Focus::All)?;
@@ -1418,7 +1496,7 @@ impl<'a> Plan<'a> {
                         attempt(&related)
                     })
                 })
-        })
+        }
     }
 
     // Proofs include the dependency order of the current consumer.
@@ -1432,9 +1510,9 @@ impl<'a> Plan<'a> {
         // An exhausted saturation attempt must not obscure a direct
         // comparison through a selected and independently checked call.
         match self.known(target, spec, order) {
-            Ok(None) => self.via_peer(target, spec, order, &mut 0, None, false),
+            Ok(None) => self.via_peer(target, spec, order, &mut PeerSearch::default(), None, false),
             Err(previous) if previous.name == "closure_depth" => {
-                match self.via_peer(target, spec, order, &mut 0, None, false) {
+                match self.via_peer(target, spec, order, &mut PeerSearch::default(), None, false) {
                     Ok(Some(proof)) => Ok(Some(proof)),
                     _ => Err(previous),
                 }

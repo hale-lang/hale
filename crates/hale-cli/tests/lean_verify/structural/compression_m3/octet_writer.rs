@@ -189,3 +189,161 @@ fn main() {{}}
     assert_eq!(m["not_emitted"][0]["verdict"], "violated");
     fs::remove_dir_all(dir).unwrap();
 }
+
+fn packed_matches() -> String {
+    fs::read_to_string(repo().join("tests/lean/verification/packed_matches.hl")).unwrap()
+}
+
+#[test]
+fn packed_matches_keep_every_bit_across_both_octet_boundaries() {
+    let dir = scratch("m3-packed-codewords");
+    // Isolate the arbitrary symbol stream from the choice of matches.
+    // Use the writer's real helpers without the other frame comparisons.
+    let writer = source(&dir);
+    let helpers = writer.split_once("fn emit(").unwrap().0;
+    let start = helpers.find("import \"./deflate\"").unwrap();
+    fs::write(
+        dir.join("octet_writer.hl"),
+        format!("{}fn main() {{}}\n", &helpers[start..]),
+    )
+    .unwrap();
+    let program = packed_matches();
+    let imports = program.split_once("import \"./overlap_codec\"").unwrap().0;
+    let symbols = program.split_once("fn literal(").unwrap().0;
+    let src = format!(
+        "{imports}{}fn main() {{}}\n",
+        &symbols[symbols.find("type Symbols").unwrap()..]
+    );
+    project(&dir, &src, false, 1, &[]);
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem states_"));
+    audit_clean(&dir, "pkg", "audit", 1);
+    for (from, to, verdict) in [
+        ("spill(n, x & 4095)", "spill(n, x & 8191)", "violated"),
+        ("spill(n, x & 8191)", "spill(n, x & 4095)", "uncertified"),
+        ("n >= 4", "n >= 5", "uncertified"),
+        ("n - 3", "n - 2", "uncertified"),
+        ("n + 5", "n + 4", "uncertified"),
+        ("bit(x >> 12", "bit(x >> 11", "uncertified"),
+        ("place(n, x)", "place(n, p)", "violated"),
+    ] {
+        let changed = src.replace(from, to);
+        assert_ne!(src, changed);
+        let m = project(&dir, &changed, true, 1, &[]);
+        assert_eq!(m["not_emitted"][0]["verdict"], verdict, "{from} → {to}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn packed_matches_preserve_the_whole_frame_and_both_decoders() {
+    let dir = scratch("m3-packed-overlap");
+    fs::write(dir.join("octet_writer.hl"), source(&dir)).unwrap();
+    fs::copy(
+        repo().join("tests/lean/verification/overlap_codec.hl"),
+        dir.join("overlap_codec.hl"),
+    )
+    .unwrap();
+    let src = packed_matches();
+    let m = project(&dir, &src, true, 54, &(0..54).collect::<Vec<_>>());
+    for (i, name) in [
+        (0, "packedBits"),
+        (3, "payload"),
+        (4, "framed"),
+        (5, "exact"),
+        (6, "scalar"),
+        (7, "streaming"),
+        (8, "roundTrip"),
+    ] {
+        assert_eq!(m["theorems"][i]["name"], name);
+    }
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn journal_reuses_the_consumer_and_operand_in_opposite_directions() {
+    let dir = scratch("m3-reverse-journal");
+    let src = super::before_main(
+        super::guarded_journal(),
+        r#"
+fn compact(xs: Feed, saved: Feed, n: Int) -> Feed {
+    return account(xs, live(xs, saved, n), n);
+}
+fn sequence(xs: Feed, saved: Feed, n: Int) -> Feed {
+    return reconcile(xs, checked(xs, saved, n), n);
+}
+group totals = { compact };
+claims { history: require refines(all totals, sequence); }
+"#,
+    );
+    let original = "account(xs, live(xs, saved, n), n)";
+    for input in [src.clone(), reverse_laws(&src)] {
+        let proof = check(&dir, &input);
+        assert!(proof.contains("Eq.symm"));
+        audit_clean(&dir, "pkg", "audit", 4);
+    }
+    for replacement in [
+        "account(xs, live(xs, saved, n), n + 1)",
+        "account(xs, live(saved, xs, n), n)",
+        "account(saved, live(xs, saved, n), n)",
+    ] {
+        let bad = src.replace(original, replacement);
+        assert_ne!(bad, src);
+        let m = project(&dir, &bad, true, 4, &[0, 1, 2]);
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    }
+    let missing = src.replace("integrated: require refines(all runs, account);", "");
+    let m = project(&dir, &missing, true, 3, &[0, 1]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn shared_readers_keep_their_local_comparisons_in_both_import_orders() {
+    let dir = scratch("m3-imported-windows");
+    copy_deflate(&dir);
+    let base = repo().join("tests/lean/verification");
+    let path = dir.join("sliding_window.hl");
+    let windows = fs::read_to_string(base.join("sliding_window.hl")).unwrap();
+    let changed = windows.replace(
+        "readBytesSinglePass(prefix(xs, 0, 0), n)",
+        "readBytesSinglePass(prefix(xs, 0, 0), n + 1)",
+    );
+    assert_ne!(windows, changed);
+    fs::copy(base.join("overlap_codec.hl"), dir.join("overlap_codec.hl")).unwrap();
+
+    // Both imports declare comparisons over the same wire functions.
+    // The outer group also repeats each decoder's comparison to baseline.
+    let a = r#"import "./sliding_window" as scalar { inflateSinglePass as bounded };"#;
+    let b = r#"import "./overlap_codec" as runs { inflateSinglePass as periodic };"#;
+    for (first, second, offset) in [(a, b, 0), (b, a, 20)] {
+        let src = format!(
+            r#"{first}
+{second}
+import "./deflate" as wire {{ baseline }};
+group services = {{ bounded, periodic }};
+claims {{ complete: require refines(all services, baseline); }}
+fn main() {{}}
+"#
+        );
+        fs::write(&path, &windows).unwrap();
+        project(&dir, &src, true, 41, &(0..41).collect::<Vec<_>>());
+        fs::write(&path, &changed).unwrap();
+        let kept = (1..41)
+            .filter(|i| *i != offset + 19 && *i != offset + 20)
+            .collect::<Vec<_>>();
+        let m = project(&dir, &src, true, 41, &kept);
+        let gaps = m["not_emitted"].as_array().unwrap();
+        for (row, name) in gaps.iter().zip([
+            "complete",
+            "scalar::singlePassBaseline",
+            "scalar::singlePassFrame",
+        ]) {
+            assert_eq!(row["name"], name);
+            assert_eq!(row["verdict"], "uncertified");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
