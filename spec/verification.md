@@ -3238,6 +3238,28 @@ words differing only above bit 31. These observations concern the
 source model. Physical buffer safety and linked execution require
 separate evidence.
 
+In `receive_external.hl`, the sender can supply any finite sequence
+of words, including malformed or truncated frames. Both readers must
+wait until the entire input fits. Otherwise they return `Full` with
+no decoded bytes, even for an invalid first octet. On a successful
+publication, the observed bytes and terminal result must equal
+`frameSpec` on the original input at the independent output capacity.
+A published empty frame is therefore distinguishable from a failed
+publication. Input fit counts cells and each cell supplies its low
+eight bits. Output length and byte range have separate proofs.
+
+For callers that pass a conditional producer to a match,
+`--lean-derive` can reprove a declared producer comparison at the
+actual arguments. The caller may also use a proved comparison of
+the consumers. Discovery substitutes the producer inputs into the
+test and requires the same comparison and operands in the reference.
+Replay distributes the consumer over that conditional with Lean's
+`apply_ite`, holding every other argument fixed. Each result must
+agree by conversion or by at most two independently proved equations
+at the same arguments. Neither branch can assume a verdict for a
+declared claim. The search shares the existing expansion and replay
+limits. Unsupported shapes leave the dependent comparison open.
+
 A recursive word observation can also expose the effect of a builder
 on an arbitrary existing sequence. For a comparison of
 `observe(build(xs, args))` with `observe(xs) + cost(args)`, discovery

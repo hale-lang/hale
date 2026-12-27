@@ -893,3 +893,123 @@ claims {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+// The producer swaps two fields of the same type for credits.
+// Each consumer arm uses a different fact and a different charge.
+#[test]
+fn invoices_preserve_the_selected_accounts_and_both_charges() {
+    let dir = scratch("m3-invoice");
+    let src = guarded_journal();
+    let (workers, _) = src.split_once("group batches").unwrap();
+    let callers = r#"type Invoice { mode: Route = Route::Unassigned; }
+type Route = enum { Unassigned, Credit(Feed, Feed), Settlement(Feed, Feed) };
+
+fn refund(xs: Feed, old: Feed) -> Invoice {
+    return Invoice { mode: Route::Credit(old, xs) };
+}
+fn route(xs: Feed, old: Feed, price: Int) -> Invoice {
+    return if price < 0 { refund(xs, old) }
+    else { Invoice { mode: Route::Settlement(xs, old) } };
+}
+fn expectedRoute(xs: Feed, old: Feed, price: Int) -> Invoice {
+    return if price < 0 { Invoice { mode: Route::Credit(old, xs) } }
+    else { Invoice { mode: Route::Settlement(xs, old) } };
+}
+fn charge(r: Invoice, n: Int, fee: Int) -> Feed {
+    return match r.mode {
+        Route::Unassigned -> Feed { row: Entry::Suspend },
+        Route::Credit(t, s) -> ledger(s, t, n - fee),
+        Route::Settlement(s, t) -> reconcile(s, t, n + fee),
+    };
+}
+fn invoice(xs: Feed, old: Feed, n: Int, fee: Int) -> Feed {
+    return charge(route(xs, old, fee), n, fee);
+}
+fn balance(xs: Feed, old: Feed, n: Int, fee: Int) -> Feed {
+    return if fee < 0 { books(xs, old, n - fee) } else { account(xs, old, n + fee) };
+}
+group invoices = { invoice };
+group orders = { route };
+group batches = { ledger };
+group routes = { live };
+group runs = { reconcile };
+claims {
+    amount: require refines(all invoices, balance);
+    destination: require refines(all orders, expectedRoute);
+    integrated: require refines(all runs, account);
+    interim: require refines(all routes, checked);
+    allEntries: require refines(all batches, books);
+}
+"#;
+    let src = format!("{workers}{callers}fn main() {{}}\n");
+    let default = project(&dir, &src, false, 5, &[1]);
+    assert_eq!(default["not_emitted"][0]["verdict"], "uncertified");
+    for input in [&src, &reverse_laws(&src)] {
+        let proof = check(&dir, input);
+        assert!(proof.contains("apply_ite "));
+        audit_clean(&dir, "pkg", "audit", 5);
+        // Change only the condition used by apply_ite. Even with both
+        // genuine arm proofs Lean must reject this composition.
+        if input == &src {
+            if let Some(lake) = super::lake() {
+                let (prefix, call) = proof.split_once("apply_ite ").unwrap();
+                let changed = call.replacen(".toInt < ", ".toInt ≤ ", 1);
+                assert_ne!(call, changed);
+                let altered = format!("{prefix}apply_ite {changed}");
+                fs::write(dir.join("Altered.lean"), altered).unwrap();
+                let result = super::Command::new(lake)
+                    .current_dir(dir.join("pkg"))
+                    .args(["env", "lean", "../Altered.lean"])
+                    .output()
+                    .unwrap();
+                assert!(!result.status.success(), "mismatched guard replayed");
+                assert!(
+                    String::from_utf8_lossy(&result.stdout).contains("type mismatch"),
+                    "{result:?}"
+                );
+            }
+        }
+    }
+    for (from, to, verdict) in [
+        ("fee < 0", "fee <= 0", "violated"),
+        ("n - fee)", "n + fee)", "violated"),
+        (
+            "account(xs, old, n + fee)",
+            "account(old, xs, n + fee)",
+            "violated",
+        ),
+        (
+            "route(xs, old, fee), n, fee",
+            "route(xs, old, n), fee, n",
+            "uncertified",
+        ),
+    ] {
+        let changed = src.replacen(from, to, 1);
+        assert_ne!(src, changed);
+        let m = project(&dir, &changed, true, 5, &[1, 2, 3, 4]);
+        assert_eq!(m["not_emitted"][0]["verdict"], verdict);
+    }
+    for dependency in [
+        "destination: require refines(all orders, expectedRoute);",
+        "integrated: require refines(all runs, account);",
+    ] {
+        let m = project(&dir, &src.replace(dependency, ""), true, 4, &[1, 2, 3]);
+        assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    }
+    // Without the settlement comparison, adding the reverse goal
+    // must not let either orientation justify the other.
+    let cycle = src
+        .replace(
+            "group invoices =",
+            "group finalAccounts = { balance };\ngroup invoices =",
+        )
+        .replace(
+            "integrated: require refines(all runs, account);",
+            "back: require refines(all finalAccounts, invoice);",
+        );
+    let m = project(&dir, &cycle, true, 5, &[1, 3, 4]);
+    for row in m["not_emitted"].as_array().unwrap() {
+        assert_eq!(row["verdict"], "uncertified");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
