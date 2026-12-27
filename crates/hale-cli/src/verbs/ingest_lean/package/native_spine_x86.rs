@@ -139,6 +139,7 @@ pub(super) fn check_entry(
         .filter(|a| !a.is_empty())
         .ok_or("invalid recursive jump-table slices")?;
     let mut prev = None;
+    let mut bounds = Vec::new();
     for r in rows {
         if r.as_object().is_none_or(|o| o.len() != 3) {
             return Err("invalid recursive jump-table row".into());
@@ -155,8 +156,15 @@ pub(super) fn check_entry(
         if !(4..=TABLE_LIMIT).contains(&win) || prev.is_some_and(|p| addr <= p) {
             return Err("invalid recursive jump-table bounds".into());
         }
+        bounds.push(format!("({addr}, {win})"));
         prev = Some(addr);
     }
+    writeln!(
+        tests,
+        "example : ({ns}.entry.tables.map fun (a, sz, _) => (a, sz)) = {} := rfl",
+        lean_list(&bounds)
+    )
+    .unwrap();
     Ok(())
 }
 
@@ -228,7 +236,10 @@ mod tests {
         });
         let mut x86_out = String::new();
         check_entry(false, &valid, "NativeMap2_24", &mut x86_out).unwrap();
-        assert!(x86_out.is_empty());
+        assert!(
+            x86_out.contains("(NativeMap2_24.entry.tables.map fun (a, sz, _) => (a, sz)) = [(16797748, 256), (16797836, 256)] := rfl"),
+            "{x86_out}"
+        );
         assert!(check_entry(true, &valid, "NativeMap2_24", &mut String::new()).is_err());
 
         for bad in [

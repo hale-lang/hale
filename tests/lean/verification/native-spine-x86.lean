@@ -150,4 +150,28 @@ example :
       stepWindow 0x8000 andbJl.length (image andbJl) [] [] pc1 st1).isNone = true := by
   decide +kernel
 
+-- Fail-closed negative control 7: a signed upper-bound fact (`%rdx <s 2`,
+-- admitting negative 64-bit indices) is refused by `movslq` jump-table loads.
+private def signedOnlyState : State :=
+  { (entered.put 0 (.image 0x4000)) with
+    facts := [(⟨8, Term.arg 2, Term.lit 2, .lt⟩, true)] }
+
+example :
+    (stepWindow 0x5000 jumpCode.length (image jumpCode) validTable [] 0
+      signedOnlyState).isNone = true := by
+  decide +kernel
+
+-- Fail-closed negative control 8: `cmpq $0, %rcx; testq %rcx, %rdx; jb +1`
+-- (`48 83 f9 00 48 85 d1 72 01 c3 c3`) clears `CF`, refusing `jb`.
+private def testClearsCarry : List Nat :=
+  [0x48, 0x83, 0xf9, 0x00, 0x48, 0x85, 0xd1, 0x72, 0x01, 0xc3, 0xc3]
+
+example :
+    (do
+      let bytes := image testClearsCarry
+      let .go pc1 st1 ← stepWindow 0x9000 testClearsCarry.length bytes [] [] 0 entered | none
+      let .go pc2 st2 ← stepWindow 0x9000 testClearsCarry.length bytes [] [] pc1 st1 | none
+      stepWindow 0x9000 testClearsCarry.length bytes [] [] pc2 st2).isNone = true := by
+  decide +kernel
+
 end NativeSpineX86Tests

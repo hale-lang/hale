@@ -34,24 +34,11 @@ private def datum (tables : List (Nat × Nat × Nat)) (addr n : Nat) : Option Na
   let (a, _, v) ← tables.find? fun (a, sz, _) => a ≤ addr && addr + n ≤ a + sz
   return (v >>> (8 * (addr - a))) % 2^(8 * n)
 
-/-- An unsigned upper bound `m` (`0 .. m - 1`) proved along the current
-    path for `c` (or `c` shifted by a constant `e`), from a 64-bit or
-    32-bit unsigned branch guard. -/
-private def upperBound (st : State) (c : Term) : Option (Term × Int × Nat) :=
-  match st.below c with
-  | some b => some b
-  | none =>
-    st.facts.findSome? fun (t, held) =>
-      if !held || t.bytes != 8 then none
-      else match t.a, t.b with
-        | u, .lit b =>
-          if b < 2^32 && (u == c || u == c.low32) then
-            match t.rel with
-            | .lt => some (u, 0, b)
-            | .le => some (u, 0, b + 1)
-            | .eq => none
-          else none
-        | _, _ => none
+private def pushWord (st : State) (v : Term) : Option State := do
+  let sp := st.sp - 8
+  guard (sp ≥ -4096 && st.saved.all fun e => sp + 8 ≤ e.1 || e.1 + 8 ≤ sp)
+  let nonOverlap := st.frame.filter fun e => sp + 8 ≤ e.1 || e.1 + e.2.1 ≤ sp
+  return { st with sp, frame := (sp, 8, v) :: nonOverlap }
 
 /-- Indexed SIB operand `[base + index * 2^scale + disp]`:
     `(reg, baseReg, indexReg, scale, disp, nextOffset)`. -/
@@ -101,15 +88,16 @@ private def splitArms : List (Option Test × Nat) → Option (List (Test × Nat)
 private def moreSysV (atAddr : Nat) (code : List Nat) (rex p op : Nat) (wide : Bool)
     (pc : Nat) (st : State) : Option Step := do
   if op == 0x0f && code[p + 1]? == some 0x1f then
-    if let some (_, _, _, _, _, next) := indexed code (p + 2) rex then
+    if let some (reg, _, _, _, _, next) := indexed code (p + 2) rex then
+      guard (reg % 8 == 0)
       return .go (pc + next) st
-    let (_, _, next) ← modrm atAddr code (p + 2) rex 0 st
+    let (reg, _, next) ← modrm atAddr code (p + 2) rex 0 st
+    guard (reg % 8 == 0)
     return .go (pc + next) st
   if op == 0x6a || op == 0x68 then
     let (d, next) ← if op == 0x6a then (code[p + 1]?).map fun v => (signed v 8, p + 2)
       else (le32 code (p + 1)).map fun v => (signed v 32, p + 5)
-    let sp := st.sp - 8
-    return .go (pc + next) { st with sp, frame := (sp, 8, .lit (word64 d)) :: st.frame }
+    return .go (pc + next) (← pushWord st (.lit (word64 d)))
   if wide && 0xb8 ≤ op && op < 0xc0 then
     -- MOVABS r64, imm64 leaves flags unchanged.
     let r := op - 0xb8 + 8 * (rex % 2)
@@ -127,8 +115,8 @@ private def moreSysV (atAddr : Nat) (code : List Nat) (rex p op : Nat) (wide : B
         | .mem _ => none
       let a := st.get 0
       let e := Event.call mulHigh [a, src] []
-      let st' := ({ st with site := st.site + 1, flags := none }.put 0 (.mul a src)).put
-        2 (.result st.site)
+      let st' := ({ st with site := st.site + 1, flags := none, carry := none }.put
+        0 (.mul a src)).put 2 (.result st.site)
       return .events [e] (pc + next) st'
     if reg % 8 == 0 then
       -- TEST r64, sign-extended imm32.
@@ -137,7 +125,7 @@ private def moreSysV (atAddr : Nat) (code : List Nat) (rex p op : Nat) (wide : B
       guard (r != 4)
       let imm ← le32 code next
       let v := Term.band (st.get r) (.lit (word64 (signed imm 32)))
-      return .go (pc + next + 4) { st with flags := some ⟨8, v, .lit 0, .eq⟩ }
+      return .go (pc + next + 4) { st with flags := some ⟨8, v, .lit 0, .eq⟩, carry := none }
     none
   if !wide && op == 0xf7 then
     let (reg, operand, next) ← modrm atAddr code (p + 1) rex 4 st
@@ -146,7 +134,7 @@ private def moreSysV (atAddr : Nat) (code : List Nat) (rex p op : Nat) (wide : B
     guard (r != 4)
     let imm ← le32 code next
     let v := Term.band (st.get r).low32 (.lit imm)
-    return .go (pc + next + 4) { st with flags := some ⟨4, v, .lit 0, .eq⟩ }
+    return .go (pc + next + 4) { st with flags := some ⟨4, v, .lit 0, .eq⟩, carry := none }
   if op == 0x69 || op == 0x6b then
     -- Three-operand IMUL r, r/m, imm32 / imm8.
     let tail := if op == 0x6b then 1 else 4
@@ -161,7 +149,7 @@ private def moreSysV (atAddr : Nat) (code : List Nat) (rex p op : Nat) (wide : B
       | .mem (.frame o) => st.frameSlice o (if wide then 8 else 4)
       | .mem _ => none
     let v := wrap (.mul (wrap src) imm)
-    return .go (pc + next + tail) { st.put reg v with flags := none }
+    return .go (pc + next + tail) { st.put reg v with flags := none, carry := none }
   if !wide && (op == 0x31 || op == 0x33) then
     -- 32-bit XOR on two distinct registers or a frame doubleword.
     let (reg, operand, next) ← modrm atAddr code (p + 1) rex 0 st
@@ -171,12 +159,12 @@ private def moreSysV (atAddr : Nat) (code : List Nat) (rex p op : Nat) (wide : B
       guard (r != 4)
       let (dst, src) := if op == 0x31 then (r, reg) else (reg, r)
       let v := if r == reg then Term.lit 0 else (Term.bxor (st.get dst) (st.get src)).low32
-      return .go (pc + next) { st.put dst v with flags := some ⟨4, v, .lit 0, .eq⟩ }
+      return .go (pc + next) { st.put dst v with flags := some ⟨4, v, .lit 0, .eq⟩, carry := none }
     | .mem (.frame o) =>
       guard (op == 0x33)
       let y ← st.frameSlice o 4
       let v := (Term.bxor (st.get reg) y).low32
-      return .go (pc + next) { st.put reg v with flags := some ⟨4, v, .lit 0, .eq⟩ }
+      return .go (pc + next) { st.put reg v with flags := some ⟨4, v, .lit 0, .eq⟩, carry := none }
     | .mem _ => none
   if op == 0x30 || op == 0x32 then
     -- Byte XOR r/m8, r8 and r8, r/m8: replaces the destination's low
@@ -187,13 +175,13 @@ private def moreSysV (atAddr : Nat) (code : List Nat) (rex p op : Nat) (wide : B
     let (dst, src) := if op == 0x30 then (r, reg) else (reg, r)
     let hi := Term.band (st.get dst) (.lit (2^64 - 256))
     if dst == src then
-      return .go (pc + next) { st.put dst hi with flags := some ⟨9, .lit 0, .lit 0, .eq⟩ }
+      return .go (pc + next) { st.put dst hi with flags := some ⟨9, .lit 0, .lit 0, .eq⟩, carry := none }
     let (lhs, rhs) := match st.get dst, st.get src with
       | a@(.read _), b => (a, b)
       | a, b@(.read _) => (b, a)
       | a, b => (a, b)
     let low := Term.band (.bxor lhs rhs) (.lit 255)
-    return .go (pc + next) { st.put dst (.bor hi low) with flags := some ⟨9, low, .lit 0, .eq⟩ }
+    return .go (pc + next) { st.put dst (.bor hi low) with flags := some ⟨9, low, .lit 0, .eq⟩, carry := none }
   if op == 0x3c || (op == 0x80 && (code[p + 1]?).any fun m => m / 64 == 3 && m / 8 % 8 == 7) then
     -- Byte CMP r8, imm8: equality-only record (`bytes = 9` refuses
     -- signed/unsigned order branches on a byte immediate).
@@ -216,25 +204,25 @@ private def moreSysV (atAddr : Nat) (code : List Nat) (rex p op : Nat) (wide : B
       pure (m % 8 + 8 * (rex % 2), imm, p + 3)
     guard (r != 4 && (rex != 0 || r < 4))
     let v := Term.band (st.get r) (.lit (imm % 256))
-    return .go (pc + next) { st with flags := some ⟨9, v, .lit 0, .eq⟩ }
+    return .go (pc + next) { st with flags := some ⟨9, v, .lit 0, .eq⟩, carry := none }
   if op == 0x84 then
     let (reg, operand, next) ← modrm atAddr code (p + 1) rex 0 st
     let .reg r := operand | none
     guard (r != 4 && reg != 4 && (rex != 0 || (r < 4 && reg < 4)))
     let v := Term.band (.band (st.get r) (st.get reg)) (.lit 255)
-    return .go (pc + next) { st with flags := some ⟨9, v, .lit 0, .eq⟩ }
+    return .go (pc + next) { st with flags := some ⟨9, v, .lit 0, .eq⟩, carry := none }
   if op == 0x85 then
     let (reg, operand, next) ← modrm atAddr code (p + 1) rex 0 st
     let .reg r := operand | none
     guard (r != 4 && reg != 4)
     let raw := Term.band (st.get r) (st.get reg)
     let v := if wide then raw else raw.low32
-    return .go (pc + next) { st with flags := some ⟨if wide then 8 else 4, v, .lit 0, .eq⟩ }
+    return .go (pc + next) { st with flags := some ⟨if wide then 8 else 4, v, .lit 0, .eq⟩, carry := none }
   if op == 0xa9 then
     let imm ← le32 code (p + 1)
     let litVal := if wide then word64 (signed imm 32) else imm
     let v := Term.band (if wide then st.get 0 else (st.get 0).low32) (.lit litVal)
-    return .go (pc + p + 5) { st with flags := some ⟨if wide then 8 else 4, v, .lit 0, .eq⟩ }
+    return .go (pc + p + 5) { st with flags := some ⟨if wide then 8 else 4, v, .lit 0, .eq⟩, carry := none }
   none
 
 /-- Decode one System V x86-64 instruction at `pc` inside the Nat-encoded
@@ -255,9 +243,14 @@ def stepWindow (base size bytes : Nat) (tables : List (Nat × Nat × Nat)) (quie
     let off := 5 + signed (← le32 code 1) 32
     if let some target := inside off then
       return .go target st
-    match HaleTrace.step atAddr [] quiet code 0 st with
-    | some (.done t) => return .done t
-    | _ => none
+    guard (st.callStack.isEmpty && st.sp == 0 && preserved.all fun r => st.get r == .arg r)
+    let target : Int := (atAddr : Int) + off
+    let slot (i : Nat) : Term :=
+      match st.frame.lookup (8 * (i : Int)) with
+      | some (8, v) => v
+      | _ => .fresh (64 * st.site + 39 + i)
+    let args := [7, 6, 2, 1, 8, 9].map st.get ++ [slot 1, slot 2]
+    return .done (.step (.call target args []) (.ret (.result st.site)))
   if b0 == 0x74 || b0 == 0x75 || (0x7c ≤ b0 && b0 ≤ 0x7f) then
     let c ← st.flags
     let target ← inside (2 + signed (← code[1]?) 8)
@@ -297,7 +290,7 @@ def stepWindow (base size bytes : Nat) (tables : List (Nat × Nat × Nat)) (quie
     let told := st1.exposed || args.any Term.hasFrame
     let kept := if quiet.contains target && !told then st1.frame else []
     return .events [e] (pc + 5)
-      { st1 with regs, frame := kept, flags := none, site := st1.site + 1,
+      { st1 with regs, frame := kept, flags := none, carry := none, site := st1.site + 1,
                  exposed := told, lanes := [], tops := [] }
   let rex := if 0x40 ≤ b0 && b0 < 0x50 then b0 else 0
   let p := if rex == 0 then 0 else 1
@@ -309,10 +302,10 @@ def stepWindow (base size bytes : Nat) (tables : List (Nat × Nat × Nat)) (quie
     if let some (reg, bReg, idxReg, scale, disp, next) := indexed code (p + 1) rex then
       let .image tableBase := st.get bReg | none
       guard (reg != 4 && scale == 2)
-      let (i, e, mBound) ← upperBound st (st.get idxReg)
+      let (i, e, mBound) ← st.below (st.get idxReg)
       guard (0 < mBound && mBound ≤ 64)
       let first : Int := tableBase + disp - 4 * e
-      guard (0 ≤ first)
+      guard (0 ≤ first && first + 4 * (mBound : Int) < 2^64)
       let ws ← (List.range mBound).mapM fun (k : Nat) => do
         let raw ← datum tables (first + 4 * (k : Int)).toNat 4
         pure (word64 (signed raw 32))
@@ -332,7 +325,7 @@ def stepWindow (base size bytes : Nat) (tables : List (Nat × Nat × Nat)) (quie
       let .reg r := operand | none
       guard (r != 4)
       let resolved ← (places (st.get r)).mapM fun (optT, addr) => do
-        let rel : Int := addr - (base : Int)
+        let rel : Int := (word64 addr : Int) - (base : Int)
         guard (0 ≤ rel && rel < size)
         return (optT, rel.toNat)
       match ← splitArms resolved with
@@ -344,8 +337,7 @@ def stepWindow (base size bytes : Nat) (tables : List (Nat × Nat × Nat)) (quie
         | .reg r => do guard (r != 4); some (st.get r)
         | .mem (.frame o) => st.frameSlice o 8
         | .mem _ => none
-      let sp := st.sp - 8
-      return .go (pc + next) { st with sp, frame := (sp, 8, v) :: st.frame }
+      return .go (pc + next) (← pushWord st v)
   match HaleTrace.step atAddr [] quiet code 0 st with
   | some (.go next st') => return .go (pc + next) st'
   | some (.emit e next st') => return .events [e] (pc + next) st'
