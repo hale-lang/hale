@@ -212,14 +212,49 @@ fn proof(c: &Comparison, steps: &mut Steps<'_>) -> String {
     }
 }
 
+// Cache only the closed table judgment, in the current package. The
+// argument of each application, the reduction back to the original
+// terms and the equality of the full branches all stay local.
+#[derive(Default)]
+pub(super) struct Tables {
+    proofs: std::cell::RefCell<std::collections::HashMap<(i64, Term, Term), usize>>,
+}
+
+impl Tables {
+    fn prove(&self, out: &mut String, w: &hale_types::proof::bits::Window) -> String {
+        use super::super::refinement::word;
+        let mut proofs = self.proofs.borrow_mut();
+        let next = proofs.len();
+        let id = proofs.entry((w.mask, w.left.clone(), w.right.clone())).or_insert_with(|| {
+            writeln!(
+                out,
+                "private theorem _root_.HaleIR.Bits.tableCheck{next} : HaleIR.Bits.table {} {} (({} : BitVec 64).toNat + 1) = true := by decide +kernel",
+                word(&w.left), word(&w.right), w.mask
+            ).unwrap();
+            next
+        });
+        format!("HaleIR.Bits.tableCheck{id}")
+    }
+}
+
 pub(super) fn emit(out: &mut String, name: &str, law: &Guarded) {
+    emit_case(out, name, law, None)
+}
+
+pub(super) fn emit_case(out: &mut String, name: &str, law: &Guarded, tables: Option<&Tables>) {
     // Constructor fields can carry a whole assembled word through a
     // branch. Expose each choice before asking conversion to check it.
     let staged = matches!(law.recovery, Some(Recovery::Fields(..)));
-    emit_with(out, name, law, staged)
+    emit_with(out, name, law, staged, tables)
 }
 
-pub(super) fn emit_with(out: &mut String, name: &str, law: &Guarded, staged: bool) {
+pub(super) fn emit_with(
+    out: &mut String,
+    name: &str,
+    law: &Guarded,
+    staged: bool,
+    tables: Option<&Tables>,
+) {
     let binders = law
         .slots
         .iter()
@@ -255,6 +290,13 @@ private theorem {name}_range {{n : Nat}} (source : Expr n .word) (m : BitVec 64)
             word(&w.left),
             word(&w.right)
         ))
+    } else if let Some(tables) = tables {
+        super::super::refinement::bit_equality_with(
+            law.names.len(),
+            &law.indicator,
+            &Term::Lit(1),
+            |w| tables.prove(out, w),
+        )
     } else {
         super::super::refinement::bit_equality(law.names.len(), &law.indicator, &Term::Lit(1))
     };
@@ -389,5 +431,39 @@ private theorem {name}_range {{n : Nat}} (source : Expr n .word) (m : BitVec 64)
                 writeln!(out, "  {prefix}simpa only [{names}] using h").unwrap();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Tables, Term};
+    use hale_types::proof::bits::Window;
+
+    #[test]
+    fn closed_tables_keep_the_mask_and_both_expressions_local_to_the_package() {
+        let tables = Tables::default();
+        let mut output = String::new();
+        let mut w = Window {
+            source: Term::Arg(0),
+            mask: 3,
+            left: Term::Arg(0),
+            right: Term::Arg(0),
+        };
+        let first = tables.prove(&mut output, &w);
+        w.source = Term::Arg(2);
+        assert_eq!(first, tables.prove(&mut output, &w));
+        w.mask = 7;
+        let second = tables.prove(&mut output, &w);
+        assert_ne!(first, second);
+        let add_zero = Term::Add(Box::new(Term::Arg(0)), Box::new(Term::Lit(0)));
+        w.left = add_zero.clone();
+        assert_ne!(second, tables.prove(&mut output, &w));
+        w.left = Term::Arg(0);
+        w.right = add_zero;
+        assert_ne!(second, tables.prove(&mut output, &w));
+        assert_eq!(output.matches("by decide +kernel").count(), 4);
+        let mut other = String::new();
+        Tables::default().prove(&mut other, &w);
+        assert_eq!(other.matches("by decide +kernel").count(), 1);
     }
 }

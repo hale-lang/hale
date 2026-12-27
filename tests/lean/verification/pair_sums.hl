@@ -1,0 +1,59 @@
+// Sum the readings in pairs and mark an unpaired last reading. The worker
+// carries the phase and the first reading of the open pair; only the
+// number of pairs is printed. Unrelated to the rosters of roster.hl: two
+// phases, and the word written is computed from a carried register.
+type Readings { node: Reading = Reading::End; }
+type Reading = enum { End, Sample(Int, Readings) };
+type Sums { node: Sum = Sum::End; }
+type Sum = enum { End, Pair(Int, Sums), Unpaired };
+
+fn pairs(xs: Readings, phase: Int, first: Int) -> Sums {
+    return match xs.node {
+        Reading::End -> if phase == 1 {
+            Sums { node: Sum::End }
+        } else {
+            Sums { node: Sum::Unpaired }
+        },
+        Reading::Sample(x, rest) ->
+            if phase == 1 { pairs(rest, 2, x) } else {
+                Sums { node: Sum::Pair(first + x, pairs(rest, 1, 0)) }
+            },
+    };
+}
+
+fn matched(xs: Readings, phase: Int, first: Int) -> Sums {
+    return match xs.node {
+        Reading::End -> if phase != 1 {
+            Sums { node: Sum::Unpaired }
+        } else {
+            Sums { node: Sum::End }
+        },
+        Reading::Sample(x, rest) ->
+            if phase != 1 {
+                Sums { node: Sum::Pair(first + x, matched(rest, 1, 0)) }
+            } else { matched(rest, 2, x) },
+    };
+}
+
+fn summed(xs: Readings) -> Sums { return pairs(xs, 1, 0); }
+fn expected(xs: Readings) -> Sums { return matched(xs, 1, 0); }
+
+group summers = { summed };
+claims {
+    sums: require refines(all summers, expected);
+}
+
+fn count(xs: Sums) -> Int {
+    return match xs.node {
+        Sum::End -> 0,
+        Sum::Unpaired -> 0,
+        Sum::Pair(s, rest) -> 1 + count(rest),
+    };
+}
+
+fn main() {
+    let tail = Readings { node: Reading::Sample(9, Readings { node: Reading::End }) };
+    let pair = Readings { node: Reading::Sample(5, tail) };
+    let xs = Readings { node: Reading::Sample(-2, pair) };
+    println(count(summed(xs)));
+}

@@ -4,6 +4,7 @@
 //! This adds evidence to a strict use, never an artifact binding.
 mod dispatch;
 mod invocation;
+mod preparation;
 mod selector;
 mod transport;
 mod unroll;
@@ -74,6 +75,9 @@ pub(super) fn emit(
                 }
                 if frame.get("parser_call").is_some() && !out.contains(invocation::LIBRARY) {
                     out.push_str(invocation::LIBRARY);
+                }
+                if frame.get("initial_step").is_some() && !out.contains(preparation::LIBRARY) {
+                    out.push_str(preparation::LIBRARY);
                 }
                 out.push_str(&proof);
                 let slot = &mut use_row["prepared"]["frames"];
@@ -236,6 +240,19 @@ theorem sameFamily{k} (x : D{k}) : {reader}.Family{k}.image (lift{k} x) = Family
     } else {
         (String::new(), String::new())
     };
+    let first = selector
+        .as_ref()
+        .and_then(|_| preparation::emit(out, ir, &operands[0], &pair));
+    let (step, start) = if matches!(first, Some((_, true))) {
+        (
+            "(type_of% (Initial.run x0)) ∧\n    (type_of% (Initial.onEnd x0)) ∧\n    ",
+            "Initial.run x0, Initial.onEnd x0, ",
+        )
+    } else if first.is_some() {
+        ("(type_of% (Initial.run x0)) ∧\n    ", "Initial.run x0, ")
+    } else {
+        ("", "")
+    };
     let data = term(data);
     let mut initialized = String::new();
     let mut witness = String::new();
@@ -249,14 +266,14 @@ theorem sameFamily{k} (x : D{k}) : {reader}.Family{k}.image (lift{k} x) = Family
         "open HaleIR.Structural HaleIR.Structural.Output in
 theorem _root_.{root}{bind} :
     {initialized}Makes source (.call (.r{caller}{vars})) ⟨_, Request.r{member} {values}⟩ ∧
-    {request}{selection}(type_of% (Pair.run {data})) ∧
+    {request}{step}{selection}(type_of% (Pair.run {data})) ∧
     (type_of% (read {values})) ∧
     {pass}{delivered} = f{reference}{vars} ∧
     (∀ m b off, HaleIR.Structural.Output.Fits 32 b off x1.toNat →
       ∃ after, publish stream {delivered} m 32 b off x1.toNat =
         some (after, span (f{reference}{vars}), terminal (f{reference}{vars})) ∧
         Written stream (f{reference}{vars}) m after 32 b off x1.toNat) :=
-  ⟨{witness}{reaches}, {call}{selected}Pair.run {data}, read {values}, {inspected}returns_{caller} (x0, x1) trivial,
+  ⟨{witness}{reaches}, {call}{start}{selected}Pair.run {data}, read {values}, {inspected}returns_{caller} (x0, x1) trivial,
     fun m _ _ fit => ({ready}.1{vars}).write (run_{caller}{vars}) m fit⟩
 end {ns}"
     )
@@ -272,6 +289,12 @@ end {ns}"
     }
     if let Some(worker) = selector {
         frame["selector"] = worker;
+    }
+    if let Some((i, ends)) = first {
+        frame["initial_step"] = json!(i);
+        if ends {
+            frame["terminal_return"] = json!(format!("{ns}.Initial.onEnd"));
+        }
     }
     Some(frame)
 }

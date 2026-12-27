@@ -9,7 +9,7 @@ mod delivery;
 mod frame;
 mod framed;
 mod lookup;
-mod machine;
+pub(super) mod machine;
 mod publication;
 mod retained;
 mod stream;
@@ -762,7 +762,7 @@ pub(in super::super::super) fn emit(
                             .unwrap();
                         }
                         spine::Reader::Initialized(m) => {
-                            machine::worker(
+                            machine::worker(machine::WASM, 
                                 reuse, &after, &label, text, program, start, c.outer, m,
                             );
                             if let spine::Producer::Framed(w) = &c.first {
@@ -793,7 +793,7 @@ pub(in super::super::super) fn emit(
                     }
                 }
                 ProofPlan::Initialized(m) => {
-                    machine::worker(reuse, &label, &label, text, program, k, *i, m)
+                    machine::worker(machine::WASM, reuse, &label, &label, text, program, k, *i, m)
                 }
             }
             let held = if state.is_some() {

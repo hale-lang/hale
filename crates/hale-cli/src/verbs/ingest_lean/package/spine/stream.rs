@@ -40,9 +40,13 @@ pub(super) fn check(
     let prefix = format!("c_{id}_f{f}");
     let initial = initial_words(rows(row, "initial_words")?)?;
     let mut regs = vars.to_vec();
+    let start = s.get("start");
+    if start.is_some() && (s.get("argument").is_none() || s.get("inline").is_none()) {
+        return Err(format!("invalid prepared stream for {prefix}"));
+    }
     let seed = if let Some(slot) = s.get("argument") {
         if slot != 2
-            || worker != i
+            || (worker != i) != start.is_some()
             || vars.len() < 2
             || !initial.is_empty()
             || s.get("empty").is_some()
@@ -90,16 +94,25 @@ pub(super) fn check(
                 .filter(|v| !v.is_empty())
                 .ok_or("missing inline copier")?;
             let dep = theorem(inline, "theorem")?;
-            if worker != i
+            if (worker != i) != start.is_some()
                 || s.get("update").is_some()
                 || s.get("word").is_some()
                 || dep != format!("{prefix}_history_copy")
                 || !functions.iter().any(|x| x["index"] == helper)
                 || !ds
-                    .get(&format!("{src}.run_{i}"))
+                    .get(&format!("{src}.run_{worker}"))
                     .is_some_and(|d| d.proof_uses.contains(&format!("{src}.run_{helper}")))
             {
                 return Err(format!("invalid inline history for {prefix}"));
+            }
+            if start.is_none() {
+                writeln!(
+                    tests,
+                    "
+example : {prior}.entry.name = {ns}.entry.name := rfl
+example : {prior}.entry.forwarded = 0 := rfl"
+                )
+                .unwrap();
             }
             writeln!(
                 tests,
@@ -107,9 +120,7 @@ pub(super) fn check(
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkImage `{prior}.Input.image `{prior}.entry `HaleWasm.Heap.Spine.Entry.input
   checkImage `{prior}.Output.image `{prior}.entry `HaleWasm.Heap.Spine.Entry.output
-example : {prior}.entry.name = {ns}.entry.name := rfl
 example : {prior}.entry.copier = {} := rfl
-example : {prior}.entry.forwarded = 0 := rfl
 example : ∀ y, HaleWasm.Heap.Spine.Runs artifactBytes {prior}.entry .copy
     ({prior}.Output.image y) ({prior}.Output.image y) := @{dep}",
                 lean_list(copier.as_bytes())
@@ -161,6 +172,62 @@ example : ∀ y, HaleWasm.Heap.Spine.Runs artifactBytes {prior}.entry .copy
     let qs = (1..=count).map(|j| format!("q{j}")).collect::<Vec<_>>();
     let ws = (1..=width).map(|j| format!("w{j}")).collect::<Vec<_>>();
     let state = format!(" ({prior}.Output.image {seed}) {}", lean_list(&regs));
+    let worker_seed = if let Some(start) = start {
+        let prepare = index(start, "prepare")?;
+        let trim = index(start, "trim")?;
+        let empty = index(start, "empty")?;
+        let control = index(start, "control")?;
+        let helper = index(&s["inline"], "helper")?;
+        let symbol = |key: &str, idx: u64| {
+            start[key]
+                .as_str()
+                .filter(|v| {
+                    !v.is_empty()
+                        && functions
+                            .iter()
+                            .any(|x| x["index"] == idx && x["name"] == *v)
+                })
+                .map(|v| lean_list(v.as_bytes()))
+                .ok_or_else(|| format!("invalid stream {key} for {prefix}"))
+        };
+        let caller = symbol("name", i)?;
+        let first = symbol("prepare_symbol", prepare)?;
+        let last = symbol("trim_symbol", trim)?;
+        let map = format!("{prefix}_map");
+        let prepared = format!("{prefix}_prepare_map");
+        let trimmed = format!("{prefix}_trim_all");
+        if !(3..=vars.len() as u64).contains(&control)
+            || !requires(&format!("{src}.run_{i}"), &format!("{src}.run_{prepare}"))
+            || !requires(&format!("{src}.run_{helper}"), &format!("{src}.run_{trim}"))
+            || !requires(&map, &prepared)
+            || !requires(&map, &format!("{prefix}_copy"))
+            || !requires(&prepared, &format!("{prefix}_prepare_copy"))
+            || !requires(&trimmed, dependency)
+            || !calls(&trimmed)
+        {
+            return Err(format!("missing prepared stream dependencies for {prefix}"));
+        }
+        writeln!(
+            tests,
+            "
+example : {ns}.start = ⟨{caller}, {prior}.Prior.entry, {control}⟩ := rfl
+example : {prior}.Prior.entry = ⟨{first}, {prior}.entry.copier, {prior}.entry.input,
+    {prior}.entry.output, 1⟩ := rfl
+example : {prior}.entry.name = {last} := rfl
+example : {prior}.entry.forwarded = 1 := rfl
+example : ∀ h, HaleWasm.Heap.Spine.Runs artifactBytes {prior}.Prior.entry .copy
+    ({prior}.Output.image h) ({prior}.Output.image h) := @{prefix}_prepare_copy
+example : ∀ h w, HaleWasm.Heap.Spine.Processes artifactBytes {prior}.Prior.entry [w]
+    ({prior}.Input.image h) ({prior}.Output.image ({src}.f{prepare} h w)) := @{prepared}
+example : ∀ h w, (w = 0#64 → h = {src}.D{family}.c{empty}) →
+    HaleWasm.Heap.Spine.Processes artifactBytes {prior}.entry [w]
+    ({prior}.Input.image h) ({prior}.Output.image ({src}.f{trim} h w)) := @{trimmed}"
+        )
+        .unwrap();
+        format!("({src}.f{prepare} {seed} x{control})")
+    } else {
+        seed
+    };
     write!(tests,
         "
 example : {ns}.entry.forwarded = {width} := rfl
@@ -169,7 +236,7 @@ example : {ns}.Reader.entry.arity = {count} := rfl
 example : {ns}.frame = ⟨{ns}.entry, {prior}.entry, {ns}.Reader.entry,
     {update_key}, ⟨{word_key}, {word_count}⟩⟩ := rfl
 example : ∀ x {args}, {src}.f{i} x {args} =
-    {src}.f{worker} x x1 {seed} {} := fun x {args} => rfl
+    {src}.f{worker} x x1 {worker_seed} {} := fun x {args} => rfl
 example : ∀ (h : {src}.D{family}) {}, HaleWasm.Heap.Spine.ReadsWords artifactBytes {prior}.entry {ns}.Reader.entry
     ({prior}.Output.image h) {} ({src}.f{query} h {}) := @{prefix}_query
 example : ∀ x w1 h {}, HaleWasm.Heap.Spine.Streams artifactBytes {ns}.frame

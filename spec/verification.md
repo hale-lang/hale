@@ -3154,6 +3154,67 @@ image. Other bitstreams need separate laws. With `--lean-derive` both
 comparisons also prove that each output word fits in one byte. Physical
 buffer publication still requires the adapter and ownership obligations.
 
+`tests/lean/verification/supplied_runs.hl` checks the same error
+precedence on overlapping copies. The scalar reader takes the
+bitwise encoding and the single-pass reader takes the direct octet
+encoding. For arbitrary supported match batches, both must return
+the output of the independently weighted checksum specification on
+the expanded payload, clipped to the unsigned room word. Only the
+low 32 bits of the supplied trailer are stored. The caller comparison
+starts with arbitrary input words before coalescing. All four results
+include the full visible prefix and the terminal. No assumption that
+the checksum matches enters any of these claims.
+
+`unaligned_receipt.hl` uses the same direct encoder and arbitrary
+trailer with a reader that resumes at a bit position inside a byte.
+The `stages` comparison keeps the encoded frame and room fixed.
+Both readers are compared with the scalar decoder on arbitrary frames.
+The `receipt` comparison checks the entire result against the original
+input and supplied trailer, including when output capacity runs out
+before the checksum is checked. These are source comparisons. A
+physical output buffer still needs the target adapter and ownership
+checks.
+
+The capacity in `bounded_writer.hl` counts encoded octets. The worker
+starts with arbitrary symbols, pending bits, word, trailer and room.
+It compares the complete result with limiting the packed bytes and
+trailer. On a two-octet emission it consumes one slot and checks
+the remaining room before the second octet. At the end it limits the
+final octets and trailer together. The outer comparisons include both
+header octets, the checksum over the expanded input and the coalescer.
+They cover the same supported batches as `packed_matches.hl`. Each
+result is a sequence of bytes with an `End` or `Full` terminal. The
+capacity is the unsigned interpretation of the room word. Physical
+allocation, publication and ownership require separate evidence.
+
+In `bounded_transfer.hl` the input to the decoder is a complete
+frame. The caller discards incomplete encodings, including a valid
+prefix with a missing trailer byte. Its specification tests the length
+of the independent encoding against the first capacity and returns
+`Full` with no bytes on failure. On success it returns the original
+low octets limited by the second capacity, preserving the terminal.
+The comparison covers arbitrary finite inputs and both unsigned
+word capacities. The encoder and caller have different observations.
+The separate writer claim retains every partial encoded byte.
+
+In `bounded_codec.hl`, the same publication rule feeds a decoder
+that reads the first block from octets and continues at the remaining
+bit position. Its comparison with the scalar decoder quantifies
+over every input frame and output capacity. The caller equation
+then covers both the complete frame and the failed publication. An
+empty published frame is truncated input, whereas an unsuccessful
+publication returns `Full`. The proof distinguishes these outcomes
+and preserves the decoded bytes preceding a failure.
+
+For this result, `--lean-derive` can infer a capacity through a
+conditional with a terminal on one arm and a bounded call on the
+other. It checks the terminal has no recursive tail and follows the
+callee's budget back to an unchanged public word. Replay splits on
+the actual test. Zero length discharges the terminal arm, and the
+other arm applies the callee's bound at the exact arguments. A
+changed budget expression or a nonterminal exit rules out this
+inference without invalidating an independent equality.
+
 A recursive word observation can also expose the effect of a builder
 on an arbitrary existing sequence. For a comparison of
 `observe(build(xs, args))` with `observe(xs) + cost(args)`, discovery
@@ -3202,6 +3263,13 @@ on the reference side and replay proves that this preserves the original
 value. A failed search leaves other structural comparisons available.
 The observation of the declared claim is the ordinary reader's result.
 A reader can reject mismatches and return the entire remaining suffix.
+
+During structural induction the same finite table may occur at
+several call sites. A package can reuse the closed kernel decision
+only for the same mask and the same ordered pair of expressions
+after substitution. Each application still supplies its own arity
+and operand, recovers the original terms and proves its branch
+result. A different table requires a separate kernel decision.
 
 For these countdowns the compiler also tries to infer one repeated
 constructor from the builder itself. In a separate budget of 32768
@@ -3887,8 +3955,8 @@ obligations.
 The search budget limits expressions and candidate lemmas, never the trees
 quantified over by an accepted law. Two unequal evaluations on a closed
 tree refute the claim. Lack of a lemma or unsupported code leaves it open.
-Discovery visits at most 192 distinct definitions per comparison
-and at most 64 active dependencies along one path. Reusing a callee
+Each traversal visits at most 192 distinct definitions with at most
+64 active dependencies along one path. Reusing a callee
 does not count it a second time. See [dynamic DEFLATE block evidence](dynamic-deflate.md)
 for a parser, dictionary builder and bounded decoder checked together.
 
@@ -4538,6 +4606,16 @@ and retains the original comparisons against the bit reader. The
 table construction and payload parser are still shared. These
 source comparisons supply no linked implementation evidence.
 
+A guarded entry may start one reader through a wrapper and the other
+through its worker with explicit initial arguments. If the ordinary
+comparison fails, the final opt-in pass can select reader equations
+for calls made directly in the guarded definition. The compiler
+reconstructs each needed equation in a separate bounded search. It
+checks the initial arguments, the residual input and every outcome
+of the guard. Neither the reader's declared claim nor the guard is a
+premise of that equation. Matching callers can reuse this proof under
+the same limits on lookups and replay uses as the enclosing comparison.
+
 **Replacing a callee in matching definitions.** With `--lean-derive`,
 a comparison between two readers can also follow a change of callee
 through matching wrappers and recursive cases. The compiler compares
@@ -4764,7 +4842,7 @@ same result type or specializing a helper used on one side. The compiler
 only retries a selection that fits in full. Definitions and operands
 stay unchanged.
 
-When imported claims compete for the same frontier, a final retry
+When imported claims compete for the same frontier, a focused retry
 can also select equations declared together. The compiler first
 finds every source unit in this claim table declaring the requested
 ordered pair. It takes the union of the comparisons declared in those
@@ -4774,6 +4852,15 @@ importers. Provenance selects candidates only. The compiler still
 reconstructs the proofs from their actual equations. This retry and
 the preceding attempts share the 64-lookup allowance.
 
+An imported comparison may need lemmas from the files that define
+its callees. If the ordinary and declaration-local selections fail,
+the opt-in search can try the comparisons in the source units defining
+the functions in the two checked call trees. The model and claim table
+have separate provenance stores, so the compiler compares source paths
+and content digests across them. It only retries a complete selection
+containing the requested ordered pair and at most 32 pairs in total.
+All proof, traversal and replay limits still apply.
+
 If a caller changes a consumer and one operand, their declarations
 can run in opposite directions. A final opt-in attempt can use a
 comparison declared in reverse after reconstructing its universal
@@ -4782,16 +4869,51 @@ exact call site. This lookup cannot descend further in reverse or
 reverse a conditional induction hypothesis. The unchanged siblings,
 full argument tuple and result type are still checked.
 
+Within one evaluation of an immutable model and claim table, the
+compiler can reuse up to eight recent focused worklists. Reuse
+requires the same ordered selection of pairs and the same overflow
+state. Each caller still reconstructs its own proof and dependencies
+under its own limits. Independent replay starts with a fresh evaluation.
+
 A declared comparison with a third implementation can connect two
 readers that use different private helpers. To prove `f(xs, n) = g(xs, n)`
 through `h`, the compiler reconstructs both `f = h` and `h = g` for the
 entire input tuple. A caller can use this argument at the particular
-operands of a nested call. Once a middle implementation is chosen,
-neither leg can invoke this extra transitivity step. Both proofs share
-the 64-lookup allowance with the callee search, and every use still
-counts toward the replay limit. A repeated isolated lookup on this
+operands of a nested call. The last opt-in pass can also reconstruct
+`f = h` and `g = h` and use symmetry for the second equality. Both are
+universal equations for the complete result. Proving selected predicates
+about `f` and `g` does not suffice. Neither leg can pick a new middle
+at the same level. On the first leg of a comparison with a common
+reference, a strict callee can itself use an intermediate equality.
+Both proofs share the 64-lookup allowance with the callee search,
+and every use still counts toward the replay limit. A repeated isolated lookup on this
 model can return a cached failure with its original diagnostic. Each
 lookup still consumes budget.
+
+For a direct comparison of callers with different callees at the
+same operands, the two callee declarations can go through a third
+function even when no claim compares the callees directly. This
+fallback applies only at a strict call in the original comparison.
+It cannot introduce such a pair while trying a different caller.
+Replay reconstructs both equations and applies congruence at the
+actual operands. The caller contributes no premise.
+
+For a single implementation forwarding a call to another function,
+the two bodies together can exceed 192 definitions. When both bodies
+are applications, the opt-in pass can visit each root independently
+and attempt only the call substitutions described above. Each
+traversal checks every dependency of its root, including both arms
+of every conditional. New intermediate functions must pass the same
+checks. Only complete orders are combined. If a root exceeds a limit
+or there is no substitution proof, the original refusal stands.
+
+In `packed_stream.hl`, `onlineAgreement` compares the unaligned and
+single-pass readers through the scalar reader on arbitrary input,
+including malformed frames. The `streaming` claim also changes the
+writer. Both writer outputs must be equal at the original arguments.
+The `result` claim specifies the emitted prefix and termination for
+every finite input to the coalescer and every room word. Separate
+claims start from an arbitrary stream of supported match batches.
 
 When a caller proof exceeds 64 uses, the compiler can substitute
 its actual operands into an unconditional chain of equalities. It
@@ -4800,6 +4922,97 @@ direction of the steps. A restricted use or a split on a constructor
 stays in its own proof. The compiler counts every remaining use in
 the resulting proof, including repeated occurrences, and applies
 the same limit again.
+
+If the chain is still too large, aligned comparisons can unfold
+nonrecursive wrappers in the constructor proof. Both sides must
+agree after the proposed call replacements. For a single nested
+equation the compiler checks the actual operands, any matching guard
+and its other branch. It may expand a forwarding application at
+those operands. It rejects competing rewrite heads and chains that
+reintroduce a head through the selected definitions. The compiler
+charges definition visits to the normalization budget. Replay uses
+the generated definition equations and proves each remaining helper
+independently. Recursive steps and repeated uses still count toward
+the same 64-use limit.
+
+A further composition can exceed this limit when its callee already
+unfolds some wrappers. If two remaining wrappers directly call the
+two sides of a single universal fold equation on identical operands,
+the compiler can unfold both wrappers and keep the fold equation.
+Either orientation must refer to those exact functions. It checks
+the resulting set of rewrite heads and definitions again, charges
+each body to the normalization budget and recounts all applications.
+
+The final opt-in substitution pass can use a universal comparison
+at a forwarding call, then search its result for one more declared
+equation. It instantiates the reference body with the actual operands.
+All matched parameters must be bound and all occurrences of the same
+term in the selected context receive the same replacement. The entire
+result after substitution must match the requested reference body.
+Both comparisons need independent proofs in the current program.
+Neither can rely on the caller as an assumption. The usual candidate,
+expansion and replay limits apply. Lean checks both equalities and
+their endpoints by congruence and transitivity. This step creates no
+source declaration or worklist fact.
+
+The inner comparison may also finish at the named reference
+applied to its complete argument vector. A final opt-in attempt can
+reuse an unconditional comparison inside a conditional result. It
+opens forwarding definitions, retains the test and both branches in
+the context, and checks the full result after substitution by
+definitional reduction. No assumption about the guard is available
+to the callee. The proof includes the intermediate reference and its
+dependencies even when neither original function invokes it directly.
+This attempt cannot request another guarded substitution.
+
+If that guarded equation is itself needed by another comparison,
+the final opt-in pass can reconstruct the declared pair in its
+own dependency scope. A declaration selects candidates only.
+The proof must include the complete derivation at the actual
+arguments. The pass skips back edges to pending comparisons in
+either orientation and shares the existing search depth, expansion
+and replay limits. A guarded substitution cannot recursively ask
+for a guarded substitution.
+
+An aligned constructor can call a function whose comparison itself
+needs a declared intermediate. If the ordinary attempts fail,
+the last pass can reconstruct this comparison for a strict callee
+of the original implementation. Helpers reachable only through a
+different implementation do not spend this additional search
+effort. The same lookup budget applies throughout. A pending
+comparison in either direction supplies no fact. In particular a proposed peer cannot justify a
+result by pointing back to an earlier caller seeking that same result.
+
+When the replay still exceeds 64 uses after unfolding wrappers,
+the compiler can compose unconditional substitutions inside a
+constructor's callee. It uses the callee's parameter slots and keeps
+case hypotheses inside their original proof. Two stages can also
+apply the same universally quantified continuation lemma when one
+substitution matches its premise and both sides of the equation.
+Each constructor field needs an argument of the same sort. Repeated
+fields must agree, parameters remain fixed, and the two suffix slots
+must retain their roles. Lean applies the lemma to the actual fields,
+the two suffixes and their continuation proof at each site. The
+compiler recounts the resulting proof under the original limit.
+
+Two induction cases arise in `frame_readback.hl`. A recursive test
+can expose a conditional inside an equality. The compiler distributes
+the test across both results and checks each constructor case. Lean
+reduces the corresponding decision instance as well as its value.
+A constructor case can also use a map through a consumer when the
+other operands are unchanged. The helper equation can require one
+further fold induction. Its output map cannot reach the consumer,
+and the consumer cannot reintroduce the input map. This proves
+that masking a frame before parsing preserves the observed result,
+including malformed input. No guard is assumed true.
+
+For a constructor result that exhausted structural normalization,
+opt-in induction can leave pure word functions on word arguments
+unexpanded. Applications compare by function identity and reduced
+operands. A matching initial state can be generalized only if the
+inductive step proves the same equation for every constructor.
+The original functions remain in the replayed program. The
+normalization allowance for this attempt is unchanged.
 
 Lean's runtime permits 244 constructor tags with fields in one inductive
 type. For a larger union of functions the emitter groups requests into
@@ -8656,6 +8869,99 @@ allocators (`lotus_arena_alloc`, `lotus_arena_alloc_reusable`),
   imported entry's addresses and bytes to equal them. Without the file
   the theorems are about the windows the package states.
 
+On the same targets an `initialized-recursive-image` binding proves a
+worker that carries words: a control word, and forwarded words, entered
+by the member with its initial words. The worker takes them in the
+argument registers after the wrapper (X2 onward, or RDX, RCX, R8 and
+R9). `NativeSpine.lean` reads each phase of the linked worker as on
+Wasm32. The self call records the words it passes. A node built over the
+child's result resumes with them, and a worker that hands the child's
+result straight to its copier resumes with no row of its own.
+`HaleNative.Spine.Processes` is the interpretation, as
+`HaleWasm.Heap.Spine.Processes` is for Wasm32. The proof text is the
+Wasm32 text with the entry in place of the module. The word lemmas
+come from the target-neutral part of `StructuralState.lean`. The
+worker's and the copier's windows are opaque definitions, which the
+kernel reads byte by byte.
+
+* The binding records `structural_worker`, `initial_words`, and, as on
+  Wasm32, `forwarded_words` and `initial_offset` where they apply. The
+  entry's `forwarded` is the control word's position, and its arity
+  counts the arena-free arguments.
+* Ingestion checks `Processes` at the initial words for the member and
+  for the reference, the copy, and that the member is the worker entered
+  with exactly those words (`f_member x = f_worker x w₀ …`, by `rfl`).
+* The native reading covers a worker whose words all reach the linked
+  worker, and whose steps it can write. It takes at most four words, the
+  argument registers after the arena and the wrapper. No word may be one
+  that every recursive call passes on unchanged, either as the member's
+  literal or with nothing else reading it: the compiler folds or erases
+  such a word, as on Wasm32 (`carries_register`). And its steps may hold
+  no disjoint bit insertion or shifted mask, whose proof text is written
+  for the Wasm32 reader's forms. Any other worker keeps its claim
+  model-only, and no proof of it is written.
+* An emitted worker whose transitions still do not match the linked
+  code makes the package fail to build, and ingestion refuses it. A
+  changed linked file is refused the same way.
+
+On the same targets, a member of a `refines` group that is a
+straight-line caller has an `artifact.callers` row. Such a caller opens
+a subregion, calls source functions, builds constructors in place and
+copies its result into the caller's arena. `NativeFrame.lean` evaluates
+the caller's event tree, as the native routine readers build it
+(`HaleProgram.readArm`, `readSys`), into a source term over its own
+parameters. The term holds for every value of the arguments.
+
+* The convention is the hale arena ABI. The caller's arena comes first
+  (X0, or RDI), then the source parameters in the target's order, the
+  stack's words after the registers. The result returns in the return
+  register.
+* A call of a linked source function is that function applied to the
+  first words it takes after the arena. A deep copy into the caller's
+  arena (`__hale_deep_copy.<type>.shared`) is the image it copies. An
+  eight-byte cell holding a block with a four-byte tag and every field
+  written is a constructor. The subregion services must open and close in
+  order. A load, a branch, a word computed by arithmetic and any other
+  call leave the tree unevaluated.
+* The theorem `frame_n_i` states `HaleNative.Frame.agrees`. The term the
+  tree evaluates to and the member's body agree once every source
+  function of the claim's equations that is one term (parameters, words,
+  constructors and calls) is unfolded, on both sides. So the comparison
+  does not depend on what the compiler inlined. `frame_n_source_i` and
+  `frame_n_def_f` state, by `rfl`, that the member and each unfolded
+  function are those bodies in `HaleIR.Equations{n}`.
+* A row is `reduced`: its `open` list names the recursive functions the
+  member still applies, and what they compute is their own theorem. A
+  row never links its claim. It is emitted only when every function it
+  leaves open is on a cycle of calls, since the compiler may inline any
+  other function, and when no parameter receives the same literal at
+  every known source call, since the compiler may specialize for it. A
+  function specialized for a call from a `main` that is not a source
+  command fails its theorem, and the build reports which caller.
+* The assumptions are the hale arena ABI and arena services that succeed
+  as contracted.
+* Open, and not claimed: what the callees and the deep copies compute,
+  that the routine at a callee's address is the source function the row
+  maps it to, and the correspondence between the evaluated term and the
+  caller's memory. The term is about the event tree. No theorem here says
+  the returned word is stored as that term's image, and no row covers the
+  heap or the whole claim.
+* Ingestion renders each row's body and definitions again, as
+  `Frame.Val` terms and as terms of the claim's equations, and requires
+  the package's body, its definitions and their `rfl` theorems to be
+  those. Each source theorem applies its function to every parameter,
+  ascribed the function's result type, so a shorter parameter list does
+  not elaborate. The row's function must be a member of the claim's
+  group: one of the `returns_i` the imported claim theorem `c_n` rests on.
+  Its `open` callees are derived from the checked body and definitions,
+  and its name, symbol and linked routine names must be the projection's.
+  Every linked routine's function takes exactly its stated arity (checked
+  in the claim's equations), and no two linked names share an address.
+  It also requires the linked names, the quiet targets and the routine to
+  be the ones the row states. Given the linked file, it finds
+  each caller's window, the read-only data the reader was given and every
+  linked name's address again, and requires the package to equal them.
+
 If a projected word sequence has an unconditional
 `structural_projections[].word_fit` proof, a recursive image binding
 can carry `returned_bytes`. It records that range root, the nonterminal
@@ -8878,8 +9184,8 @@ the history, the other forwarded words and any literal suffix in
 `initial_words`. Entry arity excludes the arena and includes both
 constructor pointers.
 
-A wrapper initializes history with the constructor in `state.empty`.
-When the member is the worker itself, `state.argument` identifies the
+An empty initialization uses the constructor in `state.empty`.
+For caller-supplied history, `state.argument` identifies the
 zero-based source slot 2. The proof then quantifies over the caller's
 entire history. It excludes an empty seed and a literal suffix. A
 unary recursive constructor carries just the child pointer at offset
@@ -8893,13 +9199,24 @@ has an empty word helper name and zero helper arity. For a worker with
 caller-supplied history the optimizer can inline every prepend. In
 that case `state.inline` identifies the source helper and the retained
 history copier and its proof. The worker must construct the row, store
-the checked head and the old history pointer, and pass the copier's
-result to recursion. No separate update invocation is certified.
+the checked head and tail, and pass the copier's result to recursion.
+A direct prepend stores the old history pointer as its tail.
+No separate update invocation is certified.
 
-The member theorem states `HaleWasm.Heap.Spine.Streams` at that
-initialization. Its induction covers arbitrary histories and word
-registers on each child. For each constructor the kernel checks the
-decoded plan against the supplied bytes, including the returned tag
+A retained wrapper can first prepare the supplied history with a
+recursive pass. Here `state.start` binds the wrapper, preparation
+and trim symbols, the shared control slot and the reset constructor.
+The member theorem uses `HaleWasm.Heap.Spine.Starts`. It checks the
+caller's instructions, the preparation on the original history, the
+worker on its exact result and the final output copy. Each inlined
+prepend in this path must store the result of the trim pass as its
+tail. A recursive branch must prove that the control excludes reset
+before applying the guarded pass.
+
+The worker theorem uses `HaleWasm.Heap.Spine.Streams`. Its
+induction covers arbitrary histories and word registers on each child.
+For each constructor the kernel checks the decoded plan against
+the supplied bytes, including the returned tag
 and every field. `Calls` checks the ordered calls on each taken path.
 Repeated queries use identical arguments on the same immutable
 history, even after the next history has been computed. Only that
@@ -8915,10 +9232,10 @@ that child's image on open variables as well as the worker layouts.
 The binding assumes a validated module, faithful private names, live
 immutable input images, sufficient stack and memory, and successful
 fresh, aligned, disjoint allocation and noninterfering arena operations.
-It leaves entry selection, the caller's setup of the initial history
-and registers, and the resource cost open. A separate capacity theorem
-is needed for a numeric output bound. Neither component inventories
-nor closed command observations can establish this binding.
+It leaves entry selection, setup of inputs to the bound member and
+resource costs open. A separate capacity theorem is needed for a
+numeric output bound. Neither component inventories nor closed
+command observations can establish this binding.
 
 A Wasm32 `initialized-recursive-image` binding uses the same frame
 interpretation and assumptions for a retained recursive worker. The

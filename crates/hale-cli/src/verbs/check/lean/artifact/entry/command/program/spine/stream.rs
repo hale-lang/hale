@@ -1,6 +1,7 @@
 //! Compose a retained stream worker with the word, update and state
 //! query proofs belonging to its own projection. A closed invocation
 //! cannot supply an input or select a branch.
+mod trim;
 use super::super::super::super::buffer;
 use super::*;
 use crate::verbs::lean_evidence::label;
@@ -43,6 +44,11 @@ fn discover(
             Some(helper.clone()),
             Some(components.updates.iter().find(owner)?.clone()),
         )
+    } else if let Some(flow) = Stream::trimmed(p, member) {
+        if !trim::retained(p, member, &flow, bytes) {
+            return None;
+        }
+        (flow, None, None)
     } else {
         let flow = Stream::direct(p, member)?;
         let update = update::direct(n, p, member, &flow, bytes);
@@ -130,6 +136,9 @@ pub(super) fn emit(
     if !out.contains(LIBRARY) {
         out.push_str(LIBRARY);
     }
+    if group.iter().any(|c| c.flow.trimmed.is_some()) && !out.contains(trim::START) {
+        out.push_str(trim::START);
+    }
     for (position, ((id, i, _), candidate)) in proof.entries.iter().zip(group).enumerate() {
         let f = id.index();
         let a = &candidate.flow;
@@ -205,6 +214,13 @@ pub(super) fn emit(
             binding["state"]["inline"] = json!({"helper":a.update,
                 "copier":self::copier(p,a.state),"theorem":inline_copy});
         }
+        if let Some(t) = &a.trimmed {
+            let prepare = t.prepare.machine.worker;
+            let trim = t.prepend.pass.machine.worker;
+            binding["state"]["start"] = json!({"name":p.functions[*i].name,"control":t.control,
+                "prepare":prepare,"prepare_symbol":p.functions[prepare].name,
+                "trim":trim,"trim_symbol":p.functions[trim].name,"empty":t.prepend.pass.terminal});
+        }
         if let Some(h) = &candidate.helper {
             binding["state"]["word"] = h["word_execution"].clone();
         }
@@ -266,13 +282,39 @@ def frame : HaleWasm.Heap.Spine.Stream :=
         induction(out, p, k, &candidate, &prefix, &history);
         let state = format!("({history}.Output.image {seed})");
         let member = ".2".repeat(position);
-        let call = format!(
-            "HaleWasm.Heap.Spine.Streams artifactBytes {ns}.frame ({ns}.Input.image x) {state} {vector}"
-        );
+        let rest = regs[1..].join(" ");
+        let (run, local, derivation) = if let Some(t) = &a.trimmed {
+            let name = lean_list(p.functions[*i].name.as_bytes());
+            let control = t.control;
+            let pass = t.prepare.machine.worker;
+            writeln!(
+                out,
+                "def start : StreamStart := ⟨{name}, {history}.Prior.entry, {control}⟩"
+            )
+            .unwrap();
+            (
+                format!("Starts artifactBytes {ns}.frame {ns}.start"),
+                "Starts artifactBytes frame start",
+                format!(
+                    "by
+  have prepared := {prefix}_prepare_map x2 x{control}
+  rw [stateImage] at prepared
+  exact ⟨by decide +kernel, _, _, prepared, {prefix}_all x x1 (f{pass} x2 x{control}) {rest},
+    {prefix}_copy (f{i} x {vars})⟩"
+                ),
+            )
+        } else {
+            (
+                format!("Streams artifactBytes {ns}.frame"),
+                "Streams artifactBytes frame",
+                format!("{prefix}_all x {} {seed} {rest}", regs[0]),
+            )
+        };
+        let call = format!("HaleWasm.Heap.Spine.{run} ({ns}.Input.image x) {state} {vector}");
         let result = format!("({ns}.Output.image (f{reference} x {vars}))");
         writeln!(out,"theorem _root_.{prefix}_map (x : D{k}) {bind} :
-    Streams artifactBytes frame (Input.image x) {state} {vector} (Output.image (f{i} x {vars})) :=
-  {prefix}_all x {} {seed} {}
+    {local} (Input.image x) {state} {vector} (Output.image (f{i} x {vars})) :=
+  {derivation}
 end {ns}
 open HaleIR.Equations{n} {ns} in
 theorem {root} (x : D{k}) {bind} :
@@ -280,7 +322,7 @@ theorem {root} (x : D{k}) {bind} :
       {result}{limit} := by
 {bound}  have same : f{i} x {vars} = f{reference} x {vars} := c_{n}.2.2{member}.1 (x, {tuple}) trivial
   rw [← same]
-  exact {prefix}_map x {vars}",regs[0],regs[1..].join(" ")).unwrap();
+  exact {prefix}_map x {vars}").unwrap();
         publication::emit(
             out,
             bytes,
@@ -301,21 +343,25 @@ theorem {root} (x : D{k}) {bind} :
 // copier belongs to the actual stream worker, which performs the stores.
 fn emit_inline(out: &mut String, p: &Program, n: u32, a: &Stream, history: &str, prefix: &str) {
     let k = a.state;
-    let fields = layout(p, k);
     writeln!(
         out,
         "\nnamespace {history}\nopen HaleWasm HaleWasm.Heap.Spine HaleIR.Equations{n}"
     )
     .unwrap();
     images(out, p, k, k, false);
-    writeln!(
-        out,
-        "def entry : HaleWasm.Heap.Spine.Entry := ⟨{},{},{fields},{fields},0⟩",
-        lean_list(p.functions[a.worker].name.as_bytes()),
-        lean_list(copier(p, k).as_bytes())
-    )
-    .unwrap();
-    copy(&format!("{prefix}_history"), out, p, k);
+    if a.trimmed.is_some() {
+        trim::passes(out, p, a, prefix);
+    } else {
+        let fields = layout(p, k);
+        writeln!(
+            out,
+            "def entry : HaleWasm.Heap.Spine.Entry := ⟨{},{},{fields},{fields},0⟩",
+            lean_list(p.functions[a.worker].name.as_bytes()),
+            lean_list(copier(p, k).as_bytes())
+        )
+        .unwrap();
+        copy(&format!("{prefix}_history"), out, p, k);
+    }
     writeln!(out, "end {history}").unwrap();
 }
 
@@ -424,6 +470,8 @@ fn transition(
                 args(&ws[1..])
             )
             .unwrap();
+        } else if a.trimmed.is_some() {
+            trim::advance(&mut facts, a, arm, prefix, history, &read, &word);
         } else {
             writeln!(facts, "  have advanceState := {prefix}_history_copy {next}").unwrap();
         }
@@ -452,6 +500,7 @@ fn transition(
     }
     if let Some(ws) = &arm.update {
         match update {
+            None if a.trimmed.is_some() => trim::discharge(&mut discharge, arm),
             None => discharge.push_str(" | refine Calls.prepend (s := frame) advanceState ?_"),
             Some(update) if direct => {
                 write!(discharge, " | refine Calls.prepend (s := frame) ({update}_copy {next}) ?_ | refine Calls.update (s := frame) (by have h := ({update} {} x2).2; rw [stateImage] at h; exact h) ?_", term(&ws[0])).unwrap();

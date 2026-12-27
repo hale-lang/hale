@@ -47,7 +47,8 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
     let mut groups: BTreeMap<u64, (u64, BTreeMap<u64, String>)> = BTreeMap::new();
     let mut tests = String::new();
     for row in a["bindings"].as_array().into_iter().flatten() {
-        if row["observation"] != "recursive-image" {
+        let initialized = row["observation"] == "initialized-recursive-image";
+        if row["observation"] != "recursive-image" && !initialized {
             continue;
         }
         let id = ordinal(row)?;
@@ -70,28 +71,65 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         let mut es = rows(a, "entries")?.iter().filter(|e| e["invocation"] == exec);
         let entry = es.next().ok_or("missing recursive invocation")?;
         let evidence = label("native_spine", &serde_json::json!([row, entry]));
+        // A worker that carries words: its initial words, how many it
+        // forwards and where its control word sits among them.
+        let (worker, values, control, keys) = if initialized {
+            let worker = field("structural_worker")?;
+            let initial = row["initial_words"]
+                .as_array()
+                .filter(|a| !a.is_empty())
+                .ok_or("missing initial words")?
+                .iter()
+                .map(|x| x.as_i64().map(|v| format!("({}#64)", v as u64)).ok_or("invalid initial word"))
+                .collect::<Result<Vec<_>, _>>()?;
+            let forwarded = match row.get("forwarded_words") {
+                None => 0,
+                Some(v) => v.as_u64().filter(|n| (1..30).contains(n)).ok_or("invalid forwarded words")? as usize,
+            };
+            let control = match row.get("initial_offset") {
+                None => forwarded,
+                Some(v) => v.as_u64().filter(|k| (*k as usize) < forwarded).ok_or("invalid initializer position")? as usize,
+            };
+            let mut values = (1..=forwarded).map(|j| format!("x{j}")).collect::<Vec<_>>();
+            values.splice(control..control, initial);
+            let keys = 10 + usize::from(row.get("forwarded_words").is_some())
+                + usize::from(row.get("initial_offset").is_some());
+            (worker, values, control, keys)
+        } else {
+            (i, Vec::new(), 0, 8)
+        };
+        let forwarded = if initialized { values.len() - row["initial_words"].as_array().map_or(0, Vec::len) } else { 0 };
+        let vars = (1..=forwarded).map(|j| format!("x{j}")).collect::<Vec<_>>();
+        let extra = vars.iter().map(|v| format!(" {v}")).collect::<String>();
+        let relation = if initialized { "Processes" } else { "Runs" };
+        let induction = if initialized { format!("c_{id}_f{f}_all") } else { exec.clone() };
         if es.next().is_some()
             || root != format!("c_{id}_f{f}_bytes")
             || entry["function"] != f
             || entry["symbol"] != symbol
             || entry["abi"] != "hale-arena"
-            || entry["arity"] != 1
+            || entry["arity"] != 1 + values.len()
+            || entry.get("forwarded").is_some() != initialized
+            || (initialized && entry["forwarded"] != control)
             || entry["evidence"] != "instruction-semantics"
             || entry["requires"] != REQUIRES
             || entry["refinement"] != refinement
             || entry["worker"]["symbol"] != symbol
             || entry["copier"]["symbol"] != copier
-            || row.as_object().is_some_and(|o| o.len() != 8)
+            || row.as_object().is_some_and(|o| o.len() != keys)
             || !ds
                 .get(&claim)
                 .is_some_and(|d| d.type_uses.contains("HaleIR.ReturnsLike"))
             || !uses.proof_uses.contains(&claim)
             || !uses.proof_uses.contains(&exec)
-            || !uses.type_uses.contains("HaleNative.Spine.Runs")
+            || !uses.type_uses.contains(&format!("HaleNative.Spine.{relation}"))
             || !ds
                 .get(&format!("{ns}.entry"))
                 .is_some_and(|d| d.proof_uses.contains(&format!("{ns}.{evidence}")))
-            || !ds.get(&exec).is_some_and(|d| d.proof_uses.contains(&refinement))
+            // The copy enters through the induction: the map itself on a
+            // plain map, the invariant over every phase on a worker with words.
+            || !ds.get(&induction).is_some_and(|d| d.proof_uses.contains(&refinement))
+            || (initialized && !ds.get(&exec).is_some_and(|d| d.proof_uses.contains(&induction)))
         {
             return Err(format!("native recursive image evidence mismatch for {root}"));
         }
@@ -99,18 +137,33 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         if *reference != r || members.insert(f, format!("f{i}")).is_some() {
             return Err(format!("inconsistent recursive group for {claim}"));
         }
-        let run = format!("HaleNative.Spine.Runs {ns}.entry");
+        let copy = format!("HaleNative.Spine.Runs {ns}.entry .copy");
+        let run = if initialized {
+            format!("HaleNative.Spine.Processes {ns}.entry {}", lean_list(&values))
+        } else {
+            format!("HaleNative.Spine.Runs {ns}.entry .worker")
+        };
         writeln!(
             tests,
             "
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkNativeImage `{ns}.Input.image `{ns}.entry `HaleNative.Spine.Entry.input
   checkNativeImage `{ns}.Output.image `{ns}.entry `HaleNative.Spine.Entry.output
-example : ∀ x, {run} .copy ({ns}.Output.image x) ({ns}.Output.image x) := @{refinement}
-example : ∀ x, {run} .worker ({ns}.Input.image x) ({ns}.Output.image ({source}.f{i} x)) := @{exec}
-example : ∀ x, {run} .worker ({ns}.Input.image x) ({ns}.Output.image ({source}.f{r} x)) := @{root}"
+example : {ns}.entry.forwarded = {control} := rfl
+example : ∀ x, {copy} ({ns}.Output.image x) ({ns}.Output.image x) := @{refinement}
+example : ∀ x{extra}, {run} ({ns}.Input.image x) ({ns}.Output.image ({source}.f{i} x{extra})) := @{exec}
+example : ∀ x{extra}, {run} ({ns}.Input.image x) ({ns}.Output.image ({source}.f{r} x{extra})) := @{root}"
         )
         .unwrap();
+        if initialized {
+            // The member is the worker entered with these words.
+            writeln!(
+                tests,
+                "example : ∀ x{extra}, {source}.f{i} x{extra} = {source}.f{worker} x {} := fun x{extra} => rfl",
+                values.join(" ")
+            )
+            .unwrap();
+        }
     }
     if groups.is_empty() {
         return Ok(String::new());
@@ -196,9 +249,9 @@ pub(super) fn input(artifact: &Value, bytes: &[u8]) -> Result<Option<String>, St
             check,
             "example : {ns}.entry.arm = {arm} := rfl
 example : {ns}.entry.worker = {} := rfl
-example : {ns}.entry.code = {} := rfl
+example : {ns}.entry.code = {} := by decide +kernel
 example : {ns}.entry.copier = {} := rfl
-example : {ns}.entry.copyCode = {} := rfl
+example : {ns}.entry.copyCode = {} := by decide +kernel
 example : {ns}.entry.roles = {{ alloc := {}, create := {}, set := {}, release := {} }} := rfl",
             windows[0].0,
             windows[0].1,

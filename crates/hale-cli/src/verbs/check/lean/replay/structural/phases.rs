@@ -9,6 +9,8 @@ use super::*;
 #[derive(Default)]
 pub(in crate::verbs::check::lean) struct PhaseRoutes {
     last: RefCell<Option<Routes>>,
+    // Closed tables are independent of the current phase and its binders.
+    pub(super) tables: guarded::Tables,
 }
 
 struct Routes {
