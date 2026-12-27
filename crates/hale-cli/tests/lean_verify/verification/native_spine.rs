@@ -377,9 +377,17 @@ fn an_unrelated_native_worker_with_words_is_held_to_its_reference() {
 /// written. A word passed on unchanged would be a constant the compiler
 /// propagates into the worker, which then takes fewer words than the source.
 fn roster_with(extra: usize) -> String {
+    roster_words(extra, true)
+}
+
+/// As `roster_with`, with each word passed on unchanged (`grow` false): a
+/// constant the member enters, which the compiler folds into the worker.
+fn roster_words(extra: usize, grow: bool) -> String {
     let source = fs::read_to_string(repo().join("tests/lean/verification/roster.hl")).unwrap();
     let params: String = (0..extra).map(|j| format!(", w{j}: Int")).collect();
-    let pass: String = (0..extra).map(|j| format!(", w{j} + 1")).collect();
+    let pass: String = (0..extra)
+        .map(|j| if grow { format!(", w{j} + 1") } else { format!(", w{j}") })
+        .collect();
     let sum: String = (0..extra).map(|j| format!(" + w{j}")).collect();
     let initial: String = (0..extra).map(|j| format!(", {}", j + 1)).collect();
     let mut edited = source.clone();
@@ -431,4 +439,38 @@ fn a_native_worker_links_with_four_words_and_stays_model_only_with_five() {
             assert!(m["artifact"]["bindings"].as_array().unwrap().iter().all(|b| b["ordinal"] != 0), "{m}");
         }
     }
+}
+
+/// Workers the native reading does not cover keep their claims model-only,
+/// as on main, with no proof of the worker written: one whose added words
+/// every call passes on unchanged (the compiler folds them into the
+/// worker), and literal_run.hl's `scan`, whose step inserts a bit into a
+/// shifted word.
+#[test]
+fn native_workers_the_reading_does_not_cover_stay_model_only() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = scratch("native-spine-folded");
+    fs::write(dir.join("main.hl"), roster_words(2, false)).unwrap();
+    let mut build = vec!["build", "main.hl", "--lean-derive", "-o", "app"];
+    build.extend(tuning(true));
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = verify_with(&dir, "app", "pkg");
+    // The closed command in `main` still links; the claim does not.
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    assert_eq!(m["artifact"]["coverage"]["model_only_ordinals"], serde_json::json!([0]));
+    assert!(m["artifact"]["bindings"].as_array().unwrap().iter().all(|b| b["ordinal"] != 0), "{m}");
+
+    let dir = fixture("literal_run.hl", "native-spine-literal-run");
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = verify_with(&dir, "app", "pkg");
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("no artifact proof profile for the selected native claims"),
+        "{out} {err}"
+    );
 }

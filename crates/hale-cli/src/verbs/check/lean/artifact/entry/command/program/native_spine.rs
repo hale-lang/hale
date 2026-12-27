@@ -7,7 +7,7 @@
 //! premise.
 use super::*;
 use hale_model::proof::structural::{Program, Value};
-use hale_types::proof::structural::spine::{self, Machine, Row};
+use hale_types::proof::structural::spine::{self, Machine, Row, Step};
 use super::spine::machine;
 use hale_types::target::TargetArch;
 
@@ -25,6 +25,70 @@ const NEUTRAL: &str = "-- Move a low mask from the right of an equality";
 enum Plan {
     Map(Vec<Row>),
     Machine(Machine),
+}
+
+/// Whether `v` reads the word in `slot`.
+fn mentions(v: &Value, slot: usize) -> bool {
+    match v {
+        Value::Slot(i) => *i == slot,
+        Value::Lit(_) => false,
+        Value::Binary(_, a, b) => mentions(a, slot) || mentions(b, slot),
+        Value::Branch(_, test, a, b) => {
+            test.iter().any(|t| mentions(t, slot)) || mentions(a, slot) || mentions(b, slot)
+        }
+        Value::Construct(_, _, xs) | Value::Apply(_, xs) => xs.iter().any(|x| mentions(x, slot)),
+    }
+}
+
+/// Whether the linked worker takes every word the source's worker takes.
+/// The compiler removes two kinds, so the worker then takes fewer words
+/// than the reading expects: a word the member enters as a literal that
+/// every recursive call passes on unchanged, or as that literal again (a
+/// constant it folds into the worker), and a word every call passes on
+/// unchanged that nothing else reads (a dead argument). As on Wasm32
+/// (`carries_register`), such a worker keeps its claim model-only.
+fn carried(m: &Machine) -> bool {
+    fn walk<'a>(step: &'a Step, calls: &mut Vec<&'a [Value]>, uses: &mut Vec<&'a Value>) {
+        match step {
+            Step::Test(_, operands, yes, no) => {
+                uses.extend(operands.iter());
+                walk(yes, calls, uses);
+                walk(no, calls, uses);
+            }
+            Step::Return { call, output } => {
+                if let Some(args) = call {
+                    calls.push(args);
+                }
+                if let Some((_, fields)) = output {
+                    uses.extend(fields.iter().flatten());
+                }
+            }
+        }
+    }
+    let (mut calls, mut uses) = (Vec::new(), Vec::new());
+    for (_, steps) in &m.phases {
+        for step in steps {
+            walk(step, &mut calls, &mut uses);
+        }
+    }
+    (0..m.initial.len() + m.forwarded).all(|p| {
+        let slot = p + 1;
+        let literal = (m.control..m.control + m.initial.len())
+            .contains(&p)
+            .then(|| Value::Lit(m.initial[p - m.control]));
+        let kept = calls.iter().all(|args| {
+            args.get(p)
+                .is_some_and(|x| *x == Value::Slot(slot) || Some(x) == literal.as_ref())
+        });
+        if !kept {
+            return true;
+        }
+        literal.is_none()
+            && (uses.iter().any(|v| mentions(v, slot))
+                || calls.iter().any(|args| {
+                    args.iter().enumerate().any(|(q, x)| q != p && mentions(x, slot))
+                }))
+    })
 }
 
 /// The neutral tail of `StructuralState.lean`, once, in `HaleNative.Spine`.
@@ -260,6 +324,13 @@ pub(in super::super::super) fn emit(
                     if let Some(m) = spine::machine(program, *i).filter(|m| {
                         program.functions[m.worker].inputs.first() == Some(&Sort::Data(k))
                             && m.initial.len() + m.forwarded <= WORDS
+                            // The proof text rewrites a disjoint bit insertion
+                            // or a shifted mask with lemmas written for the
+                            // Wasm32 reader's forms (a shift as a product by a
+                            // power of two); the native reader writes shifts.
+                            && m.inserts.is_empty()
+                            && m.shifts.is_empty()
+                            && carried(m)
                     }) {
                         plans.push((position, id, i, Plan::Machine(m)));
                     }

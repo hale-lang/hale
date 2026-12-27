@@ -8660,8 +8660,18 @@ kernel reads byte by byte.
 * Ingestion checks `Processes` at the initial words for the member and
   for the reference, the copy, and that the member is the worker entered
   with exactly those words (`f_member x = f_worker x w₀ …`, by `rfl`).
-* A worker whose transitions the native reading does not match keeps
-  its claim model-only.
+* The native reading covers a worker whose words all reach the linked
+  worker, and whose steps it can write. It takes at most four words, the
+  argument registers after the arena and the wrapper. No word may be one
+  that every recursive call passes on unchanged, either as the member's
+  literal or with nothing else reading it: the compiler folds or erases
+  such a word, as on Wasm32 (`carries_register`). And its steps may hold
+  no disjoint bit insertion or shifted mask, whose proof text is written
+  for the Wasm32 reader's forms. Any other worker keeps its claim
+  model-only, and no proof of it is written.
+* An emitted worker whose transitions still do not match the linked
+  code makes the package fail to build, and ingestion refuses it. A
+  changed linked file is refused the same way.
 
 If a projected word sequence has an unconditional
 `structural_projections[].word_fit` proof, a recursive image binding
