@@ -468,9 +468,26 @@ fn native_workers_the_reading_does_not_cover_stay_model_only() {
     let (code, out, err) = run(&build, &dir);
     assert_eq!(code, 0, "{out} {err}");
     let (code, out, err) = verify_with(&dir, "app", "pkg");
-    assert_ne!(code, 0, "{out} {err}");
-    assert!(
-        format!("{out}{err}").contains("no artifact proof profile for the selected native claims"),
-        "{out} {err}"
-    );
+    // `scan` gets no recursive binding. Whether the verify succeeds depends
+    // on what else in the program links, so it is not what is held here:
+    // with nothing else, it ends with no artifact proof profile.
+    if code != 0 {
+        assert!(
+            format!("{out}{err}").contains("no artifact proof profile for the selected native claims"),
+            "{out} {err}"
+        );
+    } else {
+        let m = manifest(&dir);
+        assert!(
+            m["artifact"]["bindings"].as_array().unwrap().iter().all(|b| {
+                b["observation"] != "recursive-image" && b["observation"] != "initialized-recursive-image"
+            }),
+            "{m}"
+        );
+        let unlinked = m["artifact"]["coverage"]["model_only_ordinals"].as_array().unwrap().clone();
+        for t in m["theorems"].as_array().unwrap() {
+            let claimed = m["artifact"]["bindings"].as_array().unwrap().iter().any(|b| b["ordinal"] == t["ordinal"]);
+            assert!(claimed || unlinked.contains(&t["ordinal"]), "{m}");
+        }
+    }
 }
