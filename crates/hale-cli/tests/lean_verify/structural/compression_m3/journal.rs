@@ -747,3 +747,149 @@ claims {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_matched_page_limit_follows_the_actual_word_through_the_caller() {
+    let dir = scratch("m3-matched-pages");
+    let src = r#"type Pages { item: Row = Row::End; }
+type Row = enum { End, Locked, Page(Int, Pages) };
+
+type Request { access: Access = Access::Closed; }
+type Access = enum { Closed, Open(Pages, Int), Missing(Int) };
+
+fn read(xs: Pages, n: Int) -> Pages {
+    return match xs.item {
+        Row::End -> Pages { item: Row::End },
+        Row::Locked -> Pages { item: Row::Locked },
+        Row::Page(x, t) -> if n == 0 { Pages { item: Row::Locked } }
+            else { Pages { item: Row::Page(x & 255, read(t, n - 1)) } },
+    };
+}
+fn visible(r: Request, xs: Pages) -> Pages {
+    return match r.access {
+        Access::Closed -> Pages { item: Row::Locked },
+        Access::Open(p, charge) -> xs,
+        Access::Missing(k) -> Pages { item: Row::End },
+    };
+}
+fn filtered(xs: Pages, n: Int, r: Request) -> Pages { return visible(r, read(xs, n)); }
+fn pages(r: Request, quota: Int) -> Pages {
+    return match r.access {
+        Access::Closed -> Pages { item: Row::Locked },
+        Access::Open(p, charge) -> filtered(p, quota, r),
+        Access::Missing(k) -> Pages { item: Row::End },
+    };
+}
+fn copy(r: Request, quota: Int) -> Pages { return pages(r, quota); }
+fn browse(r: Request, key: Int, allowance: Int) -> Pages { return pages(r, allowance); }
+fn search(r: Request, key: Int, allowance: Int) -> Pages { return copy(r, allowance); }
+group requests = { copy };
+group readers = { search };
+claims {
+    copied: require refines(all requests, pages);
+    results: require refines(all readers, browse);
+}
+fn main() {}
+"#;
+    for (input, slot) in [
+        (src.to_string(), 2),
+        (src.replace("r, allowance)", "r, key)"), 1),
+        (src.replace("filtered(p, quota, r)", "read(p, quota)"), 2),
+    ] {
+        let lean = check(&dir, &input);
+        let m: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
+        let bounds = m["sequence_bounds"].as_array().unwrap();
+        assert_eq!(bounds.len(), 2);
+        for (i, argument) in [1, slot].into_iter().enumerate() {
+            assert_eq!(bounds[i]["ordinal"], i);
+            assert_eq!(bounds[i]["argument"], argument);
+            assert!(lean.contains(bounds[i]["theorem"].as_str().unwrap()));
+        }
+        if input == src {
+            assert!(lean.contains("refine Nat.le_trans (shorter0"));
+            audit_clean(&dir, "pkg", "audit", 2);
+        }
+    }
+    // Changing the caller leaves the match itself bounded. Its new
+    // allowance may be larger than either of the public words.
+    let changed = src.replace("r, allowance)", "r, allowance + 1)");
+    let m = project(&dir, &changed, true, 2, &[0, 1]);
+    let remaining = m["sequence_bounds"].as_array().unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0]["ordinal"], 0);
+    // Both sides still agree. A stored word, a changed allowance or
+    // an extra emitted page prevents both quota inferences.
+    for changed in [
+        src.replace("filtered(p, quota, r)", "filtered(p, charge, r)"),
+        src.replace("filtered(p, quota, r)", "filtered(p, quota + 1, r)"),
+        src.replace(
+            "Access::Missing(k) -> Pages { item: Row::End },",
+            "Access::Missing(k) -> Pages { item: Row::Page(k, Pages { item: Row::End }) },",
+        ),
+    ] {
+        assert_ne!(src, changed);
+        let m = project(&dir, &changed, true, 2, &[0, 1]);
+        assert!(m
+            .get("sequence_bounds")
+            .is_none_or(|rows| rows.as_array().unwrap().is_empty()));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+// Neither caller names the other's input constructor or helper. Check
+// the same actual posting under both orientations of the reader law.
+#[test]
+fn forwarding_keeps_the_account_balance_and_opening_posting() {
+    let dir = scratch("m3-posted-opening");
+    let journal = guarded_journal();
+    let (workers, _) = journal.split_once("group batches").unwrap();
+    let callers = r#"fn opening(xs: Feed, held: Int) -> Feed { return post(held + 1, xs); }
+fn apply(xs: Feed, base: Feed, units: Int, day: Int) -> Feed {
+    return reconcile(xs, post(units, base), day);
+}
+fn scheduled(xs: Feed, old: Feed, day: Int, held: Int) -> Feed {
+    return apply(xs, old, held + 1, day);
+}
+fn manual(xs: Feed, old: Feed, day: Int, held: Int) -> Feed {
+    return account(xs, opening(old, held), day);
+}
+group automated = { scheduled };
+group invoices = { manual };
+group batches = { ledger };
+group routes = { live };
+group runs = { reconcile };
+claims {
+    settled: require refines(all invoices, scheduled);
+    back: require refines(all automated, manual);
+    integrated: require refines(all runs, account);
+    interim: require refines(all routes, checked);
+    allEntries: require refines(all batches, books);
+}
+"#;
+    let src = format!("{workers}{callers}fn main() {{}}\n");
+    for input in [&src, &reverse_laws(&src)] {
+        let proof = check(&dir, input);
+        assert!(proof.contains("Aligned_"));
+        audit_clean(&dir, "pkg", "audit", 5);
+    }
+    for (arg, replacement) in [
+        ("held + 1, day", "day, held + 1"),
+        ("opening(old, held)", "opening(old, held + 2)"),
+    ] {
+        let changed = src.replace(arg, replacement);
+        assert_ne!(changed, src);
+        let m = project(&dir, &changed, true, 5, &[2, 3, 4]);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], "violated");
+        }
+    }
+    // The two orientations are mutually dependent without the
+    // underlying equation. Neither declaration can certify the other.
+    let missing = src.replace("integrated: require refines(all runs, account);", "");
+    let m = project(&dir, &missing, true, 4, &[2, 3]);
+    for row in m["not_emitted"].as_array().unwrap() {
+        assert_eq!(row["verdict"], "uncertified");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

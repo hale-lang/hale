@@ -163,6 +163,7 @@ fn capacity(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
     writeln!(transfer, "  unfold entry{subject}").unwrap();
     // The consumer may change the terminal or discard a suffix. Reuse
     // the payload relation without asserting equality of the two results.
+    let mut prefix = String::new();
     if !p.delivery.is_empty() {
         writeln!(out, "end {ns}").unwrap();
         let cell = c.byte_output(p.program).expect("prefix proof requires a stream");
@@ -178,12 +179,50 @@ fn capacity(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
   change stream.span (f{i}{args}) ≤ stream.span x{a}
   rw [← stream.length, ← stream.length]
   exact ({name}{args}).length_le").unwrap();
-            writeln!(transfer, "  refine Nat.le_trans (shorter{j}{}) ?_", " _".repeat(step.args.len())).unwrap();
+            let holes = " _".repeat(step.args.len());
+            if p.quota_case.is_some() {
+                write!(prefix, "refine Nat.le_trans (shorter{j}{holes}) ?_\n    ").unwrap();
+            } else {
+                writeln!(transfer, "  refine Nat.le_trans (shorter{j}{holes}) ?_").unwrap();
+            }
         }
     }
     let consume = format!("exact consumes _ x{n}{inferred}");
-    let conclusion = match &p.program.functions[subject].equations {
-        Ok(Equations::Return(Value::Branch(op, test, yes, _))) => {
+    let mut matched = String::new();
+    let conclusion = match (&p.quota_case, &p.program.functions[subject].equations) {
+        (Some(case), _) => {
+            let i = case.function;
+            let decl = &p.program.functions[i];
+            let (parameters, values) = measure::binders(&decl.inputs);
+            let a = case.argument;
+            writeln!(
+                matched,
+                "private theorem matchedBound{parameters} :
+    span (f{i}{values}) ≤ x{a}.toNat := by
+  cases x0 <;> simp only [f{i}]"
+            )
+            .unwrap();
+            let Ok(Equations::Cases(rows)) = &decl.equations else {
+                unreachable!()
+            };
+            for tag in 0..rows.len() {
+                if tag == case.arm {
+                    writeln!(matched, "  · {prefix}exact consumes _ x{a}{inferred}").unwrap();
+                } else {
+                    writeln!(matched, "  · exact Nat.zero_le _").unwrap();
+                }
+            }
+            let mut actual = String::from("exact matchedBound");
+            for j in 0..decl.inputs.len() {
+                if j == a {
+                    write!(actual, " x{n}").unwrap();
+                } else {
+                    actual.push_str(" _");
+                }
+            }
+            actual
+        }
+        (_, Ok(Equations::Return(Value::Branch(op, test, yes, _)))) => {
             // The other arm is a checked terminal. Split on the actual
             // condition, with no premise from the branch in either proof.
             let stop = "exact Nat.zero_le _";
@@ -215,7 +254,7 @@ fn capacity(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
   all_goals repeat' split
   all_goals try simp only [span]
   all_goals solve_by_elim [HaleIR.boundStep, Nat.zero_le, Ne.symm]
-theorem referenceBound {binders} :
+{matched}theorem referenceBound {binders} :
     span (entry{reference} ({tuple})) ≤ x{n}.toNat := by
 {transfer}  {conclusion}
 end {ns}"
@@ -1412,8 +1451,10 @@ pub(super) fn statement(
     out: &mut String,
     n: u32,
     p: &Proof<'_>,
-    phase_routes: &PhaseRoutes,
+    modules: &mut super::equations::Modules,
 ) -> (String, String) {
+    let phase_routes = modules.start();
+    let start = out.len();
     let ns = format!("HaleIR.Equations{n}");
     // Keep this local to the emitted equations. A single constructor
     // can expose several layers of recursive conditionals.
@@ -1621,8 +1662,11 @@ private theorem atLeastSelf (x : Int) : x ≥ x := Int.le_refl x"
         }
     }
     writeln!(out, "end {ns}\n").unwrap();
+    let equations = start..out.len();
     capacity(out, n, p, &ns);
-    execution::emit(out, p, n, &ns);
+    let start = out.len();
+    let end = execution::emit(out, p, n, &ns);
+    modules.record(equations, start..end);
     output::emit(out, n, p, &ns);
     let entries = p
         .entries

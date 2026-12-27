@@ -3215,6 +3215,29 @@ other arm applies the callee's bound at the exact arguments. A
 changed budget expression or a nonterminal exit rules out this
 inference without invalidating an independent equality.
 
+A match can return a bounded call in one arm and terminal
+constructors in all others. The compiler follows whole results
+through forwarding functions to that match. It traces the consumer's
+budget back through the match parameters and the wrappers to a
+single public word. A constructor field, a computed expression, or
+a second arm returning data blocks this inference. Replay proves a
+bound for every scrutinee before applying it to the caller's actual
+arguments. On the active arm it also checks any prefix operations
+between the limiting traversal and the returned value. The empty
+arms require no assumption about the input that reaches the match.
+
+In `bounded_trailer.hl` the sender can supply any trailer word.
+The writer emits its low 32 bits. A partial frame still yields
+`Full` without decoded bytes. On a complete frame the specification
+computes the checksum independently over the original low octets.
+If the output capacity runs out first, the caller returns the decoded
+prefix followed by `Full`. Otherwise it returns all the octets followed
+by `End` or `Checksum` according to the trailer. The comparison covers
+every finite input, both capacity words and every trailer, including
+words differing only above bit 31. These observations concern the
+source model. Physical buffer safety and linked execution require
+separate evidence.
+
 A recursive word observation can also expose the effect of a builder
 on an arbitrary existing sequence. For a comparison of
 `observe(build(xs, args))` with `observe(xs) + cost(args)`, discovery
@@ -4994,6 +5017,26 @@ fields must agree, parameters remain fixed, and the two suffix slots
 must retain their roles. Lean applies the lemma to the actual fields,
 the two suffixes and their continuation proof at each site. The
 compiler recounts the resulting proof under the original limit.
+
+For a declared comparison, the final opt-in pass can follow different
+numbers of forwarding definitions on the two sides. It substitutes
+each actual tuple in the next application and stops at a repeated
+head or a body other than a returned call. A declared equation may
+connect two such calls only if all their arguments agree by
+definitional conversion. The proof uses the actual arguments and
+the declared orientation, with symmetry when needed. At a strict
+callee the pass can also connect the two ends of a chain through
+one additional unambiguous declared comparison. Every link needs
+a proof in the current scope. The existing limits on candidates,
+expansion, normalization and depth apply.
+
+If the resulting proof still exceeds 64 uses, the compiler can
+remove adjacent applications of one universal equation in opposite
+directions. The functions, complete argument tuple and enclosing
+expression with its result slot must agree up to definitional
+conversion. Restricted applications stay in place. Lean checks
+the remaining chain at the original endpoints and the compiler
+counts all remaining uses against the same limit.
 
 Two induction cases arise in `frame_readback.hl`. A recursive test
 can expose a conditional inside an equality. The compiler distributes
@@ -7051,12 +7094,25 @@ evaluating `check` on the stated rows.
   Claims.lean               def claim_<ordinal> : Claim, one per certified law row,
                             and def claims : List Claim in law ordinal order
   Certs.lean                def cert_<ordinal> : Cert, and def certs : List Cert
+                            Closure certificates over 256 functions append lists of at most
+                            256 indices in the original order. The kernel checks the full list.
+  HaleEquations<N>.lean     optional support modules for large structural proofs
   Proofs.lean               theorem c_<ordinal> : claim_<ordinal>.holds model :=
                               check_sound claim_<ordinal> model cert_<ordinal> (by decide +kernel)
                             and, when the model has any `groupDefs`,
                             theorem groups_defined : groupDefsOk model = true
   Main.lean                 imports the evidence and exposes source names
 ```
+
+For large structural packages, equation definitions, local induction
+helpers and individual call proofs move to numbered modules. A new
+module starts at the next comparison after at least 6 MiB of this
+support code. One comparison stays together regardless of size.
+Each module imports its predecessor. Closed finite table checks can
+be reused by qualified name across these imports. Local phase
+proofs stay within their module. The claim, projection, capacity and
+byte-output roots stay in `Proofs.lean`, with the same dependency and
+origin checks. The manifest includes every generated module digest.
 
 After `import Main`, use `#check HaleClaims.Demo.once` for the claim
 named `once` in `main locus Demo`. A library alias or constitution

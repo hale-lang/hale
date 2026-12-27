@@ -82,13 +82,13 @@ pub(super) fn named_condition(c: &Condition<usize>, arg: &dyn Fn(usize) -> Strin
 mod position;
 pub(super) mod quantity;
 mod structural;
-pub(super) use structural::PhaseRoutes;
 pub(super) use structural::{map_count, prefix_lemma};
 pub(super) use structural::{comparison as structural_comparison,term as structural_term};
 pub(in crate::verbs::check::lean) use structural::{calls as structural_calls, reaches};
 mod invocation;
 mod interval;
 pub(super) mod buffer;
+pub(super) mod equations;
 
 pub(super) fn uses_position(ev: &Evidence<'_>) -> bool {
     match ev {
@@ -288,9 +288,9 @@ pub(super) fn statement(
     ordinal: u32,
     definitions: &mut String,
     routine_sites: Option<&[(usize, usize)]>,
-    phase_routes: &PhaseRoutes,
+    modules: &mut equations::Modules,
 ) -> (String, String, Vec<serde_json::Value>) {
-    statements(rows, ordinal, 0, definitions, None, routine_sites, phase_routes)
+    statements(rows, ordinal, 0, definitions, None, routine_sites, modules)
 }
 
 fn statements(
@@ -300,7 +300,7 @@ fn statements(
     definitions: &mut String,
     array: Option<(usize, &hale_model::proof::Buffer)>,
     routine_sites: Option<&[(usize, usize)]>,
-    phase_routes: &PhaseRoutes,
+    modules: &mut equations::Modules,
 ) -> (String, String, Vec<serde_json::Value>) {
     let mut adapters = Vec::new();
     assert!(!rows.is_empty());
@@ -384,7 +384,7 @@ fn statements(
                 continue;
             }
             Evidence::Structural(p) => {
-                let (goal, proof) = structural::statement(definitions, ordinal, p, phase_routes);
+                let (goal, proof) = structural::statement(definitions, ordinal, p, modules);
                 goals.push(goal);
                 proofs.push(proof);
                 continue;

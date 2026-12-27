@@ -554,6 +554,8 @@ pub struct Proof<'a> {
     pub entries: Vec<(FunctionId, usize, Derivation)>,
     pub order: Vec<usize>,
     pub capacity: Option<Capacity>,
+    /// When present, the prefix and quota proofs apply in this arm.
+    pub quota_case: Option<spine::QuotaCase>,
     /// Outer to inner, each operation keeps a prefix of its selected input.
     pub delivery: Vec<spine::PrefixStep<'a>>,
     pub bytes: Option<range::Plan>,
@@ -1055,6 +1057,7 @@ pub(super) fn try_refinement<'a>(
         entries: vec![],
         order: vec![],
         capacity: None,
+        quota_case: None,
         delivery: vec![],
         bytes: None,
         state_guards: vec![],
@@ -1172,6 +1175,17 @@ pub(super) fn try_refinement<'a>(
                             proof.capacity = std::iter::once(spec)
                                 .chain(proof.entries.iter().map(|&(_, member, _)| member))
                                 .find_map(|i| Capacity::guarded(ir, i));
+                            if proof.capacity.is_none() {
+                                let mut candidates = std::iter::once(spec)
+                                    .chain(proof.entries.iter().map(|&(_, f, _)| f));
+                                if let Some((bound, case, steps)) =
+                                    candidates.find_map(|f| spine::dispatched(ir, f))
+                                {
+                                    proof.capacity = Some(bound);
+                                    proof.quota_case = Some(case);
+                                    proof.delivery = steps;
+                                }
+                            }
                         }
                     }
                 }

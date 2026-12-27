@@ -232,7 +232,18 @@ impl<'a> Plan<'a> {
         };
         let direct = match direct {
             Some(d) => Ok(Some(d)),
-            None => self.guarded_call(batch, f, g, &mut deps, work),
+            None => match self.guarded_call(batch, f, g, &mut deps, work) {
+                Ok(Some(d)) => Ok(Some(d)),
+                // The independent proof of a strict callee can itself
+                // use an equation at a forwarded argument. The cleared
+                // path above prevents it from depending on this caller.
+                prior if work.fallback => match self.after_call(batch, f, g, &mut deps, work) {
+                    Ok(Some(d)) => Ok(Some(d)),
+                    Err(budget) if prior.is_ok() => Err(budget),
+                    _ => prior,
+                },
+                prior => prior,
+            },
         };
         work.path = path;
         let proof = if let Ok(Some(d)) = direct {
@@ -496,14 +507,32 @@ impl<'a> Plan<'a> {
             let edges = self.matching(batch, |a, b| {
                 (a, b) == (middle, spec) || (expansions.fallback && (a, b) == (spec, middle))
             });
-            let reverse = !edges.contains(&(middle, spec));
-            if reverse && !edges.contains(&(spec, middle)) {
-                continue;
-            }
+            let reverse = !edges.contains(&(middle, spec)) && edges.contains(&(spec, middle));
             let (right, end) = if reverse {
                 (spec, middle)
-            } else {
+            } else if !edges.is_empty() {
                 (middle, spec)
+            } else {
+                if !expansions.fallback || expansions.path.is_empty() {
+                    continue;
+                }
+                // A unique additional declared link can connect the
+                // two sides. Prove each edge separately in this scope.
+                // No implicit intermediate becomes a reusable fact.
+                let peers = self.matching(batch, |x, y| {
+                    x == middle && y != target && y != middle && !expansions.pending(x, y)
+                });
+                if peers.len() > MAX_PAIRS {
+                    exhausted.get_or_insert_with(|| limit("closure_pairs", MAX_PAIRS, peers.len()));
+                    continue;
+                }
+                let next = self.matching(batch, |x, y| {
+                    y == spec && peers.contains(&(middle, x)) && !expansions.pending(x, y)
+                });
+                let [pair] = next.as_slice() else {
+                    continue;
+                };
+                *pair
             };
             let mut deps = order.clone();
             let mut checked = |result: Result<Option<Derivation>, ProofBudget>| {
@@ -522,7 +551,7 @@ impl<'a> Plan<'a> {
                     }
                     // A common reference may require an intermediate
                     // equality inside a proper callee of the left side.
-                    // Never choose another middle at the same level.
+                    // Only a strict call can start another search.
                     let nested = reverse && f == target;
                     checked(self.via_peer(f, g, &mut deps, expansions, local, nested))
                 })
@@ -530,14 +559,19 @@ impl<'a> Plan<'a> {
             let Some(first) = link(target, middle, reverse) else {
                 continue;
             };
+            let mut steps = vec![step(target, middle, false, first)];
+            if !reverse && right != middle {
+                let Some(bridge) = link(middle, right, false) else {
+                    continue;
+                };
+                steps.push(step(middle, right, false, bridge));
+            }
             let Some(second) = link(right, end, true) else {
                 continue;
             };
+            steps.push(step(right, end, reverse, second));
             let proof = Derivation::Rewrite {
-                steps: vec![
-                    step(target, middle, false, first),
-                    step(right, end, reverse, second),
-                ],
+                steps,
                 through_cases: false,
             };
             let used = 1 + proof.extra_inductions();
@@ -651,7 +685,43 @@ impl<'a> Plan<'a> {
                     continue;
                 }
             }
-            let Some(sites) = comparison(peer) else {
+            let actual;
+            let sites = if let Some(sites) = comparison(peer) {
+                sites
+            } else if let Some(batch) =
+                local.filter(|_| peer == spec && expansions.fallback && !expansions.path.is_empty())
+            {
+                let found = reduce::rewrite::forwarded(ir, target, spec, |a, b| {
+                    let mut pairs = self.matching(batch, |f, g| {
+                        f != g
+                            && ((a.contains(&f) && b.contains(&g))
+                                || (b.contains(&f) && a.contains(&g)))
+                    });
+                    if pairs.len() > MAX_PAIRS {
+                        exhausted
+                            .get_or_insert_with(|| limit("closure_pairs", MAX_PAIRS, pairs.len()));
+                        pairs.truncate(MAX_PAIRS);
+                    }
+                    pairs
+                });
+                let (entry, reference, args) = match found {
+                    Ok(Some(found)) => found,
+                    Ok(None) => continue,
+                    Err(reason) => {
+                        if let Some(budget) = reason.budget() {
+                            exhausted.get_or_insert(budget);
+                        }
+                        continue;
+                    }
+                };
+                actual = args;
+                vec![Site {
+                    entry,
+                    reference,
+                    args: &actual,
+                    context: Slot(ir.functions[target].inputs.len()),
+                }]
+            } else {
                 continue;
             };
             // A caller can replace the consumer and an operand in

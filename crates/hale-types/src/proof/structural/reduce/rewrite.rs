@@ -252,10 +252,16 @@ pub(in crate::proof::structural) fn compose_at(
             let Derivation::Rewrite { steps, .. } = &mut proof else {
                 return None;
             };
-            for step in steps {
+            for step in steps.iter_mut() {
                 if let RewriteProof::Universal(child) = &mut step.proof {
                     compact(ir, step.entry, child, &mut fuel)?;
                 }
+            }
+            if 1 + proof.extra_inductions() > super::super::closure::MAX_USES {
+                let Derivation::Rewrite { steps, .. } = &mut proof else {
+                    return None;
+                };
+                cancel(ir, steps, &mut fuel)?;
             }
         }
     }
@@ -823,4 +829,169 @@ pub(in crate::proof::structural) fn guarded_site(
         }
     }
     Ok(None)
+}
+
+// A declaration about functions can apply after unwrapping different
+// numbers of forwarding calls on the two sides. Retain the original
+// operands for Lean. Only definitional conversion can align them.
+pub(in crate::proof::structural) fn forwarded(
+    ir: &Program,
+    target: usize,
+    spec: usize,
+    hints: impl FnOnce(&BTreeSet<usize>, &BTreeSet<usize>) -> Vec<(usize, usize)>,
+) -> Checked<Option<(usize, usize, Vec<Value>)>> {
+    let mut fuel = NORMALIZATION;
+    let mut path = |root: usize| -> Checked<Vec<(usize, Vec<Value>)>> {
+        let mut calls = vec![(
+            root,
+            (0..ir.functions[root].inputs.len())
+                .map(Slot)
+                .collect::<Vec<_>>(),
+        )];
+        while let Some((i, xs)) = calls.last() {
+            let Ok(Equations::Return(body @ Apply(..))) = &ir.functions[*i].equations else {
+                break;
+            };
+            let Apply(j, ys) = bind_with(Reduction::Conversion, body, xs, &mut fuel)? else {
+                break;
+            };
+            if j == target || j == spec || calls.iter().any(|(k, _)| *k == j) {
+                break;
+            }
+            calls.push((j, ys));
+        }
+        Ok(calls)
+    };
+    let lhs = path(target)?;
+    let rhs = path(spec)?;
+    if lhs.len() == 1 || rhs.len() == 1 {
+        return Ok(None);
+    }
+    let a = lhs.iter().skip(1).map(|(i, _)| *i).collect();
+    let b = rhs.iter().skip(1).map(|(i, _)| *i).collect();
+    let pairs = hints(&a, &b);
+    for (f, xs) in lhs.into_iter().skip(1) {
+        for (g, ys) in rhs.iter().skip(1) {
+            if !pairs.contains(&(f, *g)) && !pairs.contains(&(*g, f)) {
+                continue;
+            }
+            if xs.len() == ys.len() && same_terms(ir, xs.iter().zip(ys), &mut fuel)? {
+                return Ok(Some((f, *g, xs)));
+            }
+        }
+    }
+    Ok(None)
+}
+
+// Align the complete actual tuple by definitional conversion. In a
+// chain the final pair can be the two contexts with the same free hole.
+fn same_terms<'a>(
+    ir: &Program,
+    pairs: impl Iterator<Item = (&'a Value, &'a Value)>,
+    fuel: &mut usize,
+) -> Checked<bool> {
+    for (x, y) in pairs {
+        spend(fuel, size(x) + size(y))?;
+        if x != y
+            && reduce_with(Reduction::Conversion, ir, x.clone(), None, DEPTH, fuel)?
+                != reduce_with(Reduction::Conversion, ir, y.clone(), None, DEPTH, fuel)?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+// Two complete comparisons may meet through a third implementation
+// in opposite directions. Remove adjacent inverse applications only
+// when their outside endpoints agree in the original slot space.
+fn cancel(ir: &Program, steps: &mut Vec<Rewrite>, fuel: &mut usize) -> Option<()> {
+    let mut result: Vec<Rewrite> = Vec::new();
+    for step in std::mem::take(steps) {
+        if let Some(prev) = result.last() {
+            if prev.entry == step.entry
+                && prev.reference == step.reference
+                && prev.reverse != step.reverse
+                && matches!(prev.proof, RewriteProof::Universal(_))
+                && matches!(step.proof, RewriteProof::Universal(_))
+                && prev.args.len() == step.args.len()
+                && same_terms(
+                    ir,
+                    prev.args
+                        .iter()
+                        .zip(&step.args)
+                        .chain([(&prev.context, &step.context)]),
+                    fuel,
+                )
+                .ok()?
+            {
+                result.pop();
+                continue;
+            }
+        }
+        result.push(step);
+    }
+    *steps = result;
+    (!steps.is_empty()).then_some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hale_model::proof::structural::Function;
+
+    #[test]
+    fn inverse_uses_keep_actuals_orientation_and_context() {
+        let mut ir = Program::default();
+        for name in ["entry", "reference", "identity"] {
+            ir.functions.push(Function {
+                name: name.into(),
+                inputs: vec![Sort::Word],
+                result: Sort::Word,
+                equations: Ok(Equations::Return(Slot(0))),
+            });
+        }
+        let identity = |x| Apply(2, vec![x]);
+        let step = |reverse, arg, charge| Rewrite {
+            entry: 0,
+            reference: 1,
+            args: vec![arg],
+            reverse,
+            context: Binary(Op::Add, Box::new(Slot(2)), Box::new(charge)),
+            proof: RewriteProof::Universal(Derivation::Aligned(vec![])),
+        };
+        let count = |mut middle: Rewrite, restricted: bool| {
+            if restricted {
+                middle.proof = RewriteProof::Restricted {
+                    lemma: Lemma {
+                        params: vec![],
+                        left: Slot(0),
+                        right: Slot(0),
+                        bits: vec![],
+                        guarded: vec![],
+                    },
+                    steps: vec![],
+                };
+            }
+            let mut steps = vec![
+                step(false, Slot(0), Slot(1)),
+                middle,
+                step(false, Lit(1), Lit(0)),
+            ];
+            let mut fuel = NORMALIZATION;
+            cancel(&ir, &mut steps, &mut fuel).unwrap();
+            steps.len()
+        };
+        assert_eq!(
+            count(step(true, identity(Slot(0)), identity(Slot(1))), false),
+            1
+        );
+        assert_eq!(count(step(true, Slot(1), Slot(1)), false), 3);
+        assert_eq!(count(step(true, Slot(0), Slot(0)), false), 3);
+        assert_eq!(count(step(false, Slot(0), Slot(1)), false), 3);
+        assert_eq!(count(step(true, Slot(0), Slot(1)), true), 3);
+        let mut other = step(true, Slot(0), Slot(1));
+        other.reference = 2;
+        assert_eq!(count(other, false), 3);
+    }
 }

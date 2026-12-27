@@ -39,6 +39,7 @@ shop.lean/
   Model.lean                def model_<n> : Model := { ... }  (per-claim slices + shared tables)
   Claims.lean               def claim_<n> : Claim := ...      (certified law rows)
   Certs.lean                def cert_<n>  : Cert  := ...      (compiler-emitted certificates)
+  HaleEquations<N>.lean     optional numbered modules for large sets of equations and call proofs
   Proofs.lean               theorem c_<n> : ...               (model, functional, inductive & buffer theorems)
   Lower.lean, Derivation.lean
                             (--lean-derive) lower site rows, `derivation_checked`, and `c_<n>_runs`
@@ -319,6 +320,10 @@ What happens when the decoder has room but the encoder runs out first? Run `hale
 The `outcome` claim compares `stream(xs, space, n)` with `ideal` for every input and both capacities. The specification checks whether the complete encoded frame fits in `space`. On success it limits the original low octets to `n`. In `MANIFEST.json`, the output bound for this claim names argument 2, counting from zero. Argument 1 controls the encoder. The two capacities can differ.
 
 To check the other reader, run `hale run --lean-derive tests/lean/verification/bounded_codec.hl`. The `complete` claim compares what both readers do with a published frame, even when its bytes are malformed. For instance, an empty frame gives `Short`. If the writer failed to finish the frame, the caller returns `Full` without invoking the reader. The `outcome` claim checks the complete path from `sendAndRead` to the same `ideal` specification, including both capacities.
+
+Look for `complete` in the same package. Its output bound uses argument 1 of `decode(xs, n)`. The proof checks `Completion::Short` returns no bytes and `Completion::Written(bytes)` passes the quota to the decoder. For `sendAndRead(xs, space, n)` the bound follows `n` to argument 2. Reading a quota from a field of the published value would leave this caller bound open.
+
+In `bounded_trailer.hl`, the sender supplies the checksum. Run `hale run --lean-derive tests/lean/verification/bounded_trailer.hl` to see when an incorrect checksum becomes observable. With two slots for the frame the caller returns `Full` with no decoded bytes. If the frame fits but only five of six decoded bytes fit, the caller returns those five followed by `Full`. With room for all six, it returns all six followed by `Checksum`. The `outcome` claim compares the whole result for every finite input and every trailer word. Argument 2 controls publication and argument 3 bounds the decoded output, counting from zero.
 
 On `zlib.hl` the `envelope` and `carried` references return the original sequence itself, so `preserves_input` records the stronger field equality. These are source results. They give no physical layout or linked-entry guarantee.
 
