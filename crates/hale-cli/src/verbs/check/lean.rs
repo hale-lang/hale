@@ -4106,7 +4106,8 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
             let (n, src, av, d) = (t.ordinal, ro.s, lean_list(&ro.avoid), opt(ro.during));
             let via = format!("⟨{}, {}⟩", ro.via.0, ro.via.1);
             let check = match &t.slice {
-                Slice::Edges(edges, _) if edges.len() > CHUNK && !absent(t) =>
+                Slice::Edges(edges, _)
+                    if slice_replay::split(edges.len(), p.edges.len()) && !absent(t) =>
                     slice_replay::emit(&mut dv, &mut slice_loaded, n, ro, edges.len(), p.edges.len()),
                 _ => "(by decide +kernel)".to_string(),
             };

@@ -8069,10 +8069,14 @@ checks the destination exclusion or effect predicate and applies
 also applies without `--lean-derive`. Globally absent effects retain
 their separate proof from the label rows.
 
-For slices spanning more than one edge table chunk, the kernel checks
+Lifting a short slice can also be expensive. Each retained edge may
+occur near the end of the full table. When the slice exceeds 256 edges
+or the product of the two edge counts exceeds 65,536, the kernel checks
 each of the three `sliceOk` conditions in blocks of at most 64 edges.
-Each block has its own proof so that elaborating a whole table does
-not charge every membership decision to the same heartbeat limit.
+For a membership check against a table of `n` edges, each block contains
+at most `floor(65536 / max(1, n))` edges, with a minimum of one. A single
+lookup can still scan the entire table. Each block has its own proof
+and its own elaboration heartbeat budget.
 `lean/Verification/Slice.lean` joins each prefix to its entire remainder
 and joins the chunks in table order. The result has the original
 `sliceOk` type, including the same roots, avoidance set and closure.
