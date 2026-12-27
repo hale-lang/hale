@@ -7730,6 +7730,8 @@ the current receiver state, delivery time or acknowledgement.
 
 For slices spanning more than one edge table chunk, the kernel checks
 each of the three `sliceOk` conditions in blocks of at most 64 edges.
+Each block has its own proof so that elaborating a whole table does
+not charge every membership decision to the same heartbeat limit.
 `lean/Verification/Slice.lean` joins each prefix to its entire remainder
 and joins the chunks in table order. The result has the original
 `sliceOk` type, including the same roots, avoidance set and closure.
