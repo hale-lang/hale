@@ -6975,6 +6975,8 @@ evaluating `check` on the stated rows.
   Claims.lean               def claim_<ordinal> : Claim, one per certified law row,
                             and def claims : List Claim in law ordinal order
   Certs.lean                def cert_<ordinal> : Cert, and def certs : List Cert
+                            Closure certificates over 256 functions append lists of at most
+                            256 indices in the original order. The kernel checks the full list.
   Proofs.lean               theorem c_<ordinal> : claim_<ordinal>.holds model :=
                               check_sound claim_<ordinal> model cert_<ordinal> (by decide +kernel)
                             and, when the model has any `groupDefs`,

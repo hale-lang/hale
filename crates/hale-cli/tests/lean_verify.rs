@@ -2280,9 +2280,13 @@ fn main() {{ App {{ }}; scan(); }}
     let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg", "--lean-derive"], &dir);
     assert_eq!(code, 0, "{out}\n{err}");
     let pkg = dir.join("pkg");
+    let lists = std::fs::read_to_string(pkg.join("Certs.lean")).unwrap();
     let certs = std::fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
     let rows = manifest(&pkg);
     for n in [0, 1] {
+        assert!(lists.contains(&format!(
+            "def cert_{n} : Cert := .closure (closureFns_{n}_0 ++ closureFns_{n}_1)"
+        )));
         let line = rows["theorems"][n]["line"].as_u64().unwrap() as usize;
         let theorem = certs.lines().nth(line - 1).unwrap();
         assert!(theorem.starts_with(&format!("theorem c_{n} :")));
@@ -2314,6 +2318,24 @@ fn main() {{ App {{ }}; scan(); }}
     if let Some(lake) = lake() {
         let (code, out, err) = run(&["verify", "main.hl", "--check-lean", "pkg"], &dir);
         assert_eq!(code, 0, "{out}\n{err}");
+        // Keep the complete slice and remove only the last certificate chunk.
+        // Ask the kernel directly, independently of the manifest digests.
+        let truncated = "import Proofs\nopen HaleCore\n\
+            example : check claim_0 model_0 (.closure closureFns_0_0) = false := by decide +kernel\n\
+            example : check claim_1 model_1 (.closure closureFns_1_0) = false := by decide +kernel\n";
+        std::fs::write(pkg.join("Truncated.lean"), truncated).unwrap();
+        let result = Command::new(&lake)
+            .current_dir(&pkg)
+            .args(["env", "lean", "Truncated.lean"])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+
         // Move the final destination out of the closure and into the roots.
         // This still satisfies the slice membership test. The edge from scan
         // requires the destination in the certificate itself.
