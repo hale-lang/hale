@@ -398,7 +398,9 @@ pub(in super::super::super) fn emit(
         let callees = routines
             .iter()
             .filter_map(|r| {
-                let i = r.function?;
+                // Only functions of the claim's equations: a body names no
+                // other, and the audit holds each to the projection's name.
+                let i = r.function.filter(|i| equations.contains(i))?;
                 Some(
                     json!({"symbol": r.symbol, "address": r.window.address, "function": i,
                     "arity": program.functions[i].inputs.len()}),

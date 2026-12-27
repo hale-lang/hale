@@ -213,14 +213,46 @@ fn tampered(dir: &Path) {
     let m: serde_json::Value = serde_json::from_slice(&original).unwrap();
     let first = &m["artifact"]["callers"][0];
     let moved = first["linked"]["routines"][0]["address"].as_u64().unwrap() + 4;
-    let cases: [(&str, &str, serde_json::Value, bool, &str); 4] = [
-        // The member's body, with its first parameter another one.
+    let cases: [(&str, &str, serde_json::Value, bool, &str); 8] = [
+        // The member's body with one word changed: the same callees, so
+        // only Lean can tell.
         (
             "wrong_body",
-            "/artifact/callers/0/body",
-            serde_json::json!({"param": 7}),
+            "/artifact/callers/0/body/app/1/0/app/1/0/word",
+            serde_json::json!(121),
             false,
             "could not confirm linked reference or structural observations",
+        ),
+        // Outstanding callees erased, or exchanged for another function.
+        (
+            "emptied_open",
+            "/artifact/callers/0/open",
+            serde_json::json!([]),
+            false,
+            "native caller open callees mismatch",
+        ),
+        (
+            "substituted_open",
+            "/artifact/callers/2/open",
+            serde_json::json!(["scan"]),
+            false,
+            "native caller open callees mismatch",
+        ),
+        // The row named for another function of the claim.
+        (
+            "wrong_caller",
+            "/artifact/callers/2/name",
+            serde_json::json!("read"),
+            false,
+            "native caller identity mismatch",
+        ),
+        // A linked callee under another function's name.
+        (
+            "relabeled_routine",
+            "/artifact/callers/0/linked/routines/0/symbol",
+            serde_json::json!("stream"),
+            false,
+            "native caller routine name mismatch",
         ),
         // A parameter type the equations do not give it.
         (

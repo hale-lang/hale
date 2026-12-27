@@ -181,6 +181,36 @@ fn arm(m: &Value) -> Result<bool, String> {
     }
 }
 
+/// The functions a body still applies once the definitions unfold, from
+/// the row's own (checked) body and definitions.
+fn open_set(
+    v: &Value,
+    defs: &BTreeMap<u64, Value>,
+    depth: usize,
+    out: &mut std::collections::BTreeSet<u64>,
+) -> Result<(), String> {
+    if depth > 64 {
+        return Err("caller definitions too deep".into());
+    }
+    if let Some([f, xs]) = v.get("app").and_then(Value::as_array).map(Vec::as_slice) {
+        let f = f.as_u64().ok_or("invalid caller term")?;
+        for x in xs.as_array().ok_or("invalid caller term")? {
+            open_set(x, defs, depth + 1, out)?;
+        }
+        match defs.get(&f) {
+            Some(body) => open_set(body, defs, depth + 1, out)?,
+            None => {
+                out.insert(f);
+            }
+        }
+    } else if let Some([_, _, xs]) = v.get("ctor").and_then(Value::as_array).map(Vec::as_slice) {
+        for x in xs.as_array().ok_or("invalid caller term")? {
+            open_set(x, defs, depth + 1, out)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, String> {
     let rows = m["artifact"]["callers"]
         .as_array()
@@ -232,6 +262,53 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             || !decl(&routine)?.proof_uses.contains(&code)
         {
             return Err(format!("native caller evidence mismatch for {theorem}"));
+        }
+        // The caller is the function the claim's projection names at its
+        // index, and the callees it leaves open are exactly the functions
+        // its checked body still applies once its checked definitions
+        // unfold, each under its projected name.
+        let projected = m["structural_projections"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|p| p["ordinal"] == n)
+            .and_then(|p| p["functions"].as_array())
+            .ok_or_else(|| format!("missing projection for native caller {theorem}"))?;
+        let name_of = |f: u64| {
+            projected
+                .iter()
+                .find(|x| x["index"] == f)
+                .and_then(|x| x["name"].as_str())
+                .ok_or_else(|| {
+                    format!("native caller {theorem} names a function outside its projection")
+                })
+        };
+        if row["name"] != row["symbol"] || row["name"] != name_of(i)? {
+            return Err(format!("native caller identity mismatch for {theorem}"));
+        }
+        let mut def_bodies = BTreeMap::new();
+        for d in field(row, "defs")?
+            .as_array()
+            .ok_or("invalid caller defs")?
+        {
+            def_bodies.insert(nat(d, "function")?, field(d, "body")?.clone());
+        }
+        let mut open = std::collections::BTreeSet::new();
+        open_set(field(row, "body")?, &def_bodies, 0, &mut open)?;
+        let names = open
+            .iter()
+            .map(|f| name_of(*f))
+            .collect::<Result<Vec<_>, _>>()?;
+        if *field(row, "open")? != serde_json::json!(names) {
+            return Err(format!("native caller open callees mismatch for {theorem}"));
+        }
+        for r in field(row, "linked")?["routines"]
+            .as_array()
+            .ok_or("missing caller names")?
+        {
+            if r["symbol"] != name_of(nat(r, "function")?)? {
+                return Err(format!("native caller routine name mismatch for {theorem}"));
+            }
         }
         let (val, typed) = render(field(row, "body")?)?;
         writeln!(out, "example : frame_{n}_body_{i} = {val} := rfl").unwrap();
