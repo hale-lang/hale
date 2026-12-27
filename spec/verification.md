@@ -3523,6 +3523,24 @@ evaluating both arguments. Ingestion checks the argument positions
 before specialization, both image maps, the caller and reference
 identities and the exact final observation.
 
+When the linked caller retains the path to this consumer, the optional
+`parser_call` list records the ordered preparation functions and their
+literal words. An empty list denotes the original input. The caller,
+expansion and parser are identified by the frame's existing indices.
+The compiler resolves their private symbols and pointer and word
+signatures in the same module. It checks the call sequence against the
+caller trace, allowing scratch creation paired with setting the caller
+arena. For all entry registers and replies, the trace reaches the parser
+with the first and second expansion results in order. Both expansions
+take the same prepared pointer. Ingestion reconstructs the application
+chain from the caller's own projection, down to the input and constants.
+
+This observation ends at the parser request. It does not prove that
+the preparation replies represent the source values, that the parser
+returns the specified plan or that later calls forward the room and
+result. Those obligations stay open. If the caller was specialized
+away, the record has no `parser_call` field.
+
 When the outer delivery worker survives linking, `delivery_worker`
 names its checked body. The worker takes the parent arena, a header
 image and the reader or inspection result. Every input tag either
