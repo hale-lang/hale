@@ -8441,6 +8441,50 @@ allocators (`lotus_arena_alloc`, `lotus_arena_alloc_reusable`),
   imported entry's addresses and bytes to equal them. Without the file
   the theorems are about the windows the package states.
 
+On the same targets, a member of a `refines` group that is a
+straight-line caller has an `artifact.callers` row. Such a caller opens
+a subregion, calls source functions, builds constructors in place and
+copies its result into the caller's arena. `NativeFrame.lean` evaluates
+the caller's event tree, as the native routine readers build it
+(`HaleProgram.readArm`, `readSys`), into a source term over its own
+parameters. The term holds for every value of the arguments.
+
+* The convention is the hale arena ABI. The caller's arena comes first
+  (X0, or RDI), then the source parameters in the target's order, the
+  stack's words after the registers. The result returns in the return
+  register.
+* A call of a linked source function is that function applied to the
+  first words it takes after the arena. A deep copy into the caller's
+  arena (`__hale_deep_copy.<type>.shared`) is the image it copies. An
+  eight-byte cell holding a block with a four-byte tag and every field
+  written is a constructor. The subregion services must open and close in
+  order. A load, a branch, a word computed by arithmetic and any other
+  call leave the tree unevaluated.
+* The theorem `frame_n_i` states `HaleNative.Frame.agrees`. The term the
+  tree evaluates to and the member's body agree once every source
+  function of the claim's equations that is one term (parameters, words,
+  constructors and calls) is unfolded, on both sides. So the comparison
+  does not depend on what the compiler inlined. `frame_n_source_i` and
+  `frame_n_def_f` state, by `rfl`, that the member and each unfolded
+  function are those bodies in `HaleIR.Equations{n}`.
+* A row is `reduced`: its `open` list names the recursive functions the
+  member still applies, and what they compute is their own theorem. A
+  row never links its claim. It is emitted only when every function it
+  leaves open is on a cycle of calls, since the compiler may inline any
+  other function, and when no parameter receives the same literal at
+  every known source call, since the compiler may specialize for it. A
+  function specialized for a call from a `main` that is not a source
+  command fails its theorem, and the build reports which caller.
+* The assumptions are the hale arena ABI and arena services that succeed
+  as contracted.
+* Ingestion renders each row's body and definitions again, as
+  `Frame.Val` terms and as terms of the claim's equations, and requires
+  the package's body, its definitions and their `rfl` theorems to be
+  those. It also requires the linked names, the quiet targets and the
+  routine to be the ones the row states. Given the linked file, it finds
+  each caller's window, the read-only data the reader was given and every
+  linked name's address again, and requires the package to equal them.
+
 If a projected word sequence has an unconditional
 `structural_projections[].word_fit` proof, a recursive image binding
 can carry `returned_bytes`. It records that range root, the nonterminal
