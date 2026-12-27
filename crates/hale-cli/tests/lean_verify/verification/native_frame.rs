@@ -391,7 +391,58 @@ fn a_linked_framing_caller_is_its_source_body_on_every_input() {
         "streaming",
     );
     tampered(&dir);
+    entered(&dir);
     fs::remove_dir_all(dir).unwrap();
+}
+
+/// On ARM64 `stream` is a bound worker (`initialized-recursive-image`), and
+/// `streaming`'s row carries the decided call: the linked `streaming` enters
+/// the binding's worker address with exactly its words. On x86-64 `stream`
+/// stays model-only, and the row has no worker. A row naming another
+/// binding namespace or theorem is refused.
+fn entered(dir: &Path) {
+    let m = manifest(dir);
+    let callers = m["artifact"]["callers"].as_array().unwrap();
+    let (k, row) = callers
+        .iter()
+        .enumerate()
+        .find(|(_, r)| r["name"] == "streaming")
+        .unwrap();
+    let w = &row["worker"];
+    if !ARM {
+        assert!(w.is_null(), "{row}");
+        return;
+    }
+    assert_eq!(
+        w["theorem"],
+        format!("frame_{}_{}_worker", row["ordinal"], row["function"]),
+        "{row}"
+    );
+    let worker = row["linked"]["routines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["function"] == w["function"])
+        .unwrap();
+    assert_eq!(worker["symbol"], "stream", "{row}");
+    let path = dir.join("pkg/MANIFEST.json");
+    let original = fs::read(&path).unwrap();
+    for (name, key, value) in [
+        ("other_entry", "entry", "NativeMap9_9.entry"),
+        ("other_map", "map", "NativeMap9_9.c_9_f9_map"),
+    ] {
+        let mut bad = m.clone();
+        bad["artifact"]["callers"][k]["worker"][key] = serde_json::json!(value);
+        fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
+        let (code, out, err) = audit(dir, name, false);
+        let text = format!("{out}{err}");
+        assert_ne!(code, 0, "{name}: {text}");
+        assert!(
+            text.contains("native caller worker mismatch"),
+            "{name}: {text}"
+        );
+    }
+    fs::write(&path, original).unwrap();
 }
 
 #[test]

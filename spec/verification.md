@@ -8964,6 +8964,17 @@ parameters. The term holds for every value of the arguments.
   command fails its theorem, and the build reports which caller.
 * The assumptions are the hale arena ABI and arena services that succeed
   as contracted.
+* A member whose body is one call of a worker that an
+  `initialized-recursive-image` binding of the same claim proves, with the
+  binding's words, also has `worker` on its row. That is the theorem
+  `frame_n_i_worker`, decided: the linked member evaluates to exactly that
+  call, its target is the binding's `entry.worker`, and no other linked
+  address is that function. The words are the binding's own list: the
+  member's forwarded parameters, with `initial_words` spliced in at
+  `initial_offset`. The binding's `_map` theorem then covers the call the
+  linked member makes. Ingestion finds the binding again, rebuilds the
+  words, requires the row's body to be that call, and restates the theorem.
+  The row stays `reduced`.
 * Open, and not claimed: what the callees and the deep copies compute,
   that the routine at a callee's address is the source function the row
   maps it to, and the correspondence between the evaluated term and the
