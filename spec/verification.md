@@ -3504,6 +3504,41 @@ supply the required path and delivery evidence. The enclosing caller
 remains a source observation. The worker proofs do not establish a
 linked invocation by that caller or a physical destination write.
 
+A separate enclosing refinement can use the same retained workers.
+Each `prepared.frames` row names that claim by ordinal and records
+`scope: "linked_stages"`. The compiler proves that the workers commute
+with the change of inductive types between the two projections. The
+proof starts with the caller's own input and room, including any
+required initialization. It applies the stream and optional inspection
+to the exact operands at the strict source call. In the caller's
+projection the delivered result equals the reference result, including
+any prefix retained on failure. Publication uses that result's count,
+bytes and terminal, subject to the original destination and room fit.
+
+For a producer that passes the same expansion to two argument slots,
+the `writer` identifies the retained expansion and its source consumer.
+The Wasm proof follows the recursive suffix, ordered pushes and copies
+on arbitrary input. The source proof reaches the consumer after
+evaluating both arguments. Ingestion checks the argument positions
+before specialization, both image maps, the caller and reference
+identities and the exact final observation.
+
+When the outer delivery worker survives linking, `delivery_worker`
+names its checked body. The worker takes the parent arena, a header
+image and the reader or inspection result. Every input tag either
+selects a fresh nullary terminal or retains the entire supplied result.
+The copy into the parent must use that selection. In particular a
+retained prefix on failure passes through the same deep copy as a
+successful result. Ingestion checks the header image, the two operands
+in the caller and the output copier from the same linked module.
+
+The `open` list records the remaining input mapping, outer invocation,
+parser and destination stores. It also includes delivery when that
+worker is unavailable. The bit expansion alone cannot establish that
+the linked parser consumes both tapes. Even a checked delivery worker
+leaves its invocation with the right operands to be proved separately.
+A frame cannot fill a claim binding.
+
 In `plan_ranges.hl`, `expand` requires byte-valued `Literal` fields and
 passes unrestricted `Copy` distances to the window and lookup checks.
 An arbitrary public plan may contain a literal of 511. The producer
@@ -8597,6 +8632,40 @@ the observation is the complete returned image.
   imported inductive types using arbitrary field variables. An
   evidence label binds each entry, its assumptions and the binding row.
   An absent member prevents group credit.
+
+On Linux x86-64 and macOS ARM64 a `recursive-image` binding proves
+the same map from the linked native file. `NativeSpine.lean` reads the
+worker and its copier from their windows, the bytes at the two private
+symbols, on the event trees of the native readers (`followSysV`,
+`followARM`), and writes the same plans as the Wasm32 interpreter.
+`HaleNative.Spine.Runs` is the interpretation, with the same cases.
+On both targets a wrapper is an eight-byte pointer, and a node has a
+four-byte tag at offset 0 and field j in the eight bytes at 4 + 8j. The
+worker takes the parent arena and the input wrapper in the first two
+argument registers (RDI and RSI, or X0 and X1) and returns its
+copier's result. The copier takes the value, then the arena. The
+allocators (`lotus_arena_alloc`, `lotus_arena_alloc_reusable`),
+`lotus_arena_create_subregion`, `lotus_set_caller_arena` and
+`lotus_arena_destroy` are recognized by address.
+
+* A word loaded in fewer than eight bytes is the word under that
+  width's mask. Masked again with fewer bits it is the word under the
+  second mask, so the finite table above applies.
+* The rows covered are the table case: one node over the child's
+  result. A row that builds several nodes, a closed suffix or a routed
+  word expression keeps the member model-only on these targets.
+* The entry row adds `worker` and `copier` (symbol, address, file
+  offset and window length) and `runtime` (each routine's symbol and
+  address). The assumptions are a linked native file, faithful private
+  symbols, a live parent arena, a well-formed immutable input, sufficient
+  stack, and successful fresh aligned disjoint allocations with
+  noninterfering arena operations. What the runtime routines do is not
+  proved here.
+* Ingestion checks the same identities, theorem types and image
+  equations as for Wasm32, over `HaleNative.Spine.Image`. Given the
+  linked file, it finds each window and routine again, and requires the
+  imported entry's addresses and bytes to equal them. Without the file
+  the theorems are about the windows the package states.
 
 If a projected word sequence has an unconditional
 `structural_projections[].word_fit` proof, a recursive image binding

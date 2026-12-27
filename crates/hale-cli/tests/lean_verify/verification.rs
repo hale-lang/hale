@@ -52,6 +52,8 @@ mod wasm_crew;
 mod native_crew;
 #[path = "verification/native_render.rs"]
 mod native_render;
+#[path = "verification/native_spine.rs"]
+mod native_spine;
 #[path = "verification/word_bits.rs"]
 mod word_bits;
 #[path = "verification/session.rs"]

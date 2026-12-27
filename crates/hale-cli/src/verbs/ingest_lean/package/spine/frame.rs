@@ -1,0 +1,187 @@
+//! Check the enclosing law separately from its reader. Reconstruct the
+//! actual argument lists and the final observation from that law's own
+//! projection. No source caller can stand in for a linked entry.
+use super::*;
+
+const FRAME: &str = include_str!("../../../../../../../lean/Verification/CheckFrame.lean");
+
+pub(super) fn check(
+    tests: &mut String,
+    ds: &BTreeMap<String, Decl>,
+    m: &Value,
+    row: &Value,
+    site: &Value,
+    frame: &Value,
+) -> Result<(), String> {
+    let index = |v: &Value| v.as_u64().ok_or("missing frame index");
+    let n = ordinal(frame)?;
+    let owner = ordinal(row)?;
+    let f = index(&row["function"])?;
+    let member = index(&row["structural_member"])?;
+    let path = rows(site, "path")?;
+    let caller = index(path.first().ok_or("empty frame path")?)?;
+    let prepared = &site["prepared"];
+    let producer = index(&prepared["producer"])?;
+    let writer = &frame["writer"];
+    let expand = index(&writer["function"])?;
+    let join = index(&writer["consumer"])?;
+    let symbol = theorem(writer, "symbol")?;
+    let copier = writer["copier"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or("missing frame copier")?;
+    let reference = index(&frame["reference"])?;
+    let function = index(&frame["function"])?;
+    let root = theorem(frame, "theorem")?;
+    let prefix = format!("c_{owner}_f{f}");
+    let ns = format!("Frame{n}_{owner}_{f}");
+    let projected = rows(m, "structural_projections")?
+        .iter()
+        .find(|v| v["ordinal"] == n)
+        .ok_or("missing frame projection")?;
+    let functions = rows(projected, "functions")?;
+    let src = format!("HaleIR.Equations{n}");
+    let bound = format!("c_{n}_capacity_bytes");
+    let dep = |a: &str, b: &str| ds.get(a).is_some_and(|d| d.proof_uses.contains(b));
+    let fail = || format!("invalid linked frame for {root}");
+    let run = format!("{ns}.Pair.run");
+    let read = format!("{ns}.read");
+    let copy = format!("{root}_expand_copy");
+    if n == owner
+        || row["observation"] != "stateful-recursive-image"
+        || !functions
+            .iter()
+            .any(|v| v["index"] == expand && v["name"] == symbol)
+        || ![caller, producer, join, reference, member]
+            .iter()
+            .all(|i| functions.iter().any(|v| v["index"] == *i))
+        || !rows(m, "sequence_bounds")?
+            .iter()
+            .any(|b| b["ordinal"] == n && b["argument"] == 1 && b["word_fit"]["theorem"] == bound)
+        || ![
+            &run,
+            &read,
+            &bound,
+            &format!("{src}.returns_{caller}"),
+            &format!("{src}.run_{caller}"),
+            "HaleIR.Structural.Output.Ready.write",
+        ]
+        .iter()
+        .all(|d| dep(root, d))
+        || !dep(&run, &copy)
+        || !dep(&read, &format!("{prefix}_map"))
+    {
+        return Err(fail());
+    }
+    if !tests.contains(FRAME) {
+        tests.push_str(FRAME);
+    }
+    let reader = format!("LinkedMap{owner}_{f}");
+    let regs = |n: u64| -> Result<Vec<String>, String> {
+        if !(1..=30).contains(&n) {
+            return Err(fail());
+        }
+        Ok((1..=n).map(|i| format!("x{i}")).collect())
+    };
+    let mut words = regs(index(&row["forwarded_words"])?)?;
+    let args = words.join(" ");
+    words.extend(initial_words(rows(row, "initial_words")?)?);
+    let empty = index(&row["state"]["empty"])?;
+    let children = rows(&row["state"], "nested")?
+        .iter()
+        .map(|c| Ok(format!("`{ns}.Family{}.image", index(c)?)))
+        .collect::<Result<Vec<_>, String>>()?;
+    let remaining = path[1..]
+        .iter()
+        .map(|v| Ok(format!("`{src}.f{}", index(v)?)))
+        .collect::<Result<Vec<_>, String>>()?;
+    let pair = format!("{ns}.Pair");
+    let pass = if let Some(stage) = prepared.get("stage") {
+        let i = index(&stage["worker"])?;
+        let inspect = format!("{ns}.inspect");
+        let regs = regs(index(&stage["forwarded_words"])?)?;
+        let vars = regs.join(" ");
+        if !dep(root, &inspect) || !dep(&inspect, &format!("{prefix}_after_{i}_map")) {
+            return Err(fail());
+        }
+        writeln!(tests,"example : ∀ x {vars}, HaleWasm.Heap.Spine.Processes artifactBytes {reader}.After{i}.entry {}
+    ({ns}.Output.image x) ({ns}.Output.image ({src}.f{i} x {vars})) := @{inspect}",lean_list(&regs)).unwrap();
+        format!("(some (`{src}.f{i}, `{inspect}))")
+    } else {
+        "none".into()
+    };
+    let delivery = if let Some(worker) = frame.get("delivery_worker") {
+        let i = index(&worker["function"])?;
+        let symbol = theorem(worker, "symbol")?;
+        let gate = format!("{ns}.Delivery");
+        let run = format!("{gate}.run");
+        let copy = format!("{gate}.copyResult");
+        if !functions
+            .iter()
+            .any(|f| f["index"] == i && f["name"] == symbol)
+            || !dep(root, &run)
+            || !dep(&run, &copy)
+            || !dep(&copy, &format!("{prefix}_copy"))
+        {
+            return Err(fail());
+        }
+        let nested = rows(worker, "nested")?
+            .iter()
+            .map(|c| Ok(format!("`{gate}.Family{}.image", index(c)?)))
+            .collect::<Result<Vec<_>, String>>()?;
+        writeln!(
+            tests,
+            "
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let children : List Lean.Name := {}
+  for child in children do
+    discard <| imageLayout child []
+  discard <| imageLayout `{gate}.image children
+example : {gate}.symbol = {} := rfl
+example : ∀ h x, HaleWasm.Heap.Spine.Delivers artifactBytes {reader}.entry {gate}.symbol
+    ({gate}.image h) ({ns}.Output.image x) ({ns}.Output.image ({src}.f{i} h x)) := @{run}",
+            lean_list(&nested),
+            lean_list(symbol.as_bytes())
+        )
+        .unwrap();
+        format!("(some (`{src}.f{i}, `{run}))")
+    } else {
+        "none".into()
+    };
+    let reached = format!("{src}.Initialized_{caller}.reached");
+    if frame["initialized"] != ds.contains_key(&reached) {
+        return Err(fail());
+    }
+    let initialized = if frame["initialized"] == true {
+        if !dep(root, &reached) {
+            return Err(fail());
+        }
+        format!("(some `{reached})")
+    } else {
+        "none".into()
+    };
+    writeln!(tests,"
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkMap `c_{n} `{src}.entry{reference} [({function}, `{src}.entry{caller})]
+  checkImage `{ns}.Input.image `{reader}.entry `HaleWasm.Heap.Spine.Entry.input {}
+  checkImage `{ns}.Output.image `{reader}.entry `HaleWasm.Heap.Spine.Entry.output
+  checkImage `{pair}.Input.image `{pair}.entry `HaleWasm.Heap.Spine.Entry.input
+  checkImage `{pair}.Output.image `{pair}.entry `HaleWasm.Heap.Spine.Entry.output
+example : {pair}.entry.name = {} := rfl
+example : {pair}.entry.copier = {} := rfl
+example : {pair}.entry.forwarded = 0 := rfl
+example : ∀ x, HaleWasm.Heap.Spine.Runs artifactBytes {pair}.entry .copy
+    ({pair}.Output.image x) ({pair}.Output.image x) := @{copy}
+example : ∀ x, HaleWasm.Heap.Spine.Unrolls artifactBytes {pair}.entry
+    ({pair}.Input.image x) ({pair}.Output.image ({src}.f{expand} x)) ∧
+    {src}.f{producer} x = {src}.f{join} ({src}.f{expand} x) ({src}.f{expand} x) ∧
+    Makes {src}.source (.call ({src}.Request.r{producer} x)) ⟨_, {src}.Request.r{join} ({src}.f{expand} x) ({src}.f{expand} x)⟩ := @{run}
+example : ∀ x {args}, HaleWasm.Heap.Spine.Streams artifactBytes {reader}.frame
+    ({ns}.Input.image x) (.node {empty} []) {} ({ns}.Output.image ({src}.f{member} x {args})) := @{read}
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkFrame `{root} `{src}.source `{src}.stream `{src}.f{caller} `{src}.Request.r{caller}
+    `{src}.f{reference} `{src}.f{member} `{src}.Request.r{member} {} `{src}.f{producer}
+    `{src}.f{expand} `{src}.f{join} `{run} `{read} {pass} {delivery} {initialized}",
+    lean_list(&children),lean_list(symbol.as_bytes()),lean_list(copier.as_bytes()),lean_list(&words),lean_list(&remaining)).unwrap();
+    Ok(())
+}
