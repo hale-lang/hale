@@ -200,4 +200,47 @@ def run (l : Linked) : Nat → State → Tree → Option Val
 
 def evaluate (l : Linked) (t : Tree) : Option Val := run l 4096 {} t
 
+/-! ### Source definitions that unfold
+
+A source function whose equations are one term built from its
+parameters, words, constructors and calls is unfolded into its callers,
+on both sides of the comparison. The compiler may inline it or call it;
+either way the term is the same. A recursive function, and one with
+arithmetic or a branch, stays an application. -/
+
+/- A body with the arguments of a call put for its parameters, by
+   structural recursion so that the kernel can reduce it. -/
+mutual
+def Val.subst (args : List Val) : Val → Val
+  | .param i => args.getD i (.param i)
+  | .word n => .word n
+  | .app f xs => .app f (Val.substs args xs)
+  | .ctor t xs => .ctor t (Val.substs args xs)
+  termination_by structural v => v
+def Val.substs (args : List Val) : List Val → List Val
+  | [] => []
+  | x :: xs => Val.subst args x :: Val.substs args xs
+  termination_by structural v => v
+end
+
+/-- Every call of a function in `defs` replaced by its body, inside out.
+    `fuel` bounds the depth; the bodies have no cycle among them. -/
+def Val.unfold (defs : List (Nat × Val)) : Nat → Val → Val
+  | 0, v => v
+  | fuel+1, .app f xs =>
+    let ys := xs.map (Val.unfold defs fuel)
+    match defs.lookup f with
+    | some body => Val.unfold defs fuel (body.subst ys)
+    | none => .app f ys
+  | fuel+1, .ctor t xs => .ctor t (xs.map (Val.unfold defs fuel))
+  | _, v => v
+
+/-- A linked caller computes the term of the source function it was
+    compiled from: what its tree evaluates to and the function's own
+    body agree once every definition in `defs` is unfolded. -/
+def agrees (l : Linked) (defs : List (Nat × Val)) (t : Tree) (body : Val) : Bool :=
+  match evaluate l t with
+  | some v => v.unfold defs 64 == body.unfold defs 64
+  | none => false
+
 end HaleNative.Frame
