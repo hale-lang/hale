@@ -18,9 +18,16 @@ pub(in super::super) struct Ctx {
     at: &'static str,
     /// Whether a transition proof abstracts the module.
     module: bool,
+    /// More rewrites for a transition: the forms a native file's code
+    /// takes for what the source computes, each proved equal.
+    rules: &'static str,
 }
-pub(in super::super) const WASM: Ctx = Ctx { at: "artifactBytes entry", module: true };
-pub(in super::super) const NATIVE: Ctx = Ctx { at: "entry", module: false };
+pub(in super::super) const WASM: Ctx = Ctx { at: "artifactBytes entry", module: true, rules: "" };
+pub(in super::super) const NATIVE: Ctx = Ctx {
+    at: "entry",
+    module: false,
+    rules: ", HaleNative.Arith.shr8Low, HaleNative.Arith.adler, HaleNative.Arith.header31",
+};
 
 pub(super) fn library(text: &mut String) {
     if !text.contains(STATE) {
@@ -207,9 +214,12 @@ theorem step{tag}{bind}{guard} :
     let group = index / STAGES_PER_PROOF;
     let slot = index % STAGES_PER_PROOF;
     let module = if ctx.module {
-        "  generalize hm : artifactBytes = b at hs ⊢\n  clear hm\n"
+        "  generalize hm : artifactBytes = b at hs ⊢\n  clear hm\n".to_owned()
     } else {
-        ""
+        // Keep the entry abstract in the same way. A replaying kernel
+        // can otherwise unfold the entry's code while it checks the
+        // rewrite with the stage table.
+        format!("  generalize he : {} = e at hs ⊢\n  clear he\n", ctx.at)
     };
     writeln!(
         out,
@@ -292,11 +302,11 @@ theorem step{tag}{bind}{guard} :
     HaleTrace.Term.eval, environment, HaleTrace.mask, ite_true, List.getElem?_cons_zero,
     List.getElem?_cons_succ, Option.getD_some, BitVec.and_allOnes, beq_iff_eq,
     List.map_cons, List.map_nil, Option.map_some, Option.map_none, List.cons_append, List.nil_append, List.length_cons, List.length_nil,
-    {extra}, BitVec.or_comm, BitVec.add_comm, BitVec.sub_eq_add_neg, BitVec.slt_iff_toInt_lt{order}, bias{}]
+    {extra}, BitVec.or_comm, BitVec.add_comm, BitVec.sub_eq_add_neg, BitVec.slt_iff_toInt_lt{order}, bias{}{}]
   all_goals
     try simp only [show ∀ a : BitVec 64, a &&& (18446744073709551615#64) = a from fun _ => BitVec.and_allOnes, BitVec.toInt_eq_toNat_cond]
     repeat' first | (with_reducible rfl){search} | split{rules}
-  all_goals fail \"could not verify the linked transition and its output fields\"",arithmetic(m));
+  all_goals fail \"could not verify the linked transition and its output fields\"",arithmetic(m), ctx.rules);
         for line in proof.lines() {
             writeln!(out, "  {line}").unwrap();
         }
@@ -543,7 +553,34 @@ pub(in super::super) fn worker(
             .unwrap();
         }
         for (state, steps) in &m.phases {
-            writeln!(out, "    · have h := step{tag}_{}{args}{x}", *state as u64).unwrap();
+            let step = format!("step{tag}_{}{args}{x}", *state as u64);
+            if ctx.module {
+                writeln!(out, "    · have h := {step}").unwrap();
+            } else {
+                // State the frame equation through the lemma proved for
+                // every entry. Checking it on this entry could make the
+                // kernel normalize the entry's whole plan for the phase.
+                let mut values = register.clone();
+                values.insert(m.control, format!("({}#64)", *state as u64));
+                let (own, row) = if fields.is_empty() {
+                    ("0".to_string(), "[]".to_string())
+                } else {
+                    (format!("x{word}"), format!("[some x{word}, none]"))
+                };
+                writeln!(
+                    out,
+                    "    · have h := (advance_stage (e := {at}) (tag := {tag}) (fields := {row})
+        (args := {}) (regs := {}) (w := {own}) (phase := ({}#64)) (n := {arity})
+        {} {} rfl rfl rfl rfl rfl rfl).trans ({step})",
+                    lean_list(&values),
+                    lean_list(&register),
+                    *state as u64,
+                    lean_list(&register[..m.control]),
+                    lean_list(&register[m.control..]),
+                    at = ctx.at,
+                )
+                .unwrap();
+            }
             if matches!(steps[tag], Step::Test(..)) {
                 writeln!(
                     out,

@@ -6,7 +6,7 @@
 //! source family. Neither a call from `main` nor a closed request is a
 //! premise.
 use super::*;
-use hale_model::proof::structural::{Program, Value};
+use hale_model::proof::structural::{Equations, Op, Program, Value};
 use hale_types::proof::structural::spine::{self, Machine, Row, Step};
 use super::spine::machine;
 use hale_types::target::TargetArch;
@@ -42,6 +42,52 @@ fn mentions(v: &Value, slot: usize) -> bool {
         }
         Value::Construct(_, _, xs) | Value::Apply(_, xs) => xs.iter().any(|x| mentions(x, slot)),
     }
+}
+
+/// Whether each signed remainder the worker takes, in its steps or in a
+/// helper they call, is by a modulus whose native form has a checked fact
+/// in `NativeArith.lean`: 65521 (`adler`) or 31 (`header31`). The compiler
+/// writes a remainder by a constant as a high multiply, shifts and a
+/// multiply back. A worker with another modulus keeps its claim
+/// model-only, and no proof of it is written.
+fn remainders(p: &Program, m: &Machine) -> bool {
+    fn value(p: &Program, v: &Value, seen: &mut BTreeSet<usize>) -> bool {
+        match v {
+            Value::Slot(_) | Value::Lit(_) => true,
+            Value::Binary(op, a, b) => {
+                (*op != Op::Rem || matches!(**b, Value::Lit(65521 | 31)))
+                    && value(p, a, seen)
+                    && value(p, b, seen)
+            }
+            Value::Branch(_, test, a, b) => {
+                test.iter().all(|t| value(p, t, seen)) && value(p, a, seen) && value(p, b, seen)
+            }
+            Value::Construct(_, _, xs) => xs.iter().all(|x| value(p, x, seen)),
+            Value::Apply(f, xs) => {
+                xs.iter().all(|x| value(p, x, seen)) && (!seen.insert(*f) || function(p, *f, seen))
+            }
+        }
+    }
+    fn function(p: &Program, f: usize, seen: &mut BTreeSet<usize>) -> bool {
+        match &p.functions[f].equations {
+            Ok(Equations::Return(v)) => value(p, v, seen),
+            Ok(Equations::Cases(vs)) => vs.iter().all(|v| value(p, v, seen)),
+            Err(_) => true,
+        }
+    }
+    fn step(p: &Program, s: &Step, seen: &mut BTreeSet<usize>) -> bool {
+        match s {
+            Step::Test(_, operands, yes, no) => {
+                operands.iter().all(|x| value(p, x, seen)) && step(p, yes, seen) && step(p, no, seen)
+            }
+            Step::Return { call, output } => {
+                call.iter().flatten().all(|x| value(p, x, seen))
+                    && output.iter().all(|(_, fs)| fs.iter().flatten().all(|x| value(p, x, seen)))
+            }
+        }
+    }
+    let mut seen = BTreeSet::new();
+    m.phases.iter().all(|(_, steps)| steps.iter().all(|s| step(p, s, &mut seen)))
 }
 
 /// Whether the linked worker takes every word the source's worker takes.
@@ -342,6 +388,7 @@ pub(in super::super::super) fn emit(
                             && m.inserts.is_empty()
                             && m.shifts.is_empty()
                             && carried(m)
+                            && remainders(program, m)
                     }) {
                         plans.push((position, id, i, Plan::Machine(m)));
                     }

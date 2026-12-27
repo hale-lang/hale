@@ -745,6 +745,33 @@ def advance (e : Entry) (r : Row) (args : List W) : Option Action := do
     let regs := args.take e.forwarded ++ args.drop (e.forwarded+1)
     act ((r.words.headD 0)::regs) (stage e r.tag phase regs.length)
 
+-- A frame equation for every entry at once. Stated for one entry, it
+-- holds by `rfl`, but the kernel can then normalize that entry's whole
+-- plan to check it: it may unfold `act` beside `advance`. Each side
+-- condition here is a closed fact about a row or a list.
+theorem advance_stage {e : Entry} {tag : Nat} {fields : List (Option W)}
+    {args regs : List W} {w phase : W} {n : Nat} (pre post : List W)
+    (hg : (fields.isEmpty || (fields.length ≤ 2 && fields.head?.join.isSome &&
+      (fields.length == 1 || fields[1]? == some none))) = true)
+    (hw : (Row.words ⟨tag, fields⟩).headD 0 = w)
+    (hf : pre.length = e.forwarded)
+    (ha : pre ++ phase :: post = args)
+    (hr : pre ++ post = regs)
+    (hn : regs.length = n) :
+    advance e ⟨tag, fields⟩ args = act (w :: regs) (stage e tag phase n) := by
+  subst ha hr hn hw
+  have hl : ((pre ++ phase :: post).length == e.forwarded) = false := by
+    simp only [List.length_append, List.length_cons, beq_eq_false_iff_ne, ne_eq]; omega
+  have hp : (pre ++ phase :: post)[e.forwarded]? = some phase := by
+    rw [← hf, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]; rfl
+  have ht : (pre ++ phase :: post).take e.forwarded = pre := by
+    rw [← hf, List.take_left]
+  have hd : (pre ++ phase :: post).drop (e.forwarded + 1) = post := by
+    rw [← hf, show pre.length + 1 = (pre ++ [phase]).length by simp,
+      show pre ++ phase :: post = (pre ++ [phase]) ++ post by simp, List.drop_left]
+  simp only [advance, hg, guard, ite_true, hl, hp, ht, hd]
+  rfl
+
 inductive Processes (e : Entry) : List W → Image → Image → Prop where
   | stop {args r s x v} :
     Fits e .worker r → advance e r args = some (.stop s) → s.fields.all Option.isSome →
