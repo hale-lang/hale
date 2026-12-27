@@ -8860,8 +8860,8 @@ the history, the other forwarded words and any literal suffix in
 `initial_words`. Entry arity excludes the arena and includes both
 constructor pointers.
 
-A wrapper initializes history with the constructor in `state.empty`.
-When the member is the worker itself, `state.argument` identifies the
+An empty initialization uses the constructor in `state.empty`.
+For caller-supplied history, `state.argument` identifies the
 zero-based source slot 2. The proof then quantifies over the caller's
 entire history. It excludes an empty seed and a literal suffix. A
 unary recursive constructor carries just the child pointer at offset
@@ -8875,13 +8875,24 @@ has an empty word helper name and zero helper arity. For a worker with
 caller-supplied history the optimizer can inline every prepend. In
 that case `state.inline` identifies the source helper and the retained
 history copier and its proof. The worker must construct the row, store
-the checked head and the old history pointer, and pass the copier's
-result to recursion. No separate update invocation is certified.
+the checked head and tail, and pass the copier's result to recursion.
+A direct prepend stores the old history pointer as its tail.
+No separate update invocation is certified.
 
-The member theorem states `HaleWasm.Heap.Spine.Streams` at that
-initialization. Its induction covers arbitrary histories and word
-registers on each child. For each constructor the kernel checks the
-decoded plan against the supplied bytes, including the returned tag
+A retained wrapper can first prepare the supplied history with a
+recursive pass. Here `state.start` binds the wrapper, preparation
+and trim symbols, the shared control slot and the reset constructor.
+The member theorem uses `HaleWasm.Heap.Spine.Starts`. It checks the
+caller's instructions, the preparation on the original history, the
+worker on its exact result and the final output copy. Each inlined
+prepend in this path must store the result of the trim pass as its
+tail. A recursive branch must prove that the control excludes reset
+before applying the guarded pass.
+
+The worker theorem uses `HaleWasm.Heap.Spine.Streams`. Its
+induction covers arbitrary histories and word registers on each child.
+For each constructor the kernel checks the decoded plan against
+the supplied bytes, including the returned tag
 and every field. `Calls` checks the ordered calls on each taken path.
 Repeated queries use identical arguments on the same immutable
 history, even after the next history has been computed. Only that
@@ -8897,10 +8908,10 @@ that child's image on open variables as well as the worker layouts.
 The binding assumes a validated module, faithful private names, live
 immutable input images, sufficient stack and memory, and successful
 fresh, aligned, disjoint allocation and noninterfering arena operations.
-It leaves entry selection, the caller's setup of the initial history
-and registers, and the resource cost open. A separate capacity theorem
-is needed for a numeric output bound. Neither component inventories
-nor closed command observations can establish this binding.
+It leaves entry selection, setup of inputs to the bound member and
+resource costs open. A separate capacity theorem is needed for a
+numeric output bound. Neither component inventories nor closed
+command observations can establish this binding.
 
 A Wasm32 `initialized-recursive-image` binding uses the same frame
 interpretation and assumptions for a retained recursive worker. The

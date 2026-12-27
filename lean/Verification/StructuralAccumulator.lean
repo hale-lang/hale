@@ -17,10 +17,13 @@ private structure Accumulator where
 
 -- Finish a fresh state record and retire its two writable blocks.
 -- Keep an unused output allocation hoisted above the update.
-private def takeHead (layout : Layout) (s : Frame) (head : Term) :
+private def takeHead (layout : Layout) (s : Frame) (head : Term)
+    (trimmed : Bool := false) :
     Option (Nat × Term × Frame) := do
   let r ← inspect layout s (← s.get head)
-  let some .held := r.link | none
+  match trimmed,r.link with
+  | false,some .held | true,some .result => pure ()
+  | _,_ => none
   let [some w, none] := r.fields | none
   guard (s.writes.length == 4)
   let sites := s.sites.map fun v => match v with

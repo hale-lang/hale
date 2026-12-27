@@ -12,11 +12,20 @@ pub struct StreamArm {
     pub update: Option<Vec<Value>>,
 }
 
+/// A strict pass on the caller's history precedes the worker.
+/// Each subsequent prepend uses a different, guarded pass.
+pub struct Trimmed {
+    pub prepare: RegisterPass,
+    pub control: usize,
+    pub prepend: Prepend,
+}
+
 pub struct Stream {
+    pub trimmed: Option<Trimmed>,
     pub worker: usize,
     pub state: usize,
-    /// None means the projected member is the worker. Its history
-    /// is the caller's third argument, not an initialized register.
+    /// None means the caller supplies history in its third argument.
+    /// A retained preparation pass may transform it before the first read.
     pub empty: Option<usize>,
     pub update: usize,
     pub query: Scalar,
@@ -33,6 +42,7 @@ struct Projection<'p> {
     update: Option<usize>,
     query: Option<usize>,
     helper: Option<usize>,
+    controls: usize,
     calls: Calls,
     helpers: BTreeSet<usize>,
     masks: BTreeSet<u64>,
@@ -160,7 +170,7 @@ impl Projection<'_> {
                 .update
                 .replace(*update)
                 .is_some_and(|old| old != *update)
-            || controls.len() != usize::from(self.helper.is_some())
+            || controls.len() != self.controls
             || *state != 2
             || args.len() != self.p.functions[*worker].inputs.len()
         {
@@ -203,7 +213,7 @@ impl StateGuard {
         }
         let update = *self.updates.first()?;
         self.prepend(p, update)?;
-        let flow = Stream::discover(p, member, Some(helper))?;
+        let flow = Stream::discover(p, member, Some(helper), 1)?;
         (flow.worker == self.worker
             && flow.update == update
             && flow.state == self.family
@@ -216,7 +226,7 @@ impl Stream {
     /// A direct prepend keeps the entire old history, so it needs
     /// neither a reset invariant nor an auxiliary arithmetic entry.
     pub fn direct(p: &Program, member: usize) -> Option<Self> {
-        let flow = Self::discover(p, member, None)?;
+        let flow = Self::discover(p, member, None, 0)?;
         flow.direct_head(p)?;
         Some(flow)
     }
@@ -243,7 +253,70 @@ impl Stream {
         Some((*tag, head))
     }
 
-    fn discover(p: &Program, member: usize, helper: Option<usize>) -> Option<Self> {
+    /// The wrapper prepares only the history. Every word has the
+    /// same source slot in the wrapper and in the recursive worker.
+    pub fn trimmed(p: &Program, member: usize) -> Option<Self> {
+        let f = p.functions.get(member)?;
+        let Ok(Equations::Return(Apply(worker, args))) = &f.equations else {
+            return None;
+        };
+        let g = p.functions.get(*worker)?;
+        let Apply(first, xs) = args.get(2)? else {
+            return None;
+        };
+        let [Slot(2), Slot(control)] = xs.as_slice() else {
+            return None;
+        };
+        if f.inputs != g.inputs
+            || f.result != g.result
+            || args.len() != f.inputs.len()
+            || *control < 3
+            || f.inputs.get(*control) != Some(&Sort::Word)
+            || args
+                .iter()
+                .enumerate()
+                .any(|(i, v)| i != 2 && v != &Slot(i))
+            || !matches!(g.equations, Ok(Equations::Cases(_)))
+        {
+            return None;
+        }
+        let mut flow = Self::discover(p, *worker, None, 1)?;
+        let state = Sort::Data(flow.state);
+        let prior = p.functions.get(*first)?;
+        if prior.inputs != [state, Sort::Word]
+            || prior.result != state
+            || flow
+                .arms
+                .iter()
+                .filter_map(|arm| arm.update.as_ref())
+                .any(|args| args.get(1) != Some(&Slot(*control)))
+        {
+            return None;
+        }
+        let Ok(Equations::Return(Branch(_, _, reset, _))) =
+            &p.functions.get(flow.update)?.equations
+        else {
+            return None;
+        };
+        let Construct(_, empty, _) = &**reset else {
+            return None;
+        };
+        let prepend = Prepend::guarded(p, flow.update, flow.state, *empty, 0)?;
+        let prepare = register_pass(p, *first)?;
+        flow.trimmed = Some(Trimmed {
+            prepare,
+            control: *control,
+            prepend,
+        });
+        Some(flow)
+    }
+
+    fn discover(
+        p: &Program,
+        member: usize,
+        helper: Option<usize>,
+        controls: usize,
+    ) -> Option<Self> {
         let f = p.functions.get(member)?;
         let (worker, empty, initial) = match f.equations.as_ref().ok()? {
             Equations::Cases(_) if helper.is_none() => (member, None, vec![]),
@@ -302,6 +375,7 @@ impl Stream {
             update: None,
             helper,
             query: None,
+            controls,
             calls: Calls::default(),
             fuel: NORMALIZATION,
             helpers: BTreeSet::new(),
@@ -341,6 +415,7 @@ impl Stream {
             return None;
         }
         Some(Stream {
+            trimmed: None,
             worker,
             state: *state,
             empty,

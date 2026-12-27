@@ -74,6 +74,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             && !wrapped
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.Wraps")
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.Streams")
+            && !uses.type_uses.contains("HaleWasm.Heap.Spine.Starts")
             && !scalar
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.ReadAfter")
             && !uses.type_uses.contains("HaleWasm.Heap.Spine.Runs")
@@ -302,7 +303,11 @@ example : ∀ x{extra}, HaleWasm.Heap.Spine.ReadsWords artifactBytes {ns}.Prior.
             tests.push_str(&check.tests);
             (
                 check.arity,
-                format!("Streams artifactBytes {ns}.frame"),
+                if row["state"].get("start").is_some() {
+                    format!("Starts artifactBytes {ns}.frame {ns}.start")
+                } else {
+                    format!("Streams artifactBytes {ns}.frame")
+                },
                 check.worker,
                 format!("c_{id}_f{f}_all"),
             )
@@ -598,6 +603,8 @@ example : ∀ x{last_args}, HaleWasm.Heap.Spine.{stage} ({ns}.Input.image {stage
         };
         let linked_type = if scalar {
             "HaleWasm.Heap.Spine.ReadAfter"
+        } else if streaming && row["state"].get("start").is_some() {
+            "HaleWasm.Heap.Spine.Starts"
         } else if streaming {
             "HaleWasm.Heap.Spine.Streams"
         } else if accumulating {
