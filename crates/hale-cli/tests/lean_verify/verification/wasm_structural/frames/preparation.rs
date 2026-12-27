@@ -175,3 +175,136 @@ fn initialized_worker_needs_the_actual_recursive_return() {
     rejects_step(&dir);
     fs::remove_dir_all(dir).unwrap();
 }
+
+// Keep the two guard decisions unchanged. Change only the mask on
+// the count, then pass a different i32 in the tail's position.
+fn check_request(dir: &Path, ns: &str) {
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    let probe = scratch("wasm-payload-request");
+    let before_call = [
+        0x20, 6, 0x42, 0x80, 2, 0x20, 3, 0x42, 4, 0x88, 0x42, 7, 0x83, 0x86, 0x10,
+    ];
+    mutate_word(&probe, &bytes, &before_call, 11, 3);
+    fs::rename(probe.join("app.wasm"), probe.join("count.wasm")).unwrap();
+    mutate_word(&probe, &bytes, &before_call, 1, 0);
+    fs::rename(probe.join("app.wasm"), probe.join("tail.wasm")).unwrap();
+    // Keep the callee and both arguments but discard its return.
+    mutate_word(
+        &probe,
+        &bytes,
+        &[0x21, 5, 0x0b, 0x20, 0, 0x42, 4, 0x42, 16],
+        1,
+        6,
+    );
+    let check = probe.join("Request.lean");
+    fs::write(
+        &check,
+        format!(
+            r#"import Artifact
+open HaleWasm.Heap.Spine {ns}
+
+def main (args : List String) : IO Unit := do
+  let [count, tail, copy] := args | throw (IO.userError "expected three mutations")
+  let read := fun path => do
+    let data ← IO.FS.readBinFile path
+    pure (⟨data.size, data.data.foldr (fun x n => n * 256 + x.toNat) 1⟩ : HaleWasm.Bytes)
+  let request := fun b => act [156,120]
+    (Preparation.toward b Selector.entry Initial.symbol Initial.callee 1 1)
+  unless request artifactBytes == some (.resume [32768] none) do
+    throw (IO.userError "lost the original request")
+  unless request (← read count) == some (.resume [2048] none) do
+    throw (IO.userError "did not read the changed shift count")
+  unless (request (← read tail)).isNone do
+    throw (IO.userError "accepted the arena in place of the input tail")
+  let reply := fun b => act [156,120]
+    (Preparation.toward b Selector.entry Initial.symbol Initial.callee 1 1 (some 0))
+  let altered ← read copy
+  unless request altered == request artifactBytes &&
+      reply artifactBytes == some (.resume [32768] (some ⟨0,[]⟩)) && (reply altered).isNone do
+    throw (IO.userError "the request alone must not certify the returned copy")
+"#
+        ),
+    )
+    .unwrap();
+    let result = std::process::Command::new(lake().unwrap())
+        .current_dir(dir.join("pkg"))
+        .args(["env", "lean", "--run"])
+        .arg(check)
+        .arg(probe.join("count.wasm"))
+        .arg(probe.join("tail.wasm"))
+        .arg(probe.join("app.wasm"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    fs::remove_dir_all(probe).unwrap();
+}
+
+// Keep the same zlib definitions and claims. A public caller retains
+// both workers. The closed invalid-header command reaches neither
+// second-word outcome and supplies no premise for this observation.
+#[test]
+fn header_return_defers_only_the_reached_payload_request() {
+    if !available() {
+        return;
+    }
+    let dir = zlib_frame("wasm-header-remainder");
+    let path = dir.join("main.hl");
+    let src = fs::read_to_string(&path)
+        .unwrap()
+        .replacen("    Octets,", "    Octets,\n    Output,", 1)
+        .replacen(
+            "fn main()",
+            r#"@export fn packet_status(mode: Int, x: Int, y: Int, n: Int) -> Int {
+    let xs = put(x, put(y, Octets { node: Item::End }));
+    return status(if mode == 0 { inflate(xs, n) } else { baseline(xs, n) });
+}
+
+fn main()"#,
+            1,
+        );
+    fs::write(path, src).unwrap();
+    build_derived(&dir);
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let mut m = manifest(&dir);
+    let a = &m["artifact"];
+    assert!(a["coverage"]["model_only_ordinals"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!(8)));
+    let f = &a["byte_transfers"][1]["source_calls"][0]["prepared"]["frames"][0];
+    assert_eq!(f["ordinal"], 8);
+    assert_eq!(
+        f["open"],
+        serde_json::json!(["input_mapping", "outer_caller", "parser", "output_stores"])
+    );
+    assert!(f["guarded_return"]["theorem"]
+        .as_str()
+        .unwrap()
+        .ends_with(".Initial.checked"));
+    let namespace = f["guarded_return"]["request"]
+        .as_str()
+        .unwrap()
+        .strip_suffix(".Initial.send")
+        .unwrap();
+    check_request(&dir, namespace);
+    audit_results(&dir, "app.wasm", &m, "audited", None);
+
+    // Substituting the header worker for the deferred call would let
+    // every input defer to the initial request itself.
+    let f = &mut m["artifact"]["byte_transfers"][1]["source_calls"][0]["prepared"]["frames"][0];
+    f["guarded_return"]["deferred"] = f["initial_step"].clone();
+    audit_results(
+        &dir,
+        "app.wasm",
+        &m,
+        "recursive",
+        Some("invalid linked frame"),
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
