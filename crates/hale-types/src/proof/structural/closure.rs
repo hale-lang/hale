@@ -1018,6 +1018,8 @@ impl Scope {
 
 #[derive(Default)]
 struct PeerSearch {
+    // Strict callees of the original implementation, excluding peers.
+    callees: Vec<usize>,
     path: Vec<(usize, usize)>,
     count: usize,
     fallback: bool,
@@ -1445,6 +1447,14 @@ impl<'a> Plan<'a> {
                     })
             })
             .or_else(|| {
+                // Focus deeper aligned lookups on actual dependencies.
+                // A different implementation of the common result must
+                // not spend this budget on its private helpers.
+                let mut deps = Vec::new();
+                if visit(self.selection.ir, target, &mut deps, &mut BTreeSet::new()).is_ok() {
+                    deps.pop(); // target itself
+                    work.callees = deps;
+                }
                 work.path.push((target, spec));
                 self.through_declared(batch, target, spec, order, &mut work)
                     .unwrap_or_else(|budget| {

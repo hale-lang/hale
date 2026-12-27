@@ -639,7 +639,13 @@ impl<'a> Plan<'a> {
             if peer != spec && !expansions.path.is_empty() {
                 if expansions.pending(peer, spec)
                     || local.is_some_and(|b| {
-                        !self.matching(b, |x, y| (x, y) == (peer, target)).is_empty()
+                        // A peer can point back to an earlier caller of the
+                        // same result, even through a different operand.
+                        !self
+                            .matching(b, |x, y| {
+                                x == peer && (y == target || expansions.pending(y, spec))
+                            })
+                            .is_empty()
                     })
                 {
                     continue;
@@ -991,7 +997,15 @@ impl<'a> Plan<'a> {
             // that alternative does not prove the equation.
             let mut truncated = None;
             let candidate = if let Some((batch, work)) = &mut local {
-                match self.lookup(Some(batch), entry, reference, order, work) {
+                // A matching constructor may call a guarded producer that
+                // needs a proved comparison outside the caller's scope.
+                // Keep the same pending pairs and total use limit.
+                let proof = if work.callees.contains(&entry) {
+                    self.linked_comparison(Some(batch), entry, reference, order, work)
+                } else {
+                    self.lookup(Some(batch), entry, reference, order, work)
+                };
+                match proof {
                     Ok(v) => v,
                     Err(budget) if budget.name == "closure_pairs" => {
                         truncated = Some(budget);

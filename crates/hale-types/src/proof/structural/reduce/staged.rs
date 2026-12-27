@@ -126,7 +126,11 @@ impl Pipeline<'_> {
             .iter()
             .position(|(tys, l)| tys == fields && l.left == lhs && l.right == dst)
         {
-            return Some(Stage { actual, lemma });
+            return Some(Stage {
+                actual,
+                lemma,
+                arguments: None,
+            });
         }
         let hypothesis = actual.as_ref().map(|_| Hypothesis {
             left: &self.context,
@@ -163,7 +167,11 @@ impl Pipeline<'_> {
                 guarded,
             },
         ));
-        Some(Stage { actual, lemma })
+        Some(Stage {
+            actual,
+            lemma,
+            arguments: None,
+        })
     }
 
     fn arm(
@@ -326,4 +334,144 @@ pub(super) fn discover(ir: &Program, target: usize, spec: usize) -> Option<Stage
         arms,
         lemmas: pipe.checked.into_iter().map(|(_, lemma)| lemma).collect(),
     })
+}
+
+// A quantified continuation can have the same proof under different
+// constructor binders. Compare the *whole* equation and its hypothesis
+// under one substitution. Non-field slots are rigid. Every old field,
+// even an unused one, must have an actual of its original type.
+fn arguments(
+    n: usize,
+    old: (&[Sort], &Value, &Lemma),
+    new: (&[Sort], &Value, &Lemma),
+    fuel: &mut usize,
+) -> Option<Vec<usize>> {
+    let (fields, resume, lhs) = old;
+    let (actual, next, rhs) = new;
+    spend(
+        fuel,
+        size(resume) + size(&lhs.left) + size(&lhs.right) + fields.len() + n,
+    )
+    .ok()?;
+    let mut slots = vec![None; n + fields.len() + 2];
+    if !matches(resume, next, &mut slots)
+        || !matches(&lhs.left, &rhs.left, &mut slots)
+        || !matches(&lhs.right, &rhs.right, &mut slots)
+    {
+        return None;
+    }
+    let end = n + fields.len();
+    let mut args = Vec::with_capacity(fields.len());
+    for (i, slot) in slots.into_iter().enumerate() {
+        if (n..end).contains(&i) {
+            let ty = fields[i - n];
+            let k = match slot {
+                Some(Slot(k)) => k.checked_sub(n)?,
+                None => actual.iter().position(|&t| t == ty)?,
+                _ => return None,
+            };
+            if actual.get(k) != Some(&ty) {
+                return None;
+            }
+            args.push(n + k);
+        } else if let Some(v) = slot {
+            let expected = if i < n { i } else { n + actual.len() + i - end };
+            if i == 0 || *v != Slot(expected) {
+                return None;
+            }
+        }
+    }
+    Some(args)
+}
+
+// Try this only after ordinary replay and wrapper elimination overflow.
+// A shared stage is emitted once and applied with the actual fields at
+// every occurrence, including occurrences within the same constructor.
+pub(super) fn share(ir: &Program, f: usize, plan: &mut Staged, fuel: &mut usize) -> Option<()> {
+    let inputs = &ir.functions[f].inputs;
+    let Sort::Data(family) = inputs[0] else {
+        return None;
+    };
+    let variants = &ir.families[family].variants;
+    let mut retained: Vec<(usize, usize)> = Vec::new();
+    let mut indices = std::collections::BTreeMap::new();
+    for (tag, arm) in plan.arms.iter().enumerate() {
+        for step in &arm.steps {
+            let id = step.lemma;
+            if indices.contains_key(&id) {
+                continue;
+            }
+            let mut reuse = None;
+            if let Some((_, next)) = &arm.continuation {
+                let new = (variants[tag].1.as_slice(), next, &plan.lemmas[id]);
+                for (index, &(prev, k)) in retained.iter().enumerate() {
+                    let Some((_, read)) = &plan.arms[prev].continuation else {
+                        continue;
+                    };
+                    let old = (variants[prev].1.as_slice(), read, &plan.lemmas[k]);
+                    if let Some(args) = arguments(inputs.len(), old, new, fuel) {
+                        reuse = Some((index, Some(args)));
+                        break;
+                    }
+                }
+            }
+            indices.insert(
+                id,
+                reuse.unwrap_or_else(|| {
+                    retained.push((tag, id));
+                    (retained.len() - 1, None)
+                }),
+            );
+        }
+    }
+    if retained.len() != plan.lemmas.len() {
+        let mut lemmas: Vec<_> = std::mem::take(&mut plan.lemmas)
+            .into_iter()
+            .map(Some)
+            .collect();
+        for (_, id) in retained {
+            plan.lemmas.push(lemmas[id].take()?);
+        }
+        for arm in &mut plan.arms {
+            for step in &mut arm.steps {
+                (step.lemma, step.arguments) = indices.get(&step.lemma)?.clone();
+            }
+        }
+    }
+    Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn continuation_arguments_respect_sorts_parameters_and_repeated_fields() {
+        let sample = |input, field, second| Lemma {
+            params: vec![],
+            left: Apply(1, vec![Slot(field), Slot(input)]),
+            right: Apply(2, vec![Slot(second), Slot(input + 1)]),
+            bits: vec![],
+            guarded: vec![],
+        };
+        let original = sample(4, 2, 2);
+        let read = Apply(3, vec![Slot(4), Slot(1)]);
+        let old = (&[Sort::Word, Sort::Data(7)][..], &read, &original);
+        let next = Apply(3, vec![Slot(5), Slot(1)]);
+        let fields = [Sort::Data(7), Sort::Word, Sort::Word];
+        let shifted = sample(5, 4, 4);
+        let check = |tys: &[Sort], reader: &Value, lemma: &Lemma| {
+            let mut fuel = NORMALIZATION;
+            arguments(2, old, (tys, reader, lemma), &mut fuel)
+        };
+        assert_eq!(check(&fields, &next, &shifted), Some(vec![4, 2]));
+        assert_eq!(check(&fields, &next, &sample(5, 4, 3)), None);
+        assert_eq!(check(&fields, &next, &sample(5, 1, 1)), None);
+        assert_eq!(check(&fields, &next, &sample(5, 5, 5)), None);
+        let changed = Apply(3, vec![Slot(5), Slot(3)]);
+        assert_eq!(check(&fields, &changed, &shifted), None);
+        let other = [Sort::Data(8), Sort::Word, Sort::Word];
+        assert_eq!(check(&other, &next, &shifted), None);
+        assert_eq!(check(&fields, &next, &sample(5, 2, 2)), None);
+    }
 }

@@ -487,6 +487,63 @@ group sent ="#,
 }
 
 #[test]
+fn a_constructor_arm_can_use_a_guarded_statement_at_the_actual_charge() {
+    let dir = scratch("m3-guarded-record");
+    let src = issued_statement()
+        .replace(
+            "group sent =",
+            r#"fn posted(xs: Packet, n: Int) -> Feed {
+    return match xs.line {
+        Record::Close -> Feed { row: Entry::End },
+        Record::Pause -> Feed { row: Entry::Suspend },
+        Record::Line(x, t) -> issue(restore(t), n + x),
+    };
+}
+fn recorded(xs: Packet, n: Int) -> Feed {
+    return match xs.line {
+        Record::Close -> Feed { row: Entry::End },
+        Record::Pause -> Feed { row: Entry::Suspend },
+        Record::Line(x, t) -> confirm(restore(t), n + x),
+    };
+}
+group messages = { posted };
+group sent ="#,
+        )
+        .replace(
+            "    issued:",
+            "    statements: require refines(all messages, recorded);\n    issued:",
+        );
+    for input in [&src, &reverse_laws(&src)] {
+        check(&dir, input);
+        audit_clean(&dir, "pkg", "audit", 8);
+    }
+    for (from, to) in [
+        ("confirm(restore(t), n + x)", "confirm(restore(t), n - x)"),
+        (
+            "Record::Pause -> Feed { row: Entry::Suspend },\n        Record::Line(x, t) -> issue",
+            "Record::Pause -> Feed { row: Entry::End },\n        Record::Line(x, t) -> issue",
+        ),
+    ] {
+        let changed = src.replace(from, to);
+        assert_ne!(src, changed);
+        let m = project(&dir, &changed, true, 8, &[1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    }
+    let missing = src.replace("issued: require refines(all sent, confirm);", "");
+    let m = project(&dir, &missing, true, 7, &[1, 2, 3, 4, 5, 6]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    let circular = src.replace(
+        "actualStatement: require refines(all calls, total);",
+        "reflexive: require refines(all sent, issue);",
+    );
+    let m = project(&dir, &circular, true, 8, &[2, 3, 4, 5, 6, 7]);
+    for row in m["not_emitted"].as_array().unwrap() {
+        assert_eq!(row["verdict"], "uncertified");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_conditional_fee_decision_covers_pause_and_every_remaining_budget() {
     let dir = scratch("m3-charge-guard");
     let body = r#"type Ledger { next: Entry = Entry::Closed; }

@@ -455,6 +455,9 @@ pub struct StagedArm {
 
 #[derive(Debug)]
 pub struct Stage {
+    /// Actual constructor slots for a shared continuation lemma.
+    /// The original arm passes its fields in declaration order.
+    pub arguments: Option<Vec<usize>>,
     /// Actual suffixes supplied to this general step, starting with the
     /// induction hypothesis. A terminal step does not need a suffix.
     pub actual: Option<[Value; 2]>,
