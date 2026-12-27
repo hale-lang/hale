@@ -395,11 +395,12 @@ fn a_linked_framing_caller_is_its_source_body_on_every_input() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-/// Where `stream` is a bound worker (an `initialized-recursive-image`
-/// binding of `streaming`'s claim), `streaming`'s row carries the decided
-/// call: the linked `streaming` enters the binding's worker address with
-/// exactly its words. Where the worker stays model-only, the row has no
-/// worker. A row naming another binding namespace or theorem is refused.
+/// On both supported targets `stream` is a bound worker: an
+/// `initialized-recursive-image` binding of `streaming`'s claim. Both the
+/// binding and `streaming`'s decided call must be there, so a run with
+/// neither cannot pass or skip the controls below: the linked `streaming`
+/// enters the binding's worker address with exactly its words, and a row
+/// naming another binding namespace or theorem is refused.
 fn entered(dir: &Path) {
     let m = manifest(dir);
     let callers = m["artifact"]["callers"].as_array().unwrap();
@@ -409,19 +410,18 @@ fn entered(dir: &Path) {
         .find(|(_, r)| r["name"] == "streaming")
         .unwrap();
     let w = &row["worker"];
-    let bound = m["artifact"]["bindings"]
+    let binding = m["artifact"]["bindings"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|b| {
+        .find(|b| {
             b["observation"] == "initialized-recursive-image"
                 && b["ordinal"] == row["ordinal"]
                 && b["structural_member"] == row["function"]
-        });
-    if !bound {
-        assert!(w.is_null(), "{row}");
-        return;
-    }
+        })
+        .unwrap_or_else(|| panic!("no worker binding for streaming's claim: {m}"));
+    assert_eq!(binding["symbol"], "stream", "{binding}");
+    assert!(w.is_object(), "streaming's row has no worker: {row}");
     assert_eq!(
         w["theorem"],
         format!("frame_{}_{}_worker", row["ordinal"], row["function"]),
