@@ -87,6 +87,7 @@ fn initialized_worker_checks_its_returned_header() {
     assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([1]));
     assert_eq!(f["parser_call"][0]["words"], serde_json::json!([2, 5]));
     assert_eq!(f["initial_step"], f["parser_call"][0]["function"]);
+    assert!(f.get("guarded_return").is_none());
     assert!(f["terminal_return"]
         .as_str()
         .unwrap()
@@ -196,6 +197,45 @@ fn check_request(dir: &Path, ns: &str) {
         1,
         6,
     );
+    fs::rename(probe.join("app.wasm"), probe.join("copy.wasm")).unwrap();
+    // The recursive worker must receive the original register, assemble
+    // the returned fields, and pass the actual previous child to its copier.
+    for (name, pattern, index, value) in [
+        (
+            "window",
+            &[0x20, 1, 0x41, 12, 0x6a, 0x28, 0, 0, 0x20, 2, 0x10][..],
+            9,
+            5,
+        ),
+        (
+            "state",
+            &[
+                0x22, 1, 0x42, 1, 0x37, 0, 4, 0x20, 1, 0x41, 1, 0x36, 2, 0, 0x20, 7,
+            ],
+            3,
+            2,
+        ),
+        (
+            "link",
+            &[
+                0x20, 1, 0x41, 12, 0x6a, 0x20, 10, 0x36, 0, 0, 0x20, 4, 0x20, 0, 0x10,
+            ],
+            6,
+            1,
+        ),
+    ] {
+        mutate_word(&probe, &bytes, pattern, index, value);
+        fs::rename(probe.join("app.wasm"), probe.join(format!("{name}.wasm"))).unwrap();
+    }
+    // Read the first word twice. Damage each of the two fold copies
+    // and then the caller, leaving all nullary returns unchanged.
+    for (name, src, dst) in [("inner", 7, 5), ("outer", 4, 5), ("caller", 5, 7)] {
+        let fields = [
+            0x20, src, 0x41, 12, 0x6a, 0x29, 0, 0, 0x21, 2, 0x20, src, 0x29, 0, 4, 0x21, dst,
+        ];
+        mutate_word(&probe, &bytes, &fields, 3, 4);
+        fs::rename(probe.join("app.wasm"), probe.join(format!("{name}.wasm"))).unwrap();
+    }
     let check = probe.join("Request.lean");
     fs::write(
         &check,
@@ -204,13 +244,14 @@ fn check_request(dir: &Path, ns: &str) {
 open HaleWasm.Heap.Spine {ns}
 
 def main (args : List String) : IO Unit := do
-  let [count, tail, copy] := args | throw (IO.userError "expected three mutations")
+  let [count, tail, copy, dir] := args | throw (IO.userError "missing mutation files")
   let read := fun path => do
     let data ← IO.FS.readBinFile path
     pure (⟨data.size, data.data.foldr (fun x n => n * 256 + x.toNat) 1⟩ : HaleWasm.Bytes)
   let request := fun b => act [156,120]
     (Preparation.toward b Selector.entry Initial.symbol Initial.callee 1 1)
-  unless request artifactBytes == some (.resume [32768] none) do
+  let original := request artifactBytes
+  unless original == some (.resume [32768] none) do
     throw (IO.userError "lost the original request")
   unless request (← read count) == some (.resume [2048] none) do
     throw (IO.userError "did not read the changed shift count")
@@ -219,9 +260,26 @@ def main (args : List String) : IO Unit := do
   let reply := fun b => act [156,120]
     (Preparation.toward b Selector.entry Initial.symbol Initial.callee 1 1 (some 0))
   let altered ← read copy
-  unless request altered == request artifactBytes &&
-      reply artifactBytes == some (.resume [32768] (some ⟨0,[]⟩)) && (reply altered).isNone do
+  let terminal := reply artifactBytes
+  unless request altered == original &&
+      terminal == some (.resume [32768] (some ⟨0,[]⟩)) && (reply altered).isNone do
     throw (IO.userError "the request alone must not certify the returned copy")
+  let load := fun file => read (dir ++ "/" ++ file ++ ".wasm")
+  let step := fun b k ws => Payload.evaluate (261 :: 32768 :: ws)
+    (Preparation.foldStep b Selector.entry Initial.callee 1 k)
+  let pending := fun n => some [Row.mk 1 [some n,some 5]]
+  unless step artifactBytes 0 [] == pending 1 && step (← load "state") 0 [] == pending 2 do
+    throw (IO.userError "lost the changed field on the first nonempty return")
+  for file in ["window","inner","outer"] do
+    unless (step (← load file) 0 []).isNone do throw (IO.userError file)
+  let body := fun b => step b 4 [0,23,19]
+  unless body artifactBytes == some [⟨4,[none,some 23,some 19]⟩,⟨1,[some 261,none]⟩] &&
+      (body (← load "link")).isNone do throw (IO.userError "wrong nested image")
+  let caller ← load "caller"
+  let through := fun b => act [156,120]
+    (Preparation.innerCopy b Selector.entry Initial.symbol Initial.callee 1 1)
+  unless reply caller == terminal && through artifactBytes == original &&
+      (through caller).isNone do throw (IO.userError "stale caller field")
 "#
         ),
     )
@@ -232,7 +290,8 @@ def main (args : List String) : IO Unit := do
         .arg(check)
         .arg(probe.join("count.wasm"))
         .arg(probe.join("tail.wasm"))
-        .arg(probe.join("app.wasm"))
+        .arg(probe.join("copy.wasm"))
+        .arg(&probe)
         .output()
         .unwrap();
     assert!(
@@ -248,7 +307,7 @@ def main (args : List String) : IO Unit := do
 // both workers. The closed invalid-header command reaches neither
 // second-word outcome and supplies no premise for this observation.
 #[test]
-fn header_return_defers_only_the_reached_payload_request() {
+fn header_return_checks_the_reached_payload_and_copies() {
     if !available() {
         return;
     }
@@ -271,7 +330,7 @@ fn main()"#,
     build_derived(&dir);
     let (code, out, err) = verify(&dir);
     assert_eq!(code, 0, "{out} {err}");
-    let mut m = manifest(&dir);
+    let m = manifest(&dir);
     let a = &m["artifact"];
     assert!(a["coverage"]["model_only_ordinals"]
         .as_array()
@@ -291,20 +350,57 @@ fn main()"#,
         .as_str()
         .unwrap()
         .strip_suffix(".Initial.send")
-        .unwrap();
-    check_request(&dir, namespace);
-    audit_results(&dir, "app.wasm", &m, "audited", None);
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        f["guarded_return"]["complete"],
+        format!("{namespace}.Initial.complete")
+    );
+    // The byte probes import the already checked Artifact module and
+    // write only to scratch. Only the serial audits change MANIFEST.json.
+    std::thread::scope(|scope| {
+        scope.spawn(|| check_request(&dir, &namespace));
+        audit_header(&dir, m);
+    });
+    fs::remove_dir_all(dir).unwrap();
+}
 
+fn audit_header(dir: &Path, mut m: serde_json::Value) {
+    audit_results(dir, "app.wasm", &m, "audited", None);
+
+    let mut missing = m.clone();
+    missing["artifact"]["byte_transfers"][1]["source_calls"][0]["prepared"]["frames"][0]
+        ["guarded_return"]
+        .as_object_mut()
+        .unwrap()
+        .remove("complete");
+    audit_results(
+        dir,
+        "app.wasm",
+        &missing,
+        "without_fold",
+        Some("wrong frame observation"),
+    );
+    // A checked request alone cannot replace its return proof.
+    let g = &mut missing["artifact"]["byte_transfers"][1]["source_calls"][0]["prepared"]["frames"]
+        [0]["guarded_return"];
+    g["complete"] = g["request"].clone();
+    audit_results(
+        dir,
+        "app.wasm",
+        &missing,
+        "request_only",
+        Some("invalid linked frame"),
+    );
     // Substituting the header worker for the deferred call would let
     // every input defer to the initial request itself.
     let f = &mut m["artifact"]["byte_transfers"][1]["source_calls"][0]["prepared"]["frames"][0];
     f["guarded_return"]["deferred"] = f["initial_step"].clone();
     audit_results(
-        &dir,
+        dir,
         "app.wasm",
         &m,
         "recursive",
         Some("invalid linked frame"),
     );
-    fs::remove_dir_all(dir).unwrap();
 }

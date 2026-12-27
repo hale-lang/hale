@@ -239,6 +239,26 @@ example : ∀ x, HaleWasm.Heap.Spine.Preparation.Returns artifactBytes {ns}.Sele
     ∃ t n, {request}HaleIR.Structural.Makes {src}.source (.call ({src}.Request.r{i} x {args}))
       ⟨_,{src}.Request.r{j} t n⟩ ∧ {src}.f{i} x {args} = {src}.f{j} t n := @{checked}").unwrap();
                 first.push(format!("`{checked}"));
+                if let Some(complete) = guard.get("complete") {
+                    let done = format!("{initial}.complete");
+                    let fold = format!("{initial}.PayloadProof.fold");
+                    if guard.get("request").is_none()
+                        || complete != &done
+                        || !dep(root, &done)
+                        || !dep(&done, &checked)
+                        || !dep(&done, &fold)
+                        || !dep(&done, "HaleWasm.Heap.Spine.Preparation.close")
+                    {
+                        return Err(fail());
+                    }
+                    writeln!(tests, "
+example : ∀ x n, HaleWasm.Heap.Spine.Preparation.Folds artifactBytes {ns}.Selector.entry
+      {initial}.callee n ({pair}.Input.image x) ({ns}.Delivery.image ({src}.f{j} x n)) :=
+  fun x n => ({fold} x n).2
+example : ∀ x, HaleWasm.Heap.Spine.Preparation.Returns artifactBytes {ns}.Selector.entry {initial}.symbol
+      {args} ({pair}.Input.image x) ({ns}.Delivery.image ({src}.f{i} x {args})) := @{done}").unwrap();
+                    first.push(format!("`{done}"));
+                }
             }
         }
     }
