@@ -149,6 +149,59 @@ example : HaleWasm.Heap.Spine.ParserCall.Reaches artifactBytes {pair}.entry
     } else {
         "none".into()
     };
+    let first = if let Some(step) = frame.get("initial_step") {
+        let i = index(step)?;
+        let [start, _] = rows(frame, "parser_call")? else {
+            return Err(fail());
+        };
+        let initial = format!("{ns}.Initial");
+        let proof = format!("{initial}.run");
+        let words = initial_words(rows(start, "words")?)?;
+        if start["function"] != i
+            || words.len() != 2
+            || frame.get("selector").is_none()
+            || !dep(root, &proof)
+        {
+            return Err(fail());
+        }
+        let worker = functions
+            .iter()
+            .find(|f| f["index"] == i)
+            .ok_or_else(fail)?;
+        let name = theorem(worker, "name")?;
+        writeln!(
+            tests,
+            "
+example : {initial}.symbol = {} := rfl
+example : ∀ x, HaleWasm.Heap.Spine.Preparation.First artifactBytes {ns}.Selector.entry
+    {initial}.symbol {pair}.Input.image {ns}.Delivery.image {src}.source
+    {src}.Request.r{i} {src}.f{i} {} x := @{proof}",
+            lean_list(name.as_bytes()),
+            words.join(" ")
+        )
+        .unwrap();
+        let continuation = if frame.get("terminal_return").is_some() {
+            let run = format!("{initial}.onEnd");
+            if frame["terminal_return"] != run || !dep(root, &run) {
+                return Err(fail());
+            }
+            let args = words.join(" ");
+            writeln!(
+                tests,
+                "
+example : ∀ x, HaleWasm.Heap.Spine.Preparation.BeforeSecond ({pair}.Input.image x) →
+    HaleWasm.Heap.Spine.Preparation.Returns artifactBytes {ns}.Selector.entry {initial}.symbol
+      {args} ({pair}.Input.image x) ({ns}.Delivery.image ({src}.f{i} x {args})) := @{run}"
+            )
+            .unwrap();
+            format!("some `{run}")
+        } else {
+            "none".into()
+        };
+        format!("(some (`{proof}, {continuation}))")
+    } else {
+        "none".into()
+    };
     let mut selection = "none".to_string();
     if frame.get("selector").is_some() && frame.get("delivery_worker").is_none() {
         return Err(fail());
@@ -266,7 +319,7 @@ example : ∀ x {args}, HaleWasm.Heap.Spine.Streams artifactBytes {reader}.frame
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkFrame `{root} `{src}.source `{src}.stream `{src}.f{caller} `{src}.Request.r{caller}
     `{src}.f{reference} `{src}.f{member} `{src}.Request.r{member} {} `{src}.f{producer}
-    `{src}.f{expand} `{src}.f{join} `{run} `{read} {pass} {delivery} {selection} {invocation} {initialized}",
+    `{src}.f{expand} `{src}.f{join} `{run} `{read} {pass} {delivery} {first} {selection} {invocation} {initialized}",
     lean_list(&children),lean_list(symbol.as_bytes()),lean_list(copier.as_bytes()),lean_list(&words),lean_list(&remaining)).unwrap();
     Ok(())
 }

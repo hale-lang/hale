@@ -2261,7 +2261,7 @@ impl Lowered {
     }
 
     /// The `Claim` and `Cert` the package states.
-    fn lean(&self) -> (String, String) {
+    fn lean(&self, closure_cert: impl FnOnce(&[usize]) -> String) -> (String, String) {
         let cmp_text = |c: &CountCmpIr| match c {
             CountCmpIr::Eq => ".eq",
             CountCmpIr::Le => ".le",
@@ -2270,11 +2270,11 @@ impl Lowered {
         match self {
             Lowered::ForbidReaches { s, d, via, avoid, during, closure, .. } => (
                 format!(".forbidReaches {} {} ⟨{}, {}⟩ {} {}", s, d, via.0, via.1, lean_list(avoid), opt(*during)),
-                format!(".closure {}", lean_list(closure)),
+                closure_cert(closure),
             ),
             Lowered::ForbidReachesEffects { s, atoms, via, avoid, during, closure, .. } => (
                 format!(".forbidReachesEffects {} {} ⟨{}, {}⟩ {} {}", s, lean_list(atoms), via.0, via.1, lean_list(avoid), opt(*during)),
-                format!(".closure {}", lean_list(closure)),
+                closure_cert(closure),
             ),
             Lowered::OnlyEdges { s, d, grants, .. } => {
                 let mut ts: Vec<Option<usize>> = grants.iter().map(|(_, t)| *t).collect();
@@ -2290,7 +2290,16 @@ impl Lowered {
             Lowered::NoSilentLossGroup { g, .. } => (format!(".noSilentLossGroup {}", g), ".none".to_string()),
             Lowered::RequireSealed { g, .. } => (format!(".requireSealed {}", g), ".none".to_string()),
             Lowered::RequireListens { g, class, .. } => (format!(".requireListens {} .{}", g, class.as_str()), ".none".to_string()),
-            Lowered::ForbidBuilds { g, ty, fields, closure, .. } => (format!(".forbidBuilds {} {} {}", g, ty, lean_list(fields)), format!(".closure {}", lean_list(closure))),
+            Lowered::ForbidBuilds {
+                g,
+                ty,
+                fields,
+                closure,
+                ..
+            } => (
+                format!(".forbidBuilds {} {} {}", g, ty, lean_list(fields)),
+                closure_cert(closure),
+            ),
             Lowered::ForbidFlows { ty, field, g, mods, sum, left, up, down, .. } => {
                 let mods: Vec<String> = mods.iter().map(|m| lean_list(&m.iter().map(|x| lean_string(x)).collect::<Vec<_>>())).collect();
                 let sum: Vec<String> = sum.iter().map(|(f, i)| format!("({}, {})", f, i)).collect();
@@ -2311,7 +2320,15 @@ impl Lowered {
                 let rendered: Vec<String> = table.iter().map(|(v, w)| format!("({}, {})", v, w)).collect();
                 (format!(".bound {} {} {}", g, lean_list(atoms), limit), format!(".fold {}", lean_list(&rendered)))
             }
-            Lowered::Causes { root, allowed, closure, .. } => (format!(".causes {} {}", root, lean_list(allowed)), format!(".closure {}", lean_list(closure))),
+            Lowered::Causes {
+                root,
+                allowed,
+                closure,
+                ..
+            } => (
+                format!(".causes {} {}", root, lean_list(allowed)),
+                closure_cert(closure),
+            ),
             Lowered::Depends { l, declared, reached, .. } => (format!(".depends {} {}", l, lean_list(declared)), format!(".loci {}", lean_list(reached))),
         }
     }
@@ -3359,6 +3376,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut sampling = Vec::new();
     let mut sample_bounds = replay::sampling::capacity::Index::default();
     let mut theorems: Vec<Theorem> = Vec::new();
+    let mut cert_members = String::new();
     let mut not_emitted: Vec<NotEmitted> = Vec::new();
     let mut diagnostics = BTreeMap::new();
     let mut structural_definitions = String::new();
@@ -3681,7 +3699,21 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     });
                     continue;
                 }
-                let (claim, mut cert) = lowered.lean();
+                let slice = std::mem::replace(lowered.slice_mut(), Slice::Whole);
+                let (claim, cert) = lowered.lean(|ids| {
+                    if matches!(slice, Slice::Expanded(_)) {
+                        // The last-step proof reads the edges and effect labels directly.
+                        return ".none".into();
+                    }
+                    // One closure may exceed Lean's list elaboration depth even
+                    // when the edge checks themselves are already split.
+                    if ids.len() <= CHUNK {
+                        return format!(".closure {}", lean_list(ids));
+                    }
+                    let name = format!("closureFns_{}", row.ordinal);
+                    let members = group_members(&mut cert_members, &name, "Fn", ids);
+                    format!(".closure ({members})")
+                });
                 match &lowered {
                     Lowered::Depends { l, declared, .. } => {
                         incoming.insert(row.ordinal, delivery::Incoming { locus: *l, declared: declared.clone() });
@@ -3709,11 +3741,6 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     }
                     _ => None,
                 };
-                let slice = std::mem::replace(lowered.slice_mut(), Slice::Whole);
-                if matches!(slice, Slice::Expanded(_)) {
-                    // The last-step proof reads the edges and effect labels directly.
-                    cert = ".none".into();
-                }
                 theorems.push(Theorem {
                     ordinal: row.ordinal,
                     name: row.name.clone(),
@@ -4148,6 +4175,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     // Claims.lean, Certs.lean, Proofs.lean: one definition per certified row.
     let mut c = String::from("-- Generated by `hale verify --lean`: the certified law rows as claims, in law\n-- ordinal order. A row the judgment did not certify, or the projection does\n-- not carry, is named in MANIFEST.json and has no claim here.\nimport HaleCore\nopen HaleCore\n\n");
     let mut k = String::from("-- Generated by `hale verify --lean`: the compiler's certificate for each claim.\nimport HaleCore\nopen HaleCore\n\n");
+    k.push_str(&cert_members);
     let mut pr = String::from("-- Generated by `hale verify --lean`: each claim, proved from its certificate by\n-- HaleCore.check_sound; the kernel evaluates `check` on the stated rows.\nimport HaleCore\nimport Model\nimport Claims\nimport Certs\n");
     let has_terms = theorems.iter().any(|t| matches!(t.proof, Proof::Terms { .. }));
     let adapters = !model.analyses.proof_bodies.adapters.is_empty();
