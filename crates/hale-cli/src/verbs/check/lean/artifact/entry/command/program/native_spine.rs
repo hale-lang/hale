@@ -49,6 +49,11 @@ const ALLOCS: [&str; 2] = ["lotus_arena_alloc", "lotus_arena_alloc_reusable"];
 const CREATE: &str = "lotus_arena_create_subregion";
 const SET: &str = "lotus_set_caller_arena";
 const RELEASE: &str = "lotus_arena_destroy";
+/// The most words a worker takes after its input: the argument registers
+/// after the arena and the wrapper (X2 to X5, or RDX, RCX, R8 and R9),
+/// as `HaleNative.Spine.readPlan` reads them (`extra.length ≤ 4`). A
+/// worker with more stays model-only.
+const WORDS: usize = 4;
 /// The most code a worker or its copier may have.
 const CODE: u64 = 16 * 1024;
 
@@ -254,6 +259,7 @@ pub(in super::super::super) fn emit(
                     // with its initial words. Its input is the member's.
                     if let Some(m) = spine::machine(program, *i).filter(|m| {
                         program.functions[m.worker].inputs.first() == Some(&Sort::Data(k))
+                            && m.initial.len() + m.forwarded <= WORDS
                     }) {
                         plans.push((position, id, i, Plan::Machine(m)));
                     }

@@ -371,3 +371,64 @@ fn an_unrelated_native_worker_with_words_is_held_to_its_reference() {
     };
     refused(&dir, &mutated(&dir, "worker", phase, "app_phase"));
 }
+
+/// roster.hl with its worker and its reference each carrying `extra` more
+/// words, each one larger in every recursive call and added to each leader
+/// written. A word passed on unchanged would be a constant the compiler
+/// propagates into the worker, which then takes fewer words than the source.
+fn roster_with(extra: usize) -> String {
+    let source = fs::read_to_string(repo().join("tests/lean/verification/roster.hl")).unwrap();
+    let params: String = (0..extra).map(|j| format!(", w{j}: Int")).collect();
+    let pass: String = (0..extra).map(|j| format!(", w{j} + 1")).collect();
+    let sum: String = (0..extra).map(|j| format!(" + w{j}")).collect();
+    let initial: String = (0..extra).map(|j| format!(", {}", j + 1)).collect();
+    let mut edited = source.clone();
+    for (from, to) in [
+        ("fn assemble(xs: People, seat: Int, leader: Int)".to_owned(), format!("fn assemble(xs: People, seat: Int, leader: Int{params})")),
+        ("Team::Leader(leader, assemble(tail, 4, 0))".to_owned(), format!("Team::Leader(leader{sum}, assemble(tail, 4, 0{pass}))")),
+        ("assemble(tail, 8, id)".to_owned(), format!("assemble(tail, 8, id{pass})")),
+        ("assemble(tail, 12, leader)".to_owned(), format!("assemble(tail, 12, leader{pass})")),
+        ("fn select(xs: People, seat: Int, first: Int)".to_owned(), format!("fn select(xs: People, seat: Int, first: Int{params})")),
+        ("Team::Leader(first, select(tail, 4, 0))".to_owned(), format!("Team::Leader(first{sum}, select(tail, 4, 0{pass}))")),
+        ("select(tail, 12, first)".to_owned(), format!("select(tail, 12, first{pass})")),
+        ("select(tail, 8, id)".to_owned(), format!("select(tail, 8, id{pass})")),
+        ("return assemble(xs, 4, 0);".to_owned(), format!("return assemble(xs, 4, 0{initial});")),
+        ("return select(xs, 4, 0);".to_owned(), format!("return select(xs, 4, 0{initial});")),
+    ] {
+        assert_eq!(edited.matches(&from).count(), 1, "{from}");
+        edited = edited.replace(&from, &to);
+    }
+    edited
+}
+
+/// The reader reads four words after the input, in the argument registers
+/// after the arena and the wrapper. A worker with four links; with five the
+/// claim stays model-only, and no proof of the worker is written.
+#[test]
+fn a_native_worker_links_with_four_words_and_stays_model_only_with_five() {
+    if lake().is_none() {
+        return;
+    }
+    for (extra, linked) in [(2, true), (3, false)] {
+        let dir = scratch(&format!("native-spine-words-{}", 2 + extra));
+        fs::write(dir.join("main.hl"), roster_with(extra)).unwrap();
+        let mut build = vec!["build", "main.hl", "--lean-derive", "-o", "app"];
+        build.extend(tuning(true));
+        let (code, out, err) = run(&build, &dir);
+        assert_eq!(code, 0, "{out} {err}");
+        let (code, out, err) = verify_with(&dir, "app", "pkg");
+        if linked {
+            assert_eq!(code, 0, "{out} {err}");
+            let m = manifest(&dir);
+            assert_eq!(m["artifact"]["coverage"]["model_only_ordinals"], serde_json::json!([]));
+            assert_eq!(m["artifact"]["bindings"][0]["observation"], "initialized-recursive-image");
+            assert_eq!(m["artifact"]["entries"][0]["arity"], 5);
+        } else {
+            // The closed command in `main` may still link; the claim does not.
+            assert_eq!(code, 0, "{out} {err}");
+            let m = manifest(&dir);
+            assert_eq!(m["artifact"]["coverage"]["model_only_ordinals"], serde_json::json!([0]));
+            assert!(m["artifact"]["bindings"].as_array().unwrap().iter().all(|b| b["ordinal"] != 0), "{m}");
+        }
+    }
+}
