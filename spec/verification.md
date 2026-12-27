@@ -8624,7 +8624,8 @@ allocators (`lotus_arena_alloc`, `lotus_arena_alloc_reusable`),
   second mask, so the finite table above applies.
 * The rows covered are the table case: one node over the child's
   result. A row that builds several nodes, a closed suffix or a routed
-  word expression keeps the member model-only on these targets.
+  word expression keeps the member model-only on these targets, and so
+  does one that takes a remainder, which a map's plan does not name.
 * The entry row adds `worker` and `copier` (symbol, address, file
   offset and window length) and `runtime` (each routine's symbol and
   address). The assumptions are a linked native file, faithful private

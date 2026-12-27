@@ -481,8 +481,9 @@ fn unbound(dir: &Path, code: i32, out: &str, err: &str) {
 /// as on main, with no proof of the worker written: one whose added words
 /// every call passes on unchanged (the compiler folds them into the
 /// worker), literal_run.hl's `scan`, whose step inserts a bit into a
-/// shifted word, and framed_sums.hl with its sums taken modulo 65519, a
-/// modulus no checked fact covers.
+/// shifted word, framed_sums.hl with its sums taken modulo 65519, a
+/// modulus no checked fact covers, and score_adjustment.hl's map taking
+/// a remainder by 7, which no map plan names.
 #[test]
 fn native_workers_the_reading_does_not_cover_stay_model_only() {
     if lake().is_none() {
@@ -511,6 +512,18 @@ fn native_workers_the_reading_does_not_cover_stay_model_only() {
     let source = fs::read_to_string(repo().join("tests/lean/verification/framed_sums.hl")).unwrap();
     assert_eq!(source.matches("% 65521").count(), 2);
     fs::write(dir.join("main.hl"), source.replace("% 65521", "% 65519")).unwrap();
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = verify_with(&dir, "app", "pkg");
+    unbound(&dir, code, &out, &err);
+
+    let dir = scratch("native-spine-map-remainder");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/score_adjustment.hl")).unwrap();
+    let edited = source
+        .replace("(x & 255) + 7", "(x & 255) % 7")
+        .replace("7 + (x & 255)", "(x & 255) % 7");
+    assert_eq!(edited.matches("% 7").count(), 2);
+    fs::write(dir.join("main.hl"), edited).unwrap();
     let (code, out, err) = run(&build, &dir);
     assert_eq!(code, 0, "{out} {err}");
     let (code, out, err) = verify_with(&dir, "app", "pkg");

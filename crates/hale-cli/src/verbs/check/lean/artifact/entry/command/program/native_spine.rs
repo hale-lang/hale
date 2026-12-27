@@ -44,45 +44,55 @@ fn mentions(v: &Value, slot: usize) -> bool {
     }
 }
 
-/// Whether each signed remainder the worker takes, in its steps or in a
-/// helper they call, is by a modulus whose native form has a checked fact
-/// in `NativeArith.lean`: 65521 (`adler`) or 31 (`header31`). The compiler
-/// writes a remainder by a constant as a high multiply, shifts and a
-/// multiply back. A worker with another modulus keeps its claim
-/// model-only, and no proof of it is written.
+/// Whether each signed remainder `v` takes, or a helper it calls, is by
+/// one of `moduli`. The compiler writes a remainder by a constant as a
+/// high multiply, shifts and a multiply back, and a proof of one needs a
+/// fact about that form.
+fn remainders_by(p: &Program, v: &Value, moduli: &[i64], seen: &mut BTreeSet<usize>) -> bool {
+    match v {
+        Value::Slot(_) | Value::Lit(_) => true,
+        Value::Binary(op, a, b) => {
+            (*op != Op::Rem || matches!(**b, Value::Lit(k) if moduli.contains(&k)))
+                && remainders_by(p, a, moduli, seen)
+                && remainders_by(p, b, moduli, seen)
+        }
+        Value::Branch(_, test, a, b) => {
+            test.iter().all(|t| remainders_by(p, t, moduli, seen))
+                && remainders_by(p, a, moduli, seen)
+                && remainders_by(p, b, moduli, seen)
+        }
+        Value::Construct(_, _, xs) => xs.iter().all(|x| remainders_by(p, x, moduli, seen)),
+        Value::Apply(f, xs) => {
+            xs.iter().all(|x| remainders_by(p, x, moduli, seen))
+                && (!seen.insert(*f)
+                    || match &p.functions[*f].equations {
+                        Ok(Equations::Return(v)) => remainders_by(p, v, moduli, seen),
+                        Ok(Equations::Cases(vs)) => vs.iter().all(|v| remainders_by(p, v, moduli, seen)),
+                        Err(_) => true,
+                    })
+        }
+    }
+}
+
+/// The moduli whose native forms have checked facts in `NativeArith.lean`:
+/// 65521 (`adler`) and 31 (`header31`). A worker with words that takes a
+/// remainder by another keeps its claim model-only, and no proof of it is
+/// written.
+const MODULI: &[i64] = &[65521, 31];
+
 fn remainders(p: &Program, m: &Machine) -> bool {
-    fn value(p: &Program, v: &Value, seen: &mut BTreeSet<usize>) -> bool {
-        match v {
-            Value::Slot(_) | Value::Lit(_) => true,
-            Value::Binary(op, a, b) => {
-                (*op != Op::Rem || matches!(**b, Value::Lit(65521 | 31)))
-                    && value(p, a, seen)
-                    && value(p, b, seen)
-            }
-            Value::Branch(_, test, a, b) => {
-                test.iter().all(|t| value(p, t, seen)) && value(p, a, seen) && value(p, b, seen)
-            }
-            Value::Construct(_, _, xs) => xs.iter().all(|x| value(p, x, seen)),
-            Value::Apply(f, xs) => {
-                xs.iter().all(|x| value(p, x, seen)) && (!seen.insert(*f) || function(p, *f, seen))
-            }
-        }
-    }
-    fn function(p: &Program, f: usize, seen: &mut BTreeSet<usize>) -> bool {
-        match &p.functions[f].equations {
-            Ok(Equations::Return(v)) => value(p, v, seen),
-            Ok(Equations::Cases(vs)) => vs.iter().all(|v| value(p, v, seen)),
-            Err(_) => true,
-        }
-    }
     fn step(p: &Program, s: &Step, seen: &mut BTreeSet<usize>) -> bool {
         match s {
             Step::Test(_, operands, yes, no) => {
-                operands.iter().all(|x| value(p, x, seen)) && step(p, yes, seen) && step(p, no, seen)
+                operands.iter().all(|x| remainders_by(p, x, MODULI, seen))
+                    && step(p, yes, seen)
+                    && step(p, no, seen)
             }
             Step::Return { call, output } => {
-                call.iter().flatten().all(|x| value(p, x, seen))
-                    && output.iter().all(|(_, fs)| fs.iter().flatten().all(|x| value(p, x, seen)))
+                call.iter().flatten().all(|x| remainders_by(p, x, MODULI, seen))
+                    && output
+                        .iter()
+                        .all(|(_, fs)| fs.iter().flatten().all(|x| remainders_by(p, x, MODULI, seen)))
             }
         }
     }
@@ -293,9 +303,20 @@ fn worker(label: &str, out: &mut String, p: &Program, k: usize, i: usize, rows: 
 
 /// The rows this reading covers: one node over the child's result, with
 /// its words as expressions of the input's words.
-fn covered(rows: &[Row]) -> bool {
-    rows.iter()
-        .all(|r| r.following.is_empty() && r.suffix.is_none() && r.routed.is_none())
+fn covered(p: &Program, rows: &[Row]) -> bool {
+    // A map's plan names no high product (`Plan.eval`), so a row that
+    // takes a remainder stays model-only.
+    let mut seen = BTreeSet::new();
+    rows.iter().all(|r| {
+        r.following.is_empty()
+            && r.suffix.is_none()
+            && r.routed.is_none()
+            && r.fields
+                .iter()
+                .chain(r.window.iter().flat_map(|(_, fs)| fs.iter()))
+                .flatten()
+                .all(|v| remainders_by(p, v, &[], &mut seen))
+    })
 }
 
 /// A function's window in the linked file, as Lean: its address and the
@@ -371,7 +392,7 @@ pub(in super::super::super) fn emit(
         // Only a complete group binds, as on Wasm32.
         let mut plans = Vec::new();
         for (position, (id, i, _)) in proof.entries.iter().enumerate() {
-            let rows = spine::rows(program, *i).filter(|rows| covered(rows));
+            let rows = spine::rows(program, *i).filter(|rows| covered(program, rows));
             let arity = program.functions[*i].inputs.len();
             match rows {
                 Some(rows) if arity == 1 => plans.push((position, id, i, Plan::Map(rows))),
