@@ -1,7 +1,7 @@
 //! Bound the kernel's live reduction state for large edge slices. The
 //! chunk theorems use the very lists emitted by `chunked`. Their conjunction
-//! must prove the original `sliceOk` proposition at the execution lift.
-use super::{lean_list, opt, RunsOperands, CHUNK};
+//! must establish the original `check` or `sliceOk` proposition.
+use super::{lean_list, opt, Destination, RunsOperands, CHUNK};
 use std::fmt::Write;
 
 const BLOCK: usize = 64;
@@ -59,6 +59,67 @@ fn all(out: &mut String, table: &str, len: usize, name: &str, predicate: &str) -
     proof
 }
 
+fn helpers(out: &mut String) {
+    out.push_str(
+        include_str!("../../../../../../lean/Verification/Slice.lean")
+            .strip_prefix("import HaleCore\n")
+            .unwrap(),
+    );
+}
+
+/// Check a reachability certificate over the slice itself. Unlike the later
+/// lift to the full graph, this also runs for packages without a derivation.
+pub(super) fn certificate(
+    out: &mut String,
+    first: bool,
+    n: u32,
+    ro: &RunsOperands,
+    edges: usize,
+) -> String {
+    if first {
+        helpers(out);
+        out.push_str(
+            include_str!("../../../../../../lean/Verification/Closure.lean")
+                .strip_prefix("import HaleCore\n")
+                .unwrap(),
+        );
+    }
+    let avoid = lean_list(&ro.avoid);
+    let during = opt(ro.during);
+    let src = ro.s;
+    let via = format!("⟨{}, {}⟩", ro.via.0, ro.via.1);
+    writeln!(
+        out,
+        "
+namespace Closure_{n}
+set_option Elab.async false
+private def roots := model_{n}.reachRoots {src} {during} {avoid}
+private def members : List Fn := match cert_{n} with | .closure S => S | _ => []"
+    )
+    .unwrap();
+    let included = all(
+        out,
+        &format!("edges_{n}"),
+        edges,
+        "included",
+        &format!("HaleClosure.included {via} {avoid} roots members"),
+    );
+    let (lemma, dest) = match &ro.d {
+        Destination::Group(d) => ("group", d.to_string()),
+        Destination::Effects { atoms, .. } => ("effects", lean_list(atoms)),
+    };
+    writeln!(
+        out,
+        "private theorem ok : check claim_{n} model_{n} cert_{n} = true :=
+  HaleClosure.{lemma} model_{n} {src} {dest} {via} {avoid} {during} members
+    (HaleClosure.closed model_{n} {via} {avoid} roots members {included})
+    (by decide +kernel)
+end Closure_{n}"
+    )
+    .unwrap();
+    format!("Closure_{n}.ok")
+}
+
 pub(super) fn emit(
     out: &mut String,
     loaded: &mut bool,
@@ -68,11 +129,7 @@ pub(super) fn emit(
     full: usize,
 ) -> String {
     if !*loaded {
-        out.push_str(
-            include_str!("../../../../../../lean/Verification/Slice.lean")
-                .strip_prefix("import HaleCore\n")
-                .unwrap(),
-        );
+        helpers(out);
         *loaded = true;
     }
     let avoid = lean_list(&ro.avoid);

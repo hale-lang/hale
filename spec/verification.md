@@ -7961,6 +7961,20 @@ sender can finish while the message remains pending. This lift applies
 only to a property of the frame itself. It gives no guarantee about
 the current receiver state, delivery time or acknowledgement.
 
+A `forbid reaches` certificate for a group or effects destination can
+itself be large before the execution lift. When the slice exceeds 256
+edges, `Proofs.lean` checks its closure in blocks of at most 64 edges.
+For each edge from a root or closure member, if the edge kind is
+selected and the destination is outside the avoidance set, that
+destination must be a **closure member**. Membership in the roots alone
+would be insufficient. `lean/Verification/Closure.lean` proves
+`closedFrom` from these decisions via `mem_stepTargets`, avoiding a
+fresh scan of the entire edge list at every vertex. The kernel still
+checks the destination exclusion or effect predicate and applies
+`check_sound` to the same claim, model and certificate. This check
+also applies without `--lean-derive`. Globally absent effects retain
+their separate proof from the label rows.
+
 For slices spanning more than one edge table chunk, the kernel checks
 each of the three `sliceOk` conditions in blocks of at most 64 edges.
 Each block has its own proof so that elaborating a whole table does
