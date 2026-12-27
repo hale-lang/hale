@@ -41,6 +41,9 @@ structure Row where
 inductive Plan where
   | done (tag : Nat) (fields : List (Option Term))
   | fork (test : Test) (yes no : Plan)
+  -- A worker with words goes on with the child and the words it passes,
+  -- and puts a row of its own over the child's result, or none.
+  | resume (args : List Term) (emit : Option (Nat × List (Option Term)))
   | expand (rows : List (Nat × List (Option Term)))
   | suffix (head tail : Row)
   | reject
@@ -53,7 +56,7 @@ def Plan.eval (xs : List W) : Plan → Option Row
     some ⟨tag,fs.map (Option.map (Term.eval 128 (fun _ => 8) (environment xs)))⟩
   | .fork c l r =>
     if c.holds 128 (fun _ => 8) (environment xs) then l.eval xs else r.eval xs
-  | .expand .. | .suffix .. | .reject => none
+  | .expand .. | .suffix .. | .resume .. | .reject => none
 
 inductive Mode where
   | worker | copy
@@ -100,12 +103,12 @@ private theorem limited_eval {k : Nat} (x : W) (xs : List W) {t : Term} (h : lim
 def Plan.limitedTo (k : Nat) : Plan → Bool
   | .done _ fs => fs.all fun f => f.all (limited k)
   | .fork t y n => limited k t.a && limited k t.b && y.limitedTo k && n.limitedTo k
-  | .expand .. | .suffix .. | .reject => false
+  | .expand .. | .suffix .. | .resume .. | .reject => false
 
 private theorem factor {k : Nat} (x : W) (xs : List W) {p : Plan} (h : p.limitedTo k) :
     p.eval (x::xs) = p.eval [x &&& BitVec.ofNat 64 k] := by
   induction p with
-  | reject | expand | suffix => contradiction
+  | reject | expand | suffix | resume => contradiction
   | fork t y n ih jh =>
     simp only [Plan.limitedTo,Bool.and_eq_true] at h
     simp only [Plan.eval,Test.holds,limited_eval x xs h.1.1.1,limited_eval x xs h.1.1.2,ih h.1.2,jh h.2]
@@ -188,6 +191,8 @@ structure Entry where
   roles : Roles
   input : Layout
   output : Layout
+  -- How many of the worker's words come before its control word.
+  forwarded : Nat := 0
   deriving DecidableEq, Repr
 
 private inductive Cell where
@@ -203,6 +208,8 @@ private structure Frame where
   writes : List ((Nat × Nat) × Cell) := []
   scopes : List (Nat × Bool) := []
   child : Bool := false
+  -- The words this worker passes to its call on the child.
+  arguments : List Term := []
   result : Option Plan := none
 
 private def Frame.live (s : Frame) : Bool := !s.scopes.isEmpty
@@ -339,6 +346,7 @@ private def finish (layout : Layout) (s : Frame) (v : Cell) : Option Plan := do
   let r ← inspect layout s v
   match r.link with
   | some x@(.block ..) =>
+    guard s.arguments.isEmpty
     if s.child then return .expand (← expand layout s.writes.length s r)
     let t ← inspect layout s x
     guard (t.link.isNone && r.wrapper != t.wrapper && r.wrapper != t.payload &&
@@ -349,7 +357,8 @@ private def finish (layout : Layout) (s : Frame) (v : Cell) : Option Plan := do
   | none => guard (!s.child)
   | _ => none
   guard (s.writes.length == 2+r.fields.length)
-  return .done r.tag r.fields
+  if s.arguments.isEmpty then return .done r.tag r.fields
+  return .resume s.arguments (some (r.tag,r.fields))
 
 private structure Code where
   self : Int
@@ -360,12 +369,14 @@ private structure Code where
 private def call (c : Code) (s : Frame) (f : Int) (all : List Term) :
     Option (Option Cell × Frame) := do
   if f == c.self && !s.child && s.result.isNone then
-    -- The worker on the child, in the same arena, with the same words.
+    -- The worker on the child, in the same arena: the copier with the
+    -- child first, a worker with the arena first and then its words,
+    -- each in the order of the call.
     let args := all.take s.args.length
-    let a::x::_ := args | none
+    let a::x::rest := args | none
     let some .arena := s.get (match c.copy with | some _ => a | none => x) | none
     let some .child := s.get (match c.copy with | some _ => x | none => a) | none
-    return (some .result,{s with child := true})
+    return (some .result,{s with child := true, arguments := ← rest.mapM (scalar s)})
   if let some role := c.roles.lookup f then
     let args := all.take role.arity
     let vs ← args.mapM s.get
@@ -398,6 +409,9 @@ private def call (c : Code) (s : Frame) (f : Int) (all : List Term) :
     let .copied := v | none
     let [.result j,_] := args | none
     return (some .copied,{s with sites := s.sites.set j none})
+  if let .result := v then
+    guard (s.child && !s.arguments.isEmpty && s.writes.isEmpty)
+    return (some .copied,{s with result := some (.resume s.arguments none)})
   let row ← finish c.output s v
   return (some .copied,{s with result := some row})
 
@@ -453,11 +467,13 @@ def Entry.tree (e : Entry) (base : Nat) (code : List Nat) : Tree :=
 
 /-- The plan of the worker (or of the copier) on an input node with
     `tag`: what it writes for that node, as words of the node's fields. -/
-def readPlan (e : Entry) (mode : Mode) (tag : Nat) : Option Plan := do
+def readPlan (e : Entry) (mode : Mode) (tag : Nat) (extra : List Term := []) : Option Plan := do
   guard (e.worker != e.copier &&
     (e.roles.lookup (e.worker : Int)).isNone && (e.roles.lookup (e.copier : Int)).isNone)
+  guard (extra.length ≤ 4)
   let (base,code,layout,copy,args) := match mode with
-    | .worker => (e.worker,e.code,e.input,some (e.copier : Int),[Cell.arena,.wrapper])
+    | .worker => (e.worker,e.code,e.input,some (e.copier : Int),
+        [Cell.arena,.wrapper] ++ extra.map Cell.scalar)
     | .copy => (e.copier,e.copyCode,e.output,none,[Cell.wrapper,.arena])
   let args := e.params.zip args
   let fields ← layout[tag]?
@@ -511,5 +527,62 @@ inductive Runs (e : Entry) : Mode → Image → Image → Prop where
       plan e .worker tag = .suffix head tail →
       Runs e .copy (head.image (tail.image (.word 0))) v →
       Runs e .worker (.node tag []) v
+
+/-! A worker with words, as `HaleWasm.Heap.Spine.Processes` reads one
+for Wasm32: at each node it either stops with a row, or goes on with the
+child and the words it passes, under a row of its own or none. -/
+
+-- Specialize only a known control word. Every remaining register and
+-- input word is arbitrary, including all words carried to the next call.
+def stage (e : Entry) (tag : Nat) (phase : W) (arity : Nat) : Plan :=
+  let regs := (List.range arity).map fun j => Term.arg (j+1)
+  let args := regs.take e.forwarded ++ [.lit phase.toNat] ++ regs.drop e.forwarded
+  (readPlan e .worker tag args).getD .reject
+
+inductive Action where
+  | stop (r : Row)
+  | resume (args : List W) (emit : Option Row)
+  deriving DecidableEq, Repr
+
+def act (xs : List W) : Plan → Option Action
+  | .fork t y n =>
+    if t.holds 128 (fun _ => 8) (environment xs) then act xs y else act xs n
+  | .resume args emit =>
+    let eval := Term.eval 128 (fun _ => 8) (environment xs)
+    some (.resume (args.map eval) (emit.map fun (j,fs) => ⟨j,fs.map (Option.map eval)⟩))
+  | p => (p.eval xs).map Action.stop
+
+-- With no fixed argument, all forwarded words stay symbolic. The
+-- constructor field occupies variable zero even for the terminal tag.
+def forwardedStage (e : Entry) (tag : Nat) : Plan :=
+  let regs := (List.range e.forwarded).map fun j => Term.arg (j+1)
+  (readPlan e .worker tag regs).getD .reject
+
+-- The phase follows the leading forwarded words. Variable zero is the
+-- constructor's first word (zero when absent), followed by registers.
+def advance (e : Entry) (r : Row) (args : List W) : Option Action := do
+  guard (r.fields.isEmpty || (r.fields.length ≤ 2 && r.fields.head?.join.isSome &&
+    (r.fields.length == 1 || r.fields[1]? == some none)))
+  if args.length == e.forwarded then
+    act ((r.words.headD 0)::args) (forwardedStage e r.tag)
+  else
+    let phase ← args[e.forwarded]?
+    let regs := args.take e.forwarded ++ args.drop (e.forwarded+1)
+    act ((r.words.headD 0)::regs) (stage e r.tag phase regs.length)
+
+inductive Processes (e : Entry) : List W → Image → Image → Prop where
+  | stop {args r s x v} :
+    Fits e .worker r → advance e r args = some (.stop s) → s.fields.all Option.isSome →
+    Runs e .copy (s.image (.word 0)) v →
+    Processes e args (r.image x) v
+  | skip {args r more x y v} :
+    Fits e .worker r → advance e r args = some (.resume more none) → r.fields.contains none →
+    Processes e more x y → Runs e .copy y v →
+    Processes e args (r.image x) v
+  | emit {args r more s x y v} :
+    Fits e .worker r → advance e r args = some (.resume more (some s)) →
+    r.fields.contains none → s.fields.contains none →
+    Processes e more x y → Runs e .copy (s.image y) v →
+    Processes e args (r.image x) v
 
 end HaleNative.Spine
