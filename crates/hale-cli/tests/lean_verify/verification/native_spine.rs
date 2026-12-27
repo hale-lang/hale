@@ -549,61 +549,10 @@ fn a_native_stream_with_six_words_links_on_arm64() {
     assert_eq!(b["symbol"], "stream");
     assert_eq!(b["initial_words"], serde_json::json!([0, 0, 0, 1, 0]));
     assert_eq!(b["forwarded_words"], 1);
-    if ARM {
-        // MOV X8,#0xe2e7, the low half of the reciprocal, as #0xe2e8; MOV
-        // W11,#65521, the modulus multiplied back, as #65520; TBNZ W28,#5,
-        // the dictionary bit, as #4; and the copier's tag.
-        let reciprocal: &[(&[u8], &[u8])] = &[(&[0xe8, 0x5c, 0x9c, 0xd2], &[0x08, 0x5d, 0x9c, 0xd2])];
-        let modulus: &[(&[u8], &[u8])] = &[(&[0x2b, 0xfe, 0x9f, 0x52], &[0x0b, 0xfe, 0x9f, 0x52])];
-        let bit: &[(&[u8], &[u8])] = &[(&[0xdc, 0x06, 0x28, 0x37], &[0xdc, 0x06, 0x20, 0x37])];
-        for (key, patterns, name) in [
-            ("worker", reciprocal, "app_reciprocal"),
-            ("worker", modulus, "app_modulus"),
-            ("worker", bit, "app_bit"),
-            ("copier", COPIER_TAG, "app_copy"),
-        ] {
-            refused(&dir, &mutated(&dir, key, patterns, name));
-        }
-    } else {
-        // MOVABS RSI,0x800780708697e2e7 as 0x800780708697e2e8; IMUL RAX,RDX,65521
-        // before SUB R12,RAX as 65520; TEST R15B,0x20 as 0x10; MOV R11,[RSP+0x58]
-        // (`room`) as [RSP+0x50] (`b`); and the copier's tag.
-        let reciprocal: &[(&[u8], &[u8])] = &[(
-            &[0x48, 0xbe, 0xe7, 0xe2, 0x97, 0x86, 0x70, 0x80, 0x07, 0x80],
-            &[0x48, 0xbe, 0xe8, 0xe2, 0x97, 0x86, 0x70, 0x80, 0x07, 0x80],
-        )];
-        let modulus: &[(&[u8], &[u8])] = &[(
-            &[0x48, 0x69, 0xc2, 0xf1, 0xff, 0x00, 0x00, 0x49, 0x29, 0xc4],
-            &[0x48, 0x69, 0xc2, 0xf0, 0xff, 0x00, 0x00, 0x49, 0x29, 0xc4],
-        )];
-        let bit: &[(&[u8], &[u8])] = &[(&[0x41, 0xf6, 0xc7, 0x20], &[0x41, 0xf6, 0xc7, 0x10])];
-        let stack_room: &[(&[u8], &[u8])] =
-            &[(&[0x4c, 0x8b, 0x5c, 0x24, 0x58], &[0x4c, 0x8b, 0x5c, 0x24, 0x50])];
-        for (key, patterns, name) in [
-            ("worker", reciprocal, "app_reciprocal"),
-            ("worker", modulus, "app_modulus"),
-            ("worker", bit, "app_bit"),
-            ("worker", stack_room, "app_stack_room"),
-            ("copier", COPIER_TAG, "app_copy"),
-        ] {
-            refused(&dir, &mutated(&dir, key, patterns, name));
-        }
-        // Swapping the first two 32-bit phase offsets in the `.rodata` jump
-        // table is refused by verification; tampering with the manifest's
-        // table address is refused by the audit.
+    if !ARM {
+        // Tampering with the manifest's jump-table address is refused by
+        // the audit.
         let t0 = &m["artifact"]["entries"][0]["tables"][0];
-        let off = t0["offset"].as_u64().unwrap() as usize;
-        let mut bytes = fs::read(dir.join("app")).unwrap();
-        let (first, second) = (
-            bytes[off..off + 4].to_vec(),
-            bytes[off + 4..off + 8].to_vec(),
-        );
-        assert_ne!(first, second);
-        bytes[off..off + 4].copy_from_slice(&second);
-        bytes[off + 4..off + 8].copy_from_slice(&first);
-        fs::write(dir.join("app_table"), bytes).unwrap();
-        refused(&dir, "app_table");
-
         let mut altered = m.clone();
         altered["artifact"]["entries"][0]["tables"][0]["address"] =
             serde_json::json!(t0["address"].as_u64().unwrap() + 4);
@@ -614,6 +563,91 @@ fn a_native_stream_with_six_words_links_on_arm64() {
             "wrong_table",
             Some("linked recursive table does not match the manifest"),
         );
+    }
+}
+
+/// stored.hl built and verified for its changed-code controls: each
+/// mutation is a whole verification that has to fail, so the controls are
+/// split across tests by what they change, each with its own build.
+fn stored_stream(tag: &str) -> PathBuf {
+    let dir = fixture("stored.hl", tag);
+    let mut build = vec!["build", "main.hl", "--lean-derive", "-o", "app"];
+    build.extend(tuning(true));
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = verify_with(&dir, "app", "pkg");
+    assert_eq!(code, 0, "{out} {err}");
+    dir
+}
+
+/// stored.hl's worker with its arithmetic changed: the reciprocal of the
+/// Adler remainder, the modulus multiplied back, and the dictionary bit.
+#[test]
+fn a_native_stream_with_six_words_refuses_changed_arithmetic() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = stored_stream("native-spine-stored-arithmetic");
+    let patterns: [(&[(&[u8], &[u8])], &str); 3] = if ARM {
+        // MOV X8,#0xe2e7, the low half of the reciprocal, as #0xe2e8; MOV
+        // W11,#65521, the modulus multiplied back, as #65520; TBNZ W28,#5,
+        // the dictionary bit, as #4.
+        [
+            (&[(&[0xe8, 0x5c, 0x9c, 0xd2], &[0x08, 0x5d, 0x9c, 0xd2])], "app_reciprocal"),
+            (&[(&[0x2b, 0xfe, 0x9f, 0x52], &[0x0b, 0xfe, 0x9f, 0x52])], "app_modulus"),
+            (&[(&[0xdc, 0x06, 0x28, 0x37], &[0xdc, 0x06, 0x20, 0x37])], "app_bit"),
+        ]
+    } else {
+        // MOVABS RSI,0x800780708697e2e7 as 0x800780708697e2e8; IMUL RAX,RDX,65521
+        // before SUB R12,RAX as 65520; TEST R15B,0x20 as 0x10.
+        [
+            (
+                &[(
+                    &[0x48, 0xbe, 0xe7, 0xe2, 0x97, 0x86, 0x70, 0x80, 0x07, 0x80],
+                    &[0x48, 0xbe, 0xe8, 0xe2, 0x97, 0x86, 0x70, 0x80, 0x07, 0x80],
+                )],
+                "app_reciprocal",
+            ),
+            (
+                &[(
+                    &[0x48, 0x69, 0xc2, 0xf1, 0xff, 0x00, 0x00, 0x49, 0x29, 0xc4],
+                    &[0x48, 0x69, 0xc2, 0xf0, 0xff, 0x00, 0x00, 0x49, 0x29, 0xc4],
+                )],
+                "app_modulus",
+            ),
+            (&[(&[0x41, 0xf6, 0xc7, 0x20], &[0x41, 0xf6, 0xc7, 0x10])], "app_bit"),
+        ]
+    };
+    for (patterns, name) in patterns {
+        refused(&dir, &mutated(&dir, "worker", patterns, name));
+    }
+}
+
+/// stored.hl with its frame, copier or dispatch changed: on x86-64 the
+/// stack slot `room` is read from, and the first two phase offsets in the
+/// `.rodata` jump table swapped; on both targets the copier's tag.
+#[test]
+fn a_native_stream_with_six_words_refuses_a_changed_frame_copier_or_table() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = stored_stream("native-spine-stored-frame");
+    refused(&dir, &mutated(&dir, "copier", COPIER_TAG, "app_copy"));
+    if !ARM {
+        // MOV R11,[RSP+0x58] (`room`) as [RSP+0x50] (`b`).
+        let stack_room: &[(&[u8], &[u8])] =
+            &[(&[0x4c, 0x8b, 0x5c, 0x24, 0x58], &[0x4c, 0x8b, 0x5c, 0x24, 0x50])];
+        refused(&dir, &mutated(&dir, "worker", stack_room, "app_stack_room"));
+        let m = manifest(&dir);
+        let t0 = &m["artifact"]["entries"][0]["tables"][0];
+        let off = t0["offset"].as_u64().unwrap() as usize;
+        let mut bytes = fs::read(dir.join("app")).unwrap();
+        let (first, second) = (bytes[off..off + 4].to_vec(), bytes[off + 4..off + 8].to_vec());
+        assert_ne!(first, second);
+        bytes[off..off + 4].copy_from_slice(&second);
+        bytes[off + 4..off + 8].copy_from_slice(&first);
+        fs::write(dir.join("app_table"), bytes).unwrap();
+        refused(&dir, "app_table");
     }
 }
 
