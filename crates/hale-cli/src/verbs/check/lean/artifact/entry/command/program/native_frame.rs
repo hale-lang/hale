@@ -61,6 +61,99 @@ fn body(p: &Program, f: usize) -> Option<&Value> {
     }
 }
 
+/// Every term of a function's equations.
+fn bodies(p: &Program, f: usize) -> Vec<&Value> {
+    match &p.functions[f].equations {
+        Ok(Equations::Return(v)) => vec![v],
+        Ok(Equations::Cases(arms)) => arms.iter().collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The functions on a cycle of calls: the compiler cannot inline one of
+/// them away. A function that is not on one may be inlined into a
+/// caller, with its branches and arithmetic, which this reading refuses.
+fn recursive(p: &Program) -> BTreeSet<usize> {
+    let callees = (0..p.functions.len())
+        .map(|f| {
+            let mut out = BTreeSet::new();
+            bodies(p, f).into_iter().for_each(|v| calls(v, &mut out));
+            out
+        })
+        .collect::<Vec<_>>();
+    (0..p.functions.len())
+        .filter(|&f| {
+            let mut seen = BTreeSet::new();
+            let mut open = callees[f].iter().copied().collect::<Vec<_>>();
+            while let Some(g) = open.pop() {
+                if g == f {
+                    return true;
+                }
+                if g < callees.len() && seen.insert(g) {
+                    open.extend(callees[g].iter().copied());
+                }
+            }
+            false
+        })
+        .collect()
+}
+
+/// The arguments of every call of `f` in `v`.
+fn sites<'a>(v: &'a Value, f: usize, out: &mut Vec<&'a [Value]>) {
+    match v {
+        Value::Apply(g, args) => {
+            if *g == f {
+                out.push(args);
+            }
+            args.iter().for_each(|a| sites(a, f, out));
+        }
+        Value::Construct(_, _, args) => args.iter().for_each(|a| sites(a, f, out)),
+        Value::Binary(_, a, b) => {
+            sites(a, f, out);
+            sites(b, f, out);
+        }
+        Value::Branch(_, test, a, b) => {
+            test.iter().for_each(|t| sites(t, f, out));
+            sites(a, f, out);
+            sites(b, f, out);
+        }
+        _ => {}
+    }
+}
+
+/// Whether the compiler may have specialized `f` for a constant: a
+/// parameter that every known source call passes the same literal. Such
+/// a linked function computes the source function for that constant
+/// only. A call from a `main` that is no source command is not known
+/// here; a function specialized for one fails its check in Lean instead.
+fn specialized(p: &Program, f: usize) -> bool {
+    let mut found = Vec::new();
+    for g in 0..p.functions.len() {
+        bodies(p, g).into_iter().for_each(|v| sites(v, f, &mut found));
+    }
+    if let Some(c) = &p.command {
+        for (a, b) in &c.equalities {
+            sites(a, f, &mut found);
+            sites(b, f, &mut found);
+        }
+        sites(&c.printed, f, &mut found);
+    }
+    (0..p.functions[f].inputs.len()).any(|j| {
+        let mut literals = found.iter().map(|args| match args.get(j) {
+            Some(Value::Lit(n)) => Some(*n),
+            _ => None,
+        });
+        match literals.next() {
+            None => false,
+            Some(None) => false,
+            Some(Some(first)) => {
+                let mut rest = literals;
+                rest.all(|x| x == Some(first))
+            }
+        }
+    })
+}
+
 /// Whether every function a term calls is one of `equations`.
 fn within(v: &Value, equations: &BTreeSet<usize>) -> bool {
     let mut called = BTreeSet::new();
@@ -75,6 +168,15 @@ fn calls(v: &Value, out: &mut BTreeSet<usize>) {
             args.iter().for_each(|a| calls(a, out));
         }
         Value::Construct(_, _, args) => args.iter().for_each(|a| calls(a, out)),
+        Value::Binary(_, a, b) => {
+            calls(a, out);
+            calls(b, out);
+        }
+        Value::Branch(_, test, a, b) => {
+            test.iter().for_each(|t| calls(t, out));
+            calls(a, out);
+            calls(b, out);
+        }
         _ => {}
     }
 }
@@ -243,6 +345,18 @@ pub(in super::super::super) fn emit(
             .filter_map(|(_, i, _)| Some((*i, linked(*i)?, body(program, *i)?)))
             .filter(|(_, _, v)| within(v, &equations))
             .collect::<Vec<_>>();
+        // Only a member the reading can follow: every callee it keeps is
+        // recursive, and the compiler had no constant to specialize it for.
+        let cycles = recursive(program);
+        let defs = unfolding(program, &equations);
+        let members = members
+            .into_iter()
+            .filter(|(i, _, v)| {
+                let mut open = BTreeSet::new();
+                remaining(program, &defs, v, &mut open);
+                open.is_subset(&cycles) && !specialized(program, *i)
+            })
+            .collect::<Vec<_>>();
         if members.is_empty() {
             continue;
         }
@@ -278,7 +392,6 @@ pub(in super::super::super) fn emit(
             .collect::<Vec<_>>();
         let linked_row = json!({"services": services, "routines": callees, "copies": copies});
         let (linked_text, quiet) = linked_lean(&linked_row, arm);
-        let defs = unfolding(program, &equations);
         let def_terms = defs
             .iter()
             .map(|&f| format!("({f},{})", term(body(program, f).unwrap()).unwrap()))
