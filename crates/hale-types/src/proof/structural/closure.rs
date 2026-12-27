@@ -4,7 +4,8 @@
 //! derivation. The worklist never receives a verdict as a proof. It can
 //! propose earlier facts and synthesized lemmas, whose proofs are
 //! reconstructed in the current program.
-use super::{reduce, visit, Derivation, Equations, Op, Program, Rewrite, Sort, Value};
+use super::super::Evaluation;
+use super::{hints, reduce, visit, Derivation, Equations, Op, Program, Rewrite, Sort, Value};
 use crate::proof::diagnostic::limit;
 use hale_syntax::error::ProofBudget;
 
@@ -792,7 +793,7 @@ struct Use {
 // When the canonical batch overflows, an open comparison can try a
 // selection restricted to the data and functions used by its peers.
 // This only filters suggestions. Never reuse a checked goal as a premise.
-pub(super) struct Scope {
+struct Scope {
     target: Option<usize>,
     consumer: Option<usize>,
     require_connected_calls: bool,
@@ -830,7 +831,7 @@ impl Scope {
         true
     }
 
-    pub(super) fn admits(&self, ir: &Program, entry: usize, reference: usize) -> bool {
+    fn admits(&self, ir: &Program, entry: usize, reference: usize) -> bool {
         let f = &ir.functions[entry];
         if f.inputs.iter().any(|s| !self.sorts.contains(s)) {
             return false;
@@ -904,6 +905,17 @@ impl Scope {
                             && f.inputs == ir.functions[target].inputs
                             && f.result == ir.functions[target].result
                             && peer::shared_call(ir, target, entry));
+                    // Sharing the outer consumer does not connect a
+                    // peer whose input differs inside that consumer.
+                    // Keep comparisons on the actual call path.
+                    if self.require_producer_sorts
+                        && outside
+                        && known
+                        && left == right
+                        && peer::shared_call(ir, entry, reference)
+                    {
+                        return false;
+                    }
                     // On the last pass compare the consumer as well as
                     // the intermediate sorts. An unrelated pipeline may
                     // end at a familiar reference without sharing the
@@ -1042,7 +1054,7 @@ impl<'a> Plan<'a> {
         })
     }
 
-    pub(super) fn focused_pairs(
+    fn focused_pairs(
         &self,
         target: usize,
         spec: usize,
@@ -1207,14 +1219,80 @@ impl<'a> Plan<'a> {
         Some(focused)
     }
 
-    pub(super) fn same_frontier(&self, pairs: &[(usize, usize)]) -> bool {
+    fn same_frontier(&self, pairs: &[(usize, usize)]) -> bool {
         self.last_selected.is_some() == (pairs.len() > MAX_PAIRS)
             && self.selection.candidates == pairs[..pairs.len().min(MAX_PAIRS)]
     }
 
+    fn matching(
+        &self,
+        batch: &Evaluation<'a, '_>,
+        accept: impl Fn(usize, usize) -> bool,
+    ) -> Vec<(usize, usize)> {
+        hints(
+            batch.model,
+            batch.table,
+            self.selection.ir,
+            true,
+            Some(&accept),
+        )
+    }
+
+    pub(super) fn prove(
+        &self,
+        batch: &Evaluation<'a, '_>,
+        target: usize,
+        spec: usize,
+        order: &mut Vec<usize>,
+        exhausted: &mut Option<ProofBudget>,
+    ) -> Option<Derivation> {
+        self.in_scope(batch, target, spec, order, exhausted)
+            .or_else(|| {
+                // A caller and its producer can have disjoint sets of
+                // intermediate equations. Only revisit the boundary if the
+                // original worklist actually overflowed.
+                self.last_selected?;
+                self.via_peer(target, spec, order, &mut 0, Some(batch))
+                    .unwrap_or_else(|budget| {
+                        exhausted.get_or_insert(budget);
+                        None
+                    })
+            })
+    }
+
+    fn in_scope(
+        &self,
+        batch: &Evaluation<'a, '_>,
+        target: usize,
+        spec: usize,
+        order: &mut Vec<usize>,
+        exhausted: &mut Option<ProofBudget>,
+    ) -> Option<Derivation> {
+        let mut derive = |p: &Self| {
+            p.derive(target, spec, order).unwrap_or_else(|budget| {
+                exhausted.get_or_insert(budget);
+                None
+            })
+        };
+        derive(self).or_else(|| {
+            let ir = self.selection.ir;
+            let pairs = self.focused_pairs(target, spec, |scope| {
+                self.matching(batch, |a, b| scope.admits(ir, a, b))
+            })?;
+            if self.same_frontier(&pairs) {
+                return None;
+            }
+            let mut cached = batch.reuse.focused.borrow_mut();
+            if !cached.as_ref().is_some_and(|p| p.same_frontier(&pairs)) {
+                *cached = Self::new(ir, &pairs);
+            }
+            derive(cached.as_ref()?)
+        })
+    }
+
     // Proofs include the dependency order of the current consumer.
     // Share the checked plan, never the consumer's private assumptions.
-    pub(super) fn derive(
+    fn derive(
         &self,
         target: usize,
         spec: usize,
@@ -1222,7 +1300,7 @@ impl<'a> Plan<'a> {
     ) -> Result<Option<Derivation>, ProofBudget> {
         match self.known(target, spec, order)? {
             Some(d) => Ok(Some(d)),
-            None => self.via_peer(target, spec, order, peer::Layer::Argument, &mut 0),
+            None => self.via_peer(target, spec, order, &mut 0, None),
         }
     }
 
