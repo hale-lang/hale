@@ -3386,6 +3386,15 @@ The limit is 64 passes and 131072 expression visits in total. An
 unsupported expression or exhausted search leaves the dependent
 range proof open.
 
+A payload can subtract a constant from a masked word, possibly after
+a logical right shift. A signed lower check on the same masked operand
+must hold on the branch that emits the payload. The mask and threshold
+must fit the nonnegative signed range. Lean checks that the shifted
+threshold covers the subtrahend and that subtracting it from the
+shifted mask leaves less than 256. This proves byte fit without assuming
+that wrapping subtraction preserves order. For example, the unaligned
+readers use different thresholds for short and full fixed codes.
+
 The generated `selected_K` definitions state the inferred predicates
 over the same inductive types as the source equations. In the presence
 of remaining input premises, `HaleIR.EquationsN.conditionalReady`
@@ -4515,6 +4524,36 @@ and the later blocks start at the exact bit suffix. The comparison
 includes the bytes returned before a bad checksum or a full output
 buffer. The runtime example starts its second block at bit ten.
 
+**Carrying a replacement through a traversal.** A recursive search
+may replace a distinguished word when returning from a call. An
+alternative implementation can carry the replacement as an extra
+argument. With `--lean-derive`, the compiler can use the initializer
+`k` in an ordinary wrapper to propose the following equation for
+every replacement `r` and every input.
+
+```text
+worker(xs, args, r) = if reference(xs, args) == k { r } else { reference(xs, args) }
+```
+
+The extra argument can precede other parameters. Discovery requires
+the wrapper to forward each original argument in order. It checks
+every constructor and branch with wrapping word semantics. Residual
+word calls can be treated as arbitrary values. Only calls with the
+same function and the same operands can share one value. Lean checks
+the universal equation and specializes it at `r = k`.
+
+In `tests/lean/verification/symbol_reader.hl`, 513 means invalid
+and 512 means that a longer code could still match. Even a matching
+cell can contain 513 in an arbitrary table. The proof covers that
+case. It compares both code-length and payload decoding, including
+reserved distances, short input and the tape after the boundary.
+Several callees may change in one branch. Each replacement requires
+an independently established equation on the actual arguments.
+The existing limit of 64 proof uses includes all branches. Recursive
+calls can use the induction hypothesis only on the same child field.
+This proves equality with the specified reader. It supplies no
+separate guarantee about the wire format or a linked binary.
+
 **Composition of pure calls.** When the implementation
 and specification take the same intermediate input `p(x)` and pass
 the remaining arguments unchanged, the compiler first tries induction
@@ -4665,6 +4704,50 @@ Shared definitions occur once in dependency order. The entire replay
 tree must still fit the 64-use limit. No declaration or prior verdict
 is accepted as a premise.
 
+If selection still overflows, the compiler can narrow the proposed
+equations to pairs whose two endpoints occur in the call trees being
+compared. A reference comparison can also need equations returning the
+same result type or specializing a helper used on one side. The compiler
+only retries a selection that fits in full. Definitions and operands
+stay unchanged.
+
+A declared comparison with a third implementation can connect two
+readers that use different private helpers. To prove `f(xs, n) = g(xs, n)`
+through `h`, the compiler reconstructs both `f = h` and `h = g` for the
+entire input tuple. A caller can use this argument at the particular
+operands of a nested call. Once a middle implementation is chosen,
+neither leg can invoke this extra transitivity step. Both proofs share
+the 64-lookup allowance with the callee search, and every use still
+counts toward the replay limit. A repeated isolated lookup on this
+model can return a cached failure with its original diagnostic. Each
+lookup still consumes budget.
+
+When a caller proof exceeds 64 uses, the compiler can substitute
+its actual operands into an unconditional chain of equalities. It
+composes the surrounding expressions and preserves the order and
+direction of the steps. A restricted use or a split on a constructor
+stays in its own proof. The compiler counts every remaining use in
+the resulting proof, including repeated occurrences, and applies
+the same limit again.
+
+Lean's runtime permits 244 constructor tags with fields in one inductive
+type. For a larger union of functions the emitter groups requests into
+indexed families of up to 244 constructors each. The original request
+names unfold to pairs of constructors. The source interpreter still
+matches each function and its ordered arguments, and every function
+retains its execution theorem. The command observer limit is unchanged.
+
+The combined symbol-reader test compares two ways of searching the
+dynamic tables through the rest of an unaligned block sequence. It
+retains all imported comparisons, including the separate checks against
+the scalar reader and the frame specification. The input bytes and room
+are arbitrary. Equality includes the exact output prefix and terminal
+on malformed input. A further comparison passes the direct fixed-code
+writer's frame to this reader and proves the exact bounded round trip
+against the normalized input. This covers arbitrary words and capacity
+under the model's wrapping semantics. Linked calls and physical memory
+need separate evidence.
+
 In `tests/lean/verification/mixed_decoder.hl`, the first block uses the
 mixed reader and the remaining blocks use the common continuation.
 The claims compare the complete output with the single-pass decoder,
@@ -4684,6 +4767,35 @@ comparison between the two readers. A changed initial checksum or a
 changed room in one caller can refute the round trip while leaving the
 individual comparisons intact. The result concerns the typed equations
 and does not assert physical writes or linked entry correspondence.
+
+The `octet_writer.hl` example packs fixed Huffman literal codes directly
+into octets. It starts with the block header in the low three bits.
+An eight-bit code keeps the current bit position. A nine-bit code
+advances it by one and can fill a second octet. The payload comparison
+includes the seven-bit end code and padding. The frame comparison
+also covers the wrapper and checksum. Both readers must still return
+the specified prefix and terminal for every finite input and room word.
+
+```sh
+hale verify tests/lean/verification/octet_writer.hl --lean-derive --lean proof --check-lean proof
+```
+
+For traversals with matching literal initial arguments, proof search
+can specialize one control word while quantifying the other word
+arguments. Starting from the initial value, the compiler collects the
+literal successors in recursive calls on direct children. Lean checks
+all those cases together by structural induction, including the
+terminal constructors and every argument to the next call. In this
+example all eight positions are reachable. The carried word is arbitrary
+in the induction and initialized by the caller. Bit identities use the
+same wrapping word operations as the original equations.
+
+This search admits up to 16 distinct control values, with no bound on
+the input length. A symbolic successor or a case that fails to match
+leaves this route open. Exceeding the limit reports `structural_phases`
+when no earlier limit explains the failure. These are source comparisons
+with the supplied encoder and readers. Physical storage, linked execution
+and conformance to an external format specification need separate evidence.
 
 The supplied-trailer test compares both decoders on
 `wrap(encode(xs), w)` for every finite octet sequence, room and
@@ -7645,6 +7757,8 @@ the current receiver state, delivery time or acknowledgement.
 
 For slices spanning more than one edge table chunk, the kernel checks
 each of the three `sliceOk` conditions in blocks of at most 64 edges.
+Each block has its own proof so that elaborating a whole table does
+not charge every membership decision to the same heartbeat limit.
 `lean/Verification/Slice.lean` joins each prefix to its entire remainder
 and joins the chunks in table order. The result has the original
 `sliceOk` type, including the same roots, avoidance set and closure.

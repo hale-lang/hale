@@ -1021,6 +1021,9 @@ pub(super) struct Plan<'a> {
     saturated: closure::Outcome,
     synthesized: Option<(closure::SearchOutcome, Option<closure::SearchExhaustion>)>,
     last_selected: Option<(usize, usize)>,
+    // An isolated lookup starts from the same two definitions every
+    // time in this plan. Cache only misses, never a caller's evidence.
+    misses: std::cell::RefCell<BTreeMap<(usize, usize), Option<ProofBudget>>>,
 }
 
 fn key(f: usize, g: usize) -> String {
@@ -1101,6 +1104,7 @@ impl<'a> Plan<'a> {
             saturated,
             synthesized,
             last_selected,
+            misses: Default::default(),
         })
     }
 
@@ -1302,7 +1306,7 @@ impl<'a> Plan<'a> {
                 // intermediate equations. Only revisit the boundary if the
                 // original worklist actually overflowed.
                 self.last_selected?;
-                self.via_peer(target, spec, order, &mut 0, Some(batch))
+                self.through_declared(batch, target, spec, order, &mut 0)
                     .unwrap_or_else(|budget| {
                         exhausted.get_or_insert(budget);
                         None
@@ -1351,21 +1355,69 @@ impl<'a> Plan<'a> {
             // Preserve every successful plan. Only retry a truncated,
             // unsuccessful selection when the entire narrower set fits.
             let pairs = select(Focus::All)?;
-            attempt(&pairs).or_else(|| {
-                if pairs.len() <= MAX_PAIRS {
-                    return None;
-                }
-                let mut direct = select(Focus::Producers)?;
-                if direct.len() > MAX_PAIRS {
-                    // Prefer the requested endpoints and specializations
-                    // on the corresponding input. This only selects hints.
-                    direct = select(Focus::Forwarded(spec))?;
-                }
-                if direct.len() > MAX_PAIRS || !direct.contains(&(target, spec)) {
-                    return None;
-                }
-                attempt(&direct)
-            })
+            attempt(&pairs)
+                .or_else(|| {
+                    if pairs.len() <= MAX_PAIRS {
+                        return None;
+                    }
+                    let mut direct = select(Focus::Producers)?;
+                    if direct.len() > MAX_PAIRS {
+                        // Prefer the requested endpoints and specializations
+                        // on the corresponding input. This only selects hints.
+                        direct = select(Focus::Forwarded(spec))?;
+                    }
+                    if direct.len() > MAX_PAIRS || !direct.contains(&(target, spec)) {
+                        return None;
+                    }
+                    attempt(&direct)
+                })
+                .or_else(|| {
+                    if pairs.len() <= MAX_PAIRS {
+                        return None;
+                    }
+                    // Comparing two implementations can require a different
+                    // set of laws than comparing either one with a reference.
+                    // First keep exactly the pairs inside the two call trees.
+                    let path = |root| {
+                        let mut deps = Vec::new();
+                        visit(ir, root, &mut deps, &mut BTreeSet::new()).ok()?;
+                        Some(deps.into_iter().collect::<BTreeSet<_>>())
+                    };
+                    let left = path(target)?;
+                    let right = path(spec)?;
+                    let on_path = |i| left.contains(&i) || right.contains(&i);
+                    let inside = |a, b| on_path(a) && on_path(b);
+                    let exact = self.matching(batch, inside);
+                    if exact.len() > MAX_PAIRS || !exact.contains(&(target, spec)) {
+                        return None;
+                    }
+                    attempt(&exact).or_else(|| {
+                        // Reference proofs can also use an intermediate
+                        // returning the same result, or a specialization
+                        // of a helper used on just one side. Exclude other
+                        // wrappers with the public signature, as in Forwarded.
+                        let goal = &ir.functions[target];
+                        let related = self.matching(batch, |a, b| {
+                            if inside(a, b) {
+                                return true;
+                            }
+                            let f = &ir.functions[a];
+                            if let Ok(Equations::Return(Value::Apply(h, _))) = &f.equations {
+                                if left.contains(h) != right.contains(h) {
+                                    return true;
+                                }
+                                if f.inputs == goal.inputs && !on_path(a) {
+                                    return false;
+                                }
+                            }
+                            f.result == goal.result
+                        });
+                        if related.len() > MAX_PAIRS || related == exact {
+                            return None;
+                        }
+                        attempt(&related)
+                    })
+                })
         })
     }
 
@@ -1377,9 +1429,17 @@ impl<'a> Plan<'a> {
         spec: usize,
         order: &mut Vec<usize>,
     ) -> Result<Option<Derivation>, ProofBudget> {
-        match self.known(target, spec, order)? {
-            Some(d) => Ok(Some(d)),
-            None => self.via_peer(target, spec, order, &mut 0, None),
+        // An exhausted saturation attempt must not obscure a direct
+        // comparison through a selected and independently checked call.
+        match self.known(target, spec, order) {
+            Ok(None) => self.via_peer(target, spec, order, &mut 0, None, false),
+            Err(previous) if previous.name == "closure_depth" => {
+                match self.via_peer(target, spec, order, &mut 0, None, false) {
+                    Ok(Some(proof)) => Ok(Some(proof)),
+                    _ => Err(previous),
+                }
+            }
+            result => result,
         }
     }
 

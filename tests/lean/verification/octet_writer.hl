@@ -1,0 +1,82 @@
+import "./zlib" as streaming;
+import "./scalar_roundtrip" as scalar;
+import "./deflate" as wire {
+    Octets, Item, put, place, encode, wrap, adler, compress, inflate,
+    baseline, observed, exchange, frameScalar, Output, status, totalBytes
+};
+
+// Reverse the eight low bits in three exchanges of adjacent groups.
+fn pairs(x: Int) -> Int { return ((x & 85) << 1) | ((x >> 1) & 85); }
+fn quads(x: Int) -> Int { return ((x & 51) << 2) | ((x >> 2) & 51); }
+fn halves(x: Int) -> Int { return ((x & 15) << 4) | ((x >> 4) & 15); }
+fn turn(x: Int) -> Int { return halves(quads(pairs(x))); }
+
+fn spill(n: Int, x: Int) -> Int {
+    return if n == 0 { x >> 8 } else { if n == 1 { x >> 7 }
+        else { if n == 2 { x >> 6 } else { if n == 3 { x >> 5 }
+            else { if n == 4 { x >> 4 } else { if n == 5 { x >> 3 }
+                else { if n == 6 { x >> 2 } else { x >> 1 } } } } } } };
+}
+
+fn wide(x: Int) -> Int { return (turn(x) << 1) | ((x >> 8) & 1); }
+
+// The end code contributes seven zero bits. If the current cell
+// already has two or more bits there must be a second octet.
+fn finish(n: Int, p: Int) -> Octets {
+    return if n < 2 {
+        put(p, Octets { node: Item::End })
+    } else {
+        put(p, put(0, Octets { node: Item::End }))
+    };
+}
+
+// n bits are occupied in the current cell. Each symbol completes
+// one octet. A nine-bit symbol at offset seven completes two.
+fn emit(xs: Octets, n: Int, p: Int) -> Octets {
+    return match xs.node {
+        Item::End -> finish(n, p),
+        Item::More(x, t) -> if (x & 255) < 144 {
+            put(p | (place(n, turn((x & 255) + 48)) & 255),
+                emit(t, n, spill(n, turn((x & 255) + 48))))
+        } else {
+            put(p | (place(n, wide((x & 255) + 256)) & 255),
+                if n == 7 { put(spill(n, wide((x & 255) + 256)), emit(t, 0, 0)) }
+                else { emit(t, n + 1, spill(n, wide((x & 255) + 256))) })
+        },
+    };
+}
+
+// The three low bits 011 encode the final fixed-code block header.
+fn packed(xs: Octets) -> Octets { return emit(xs, 3, 3); }
+fn framed(xs: Octets) -> Octets { return wrap(packed(xs), adler(xs, 1, 0)); }
+group writers = { packed };
+group frames = { framed };
+claims {
+    payload: require refines(all writers, encode);
+    frame: require refines(all frames, compress);
+}
+fn plain(xs: Octets, n: Int) -> Output { return baseline(framed(xs), n); }
+fn bounded(xs: Octets, n: Int) -> Output { return inflate(framed(xs), n); }
+
+group plainReaders = { plain };
+group fastReaders = { bounded };
+group both = { plain, bounded };
+claims {
+    staged: require refines(all plainReaders, frameScalar);
+    clipped: require refines(all fastReaders, exchange);
+    roundtrip: require refines(all both, observed);
+}
+
+fn main() {
+    let end = Octets { };
+    std::test::assert(status(bounded(end, 0)) == 0, "empty block");
+    let xs = put(143, put(144, put(145, put(255, put(-1, put(256, put(144, end)))))));
+    std::test::assert(totalBytes(plain(xs, 6)) == 942, "scalar prefix");
+    let stream = framed(xs);
+    std::test::assert(status(inflate(stream, 7)) == 0, "exact fit");
+    std::test::assert(totalBytes(inflate(stream, 7)) == 1086, "both widths");
+    std::test::assert(status(inflate(stream, 6)) == 5, "full before last literal");
+    std::test::assert(totalBytes(bounded(xs, 6)) == 942, "streamed prefix");
+    let longs = put(200, put(200, put(200, put(200, put(200, put(200, put(200, end)))))));
+    std::test::assert(status(bounded(longs, 7)) == 0, "two final octets");
+}

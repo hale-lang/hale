@@ -42,6 +42,14 @@ impl From<ProjectionIssue> for Failure {
 }
 
 impl Failure {
+    // A bounded fallback can discover a limit while trying the
+    // original obligation. Preserve the first case, its hypotheses
+    // and any earlier, more specific reason for refusal.
+    pub(super) fn note_limit(&mut self, name: &'static str, configured: usize, requested: usize) {
+        self.issue
+            .get_or_insert(Limit(name, configured, configured, requested));
+    }
+
     pub(super) fn limit(
         name: &'static str,
         configured: usize,

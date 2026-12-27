@@ -424,6 +424,6 @@ mod delivery;
 pub(crate) use delivery::delivered;
 pub use delivery::{payload_prefix, PrefixArm, PrefixStep};
 mod caller;
-pub use caller::{reader_uses, Reach, ReaderUse};
+pub use caller::{reader_uses, strict_call, Reach, ReaderUse, StrictCall};
 mod framed;
 pub use framed::{writer as framed_writer, Frame, Framed, Terminal};

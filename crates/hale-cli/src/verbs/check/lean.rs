@@ -3184,8 +3184,8 @@ fn structural_command<'a>(
         && command.equalities.len() <= 64).then_some(command)
 }
 
-/// The most functions one structural projection defines, as the proof's
-/// own dependency list allows.
+/// The limit for adding closed-command observers. Independent comparisons
+/// can contribute more definitions to the source projection alone.
 const STRUCTURAL_FUNCTIONS: usize = 192;
 
 // Report existing auxiliary implications only if the complete vector of
@@ -3362,6 +3362,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut not_emitted: Vec<NotEmitted> = Vec::new();
     let mut diagnostics = BTreeMap::new();
     let mut structural_definitions = String::new();
+    let phase_routes = replay::PhaseRoutes::default();
     let mut has_structural_command = false;
     let mut has_offsets = false;
     let mut sequence_bounds = Vec::new();
@@ -3600,7 +3601,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                         }
                     }
                     has_interval |= evidence.iter().any(replay::uses_interval);
-                    let (statement, proof, extra) = replay::statement(&evidence, row.ordinal, &mut structural_definitions, routine_sites);
+                    let (statement, proof, extra) = replay::statement(&evidence, row.ordinal, &mut structural_definitions, routine_sites, &phase_routes);
                     public_names.terms(row.ordinal, model, q, &evidence);
                     transfers.extend(extra);
                     theorems.push(Theorem { ordinal: row.ordinal, name: row.name.clone(),

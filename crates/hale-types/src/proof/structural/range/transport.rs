@@ -15,6 +15,7 @@ pub struct Transport {
     pub contracts: indexed::Contracts,
     pub bits: BTreeSet<(usize, usize, usize)>,
     pub states: BTreeMap<usize, phase::State>,
+    pub offsets: bool,
     pub functions: Vec<Transfer>,
     /// Positions of premises still needed at the public reference.
     pub inputs: Vec<usize>,
@@ -32,6 +33,14 @@ pub enum Fact {
     Word(Bound),
     /// A signed test supplies the upper bound. The proof supplies the lower.
     Narrow(usize, Box<Fact>),
+    /// A matching lower guard rules out wrapping below the base.
+    Offset {
+        gate: usize,
+        negated: bool,
+        mask_left: bool,
+        top: u64,
+        shift: Option<u32>,
+    },
     Natural,
     Widen(Bound),
     NonnegativeMarker,
@@ -63,6 +72,7 @@ struct Needs {
     functions: BTreeMap<usize, BTreeSet<usize>>,
     bits: BTreeSet<(usize, usize, usize)>,
     changed: bool,
+    offsets: bool,
 }
 
 impl Needs {
@@ -90,6 +100,7 @@ struct Arm<'a> {
     tag: Option<usize>,
     guards: Vec<Option<Guard<'a>>>,
     uppers: Vec<Option<&'a Value>>,
+    floors: Vec<Option<indexed::Floor<'a>>>,
 }
 
 impl<'a> Search<'a> {
@@ -127,7 +138,9 @@ impl<'a> Search<'a> {
                 let mut arm = |flag, body| {
                     frame.guards.push(Guard::new(*op, test, flag));
                     frame.uppers.push(indexed::upper(*op, test, flag));
+                    frame.floors.push(indexed::floor(*op, test, flag));
                     let result = self.fact(frame, body, sort, want);
+                    frame.floors.pop();
                     frame.uppers.pop();
                     frame.guards.pop();
                     result.map(Box::new)
@@ -173,6 +186,10 @@ impl<'a> Search<'a> {
                     self.needs.contracts.signed = true;
                     let lower = self.fact(frame, v, sort, Need::Nonnegative)?;
                     return Some(Fact::Narrow(depth, lower.into()));
+                }
+                if let Some(offset) = indexed::offset(v, &frame.floors) {
+                    self.needs.offsets = true;
+                    return Some(offset);
                 }
                 // Arithmetic can use one-bit payloads only if their
                 // producers (or public predicates) establish that width.
@@ -287,6 +304,7 @@ impl<'a> Search<'a> {
             tag: None,
             guards: vec![],
             uppers: vec![],
+            floors: vec![],
         };
         let f = &self.ir.functions[owner];
         let want = if f.result == Sort::Word {
@@ -366,6 +384,7 @@ pub(super) fn discover(
             let inputs = search.needs.inputs(spec);
             let states = phase::settle(p.program, spec, &mut functions)?;
             let evidence = Transport {
+                offsets: search.needs.offsets,
                 states,
                 contracts: search.needs.contracts,
                 bits: search.needs.bits,
