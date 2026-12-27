@@ -2280,6 +2280,17 @@ fn main() {{ App {{ }}; scan(); }}
     let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg", "--lean-derive"], &dir);
     assert_eq!(code, 0, "{out}\n{err}");
     let pkg = dir.join("pkg");
+    let certs = std::fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
+    let rows = manifest(&pkg);
+    for n in [0, 1] {
+        let line = rows["theorems"][n]["line"].as_u64().unwrap() as usize;
+        let theorem = certs.lines().nth(line - 1).unwrap();
+        assert!(theorem.starts_with(&format!("theorem c_{n} :")));
+        assert!(theorem.ends_with(&format!(
+            "check_sound claim_{n} model_{n} cert_{n} Closure_{n}.ok"
+        )));
+        assert!(certs.contains(&format!("private theorem included_1 : edges_{n}_1.all")));
+    }
     let proof = std::fs::read_to_string(pkg.join("Derivation.lean")).unwrap();
     assert_eq!(proof.matches("namespace HaleSlice").count(), 1);
     for n in [0, 1] {
@@ -2303,6 +2314,36 @@ fn main() {{ App {{ }}; scan(); }}
     if let Some(lake) = lake() {
         let (code, out, err) = run(&["verify", "main.hl", "--check-lean", "pkg"], &dir);
         assert_eq!(code, 0, "{out}\n{err}");
+        // Move the final destination out of the closure and into the roots.
+        // This still satisfies the slice membership test. The edge from scan
+        // requires the destination in the certificate itself.
+        let (prefix, _) = certs
+            .split_once("private theorem ok : check claim_0")
+            .unwrap();
+        let forged = prefix
+            .replace(
+                "roots := model_0.",
+                "roots := edges_0_1.map (·.dst) ++ model_0.",
+            )
+            .replace(
+                "closure S => S |",
+                "closure S => S.filter (fun f => !(edges_0_1.map (·.dst)).contains f) |",
+            );
+        assert!(forged.contains("roots := edges_0_1.map") && forged.contains("S.filter"));
+        std::fs::write(pkg.join("Forged.lean"), format!("{forged}end Closure_0\n")).unwrap();
+        let result = Command::new(&lake)
+            .current_dir(&pkg)
+            .args(["env", "lean", "Forged.lean"])
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            !result.status.success()
+                && errors.contains("edges_0_1.all")
+                && errors.contains("is false"),
+            "{errors}"
+        );
+
         // Drop the last slice chunk but retain the full edge inventory.
         // Check the emitted outgoing-edge obligations directly so that neither
         // a stale digest nor a later type error can account for the refusal.
