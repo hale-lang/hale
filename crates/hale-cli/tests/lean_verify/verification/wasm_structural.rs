@@ -1871,12 +1871,18 @@ def main (args : List String) : IO Unit := do
   let sym := helper.toList.map Char.toNat
   let some checksumPlan := readWords b sym 3 | throw (IO.userError "missing checksum step")
   expect "helper arity" (readWords b sym 2).isNone
-  expect "signed remainders" (act [-65525, -65528, 261] checksumPlan == some (.stop ⟨0, [some (-6)]⟩))
+  let sample : List (BitVec 64) := [-65525, -65528, 261]
+  let signed := act sample checksumPlan
+  expect "signed remainders" (signed == some (.stop ⟨0, [some (-6)]⟩))
   expect "ordered words" (act [-4, 65522, 257] checksumPlan == some (.stop ⟨0, [some (-2)]⟩))
   expect "swapped words" (act [65522, -4, 257] checksumPlan == some (.stop ⟨0, [some 65519]⟩))
-  let some bad := readWords (← readBytes unsignedRem) sym 3
+  let some mixedPlan := readWords (← readBytes unsignedRem) sym 3
     | throw (IO.userError "missing mutated helper")
-  expect "unsigned rem" (act [-65525, -65528, 261] bad).isNone
+  -- The inner dividend is -65523. Its unsigned residue is
+  -- (2^64 - 65523) % 65521 = 50623. The outer rem_s stays signed.
+  let mixed := act sample mixedPlan
+  expect "unsigned inner remainder" (mixed == some (.stop ⟨0, [some (-14902)]⟩))
+  expect "mutated helper cannot supply the signed word" (mixed != signed)
   let name := "windowLoad".toList.map Char.toNat
   let layout := [[], [false, true]]
   let worker : HaleWasm.Heap.Spine.Entry := ⟨"trimStep".toList.map Char.toNat, copy.toList.map Char.toNat,
