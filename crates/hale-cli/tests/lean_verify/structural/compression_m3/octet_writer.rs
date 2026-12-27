@@ -418,6 +418,44 @@ fn separate_schedules_require_the_original_arguments_and_independent_proofs() {
 }
 
 #[test]
+fn independent_schedules_meet_at_the_original_billed_amount() {
+    let dir = scratch("m3-shared-schedule");
+    // The two price trees have no declared comparison with each
+    // other. Each must establish the full result of the flat rate.
+    let src = invoices()
+        .replace(
+            "group bills =",
+            "fn schedule(xs: Log, n: Int) -> Log { return post(n * 1176, xs); }\ngroup bills =",
+        )
+        .replace("charges = { computed }", "charges = { computed, due }")
+        .replace("all charges, due", "all charges, schedule");
+    let ordinary = project(&dir, &src, false, 2, &[]);
+    assert!(ordinary["not_emitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["verdict"] == "uncertified"));
+    for input in [src.clone(), reverse_laws(&src)] {
+        let proof = check(&dir, &input);
+        assert!(proof.contains("exact (congrArg (fun x2 :"));
+        assert!(proof.contains("exact (Eq.trans (congrArg") && proof.contains("(Eq.symm (Cut_"));
+        audit_clean(&dir, "pkg", "audit", 2);
+    }
+    for bad in [
+        src.replace("computed(xs, n)", "computed(xs, n + 1)"),
+        src.replace("computed, due", "computed"),
+        src.replace("computed, due", "due"),
+    ] {
+        assert_ne!(bad, src);
+        let m = project(&dir, &bad, true, 2, &[1]);
+        assert_eq!(m["not_emitted"][0]["name"], "invoices");
+    }
+    let m = project(&dir, &src.replace("1176", "1175"), true, 2, &[]);
+    assert_eq!(m["not_emitted"][1]["verdict"], "violated");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_common_ledger_requires_both_equations_at_the_same_arguments() {
     let dir = scratch("m3-shared-rate");
     // Use the same public calculation for both implementations. One
@@ -569,6 +607,31 @@ fn supplied_runs(dir: &Path) -> String {
         fs::copy(base.join(module), dir.join(module)).unwrap();
     }
     fs::read_to_string(base.join("supplied_runs.hl")).unwrap()
+}
+
+#[test]
+fn packed_receipts_keep_the_unaligned_reader_and_supplied_trailer() {
+    let dir = scratch("m3-unaligned-receipts");
+    packed_stream(&dir);
+    fs::write(dir.join("supplied_runs.hl"), supplied_runs(&dir)).unwrap();
+    fs::write(dir.join("unaligned_widths.hl"), super::symbol_widths(&dir)).unwrap();
+    let src =
+        fs::read_to_string(repo().join("tests/lean/verification/unaligned_receipt.hl")).unwrap();
+    let m = project(&dir, &src, true, 139, &(0..139).collect::<Vec<_>>());
+    for (i, name) in ["allFrames", "stages", "supplied", "online", "receipt"]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(m["theorems"][i]["name"], *name);
+        assert!(m["sequence_bounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["ordinal"] == i
+                && b["argument"] == (if i == 0 { 1 } else { 2 })
+                && b["word_fit"].is_object()));
+    }
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

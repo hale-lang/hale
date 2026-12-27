@@ -19,6 +19,30 @@ pub(super) fn shorten(ir: &Program, proof: &mut Derivation, fuel: &mut usize) ->
             reader: Some(reader),
             ..
         } => shorten(ir, &mut reader.proof, fuel)?,
+        // A second composition can exceed the limit even after
+        // shortening a callee. Look inside its existing rule set for
+        // two forwarding definitions around a single universal fold
+        // equation. Recheck the whole set before using the new heads.
+        Derivation::Inline { steps, unfold } => {
+            let mut defs = unfold.iter().copied().collect::<BTreeSet<_>>();
+            for s in steps.iter_mut() {
+                if let Derivation::FoldSteps { steps: inner, .. } = &mut s.proof {
+                    if let [rule] = inner.as_slice() {
+                        let (a, b) = (s.entry, s.reference);
+                        if forwards(ir, a, b, rule.entry, rule.reference, fuel)? {
+                            defs.extend([a, b]);
+                            *s = inner.pop()?;
+                            let args = (0..ir.functions[s.entry].inputs.len()).map(Slot);
+                            s.left = Apply(s.entry, args.clone().collect());
+                            s.right = Apply(s.reference, args.collect());
+                        }
+                    }
+                }
+                shorten(ir, &mut s.proof, fuel)?;
+            }
+            check_rules(ir, steps, &defs, fuel)?;
+            *unfold = defs.into_iter().collect();
+        }
         Derivation::Aligned(steps) => {
             let mut pending = std::mem::take(steps);
             pending.reverse();
@@ -76,6 +100,31 @@ pub(super) fn shorten(ir: &Program, proof: &mut Derivation, fuel: &mut usize) ->
         _ => {}
     }
     Some(())
+}
+
+// Compare both complete wrapper bodies, including every operand.
+// The rule may normalize either side to the other in the simp set.
+fn forwards(
+    ir: &Program,
+    a: usize,
+    b: usize,
+    entry: usize,
+    reference: usize,
+    fuel: &mut usize,
+) -> Option<bool> {
+    let body = |i: usize| ir.functions[i].equations.as_ref().ok();
+    let (Some(Equations::Return(x @ Apply(f, xs))), Some(Equations::Return(y @ Apply(g, ys)))) =
+        (body(a), body(b))
+    else {
+        return Some(false);
+    };
+    spend(fuel, size(x) + size(y)).ok()?;
+    Some(
+        xs == ys
+            && [(*f, *g), (*g, *f)].contains(&(entry, reference))
+            && acyclic(ir, a)
+            && acyclic(ir, b),
+    )
 }
 
 fn bodies(ir: &Program, f: usize) -> Option<&[Value]> {
@@ -237,6 +286,29 @@ mod tests {
         assert!(!fits(&[step(0, 1), step(0, 3)], &[1]));
         assert!(!fits(&[step(0, 1), step(2, 3)], &[1]));
         assert!(!fits(&[step(0, 1)], &[0]));
+    }
+
+    #[test]
+    fn forwarded_folds_keep_the_next_call_and_all_arguments() {
+        let ir = graph(vec![
+            Slot(0),
+            Slot(0),
+            call(0),
+            call(1),
+            Apply(1, vec![call(0)]),
+            call(5),
+        ]);
+        let matches = |a, b, f, g| {
+            let mut fuel = NORMALIZATION;
+            forwards(&ir, a, b, f, g, &mut fuel)
+        };
+        assert_eq!(matches(2, 3, 0, 1), Some(true));
+        assert_eq!(matches(2, 3, 1, 0), Some(true));
+        assert_eq!(matches(2, 3, 0, 4), Some(false));
+        assert_eq!(matches(2, 4, 0, 1), Some(false));
+        assert_eq!(matches(2, 5, 0, 5), Some(false));
+        let mut fuel = 3;
+        assert_eq!(forwards(&ir, 2, 3, 0, 1, &mut fuel), None);
     }
 
     #[test]

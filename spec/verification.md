@@ -3165,6 +3165,16 @@ starts with arbitrary input words before coalescing. All four results
 include the full visible prefix and the terminal. No assumption that
 the checksum matches enters any of these claims.
 
+`unaligned_receipt.hl` uses the same direct encoder and arbitrary
+trailer with a reader that resumes at a bit position inside a byte.
+The `stages` comparison keeps the encoded frame and room fixed.
+Both readers are compared with the scalar decoder on arbitrary frames.
+The `receipt` comparison checks the entire result against the original
+input and supplied trailer, including when output capacity runs out
+before the checksum is checked. These are source comparisons. A
+physical output buffer still needs the target adapter and ownership
+checks.
+
 A recursive word observation can also expose the effect of a builder
 on an arbitrary existing sequence. For a comparison of
 `observe(build(xs, args))` with `observe(xs) + cost(args)`, discovery
@@ -4774,6 +4784,14 @@ and every use still counts toward the replay limit. A repeated isolated lookup o
 model can return a cached failure with its original diagnostic. Each
 lookup still consumes budget.
 
+For a direct comparison of callers with different callees at the
+same operands, the two callee declarations can go through a third
+function even when no claim compares the callees directly. This
+fallback applies only at a strict call in the original comparison.
+It cannot introduce such a pair while trying a different caller.
+Replay reconstructs both equations and applies congruence at the
+actual operands. The caller contributes no premise.
+
 For a single implementation forwarding a call to another function,
 the two bodies together can exceed 192 definitions. When both bodies
 are applications, the opt-in pass can visit each root independently
@@ -4810,6 +4828,14 @@ charges definition visits to the normalization budget. Replay uses
 the generated definition equations and proves each remaining helper
 independently. Recursive steps and repeated uses still count toward
 the same 64-use limit.
+
+A further composition can exceed this limit when its callee already
+unfolds some wrappers. If two remaining wrappers directly call the
+two sides of a single universal fold equation on identical operands,
+the compiler can unfold both wrappers and keep the fold equation.
+Either orientation must refer to those exact functions. It checks
+the resulting set of rewrite heads and definitions again, charges
+each body to the normalization budget and recounts all applications.
 
 The final opt-in substitution pass can use a universal comparison
 at a forwarding call, then search its result for one more declared

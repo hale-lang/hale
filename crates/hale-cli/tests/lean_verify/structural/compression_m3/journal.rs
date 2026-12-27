@@ -73,9 +73,7 @@ claims {
 // directions. The intermediate wrappers bring their original proof
 // to 65 uses. The recursive calls must keep their own inductions.
 fn batched_journal() -> String {
-    use std::fmt::Write;
-    let mut s = initialized_journal();
-    let mut pairs = [
+    let pairs = [
         ("ledger", "books"),
         ("live", "checked"),
         ("reconcile", "account"),
@@ -83,7 +81,17 @@ fn batched_journal() -> String {
     ]
     .map(|(a, b)| (a.to_owned(), b.to_owned()))
     .to_vec();
-    for i in 0..15 {
+    journal_reports(initialized_journal(), pairs, 0..15, false)
+}
+
+fn journal_reports(
+    mut s: String,
+    mut pairs: Vec<(String, String)>,
+    layers: std::ops::Range<usize>,
+    twice: bool,
+) -> String {
+    use std::fmt::Write;
+    for i in layers {
         let (prev, other) = pairs.last().unwrap();
         for (name, child) in [("record", prev), ("due", other)] {
             let body = match i % 3 {
@@ -112,9 +120,25 @@ fn batched_journal() -> String {
         }
         pairs.push((format!("record{i}"), format!("due{i}")));
     }
-    s.push_str("fn report(xs: Feed, n: Int) -> Feed { return record14(due14(xs, n), n); }\n");
-    s.push_str("fn expected(xs: Feed, n: Int) -> Feed { return due14(record14(xs, n), n); }\n");
+    let (a, b) = pairs.last().unwrap();
+    writeln!(
+        s,
+        "fn report(xs: Feed, n: Int) -> Feed {{ return {a}({b}(xs, n), n); }}"
+    )
+    .unwrap();
+    writeln!(
+        s,
+        "fn expected(xs: Feed, n: Int) -> Feed {{ return {b}({a}(xs, n), n); }}"
+    )
+    .unwrap();
     pairs.push(("report".to_owned(), "expected".to_owned()));
+    if twice {
+        s.push_str("fn total(xs: Feed, n: Int) -> Feed { return report(report(xs, n), n); }\n");
+        s.push_str(
+            "fn estimate(xs: Feed, n: Int) -> Feed { return expected(expected(xs, n), n); }\n",
+        );
+        pairs.push(("total".to_owned(), "estimate".to_owned()));
+    }
     let mut claims = String::new();
     for (i, (a, b)) in pairs.iter().rev().enumerate() {
         writeln!(s, "group g{i} = {{ {a} }};").unwrap();
@@ -165,6 +189,58 @@ fn paired_calls_can_unfold_their_acyclic_wrappers_without_losing_guards() {
     let missing = src.replace("match1: require refines(all g1, due14);", "");
     let m = project(&dir, &missing, true, 19, &(1..19).collect::<Vec<_>>());
     assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+// At the second report, composing the chains alone takes 65 uses.
+// Both folds start with the original input in two argument positions.
+// Their declared comparison runs in the opposite direction.
+#[test]
+fn repeating_a_report_keeps_the_initial_feed_and_charge() {
+    let dir = scratch("m3-repeat-report");
+    let mut entries = guarded_journal()
+        .split_once("fn net(")
+        .unwrap()
+        .0
+        .to_owned();
+    entries.push_str(
+        r#"fn filter(x: Int, n: Int, rest: Feed) -> Feed {
+    return if x == 0 { rest } else { post(n + x, rest) };
+}
+fn itemized(xs: Feed, old: Feed, n: Int) -> Feed {
+    return match xs.row {
+        Entry::End -> old,
+        Entry::Suspend -> post(n, old),
+        Entry::Post(x, t) -> filter(x, n, itemized(t, post(x, old), n + 1)),
+    };
+}
+fn journal(xs: Feed, old: Feed, n: Int) -> Feed {
+    return match xs.row {
+        Entry::End -> old,
+        Entry::Suspend -> post(n, old),
+        Entry::Post(x, t) -> if x == 0 { journal(t, post(x, old), n + 1) }
+            else { post(n + x, journal(t, post(x, old), n + 1)) },
+    };
+}
+fn record0(xs: Feed, n: Int) -> Feed { return itemized(xs, xs, n); }
+fn due0(xs: Feed, n: Int) -> Feed { return journal(xs, xs, n); }
+"#,
+    );
+    let pairs = vec![
+        ("journal".to_owned(), "itemized".to_owned()),
+        ("record0".to_owned(), "due0".to_owned()),
+    ];
+    let src = journal_reports(entries, pairs, 1..26, true);
+    for input in [&src, &reverse_laws(&src)] {
+        let proof = check(&dir, input);
+        assert!(proof.contains(".eq_def"));
+        audit_clean(&dir, "pkg", "audit", 29);
+    }
+    let shifted = src.replace("report(report(xs, n), n)", "report(report(xs, n + 1), n)");
+    let m = project(&dir, &shifted, true, 29, &(1..29).collect::<Vec<_>>());
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    let changed = src.replace("itemized(xs, xs, n)", "itemized(xs, xs, n + 1)");
+    project(&dir, &changed, true, 29, &[28]);
     fs::remove_dir_all(dir).unwrap();
 }
 

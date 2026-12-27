@@ -281,6 +281,11 @@ impl<'a> Plan<'a> {
             };
             let used = 1 + proof.extra_inductions();
             if used > MAX_USES {
+                let shorter = reduce::rewrite::compose_at(ir, caller.inputs.len(), proof);
+                if let Some(shorter) = shorter.filter(|d| 1 + d.extra_inductions() <= MAX_USES) {
+                    *order = deps;
+                    return Ok(Some(shorter));
+                }
                 exhausted.get_or_insert_with(|| limit("closure_replay_uses", MAX_USES, used));
                 continue;
             }
@@ -503,11 +508,17 @@ impl<'a> Plan<'a> {
                 } else {
                     candidates
                 };
-                let reverse = !choices.contains(&(a, b));
-                if reverse && (!expansions.fallback || !choices.contains(&(b, a))) {
+                let forward = choices.contains(&(a, b));
+                let reverse = !forward && choices.contains(&(b, a));
+                // For a direct comparison, a differing callee can have
+                // two declarations through a third function instead of
+                // an explicit comparison. Never assume this of a chosen
+                // peer or use a caller as its own supporting equality.
+                let through = allow_intermediate && peer == spec && a != target && local.is_some();
+                if !forward && !(expansions.fallback && (reverse || through)) {
                     continue 'peers;
                 }
-                oriented.push((site, reverse));
+                oriented.push((site, reverse, forward || reverse));
             }
             let mut deps = order.clone();
             // Only the opt-in substitution pass has independent
@@ -530,13 +541,17 @@ impl<'a> Plan<'a> {
                 })
             };
             let mut steps = vec![];
-            for (s, reverse) in oriented {
+            for (s, reverse, declared) in oriented {
                 let (entry, reference) = if reverse {
                     (s.reference, s.entry)
                 } else {
                     (s.entry, s.reference)
                 };
-                let proof = available(self.lookup(local, entry, reference, &mut deps, expansions))
+                // Without a declared pair, only compose actual declarations
+                // at a strict callee. The caller supplies no premise.
+                let proof = declared
+                    .then(|| available(self.lookup(local, entry, reference, &mut deps, expansions)))
+                    .flatten()
                     .or_else(|| {
                         // Only descend to a selected callee of the current
                         // implementation. The work limit is shared between
