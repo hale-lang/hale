@@ -84,8 +84,18 @@ fn linked(source: &str, tag: &str, expected: &[(&str, &[&str])]) -> PathBuf {
         let text = format!("{out}{err}");
         assert_eq!(code, 0, "{text}");
         assert!(text.contains(" 0 flagged"), "{text}");
-        // A caller reduces its member; it links no claim by itself.
-        assert!(text.contains(" 0 linked claims"), "{text}");
+        // A caller reduces its member; it links no claim by itself. Only
+        // the worker bindings (`artifact.bindings`) link claims.
+        let bound: std::collections::BTreeSet<_> = m["artifact"]["bindings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["ordinal"].as_u64().unwrap())
+            .collect();
+        assert!(
+            text.contains(&format!(" {} linked claims", bound.len())),
+            "{text}"
+        );
     }
     replay(&dir);
     dir
