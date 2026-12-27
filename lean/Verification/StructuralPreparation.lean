@@ -53,7 +53,9 @@ private def send (s : Frame) (args : List Term) : Option (Option Cell × Frame) 
   guard (!s.child && s.result.isNone)
   return (some .result,{s with child := true, arguments := [← scalar s v]})
 
-private def walk (c : Code) (tag : Nat) (fs : List Bool) (reply : Option Nat)
+private abbrev Continuation := Code → Frame → Tree → Plan
+
+private def walk (after : Option Continuation) (c : Code) (tag : Nat) (fs : List Bool) (reply : Option Nat)
     (target : Option Int) : Tree → Frame → Local → Plan
   | .ret v,s,.tagged first =>
     (do
@@ -73,16 +75,16 @@ private def walk (c : Code) (tag : Nat) (fs : List Bool) (reply : Option Nat)
     -- The nonempty row contributes its word and one register.
     -- A temporary never replaces the incoming high field.
     if fs == [false,true] then
-      unsignedStep s 2 ev fun u => walk c tag fs reply target rest u l
+      unsignedStep s 2 ev fun u => walk after c tag fs reply target rest u l
     else .reject
   | .step ev@(.call (-134) ..) rest,s,l =>
     if target.isSome && fs == [false,true] then
-      shiftStep s 2 ev fun u => walk c tag fs reply target rest u l
+      shiftStep s 2 ev fun u => walk after c tag fs reply target rest u l
     else .reject
   | .step ev t,s,l =>
     let next := match event c tag fs s l ev with
       | none => Plan.reject
-      | some (state,r) => walk c tag fs reply target t state r
+      | some (state,r) => walk after c tag fs reply target t state r
     if let .call f args [] := ev then
       if target.isSome && f == c.self then .reject
       else if f == c.self || target == some f then
@@ -90,11 +92,13 @@ private def walk (c : Code) (tag : Nat) (fs : List Bool) (reply : Option Nat)
         match l, request with
         | .building, some (v,state) =>
           if !s.writes.isEmpty then .reject
+          else if let some finish := after then
+            finish c {state with sites := state.sites ++ [v]} t
           else match reply with
           | none => .resume state.arguments none
           | some k =>
             if c.output[k]? == some [] then
-              walk c tag fs reply target t {state with sites := state.sites ++ [v]} (.returned k)
+              walk after c tag fs reply target t {state with sites := state.sites ++ [v]} (.returned k)
             else .reject
         | _,_ => .reject
       else next
@@ -104,15 +108,16 @@ private def walk (c : Code) (tag : Nat) (fs : List Bool) (reply : Option Nat)
     | none => .reject
     | some t =>
       if fixed t.a && fixed t.b then
-        if t.holds 128 (fun _ => 8) (environment []) then walk c tag fs reply target y s l
-        else walk c tag fs reply target n s l
-      else .fork t (walk c tag fs reply target y s l) (walk c tag fs reply target n s l)
+        if t.holds 128 (fun _ => 8) (environment []) then walk after c tag fs reply target y s l
+        else walk after c tag fs reply target n s l
+      else .fork t (walk after c tag fs reply target y s l) (walk after c tag fs reply target n s l)
   | _,_,_ => .reject
 
 -- The producer consumes the selector's output family and returns
 -- the selector's input family. Keep both i64 operands in ABI order.
 private def inspectWorker (b : Bytes) (w : Entry) (name : List Nat) (words : List Term)
-    (tag : Nat) (reply : Option Nat) (payload : Option (List Nat) := none) : Option Plan := do
+    (tag : Nat) (reply : Option Nat) (payload : Option (List Nat) := none)
+    (after : Option (Nat → Continuation) := none) : Option Plan := do
   let m ← openModule b
   let f ← privateIndex b name
   let roles ← Trace.roles b
@@ -129,7 +134,12 @@ private def inspectWorker (b : Bytes) (w : Entry) (name : List Nat) (words : Lis
   let tree ← Trace.structuralBody b f [0] create
   let fs ← w.output[tag]?
   guard (fs.count true ≤ 1)
-  pure (walk ⟨f,none,roles,w.input⟩ tag fs reply target tree
+  let cont ← after.mapM fun finish => do
+    let g ← privateIndex b w.copier
+    guard (g != f && target != some (g : Int) && (roles.lookup (g : Int)).isNone)
+    let _ ← entryBody m g [96,2,127,127,1,127]
+    pure (finish g)
+  pure (walk cont ⟨f,none,roles,w.input⟩ tag fs reply target tree
     {args := [.arena,.wrapper] ++ words.map Cell.scalar} .building)
 
 def read (b : Bytes) (w : Entry) (name : List Nat) (p q : W) (tag : Nat) : Plan :=
@@ -148,6 +158,16 @@ def second (b : Bytes) (w : Entry) (name : List Nat) (p : W) (tag : Nat) : Plan 
 def toward (b : Bytes) (w : Entry) (name callee : List Nat) (p : W) (tag : Nat)
     (reply : Option Nat := none) : Plan :=
   (inspectWorker b w name [.lit p.toNat,.arg 1] tag reply (some callee)).getD .reject
+
+def foldStep (b : Bytes) (w : Entry) (name : List Nat) (t k : Nat) : Plan :=
+  (inspectWorker b w name [.arg 1] t none none
+    (some fun g => Payload.resume w.output g k)).getD .reject
+
+def outerCopy (b : Bytes) (w : Entry) (name : List Nat) (p q : W) (t : Nat) : Plan :=
+  (inspectWorker b w name [.lit p.toNat,.lit q.toNat] t none none (some Payload.pass)).getD .reject
+
+def innerCopy (b : Bytes) (w : Entry) (name callee : List Nat) (p : W) (t : Nat) : Plan :=
+  (inspectWorker b w name [.lit p.toNat,.arg 1] t none (some callee) (some Payload.pass)).getD .reject
 
 -- No branch on the incoming word can supply a universal empty return.
 def payloadEnd (b : Bytes) (w : Entry) (callee : List Nat) (tag k : Nat) : Bool :=
@@ -172,6 +192,22 @@ def leaf (b : Bytes) (w : Entry) (name : List Nat) (tag k : Nat) : Bool :=
   | some (.done j []) => j == k
   | _ => false
 
+-- A recursive reply is available only after processing the actual
+-- child with the same register. Any nested row constructed on return
+-- needs the linked copier on its complete image, including the old tail.
+inductive Folds (b : Bytes) (w : Entry) (callee : List Nat) (n : W) : Image → Image → Prop where
+  | empty (u k : Nat) :
+      w.output[u]? = some [] → payloadEnd b w callee u k →
+      Folds b w callee n (.node u []) (.node k [])
+  | step {tail : Image} (t : Nat) (x : W) (r : Row) (old : Image) (out : Row) (more : List Row) :
+      w.output[t]? = some [false,true] → Fits w .worker r →
+      (r.fields.all Option.isSome → old = .word 0) →
+      Folds b w callee n tail (r.image old) →
+      Payload.evaluate (x :: n :: r.words) (foldStep b w callee t r.tag) = some (out::more) →
+      (out.fields.contains none →
+        Runs b w .copy (prepend more old) (prepend more old)) →
+      Folds b w callee n (.node t [.word x,.ref tail]) (out.image (prepend more old))
+
 inductive Returns (b : Bytes) (w : Entry) (name : List Nat) : W → W → Image → Image → Prop where
   | empty (p q : W) (t k : Nat) :
       w.output[t]? = some [] → leaf b w name t k →
@@ -193,6 +229,32 @@ inductive Returns (b : Bytes) (w : Entry) (name : List Nat) : W → W → Image 
       act r.words (continued b w name p q r.tag k) = some (.resume [a,d] (some ⟨k,[]⟩)) →
       Returns b w name a d x (.node k []) →
       Returns b w name p q (r.image x) (.node k [])
+
+  | folded {p q a d n : W} {tail result : Image} (callee : List Nat) (t : Nat) (x y : W) :
+      w.output[t]? = some [false,true] →
+      act [x,0] (outerCopy b w name p q t) = some (.resume [a,d] none) →
+      act [y,d] (innerCopy b w name callee a t) = some (.resume [n] none) →
+      Folds b w callee n tail result →
+      Returns b w name p q (.node t [.word x,.ref (.node t [.word y,.ref tail])]) result
+
+-- The request-only plans may be reused only after the complete return
+-- paths have checked for every possible returned constructor.
+theorem close {b : Bytes} {w : Entry} {name callee : List Nat} {p q n : W}
+    {input tail result : Image} (t : Nat) (phase : W)
+    (sent : Launches b w name callee p q input tail n)
+    (folded : Folds b w callee n tail result)
+    (only : ∀ j, w.output[j]? = some [false,true] → j = t)
+    (next : ∀ x a d, act [x,0] (read b w name p q t) = some (.resume [a,d] none) → a = phase)
+    (outer : outerCopy b w name p q t = read b w name p q t)
+    (inner : innerCopy b w name callee phase t = toward b w name callee phase t) :
+    Returns b w name p q input result := by
+  cases sent with
+  | tail j x y a d xs m _ layout call pass =>
+    obtain rfl := only j layout
+    obtain rfl := next x a d call
+    rw [← outer] at call
+    rw [← inner] at pass
+    exact .folded callee j x y layout call pass folded
 
 -- Exactly the inputs that terminate before a second word arrives.
 def BeforeSecond : Image → Prop
