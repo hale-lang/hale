@@ -568,19 +568,28 @@ private def walkArm (c : Code) (tag : Nat) (fields : List Bool) (base size bytes
     let inside (off : Int) : Option Nat :=
       let t := (pc : Int) + off
       if 0 ≤ t && t < size then some t.toNat else none
+    -- The shared reader lists X0 to X6 at a call; a worker's sixth word
+    -- is in X7, as it was before the call. The reserved call of a high
+    -- product keeps its two operands.
+    let x7 : Event → Event := fun
+      | .call t args passed =>
+        if t == mulHigh then .call t args passed else .call t (args ++ [st.get 7]) passed
+      | e => e
     let delegate : Plan :=
       match HaleTrace.Arm.step (base + pc) [] quiet one 0 st with
       | some (.go 4 st') => walkArm c tag fields base size bytes quiet fuel (pc+4) st' s
       | some (.emit e 4 st') =>
         if e.hasMarker then .reject
-        else onEvent c tag fields s e fun u => walkArm c tag fields base size bytes quiet fuel (pc+4) st' u
+        else onEvent c tag fields s (x7 e) fun u => walkArm c tag fields base size bytes quiet fuel (pc+4) st' u
       | some (.emit2 e₁ e₂ 4 st') =>
         if e₁.hasMarker || e₂.hasMarker then .reject
-        else onEvents c tag fields s [e₁, e₂] fun u => walkArm c tag fields base size bytes quiet fuel (pc+4) st' u
+        else onEvents c tag fields s [x7 e₁, x7 e₂] fun u => walkArm c tag fields base size bytes quiet fuel (pc+4) st' u
       | some (.emits es 4 st') =>
         if es.any Event.hasMarker then .reject
-        else onEvents c tag fields s es fun u => walkArm c tag fields base size bytes quiet fuel (pc+4) st' u
-      | some (.done t) => if t.hasMarker then .reject else follow c tag fields t s
+        else onEvents c tag fields s (es.map x7) fun u => walkArm c tag fields base size bytes quiet fuel (pc+4) st' u
+      | some (.done t) =>
+        if t.hasMarker then .reject
+        else follow c tag fields (match t with | .step e rest => .step (x7 e) rest | t => t) s
       | _ => .reject
     if w >>> 26 == 0x05 then
       match inside (4 * HaleTrace.signed (w % 2^26) 26) with
