@@ -2340,13 +2340,13 @@ jobs:
           sudo ln -sf /usr/lib/llvm-18/bin/ld.lld /usr/local/bin/ld.lld
           ld.lld --version
 
-      # Deal lean_verify tests round-robin across the matrix. Run every
-      # case even when another case or partition fails.
+      # Spread expensive replays across the existing serial runners.
+      # The archive supplies the full test list, including new cases.
       - name: Verify packages (emit, fresh-emission gate, lake build, forged certificate)
         run: |
-          cargo nextest run $NEXTEST_ARCHIVE -E 'binary(lean_verify)' \
-            --partition count:${{ matrix.part }}/${{ strategy.job-total }} \
-            --no-capture --no-fail-fast
+          python3 -B scripts/test_lean_partition.py
+          read -ra archive <<< "$NEXTEST_ARCHIVE"
+          python3 scripts/lean_partition.py ${{ matrix.part }} ${{ strategy.job-total }} "${archive[@]}"
 
       # F.69 (LN5): the Rust/Lean differential's sample of generated
       # programs; the nightly `lean-corpus` workflow runs the full matrix.
