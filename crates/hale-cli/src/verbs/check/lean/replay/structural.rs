@@ -695,6 +695,10 @@ fn collect_derivation_seeds(derivation: &Derivation, seeds: &mut BTreeSet<usize>
             collect_lemma_fns(outer, seeds);
         }
         Derivation::Aligned(steps) => collect_step_fns(steps, seeds),
+        Derivation::Inline { steps, unfold } => {
+            seeds.extend(unfold);
+            collect_step_fns(steps, seeds);
+        }
         Derivation::FoldSteps { steps, outer } => {
             collect_lemma_fns(outer, seeds);
             collect_step_fns(steps, seeds);
@@ -1209,8 +1213,13 @@ end {ns}"
                 let args = induction(out, &i.to_string(), family, outer, stage, &rules, guards);
                 format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
             }
-            Derivation::Aligned(steps) => {
+            Derivation::Aligned(steps) | Derivation::Inline { steps, .. } => {
                 let mut rules = String::new();
+                if let Derivation::Inline { unfold, .. } = derivation {
+                    for f in unfold {
+                        write!(rules, ", f{f}.eq_def").unwrap();
+                    }
+                }
                 for (j, step) in steps.iter().enumerate() {
                     let mut ns = format!("Aligned_{i}_{depth}");
                     if j != 0 {
@@ -1221,8 +1230,8 @@ end {ns}"
                 }
                 // Expose the fully applied entries before induction. The
                 // public theorem can package its arguments in a tuple.
-                // Only unfold these two definitions. The nested equality
-                // must fire at the very calls compared by discovery.
+                // Only unfold these entries and any explicitly selected
+                // wrappers. Each rule must match the discovered calls.
                 let cases = matches!(f.equations, Ok(Equations::Cases(_)));
                 let args = (0..arity).map(|n| format!(" x{n}")).collect::<String>();
                 let mut start = format!("change f{i}{args} = f{reference}{args}\n  ");

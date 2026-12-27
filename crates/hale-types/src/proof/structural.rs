@@ -226,6 +226,11 @@ pub enum Derivation {
     /// Every corresponding expression agrees after replacing the
     /// selected callees and applying the induction hypothesis on a child.
     Aligned(Vec<FoldStep>),
+    /// A smaller aligned proof after unfolding nonrecursive callees.
+    Inline {
+        steps: Vec<FoldStep>,
+        unfold: Vec<usize>,
+    },
     Measure(Measure),
     /// Rewriting through case equations can leave conversion steps
     /// between consecutive equalities. Replay checks those too.
@@ -267,11 +272,12 @@ impl Derivation {
     fn extra_inductions(&self) -> usize {
         match self {
             Self::Fold { .. } | Self::FoldPrefixes { .. } | Self::Compose(_) => 1,
-            Self::Aligned(steps) => steps.iter().map(|s| 1 + s.proof.extra_inductions()).sum(),
-            Self::FoldSteps { steps, .. } => steps
-                .iter()
-                .map(|step| 1 + step.proof.extra_inductions())
-                .sum(),
+            Self::Aligned(steps) | Self::Inline { steps, .. } | Self::FoldSteps { steps, .. } => {
+                steps
+                    .iter()
+                    .map(|step| 1 + step.proof.extra_inductions())
+                    .sum()
+            }
             Self::Inspect { reader, .. } => reader
                 .as_ref()
                 .map_or(0, |r| 1 + r.proof.extra_inductions()),
@@ -330,7 +336,9 @@ impl Derivation {
                 uses(l)
             }
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
-            Self::Aligned(steps) => steps.iter().any(|s| s.proof.uses_offsets()),
+            Self::Aligned(steps) | Self::Inline { steps, .. } => {
+                steps.iter().any(|s| s.proof.uses_offsets())
+            }
             Self::FoldSteps { steps, outer } => {
                 uses(outer) || steps.iter().any(|s| s.proof.uses_offsets())
             }
@@ -360,7 +368,9 @@ impl Derivation {
             }
             Self::Guard(_) => true,
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
-            Self::Aligned(steps) => steps.iter().any(|s| s.proof.uses_bits()),
+            Self::Aligned(steps) | Self::Inline { steps, .. } => {
+                steps.iter().any(|s| s.proof.uses_bits())
+            }
             Self::FoldSteps { steps, outer } => {
                 uses(outer) || steps.iter().any(|s| s.proof.uses_bits())
             }
@@ -902,8 +912,9 @@ fn visit(
 pub(super) struct Reuse<'a> {
     hints: std::cell::OnceCell<Vec<(usize, usize)>>,
     plan: std::cell::OnceCell<Option<closure::Plan<'a>>>,
-    // Keep at most one additional plan, never a consumer's proof order.
-    focused: std::cell::RefCell<Option<closure::Plan<'a>>>,
+    // Keep the most recent bounded selections in this evaluation only.
+    // Never cache a caller's proof, dependency order or search budget.
+    focused: std::cell::RefCell<Vec<closure::Plan<'a>>>,
 }
 
 // A declaration can suggest a useful intermediate equality without
@@ -1034,6 +1045,16 @@ pub(super) fn try_refinement<'a>(
             };
             ids.insert(id);
         }
+        let single = ids.len() == 1;
+        let plan = || {
+            batch
+                .reuse
+                .plan
+                .get_or_init(|| {
+                    closure::Plan::new(ir, &hints(model, table, ir, true, |_, _, _| true))
+                })
+                .as_ref()
+        };
         for id in ids {
             let f = key(id).ok_or_else(|| Missing("unresolved inductive implementation".into()))?;
             let imp = &ir.functions[f];
@@ -1043,7 +1064,23 @@ pub(super) fn try_refinement<'a>(
                     imp.name, decl.name
                 )));
             }
-            visit(ir, f, &mut proof.order, &mut active)?;
+            let start = proof.order.len();
+            if let Err(reason) = visit(ir, f, &mut proof.order, &mut active) {
+                // Keep the ordinary refusal unless both roots fit
+                // separately and we can prove a call-site substitution.
+                let overflow = matches!(&reason, Refusal::Open(d)
+                    if d.budgets.iter().any(|b| b.name == "structural_dependency_count"));
+                if batch.search && single && overflow {
+                    proof.order.truncate(start);
+                    if let Some(d) =
+                        plan().and_then(|p| p.forwarding(batch, f, spec, &mut proof.order))
+                    {
+                        proof.entries.push((id, f, d));
+                        continue;
+                    }
+                }
+                return Err(reason);
+            }
             let mut exhausted = None;
             let lemma = reduce::discover_with_search(ir, f, spec, &mut proof.order, batch.search)
                 .or_else(|why| {
@@ -1056,10 +1093,7 @@ pub(super) fn try_refinement<'a>(
                             if !batch.search {
                                 return None;
                             }
-                            let plan = batch.reuse.plan.get_or_init(|| {
-                                closure::Plan::new(ir, &hints(model, table, ir, true, |_, _, _| true))
-                            });
-                            plan.as_ref()?.prove(batch, f, spec, &mut proof.order, &mut exhausted)
+                            plan()?.prove(batch, f, spec, &mut proof.order, &mut exhausted)
                         })
                         .ok_or(why)
                 })

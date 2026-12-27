@@ -1,0 +1,118 @@
+import "./deflate" as wire {
+    Octets, Output, ResultCode, place, observed, annex, adler,
+    status, totalBytes
+};
+import "./packed_matches" as fast {
+    Symbols,
+    Symbol,
+    write,
+    symbols,
+    packed,
+    direct,
+    checked,
+    compact
+};
+import "./octet_writer" as bits { finish, turn, spill, wide };
+import "./overlap_codec" as batches {
+    Runs,
+    rawRuns,
+    coalesceRuns,
+    encodeRuns,
+    wrappedRuns,
+    compactOverlap
+};
+
+fn byte(x: Int, t: Output) -> Output { return Output { node: ResultCode::Byte(x & 255, t) }; }
+
+// Every arm consumes one slot before a possible second octet. A short
+// destination keeps the last completed octet, including on a pair.
+fn writeInto(xs: Symbols, n: Int, p: Int, w: Int, room: Int) -> Output {
+    return match xs.node {
+        Symbol::End -> observed(annex(finish(n, p), w), room),
+        Symbol::Lit(x, t) -> if room == 0 {
+            Output { node: ResultCode::Full }
+        } else { if (x & 255) < 144 {
+            byte(p | (place(n, turn((x & 255) + 48)) & 255),
+                writeInto(t, n, spill(n, turn((x & 255) + 48)), w, room - 1))
+        } else {
+            byte(p | (place(n, wide((x & 255) + 256)) & 255),
+                if n == 7 { if room - 1 == 0 { Output { node: ResultCode::Full } } else {
+                    byte(spill(n, wide((x & 255) + 256)), writeInto(t, 0, 0, w, room - 1 - 1))
+                } } else { writeInto(t, n + 1, spill(n, wide((x & 255) + 256)), w, room - 1) })
+        } },
+        Symbol::Pair(x, t) -> if room == 0 { Output { node: ResultCode::Full } } else {
+            byte(p | (place(n, x) & 255), if n >= 4 {
+                if room - 1 == 0 { Output { node: ResultCode::Full } } else {
+                    byte(
+                        spill(n, x) & 255,
+                        writeInto(t, n - 4, spill(n, x & 4095) >> 8, w, room - 1 - 1),
+                    )
+                }
+            } else { writeInto(t, n + 4, spill(n, x & 4095), w, room - 1) })
+        },
+        Symbol::Extended(x, t) -> if room == 0 { Output { node: ResultCode::Full } } else {
+            byte(p | (place(n, x) & 255), if n >= 3 {
+                if room - 1 == 0 { Output { node: ResultCode::Full } } else {
+                    byte(
+                        spill(n, x) & 255,
+                        writeInto(t, n - 3, spill(n, x & 8191) >> 8, w, room - 1 - 1),
+                    )
+                }
+            } else { writeInto(t, n + 5, spill(n, x & 8191), w, room - 1) })
+        },
+    };
+}
+fn clipped(xs: Symbols, n: Int, p: Int, w: Int, room: Int) -> Output {
+    return observed(annex(write(xs, n, p), w), room);
+}
+fn emit(xs: Symbols, w: Int, room: Int) -> Output { return writeInto(xs, 3, 3, w, room); }
+fn snapshot(xs: Symbols, w: Int, room: Int) -> Output {
+    return observed(annex(packed(xs), w), room);
+}
+fn stream(xs: Runs, w: Int, room: Int) -> Output { return emit(symbols(xs), w, room); }
+fn plain(xs: Runs, w: Int, room: Int) -> Output { return observed(annex(direct(xs), w), room); }
+fn asBits(xs: Runs, w: Int, room: Int) -> Output {
+    return observed(annex(encodeRuns(xs), w), room);
+}
+// The two header octets also compete for room. The comparison
+// observes the whole zlib frame, including the final Adler trailer.
+fn framed(xs: Runs, room: Int) -> Output {
+    return if room == 0 { Output { node: ResultCode::Full } } else {
+        byte(120, if room - 1 == 0 { Output { node: ResultCode::Full } } else {
+            byte(1, stream(xs, adler(rawRuns(xs), 1, 0), room - 1 - 1))
+        })
+    };
+}
+fn snapshotFrame(xs: Runs, room: Int) -> Output { return observed(checked(xs), room); }
+fn modelFrame(xs: Runs, room: Int) -> Output { return observed(wrappedRuns(xs), room); }
+fn send(xs: Octets, room: Int) -> Output { return framed(coalesceRuns(xs), room); }
+fn fastFrame(xs: Octets, room: Int) -> Output { return observed(compact(xs), room); }
+fn asFrame(xs: Octets, room: Int) -> Output { return observed(compactOverlap(xs), room); }
+group envelopes = { framed };
+group live = { send };
+group workers = { writeInto };
+group emitters = { emit };
+group pipelines = { stream };
+claims {
+    step: require refines(all workers, clipped);
+    payload: require refines(all emitters, snapshot);
+    exact: require refines(all pipelines, plain);
+    layout: require refines(all pipelines, asBits);
+    frame: require refines(all envelopes, snapshotFrame);
+    delivery: require refines(all envelopes, modelFrame);
+    request: require refines(all live, fastFrame);
+    agreement: require refines(all live, asFrame);
+}
+fn main() {
+    let xs = Octets { };
+    std::test::assert(totalBytes(send(xs, 1)) == 120, "first header octet");
+    std::test::assert(status(send(xs, 1)) == 5, "partial header");
+    std::test::assert(totalBytes(send(xs, 7)) == 124, "truncated trailer");
+    std::test::assert(status(send(xs, 7)) == 5, "missing last checksum byte");
+    std::test::assert(totalBytes(send(xs, 8)) == 125, "empty frame with checksum");
+    std::test::assert(status(send(xs, 8)) == 0, "exact fit");
+    let pair = Symbols { node: Symbol::Extended(65, Symbols { node: Symbol::End }) };
+    std::test::assert(totalBytes(emit(pair, 1, 1)) == 11, "first of two symbol bytes");
+    std::test::assert(status(emit(pair, 1, 1)) == 5, "split symbol");
+    std::test::assert(totalBytes(emit(pair, 1, 2)) == 13, "second symbol byte");
+}
