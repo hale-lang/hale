@@ -861,8 +861,27 @@ fn the_unaligned_reader_checks_published_frames_and_both_caller_capacities() {
     }
     let src = fs::read_to_string(base.join("bounded_codec.hl")).unwrap();
     let m = project(&dir, &src, true, 150, &(0..150).collect::<Vec<_>>());
-    for (i, name, capacity) in [(0, "envelope", 1), (3, "outcome", 2), (6, "receipt", 2)] {
-        assert_eq!(m["theorems"][i]["name"], name);
+    for (i, name, capacity) in [
+        (0, "envelope", 1),
+        (1, "complete", 1),
+        (2, "online", 2),
+        (3, "outcome", 2),
+        (4, "packed", 2),
+        (5, "arranged", 2),
+        (6, "receipt", 2),
+        (82, "progress", 2),
+    ] {
+        let row = &m["theorems"][i];
+        if i == 82 {
+            // The import disambiguator depends on the package root.
+            assert_eq!(row["source"], "bounded_transfer.hl");
+            assert_eq!(
+                row["name"].as_str().unwrap().rsplit("::").next(),
+                Some(name)
+            );
+        } else {
+            assert_eq!(row["name"], name);
+        }
         assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
             b["ordinal"] == i && b["argument"] == capacity && b["word_fit"].is_object()
         }));

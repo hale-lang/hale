@@ -319,6 +319,8 @@ The `outcome` claim compares `stream(xs, space, n)` with `ideal` for every input
 
 To check the other reader, run `hale run --lean-derive tests/lean/verification/bounded_codec.hl`. The `complete` claim compares what both readers do with a published frame, even when its bytes are malformed. For instance, an empty frame gives `Short`. If the writer failed to finish the frame, the caller returns `Full` without invoking the reader. The `outcome` claim checks the complete path from `sendAndRead` to the same `ideal` specification, including both capacities.
 
+Look for `complete` in the same package. Its output bound uses argument 1 of `decode(xs, n)`. The proof checks `Completion::Short` returns no bytes and `Completion::Written(bytes)` passes the quota to the decoder. For `sendAndRead(xs, space, n)` the bound follows `n` to argument 2. Reading a quota from a field of the published value would leave this caller bound open.
+
 On `zlib.hl` the `envelope` and `carried` references return the original sequence itself, so `preserves_input` records the stronger field equality. These are source results. They give no physical layout or linked-entry guarantee.
 
 For `padding` in `zlib.hl`, the compiler follows the bit position from the initial call and proves the number of fill bits at every reachable position. The projection records `round_to: 8`. Packing and unpacking `n` bits returns exactly `((n + 7) / 8) * 8` bits using natural-number division. Empty input stays empty and a whole octet needs no fill. The same induction finds a group size of three for the five-bit readings in `triples.hl`. The length theorem accompanies the existing content proof, which still checks the value of every fill bit.

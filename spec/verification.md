@@ -3215,6 +3215,17 @@ other arm applies the callee's bound at the exact arguments. A
 changed budget expression or a nonterminal exit rules out this
 inference without invalidating an independent equality.
 
+A match can return a bounded call in one arm and terminal
+constructors in all others. The compiler follows whole results
+through forwarding functions to that match. It traces the consumer's
+budget back through the match parameters and the wrappers to a
+single public word. A constructor field, a computed expression, or
+a second arm returning data blocks this inference. Replay proves a
+bound for every scrutinee before applying it to the caller's actual
+arguments. On the active arm it also checks any prefix operations
+between the limiting traversal and the returned value. The empty
+arms require no assumption about the input that reaches the match.
+
 A recursive word observation can also expose the effect of a builder
 on an arbitrary existing sequence. For a comparison of
 `observe(build(xs, args))` with `observe(xs) + cost(args)`, discovery
