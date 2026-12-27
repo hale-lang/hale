@@ -1,0 +1,37 @@
+import "./deflate" as wire {
+    Octets, Item, Tape, Bit, Plan, Action, put, start, reorder, reverse, outer,
+    bit, bits, fused, status
+};
+
+// Keep the number of bits left in a width. The first input is
+// already the low bit, so the common path needs no power lookup.
+fn readWidths(
+    xs: Tape, nl: Int, nd: Int, count: Int, rev: Octets, left: Int, p: Int
+) -> Plan {
+    return match xs.node {
+        Bit::End -> Plan { node: Action::Short },
+        Bit::Next(x, t) -> if left == 3 { readWidths(t, nl, nd, count, rev, 2, x) }
+        else { if left == 2 { readWidths(t, nl, nd, count, rev, 1, p + x * 2) }
+            else { if count == 1 {
+                start(t, reorder(reverse(put(p + 4 * x, rev), Octets { node: Item::End })), nl, nd)
+            } else { readWidths(t, nl, nd, count - 1, put(p + 4 * x, rev), 3, 0) } } },
+    };
+}
+fn direct(xs: Tape, nl: Int, nd: Int, count: Int, rev: Octets) -> Plan {
+    return readWidths(xs, nl, nd, count, rev, 3, 0);
+}
+fn scalar(xs: Tape, nl: Int, nd: Int, count: Int, rev: Octets) -> Plan {
+    return outer(xs, nl, nd, count, rev, 0, 0);
+}
+group parsers = { direct };
+claims { remaining: require refines(all parsers, scalar); }
+
+fn main() {
+    let end = Octets { };
+    let empty = Tape { };
+    let short = bit(1, bit(0, empty));
+    std::test::assert(status(fused(direct(empty, 257, 1, 4, end), 0)) == 1, "missing widths");
+    std::test::assert(status(fused(direct(short, 257, 1, 1, end), 0)) == 1, "two bits");
+    let zeros = bits(put(0, put(0, end)));
+    std::test::assert(status(fused(direct(zeros, 257, 1, 4, end), 0)) == 2, "empty code");
+}

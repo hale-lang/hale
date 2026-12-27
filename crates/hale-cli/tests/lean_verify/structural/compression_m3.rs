@@ -4159,3 +4159,201 @@ fn unrelated_packet_producers_cannot_displace_the_selected_history() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+// Upgrade only the continuation in the packed-pair reader. Keep all
+// its comparisons with the bit reader and the two bounded decoders.
+fn grouped_widths(dir: &Path) -> String {
+    let original = packed_lengths(dir);
+    fs::copy(
+        repo().join("tests/lean/verification/width_groups.hl"),
+        dir.join("width_groups.hl"),
+    )
+    .unwrap();
+    let reader = original
+        .replace("enter, outer, put", "enter, put")
+        .replace("else { outer(bit(", "else { direct(bit(")
+        .replace("Item::End })), 0, 0) };", "Item::End }))) };");
+    format!("import \"./width_groups\" as groups {{ direct }};\n{reader}")
+}
+
+#[test]
+fn grouped_widths_carry_counts_and_prior_lengths_through_both_decoder_limits() {
+    let dir = scratch("m3-grouped-widths");
+    let src = grouped_widths(&dir);
+    project(&dir, &src, false, 13, &[11]);
+    let m = project(&dir, &src, true, 13, &(0..13).collect::<Vec<_>>());
+    assert_eq!(m["theorems"][7]["name"], "groups::remaining");
+    let bounds = m["sequence_bounds"].as_array().unwrap();
+    assert_eq!(bounds.len(), 3);
+    for ordinal in [6, 11, 12] {
+        assert!(bounds
+            .iter()
+            .any(|b| b["ordinal"] == ordinal && b["argument"] == 1 && b["word_fit"].is_object()));
+    }
+    if lake().is_some() {
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean-derive", "--check-lean", "pkg"],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+        audit_clean(&dir, "pkg", "audit", 13);
+    }
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn grouped_widths_require_the_exact_reader_equation_and_all_its_operands() {
+    let dir = scratch("m3-grouped-widths-invalid");
+    let src = grouped_widths(&dir);
+    let path = dir.join("width_groups.hl");
+    let reader = fs::read_to_string(&path).unwrap();
+    for (from, to) in [
+        ("Action::Short", "Action::Header"),
+        ("p + x * 2", "p + x * 3"),
+        ("count - 1", "count - 2"),
+        ("count == 1", "count == 0"),
+        (
+            "put(p + 4 * x, rev), 3",
+            "put(p + 4 * x, Octets { node: Item::End }), 3",
+        ),
+        (")), nl, nd)", ")), nd, nl)"),
+        ("rev, 3, 0);", "rev, 2, 0);"),
+    ] {
+        let changed = reader.replacen(from, to, 1);
+        assert_ne!(reader, changed);
+        fs::write(&path, changed).unwrap();
+        project(&dir, &src, true, 13, &[8, 9, 10, 11, 12]);
+    }
+    fs::write(&path, reader).unwrap();
+    for (from, to) in [("z >> 7", "z >> 6"), ("2 + (s >> 10)", "3 + (s >> 10)")] {
+        let changed = src.replacen(from, to, 1);
+        assert_ne!(src, changed);
+        project(&dir, &changed, true, 13, &[7, 8, 9, 10, 11, 12]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn grouped_journal_generalizes_the_prior_feed_and_checks_both_short_endings() {
+    let dir = scratch("m3-grouped-journal");
+    let src = r#"type Feed { row: Entry = Entry::End; }
+type Entry = enum { End, Suspend, Post(Int, Feed) };
+fn post(x: Int, t: Feed) -> Feed { return Feed { row: Entry::Post(x, t) }; }
+fn net(xs: Feed, old: Feed, n: Int, phase: Int, a: Int) -> Feed {
+    return match xs.row {
+        Entry::End -> post(n, old),
+        Entry::Suspend -> old,
+        Entry::Post(x, t) -> if phase == 0 { net(t, old, n, 1, x) }
+        else { net(t, post(a - x, old), n + 1, 0, 0) },
+    };
+}
+fn journal(xs: Feed, old: Feed, n: Int, left: Int, a: Int) -> Feed {
+    return match xs.row {
+        Entry::End -> post(n, old),
+        Entry::Suspend -> old,
+        Entry::Post(x, t) -> if left == 1 {
+            journal(t, post(a - x, old), n + 1, 2, 0)
+        } else { journal(t, old, n, 1, x) },
+    };
+}
+fn ledger(xs: Feed, old: Feed, n: Int) -> Feed { return journal(xs, old, n, 2, 0); }
+fn books(xs: Feed, old: Feed, n: Int) -> Feed { return net(xs, old, n, 0, 0); }
+group batches = { ledger };
+claims { allEntries: require refines(all batches, books); }
+
+fn posted(xs: Feed, old: Feed, n: Int, a: Int, b: Int) -> Feed {
+    return ledger(xs, post(a - b, old), n + 1);
+}
+fn received(xs: Feed, old: Feed, n: Int, a: Int, b: Int) -> Feed {
+    return books(Feed { row: Entry::Post(a, Feed { row: Entry::Post(b, xs) }) }, old, n);
+}
+group statements = { posted };
+claims { latest: require refines(all statements, received); }
+
+fn main() {}
+"#;
+    project(&dir, src, false, 2, &[]);
+    let proof = check(&dir, &reverse_laws(src));
+    assert!(proof.contains(".step_rule") && proof.contains("termination_by structural x0"));
+    audit_clean(&dir, "pkg", "audit", 2);
+    for (from, to, independent) in [
+        ("n + 1, 2, 0", "n + 2, 2, 0", false),
+        ("journal(t, old, n, 1, x)", "journal(t, t, n, 1, x)", false),
+        (
+            "journal(t, old, n, 1, x)",
+            "journal(t, old, n, 1, x + 1)",
+            false,
+        ),
+        (
+            "Entry::Suspend -> old,",
+            "Entry::Suspend -> post(n, old),",
+            false,
+        ),
+        (
+            "journal(t, old, n, 1, x)",
+            "journal(t, old, n + 1, 1, x)",
+            false,
+        ),
+        ("post(a - b, old)", "post(b - a, old)", true),
+        ("post(a - b, old), n + 1", "post(a - b, old), n", true),
+        ("return ledger(xs,", "return ledger(old,", true),
+    ] {
+        let changed = src.replacen(from, to, 1);
+        assert_ne!(changed, src);
+        project(
+            &dir,
+            &changed,
+            true,
+            2,
+            if independent { &[0] } else { &[] },
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn packet_adapters_reading_another_input_do_not_displace_the_history() {
+    let dir = scratch("m3-packet-inputs");
+    // These adapters directly call the producer in the reader's dependency
+    // set, but their source is the second Feed. Each remains a real claim.
+    let names: Vec<_> = (0..34).map(|i| format!("audit{i}")).collect();
+    let mut adapters = String::new();
+    for name in std::iter::once("archive").chain(names.iter().map(String::as_str)) {
+        adapters.push_str(&format!(
+            "fn {name}(xs: Feed, saved: Feed, n: Int, p: Int) -> Log {{ return pack(saved, 3, n, p); }}\n"
+        ));
+    }
+    adapters.push_str(&format!(
+        "group calculations = {{ {} }};\nclaims {{ views: require refines(all calculations, archive); }}\n",
+        names.join(", ")
+    ));
+    let base = nested_packets();
+    let first = base.replace("group history", &format!("{adapters}group history"));
+    let last = before_main(base, &adapters);
+    project(&dir, &first, true, 8, &(0..8).collect::<Vec<_>>());
+    check(&dir, &last);
+    audit_clean(&dir, "pkg", "audit", 8);
+    for (from, to, kept) in [
+        (
+            "pack(saved, 3, n, p)",
+            "pack(xs, 3, n, p)",
+            (0..7).collect(),
+        ),
+        ("pack(xs, 3, 0, 0)", "pack(xs, 3, 1, 0)", vec![3, 7]),
+        (
+            "prepend(xs, saved, digits(saved))",
+            "prepend(xs, saved, digits(xs))",
+            vec![0, 1, 2, 3, 4, 5, 7],
+        ),
+    ] {
+        let changed = last.replacen(from, to, 1);
+        assert_ne!(last, changed);
+        let m = project(&dir, &changed, true, 8, &kept);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], "violated");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

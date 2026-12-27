@@ -62,6 +62,9 @@ enum Reduction<'a> {
     KeepBuilders(Sort),
     Retain(&'a BTreeSet<usize>, Sort, u8),
     Advance(usize, u8),
+    // Unfold just these readers on the prefix. Keep other computations
+    // of the result intact, down to every operand, for comparison.
+    Group(usize, usize),
     Case {
         slot: usize,
         value: i64,
@@ -237,10 +240,15 @@ fn reduce_with(
     })?;
     spend(fuel, 1)?;
     // Keep other result-producing calls intact, including their inputs.
-    // They can occur behind an impossible branch. Only the independent
-    // guard proof can rule that branch out.
-    if let (Reduction::Advance(worker, _), Apply(i, _)) = (mode, &term) {
-        if *i != worker && ir.functions[*i].result == ir.functions[worker].result {
+    // They can occur behind an impossible branch or hand off to the same
+    // continuation. Require equality or a checked exclusion of that branch.
+    if let Apply(i, _) = &term {
+        let other = match mode {
+            Reduction::Advance(worker, _) if *i != worker => Some(worker),
+            Reduction::Group(left, right) if *i != left && *i != right => Some(left),
+            _ => None,
+        };
+        if other.is_some_and(|worker| ir.functions[*i].result == ir.functions[worker].result) {
             return Ok(term);
         }
     }

@@ -804,7 +804,22 @@ struct Scope {
     sorts: BTreeSet<Sort>,
 }
 
+#[derive(Clone, Copy)]
+enum Focus {
+    All,
+    Producers,
+    Forwarded(usize),
+}
+
 impl Scope {
+    fn forwards_input(args: &[Value]) -> bool {
+        let mut input = args.first();
+        while let Some(Value::Apply(_, xs)) = input {
+            input = xs.first();
+        }
+        matches!(input, Some(Value::Slot(0)))
+    }
+
     fn include(&mut self, ir: &Program, i: usize) {
         if self.functions.contains(&i) {
             return;
@@ -835,14 +850,40 @@ impl Scope {
     // familiar result through an unrelated call. Retain the output
     // comparisons, the actual producers and specializations of calls
     // occurring in the original dependency set, before hint expansion.
-    fn on_path(&self, ir: &Program, entry: usize) -> bool {
+    fn on_path(&self, ir: &Program, entry: usize, reference: usize, focus: Focus) -> bool {
         let (Some(target), Some(primary)) = (self.target, &self.primary) else {
             return true;
         };
         let f = &ir.functions[entry];
-        f.result == ir.functions[target].result
-            || primary.contains(&entry)
-            || matches!(&f.equations, Ok(Equations::Return(Value::Apply(h, _))) if primary.contains(h))
+        let goal = &ir.functions[target];
+        if let Focus::Forwarded(spec) = focus {
+            // Only a wrapper exposes a callee to distinguish from the
+            // requested producer. Keep direct definitions in the same
+            // typed selection, even when neither endpoint is the goal.
+            if f.result == goal.result
+                && f.inputs == goal.inputs
+                && matches!(&f.equations, Ok(Equations::Return(Value::Apply(..))))
+            {
+                return entry == target
+                    || reference == spec
+                    || entry == spec
+                    || reference == target;
+            }
+        }
+        if f.result == goal.result || primary.contains(&entry) {
+            return true;
+        }
+        match focus {
+            Focus::All => true,
+            Focus::Producers => matches!(&f.equations, Ok(Equations::Return(Value::Apply(h, _)))
+                if primary.contains(h)),
+            // A wrapper may specialize the implementation of a reference
+            // on the path without its worker occurring on the path itself.
+            Focus::Forwarded(_) => {
+                matches!(&f.equations, Ok(Equations::Return(Value::Apply(h, args)))
+                if Self::forwards_input(args) && (primary.contains(h) || primary.contains(&reference)))
+            }
+        }
     }
 
     fn admits(&self, ir: &Program, entry: usize, reference: usize) -> bool {
@@ -892,14 +933,9 @@ impl Scope {
                         && !primary.contains(&reference)
                         && matches!(args.first(), Some(Value::Apply(..)))
                         && args.iter().any(|x| matches!(x, Value::Lit(_)))
+                        && !Self::forwards_input(args)
                     {
-                        let mut input = args.first();
-                        while let Some(Value::Apply(_, xs)) = input {
-                            input = xs.first();
-                        }
-                        if !matches!(input, Some(Value::Slot(0))) {
-                            return false;
-                        }
+                        return false;
                     }
                 }
                 // Two pipelines may share a consumer, yet apply it to
@@ -1290,11 +1326,11 @@ impl<'a> Plan<'a> {
         };
         derive(self).or_else(|| {
             let ir = self.selection.ir;
-            let select = |direct: bool| {
+            let select = |focus: Focus| {
                 self.focused_pairs(target, spec, |scope| {
                     self.matching(batch, |a, b| {
                         scope.admits(ir, a, b)
-                            && (!direct || !scope.require_producer_sorts || scope.on_path(ir, a))
+                            && (!scope.require_producer_sorts || scope.on_path(ir, a, b, focus))
                     })
                 })
             };
@@ -1310,12 +1346,17 @@ impl<'a> Plan<'a> {
             };
             // Preserve every successful plan. Only retry a truncated,
             // unsuccessful selection when the entire narrower set fits.
-            let pairs = select(false)?;
+            let pairs = select(Focus::All)?;
             attempt(&pairs).or_else(|| {
                 if pairs.len() <= MAX_PAIRS {
                     return None;
                 }
-                let direct = select(true)?;
+                let mut direct = select(Focus::Producers)?;
+                if direct.len() > MAX_PAIRS {
+                    // Prefer the requested endpoints and specializations
+                    // on the corresponding input. This only selects hints.
+                    direct = select(Focus::Forwarded(spec))?;
+                }
                 if direct.len() > MAX_PAIRS || !direct.contains(&(target, spec)) {
                     return None;
                 }

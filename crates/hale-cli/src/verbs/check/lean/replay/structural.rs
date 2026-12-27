@@ -295,15 +295,29 @@ fn prefixes(
     out: &mut String,
     i: usize,
     reference: usize,
-    family: usize,
+    inputs: &[Sort],
     cases: &[Prefix],
     defs: &str,
     guards: &str,
-) {
+) -> String {
+    let (vars, actual) = measure::binders(inputs);
+    let mut params = String::new();
+    let mut arguments = String::new();
+    for (j, t) in inputs.iter().enumerate().skip(1) {
+        write!(params, " (x{j} : {})", sort(*t)).unwrap();
+        write!(arguments, " x{j}").unwrap();
+    }
+    // The recursive proof applies to all caller arguments on the strict
+    // tail. Slots reserved for those arguments precede the pattern fields.
+    let general = if params.is_empty() {
+        String::new()
+    } else {
+        format!("∀{params}, ")
+    };
     let mut arms = String::new();
     // Short endings and the last arbitrary tail use the same reduction
     // of closed phase tests. Otherwise a reader may unfold both arms.
-    let config = if cases.iter().any(|case| case.guard.is_some()) {
+    let config = if inputs.len() > 1 || cases.iter().any(|case| case.guard.is_some()) {
         " (config := { decide := true })"
     } else {
         ""
@@ -320,7 +334,11 @@ fn prefixes(
         }
         let mut prepare = String::new();
         if let Some(j) = case.tail {
-            write!(binders, " (ih : f{i} x{j} = f{reference} x{j})").unwrap();
+            write!(
+                binders,
+                " (ih : {general}f{i} x{j}{arguments} = f{reference} x{j}{arguments})"
+            )
+            .unwrap();
             write!(args, " (induction_{i} x{j})").unwrap();
             prepare = format!("\n  try simp only [{defs}] at ih");
         }
@@ -339,7 +357,7 @@ fn prefixes(
         let pat = term(&case.input);
         writeln!(
             out,
-            "theorem {id}{binders} : f{i} {pat} = f{reference} {pat} := by{prepare}
+            "theorem {id}{binders} : f{i} {pat}{arguments} = f{reference} {pat}{arguments} := by{prepare}
   {finish}"
         )
         .unwrap();
@@ -347,11 +365,12 @@ fn prefixes(
     }
     writeln!(
         out,
-        "theorem induction_{i} (x0 : D{family}) : f{i} x0 = f{reference} x0 := by
+        "theorem induction_{i}{vars} : f{i}{actual} = f{reference}{actual} := by
   match x0 with
 {arms}termination_by structural x0"
     )
     .unwrap();
+    format!("exact induction_{i}{actual}")
 }
 
 // Split after generalizing the parameters, so no decision about this
@@ -619,7 +638,10 @@ fn collect_derivation_seeds(derivation: &Derivation, seeds: &mut BTreeSet<usize>
                 collect_prefix_fns(case, seeds);
             }
         }
-        Derivation::Inspect(cases) => {
+        Derivation::Inspect { cases, reader } => {
+            if let Some(step) = reader.as_deref() {
+                collect_step_fns(std::slice::from_ref(step), seeds);
+            }
             for case in cases {
                 for link in case.paths.iter().flatten() {
                     match link {
@@ -628,6 +650,12 @@ fn collect_derivation_seeds(derivation: &Derivation, seeds: &mut BTreeSet<usize>
                             collect_value_fns(right, seeds);
                             if let Some((_, t)) = suffix {
                                 collect_value_fns(t, seeds);
+                            }
+                        }
+                        Conversion::Reader { context, args } => {
+                            collect_value_fns(context, seeds);
+                            for arg in args {
+                                collect_value_fns(arg, seeds);
                             }
                         }
                         Conversion::Word { context, equation } => {
@@ -841,45 +869,57 @@ impl Replay<'_> {
         let mut rules = format!("{defs}, ↓{lift_name}");
         for (j, step) in steps.iter().enumerate() {
             let ns = format!("Cut_fold_{i}_{j}_{depth}");
-            let child_ns = format!("{ns_path}.{ns}");
-            writeln!(out, "namespace {ns}").unwrap();
-            let (a, b) = (step.entry, step.reference);
-            let entry = &self.program.functions[a];
-            let binders = entry
-                .inputs
-                .iter()
-                .enumerate()
-                .map(|(n, t)| format!(" (x{n} : {})", sort(*t)))
-                .collect::<String>();
-            let args = (0..entry.inputs.len())
-                .map(|n| format!(" x{n}"))
-                .collect::<String>();
-            let evidence = self.cached_equality(a, b, &args).unwrap_or_else(|| {
-                self.evidence_in(out, &child_ns, a, b, &step.proof, "", depth + 1)
-            });
-            let lhs = term(&step.left);
-            let rhs = term(&step.right);
-            // A seeded modular summary eliminates identity factors in
-            // the normalized equation. Trying definitional equality
-            // first can expand the signed remainder on symbolic words.
-            let direct = if matches!(step.proof, Derivation::Modular(_)) {
-                String::new()
-            } else {
-                format!("first | exact equality{args} | ")
-            };
-            writeln!(
-                out,
-                "theorem equality{binders} : f{a}{args} = f{b}{args} := by
+            self.emit_step(out, ns_path, &ns, step, defs, depth);
+            write!(rules, ", {ns}.step_rule").unwrap();
+        }
+        rules
+    }
+
+    fn emit_step(
+        &self,
+        out: &mut String,
+        ns_path: &str,
+        ns: &str,
+        step: &FoldStep,
+        defs: &str,
+        depth: usize,
+    ) {
+        let child_ns = format!("{ns_path}.{ns}");
+        writeln!(out, "namespace {ns}").unwrap();
+        let (a, b) = (step.entry, step.reference);
+        let entry = &self.program.functions[a];
+        let binders = entry
+            .inputs
+            .iter()
+            .enumerate()
+            .map(|(n, t)| format!(" (x{n} : {})", sort(*t)))
+            .collect::<String>();
+        let args = (0..entry.inputs.len())
+            .map(|n| format!(" x{n}"))
+            .collect::<String>();
+        let evidence = self
+            .cached_equality(a, b, &args)
+            .unwrap_or_else(|| self.evidence_in(out, &child_ns, a, b, &step.proof, "", depth + 1));
+        let lhs = term(&step.left);
+        let rhs = term(&step.right);
+        // A seeded modular summary eliminates identity factors in
+        // the normalized equation. Trying definitional equality
+        // first can expand the signed remainder on symbolic words.
+        let direct = if matches!(step.proof, Derivation::Modular(_)) {
+            String::new()
+        } else {
+            format!("first | exact equality{args} | ")
+        };
+        writeln!(
+            out,
+            "theorem equality{binders} : f{a}{args} = f{b}{args} := by
   {evidence}
 theorem step_rule{binders} : {lhs} = {rhs} := by
   {direct}simpa (config := {{ decide := true, failIfUnchanged := false }}) only [{defs}] using equality{args}
 end {ns}"
-            )
-            .unwrap();
-            self.record_equality(a, b, format!("{child_ns}.equality"));
-            write!(rules, ", {ns}.step_rule").unwrap();
-        }
-        rules
+        )
+        .unwrap();
+        self.record_equality(a, b, format!("{child_ns}.equality"));
     }
 
     fn evidence_in(
@@ -1031,10 +1071,13 @@ end {ns}"
                 let test = split.map(|(slot, value)| split_test(slot, value));
                 induction(out, &name, *sub, helper, test.as_deref().unwrap_or(""), defs, guards);
                 let rules = format!("{defs}, induction_{name}");
-                prefixes(out, i, reference, family, cases, &rules, guards);
-                format!("exact induction_{i} x0")
+                prefixes(out, i, reference, &f.inputs, cases, &rules, guards)
             }
-            Derivation::Inspect(cases) => {
+            Derivation::Inspect { cases, reader } => {
+                let reader_ns = format!("Reader_{i}_{depth}");
+                if let Some(step) = reader.as_deref() {
+                    self.emit_step(out, ns_path, &reader_ns, step, defs, depth);
+                }
                 let mut proof = String::from("match x0 with");
                 for (k, case) in cases.iter().enumerate() {
                     let name = format!("inspect_{i}_{k}");
@@ -1072,6 +1115,18 @@ end {ns}"
                             };
                             let (left, right, tail) = match pair {
                                 Conversion::Reduce { left, right, suffix } => (left, right, suffix),
+                                Conversion::Reader { context, args } => {
+                                    let actual = args
+                                        .iter()
+                                        .map(|v| format!(" {}", term(v)))
+                                        .collect::<String>();
+                                    let hole = case.fields.len() + 1;
+                                    let body = term(context);
+                                    let ty = sort(f.result);
+                                    let step = format!("(congrArg (fun x{hole} : {ty} => {body}) ({reader_ns}.step_rule{actual}))");
+                                    chain = compose(step, &chain);
+                                    continue;
+                                }
                                 Conversion::Word { context, equation } => {
                                     let eq = checked(out, &link, equation);
                                     let hole = case.fields.len() + 1;
@@ -1122,8 +1177,7 @@ end {ns}"
                 proof
             }
             Derivation::Prefixes(cases) => {
-                prefixes(out, i, reference, family, cases, defs, guards);
-                format!("exact induction_{i} x0")
+                prefixes(out, i, reference, &f.inputs, cases, defs, guards)
             }
             Derivation::Fold { family: sub, helper, outer } => {
                 let name = format!("helper_{i}");
