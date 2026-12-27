@@ -914,7 +914,7 @@ fn hints(
     table: &hale_model::ClaimIrTable,
     ir: &Program,
     canonical: bool,
-    accept: Option<&dyn Fn(usize, usize) -> bool>,
+    mut accept: impl FnMut(&hale_model::ClaimRow, usize, usize) -> bool,
 ) -> Vec<(usize, usize)> {
     use closure::MAX_PAIRS;
     let mut pairs = vec![];
@@ -966,7 +966,7 @@ fn hints(
                 {
                     continue;
                 }
-                if accept.is_some_and(|test| !test(entry, reference)) {
+                if !accept(row, entry, reference) {
                     continue;
                 }
                 selected.insert(pair);
@@ -1050,14 +1050,14 @@ pub(super) fn try_refinement<'a>(
                     let rows = batch
                         .reuse
                         .hints
-                        .get_or_init(|| hints(model, table, ir, false, None));
+                        .get_or_init(|| hints(model, table, ir, false, |_, _, _| true));
                     reduce::rewrite::search(ir, f, spec, &mut proof.order, rows)
                         .or_else(|| {
                             if !batch.search {
                                 return None;
                             }
                             let plan = batch.reuse.plan.get_or_init(|| {
-                                closure::Plan::new(ir, &hints(model, table, ir, true, None))
+                                closure::Plan::new(ir, &hints(model, table, ir, true, |_, _, _| true))
                             });
                             plan.as_ref()?.prove(batch, f, spec, &mut proof.order, &mut exhausted)
                         })

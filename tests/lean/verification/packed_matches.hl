@@ -1,0 +1,131 @@
+import "./deflate" as wire {
+    Octets,
+    Tape,
+    Bit,
+    bit,
+    seven,
+    eight,
+    nine,
+    put,
+    place,
+    pack,
+    Output,
+    observed,
+    wrap,
+    adler,
+    baseline,
+    status,
+    totalBytes
+};
+import "./octet_writer" as codes { finish, turn, spill, wide };
+
+import "./overlap_codec" as runs {
+    Runs, MatchBatch, coalesceRuns, rawRuns, runBits, encodeRuns,
+    wrappedRuns, compactOverlap, scalarOverlapDecode, singlePassOverlapDecode
+};
+
+// A stream of fixed-code literals and little-endian length/distance pairs.
+// The two pair widths also cover the additional length or distance bit.
+type Symbols { node: Symbol = Symbol::End; }
+type Symbol = enum { End, Lit(Int, Symbols), Pair(Int, Symbols), Extended(Int, Symbols) };
+
+fn six(x: Int, t: Tape) -> Tape {
+    return bit(x, bit(x >> 1, bit(x >> 2, bit(x >> 3, bit(x >> 4, bit(x >> 5, t))))));
+}
+fn twelve(x: Int, t: Tape) -> Tape { return six(x, six(x >> 6, t)); }
+fn describe(xs: Symbols) -> Tape {
+    return match xs.node {
+        Symbol::End -> seven(0, Tape { node: Bit::End }),
+        Symbol::Lit(x, t) -> if (x & 255) < 144 {
+            eight((x & 255) + 48, describe(t))
+        } else { nine((x & 255) + 256, describe(t)) },
+        Symbol::Pair(x, t) -> twelve(x, describe(t)),
+        Symbol::Extended(x, t) -> twelve(x, bit(x >> 12, describe(t))),
+    };
+}
+
+// n low bits of p have already been written. A pair completes one or
+// two octets. At an exact boundary the new pending word is zero.
+fn write(xs: Symbols, n: Int, p: Int) -> Octets {
+    return match xs.node {
+        Symbol::End -> finish(n, p),
+        Symbol::Lit(x, t) -> if (x & 255) < 144 {
+            put(p | (place(n, turn((x & 255) + 48)) & 255),
+                write(t, n, spill(n, turn((x & 255) + 48))))
+        } else {
+            put(p | (place(n, wide((x & 255) + 256)) & 255),
+                if n == 7 { put(spill(n, wide((x & 255) + 256)), write(t, 0, 0)) }
+                else { write(t, n + 1, spill(n, wide((x & 255) + 256))) })
+        },
+        Symbol::Pair(x, t) ->
+            put(p | (place(n, x) & 255), if n >= 4 {
+                put(spill(n, x) & 255, write(t, n - 4, spill(n, x & 4095) >> 8))
+            } else { write(t, n + 4, spill(n, x & 4095)) }),
+        Symbol::Extended(x, t) ->
+            put(p | (place(n, x) & 255), if n >= 3 {
+                put(spill(n, x) & 255, write(t, n - 3, spill(n, x & 8191) >> 8))
+            } else { write(t, n + 5, spill(n, x & 8191)) }),
+    };
+}
+fn packed(xs: Symbols) -> Octets { return write(xs, 3, 3); }
+fn reference(xs: Symbols) -> Octets {
+    return pack(bit(1, bit(1, bit(0, describe(xs)))), 0, 0);
+}
+group encoders = { packed };
+claims { packedBits: require refines(all encoders, reference); }
+
+fn literal(x: Int, t: Symbols) -> Symbols { return Symbols { node: Symbol::Lit(x, t) }; }
+fn pair(x: Int, t: Symbols) -> Symbols { return Symbols { node: Symbol::Pair(x, t) }; }
+fn extra(x: Int, t: Symbols) -> Symbols { return Symbols { node: Symbol::Extended(x, t) }; }
+
+// The low seven bits carry the reversed fixed code for the length.
+// The distance follows the length's extra bit when there is one.
+fn symbols(xs: Runs) -> Symbols {
+    return match xs.node {
+        MatchBatch::End -> Symbols { node: Symbol::End },
+        MatchBatch::One(x, t) -> literal(x, symbols(t)),
+        MatchBatch::Four(x, t) -> literal(x, pair(64, symbols(t))),
+        MatchBatch::PeriodTwoSix(a, b, t) -> literal(a, literal(b, pair(2080, symbols(t)))),
+        MatchBatch::PeriodTwoThirteen(a, b, t) -> literal(a, literal(b, extra(4168, symbols(t)))),
+        MatchBatch::PeriodFiveEleven(a, b, t) -> literal(
+            a,
+            pair(64, literal(b, extra(528, symbols(t)))),
+        ),
+    };
+}
+fn decodeSymbols(xs: Runs) -> Tape { return describe(symbols(xs)); }
+fn serial(xs: Runs) -> Octets { return reference(symbols(xs)); }
+fn direct(xs: Runs) -> Octets { return packed(symbols(xs)); }
+fn checked(xs: Runs) -> Octets { return wrap(direct(xs), adler(rawRuns(xs), 1, 0)); }
+fn compact(xs: Octets) -> Octets { return checked(coalesceRuns(xs)); }
+fn decode(xs: Octets, n: Int) -> Output { return baseline(compact(xs), n); }
+
+group descriptions = { decodeSymbols };
+group references = { serial };
+group writers = { direct };
+group envelopes = { checked };
+group pipelines = { compact };
+group consumers = { decode };
+claims {
+    bits: require refines(all descriptions, runBits);
+    serializes: require refines(all references, encodeRuns);
+    payload: require refines(all writers, encodeRuns);
+    framed: require refines(all envelopes, wrappedRuns);
+    exact: require refines(all pipelines, compactOverlap);
+    scalar: require refines(all consumers, scalarOverlapDecode);
+    streaming: require refines(all consumers, singlePassOverlapDecode);
+    roundTrip: require refines(all consumers, observed);
+}
+
+fn main() {
+    let last = Runs { node: MatchBatch::PeriodFiveEleven(65, 66, Runs { }) };
+    let more = Runs { node: MatchBatch::PeriodTwoThirteen(10, 20, last) };
+    let both = Runs { node: MatchBatch::PeriodTwoSix(143, 144, more) };
+    std::test::assert(status(baseline(checked(both), 30)) == 0, "mixed code widths and trailer");
+    std::test::assert(status(baseline(checked(both), 29)) == 5, "short final copy");
+    let xs = put(65, put(66, put(65, put(66, put(65, put(66, Octets { }))))));
+    std::test::assert(totalBytes(decode(xs, 5)) == 327, "copy prefix");
+    std::test::assert(status(decode(xs, 5)) == 5, "short room");
+    std::test::assert(status(decode(xs, 6)) == 0, "exact room");
+    std::test::assert(totalBytes(decode(xs, 6)) == 393, "overlapping copy");
+}

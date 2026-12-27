@@ -6,6 +6,7 @@ mod caller;
 mod comparison;
 mod component;
 mod delivery;
+mod frame;
 mod framed;
 mod lookup;
 pub(super) mod machine;
@@ -304,6 +305,9 @@ pub(in super::super::super) fn emit(
 ) -> Components {
     let mut helpers = Components::default();
     let mut decoded = machine::Stages::default();
+    // A caller can precede its reader. Defer composition until all
+    // worker bindings are available, retaining the original evidence.
+    let mut callers = Vec::new();
     for t in theorems {
         let n = t.ordinal;
         let Some(ClaimIr::Proof(q)) = table.rows.iter().find(|r| r.ordinal == n).map(|r| &r.law)
@@ -316,7 +320,14 @@ pub(in super::super::super) fn emit(
         let Ok(evidence) = checks.evaluate(q) else {
             continue;
         };
-        let [Evidence::Structural(proof)] = evidence.as_slice() else {
+        let slice = match evidence.as_slice() {
+            [Evidence::Structural(p)] if frame::eligible(p) => {
+                callers.push((n, evidence));
+                callers.last().unwrap().1.as_slice()
+            }
+            other => other,
+        };
+        let [Evidence::Structural(proof)] = slice else {
             continue;
         };
         component::emit(n, proof, bytes, text, &mut helpers.words);
@@ -837,6 +848,11 @@ theorem {root} (x : D{k}){bind} :
             helpers.partial_groups.push(json!({
                 "ordinal":n, "members":members, "unbound":unbound
             }));
+        }
+    }
+    for (n, evidence) in callers {
+        if let [Evidence::Structural(p)] = evidence.as_slice() {
+            frame::emit(text, bytes, n, p, bindings, &mut helpers.byte_transfers);
         }
     }
     helpers

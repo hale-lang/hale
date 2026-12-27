@@ -3504,6 +3504,41 @@ supply the required path and delivery evidence. The enclosing caller
 remains a source observation. The worker proofs do not establish a
 linked invocation by that caller or a physical destination write.
 
+A separate enclosing refinement can use the same retained workers.
+Each `prepared.frames` row names that claim by ordinal and records
+`scope: "linked_stages"`. The compiler proves that the workers commute
+with the change of inductive types between the two projections. The
+proof starts with the caller's own input and room, including any
+required initialization. It applies the stream and optional inspection
+to the exact operands at the strict source call. In the caller's
+projection the delivered result equals the reference result, including
+any prefix retained on failure. Publication uses that result's count,
+bytes and terminal, subject to the original destination and room fit.
+
+For a producer that passes the same expansion to two argument slots,
+the `writer` identifies the retained expansion and its source consumer.
+The Wasm proof follows the recursive suffix, ordered pushes and copies
+on arbitrary input. The source proof reaches the consumer after
+evaluating both arguments. Ingestion checks the argument positions
+before specialization, both image maps, the caller and reference
+identities and the exact final observation.
+
+When the outer delivery worker survives linking, `delivery_worker`
+names its checked body. The worker takes the parent arena, a header
+image and the reader or inspection result. Every input tag either
+selects a fresh nullary terminal or retains the entire supplied result.
+The copy into the parent must use that selection. In particular a
+retained prefix on failure passes through the same deep copy as a
+successful result. Ingestion checks the header image, the two operands
+in the caller and the output copier from the same linked module.
+
+The `open` list records the remaining input mapping, outer invocation,
+parser and destination stores. It also includes delivery when that
+worker is unavailable. The bit expansion alone cannot establish that
+the linked parser consumes both tapes. Even a checked delivery worker
+leaves its invocation with the right operands to be proved separately.
+A frame cannot fill a claim binding.
+
 In `plan_ranges.hl`, `expand` requires byte-valued `Literal` fields and
 passes unrestricted `Copy` distances to the window and lookup checks.
 An arbitrary public plan may contain a literal of 511. The producer
@@ -4711,6 +4746,24 @@ same result type or specializing a helper used on one side. The compiler
 only retries a selection that fits in full. Definitions and operands
 stay unchanged.
 
+When imported claims compete for the same frontier, a final retry
+can also select equations declared together. The compiler first
+finds every source unit in this claim table declaring the requested
+ordered pair. It takes the union of the comparisons declared in those
+units in model order. Both the set of units and the full selection
+must fit the 32-entry limit. Definitions can be shared by several
+importers. Provenance selects candidates only. The compiler still
+reconstructs the proofs from their actual equations. This retry and
+the preceding attempts share the 64-lookup allowance.
+
+If a caller changes a consumer and one operand, their declarations
+can run in opposite directions. A final opt-in attempt can use a
+comparison declared in reverse after reconstructing its universal
+equality in the original direction. Replay applies symmetry at the
+exact call site. This lookup cannot descend further in reverse or
+reverse a conditional induction hypothesis. The unchanged siblings,
+full argument tuple and result type are still checked.
+
 A declared comparison with a third implementation can connect two
 readers that use different private helpers. To prove `f(xs, n) = g(xs, n)`
 through `h`, the compiler reconstructs both `f = h` and `h = g` for the
@@ -4789,6 +4842,22 @@ terminal constructors and every argument to the next call. In this
 example all eight positions are reachable. The carried word is arbitrary
 in the induction and initialized by the caller. Bit identities use the
 same wrapping word operations as the original equations.
+
+During this induction each call reduces its arguments before entering
+the body. The reducer can reuse these results when a formal parameter
+occurs repeatedly. It charges each copy to the normalization budget.
+A residual call, or either side of a call distributed over a conditional,
+uses the original induction variables. Callee slots never change the
+identities of these variables. Replay still unfolds the original equations.
+
+In `packed_matches.hl`, the same induction covers fixed literals and
+12-bit and 13-bit fields. The arbitrary-symbol equation compares direct
+packing with a bit stream. An independent comparison specializes the
+fields to the length, distance and extra bits of `overlap_codec.hl`.
+The frame and round-trip equations cover every finite sequence of
+the supported batches, or every finite input to their coalescer, at
+every room word. This does not assert that other fields form legal
+length/distance pairs.
 
 This search admits up to 16 distinct control values, with no bound on
 the input length. A symbolic successor or a case that fails to match
@@ -7754,6 +7823,20 @@ replaying this root checks the queue argument too. The induction in
 sender can finish while the message remains pending. This lift applies
 only to a property of the frame itself. It gives no guarantee about
 the current receiver state, delivery time or acknowledgement.
+
+A `forbid reaches` certificate for a group or effects destination can
+itself be large before the execution lift. When the slice exceeds 256
+edges, `Proofs.lean` checks its closure in blocks of at most 64 edges.
+For each edge from a root or closure member, if the edge kind is
+selected and the destination is outside the avoidance set, that
+destination must be a **closure member**. Membership in the roots alone
+would be insufficient. `lean/Verification/Closure.lean` proves
+`closedFrom` from these decisions via `mem_stepTargets`, avoiding a
+fresh scan of the entire edge list at every vertex. The kernel still
+checks the destination exclusion or effect predicate and applies
+`check_sound` to the same claim, model and certificate. This check
+also applies without `--lean-derive`. Globally absent effects retain
+their separate proof from the label rows.
 
 For slices spanning more than one edge table chunk, the kernel checks
 each of the three `sliceOk` conditions in blocks of at most 64 edges.
