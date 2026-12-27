@@ -395,11 +395,11 @@ fn a_linked_framing_caller_is_its_source_body_on_every_input() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-/// On ARM64 `stream` is a bound worker (`initialized-recursive-image`), and
-/// `streaming`'s row carries the decided call: the linked `streaming` enters
-/// the binding's worker address with exactly its words. On x86-64 `stream`
-/// stays model-only, and the row has no worker. A row naming another
-/// binding namespace or theorem is refused.
+/// Where `stream` is a bound worker (an `initialized-recursive-image`
+/// binding of `streaming`'s claim), `streaming`'s row carries the decided
+/// call: the linked `streaming` enters the binding's worker address with
+/// exactly its words. Where the worker stays model-only, the row has no
+/// worker. A row naming another binding namespace or theorem is refused.
 fn entered(dir: &Path) {
     let m = manifest(dir);
     let callers = m["artifact"]["callers"].as_array().unwrap();
@@ -409,7 +409,16 @@ fn entered(dir: &Path) {
         .find(|(_, r)| r["name"] == "streaming")
         .unwrap();
     let w = &row["worker"];
-    if !ARM {
+    let bound = m["artifact"]["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| {
+            b["observation"] == "initialized-recursive-image"
+                && b["ordinal"] == row["ordinal"]
+                && b["structural_member"] == row["function"]
+        });
+    if !bound {
         assert!(w.is_null(), "{row}");
         return;
     }
