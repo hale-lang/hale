@@ -3,17 +3,14 @@
 //! so the optimizer can retain their word arguments.
 use super::*;
 
-fn check(
-    dir: &Path,
-    source: &str,
-    start: &str,
-    main: &str,
-    words: usize,
-    expected: &str,
-) -> serde_json::Value {
+// A test program is complete only after inserting the fixture's definitions.
+fn definitions(source: &str, start: &str) -> String {
     let original = fs::read_to_string(repo().join("tests/lean/verification").join(source)).unwrap();
-    let (definitions, _) = original.split_once(start).unwrap();
-    fs::write(dir.join("main.hl"), format!("{definitions}{main}")).unwrap();
+    original.split_once(start).unwrap().0.to_owned()
+}
+
+fn check(dir: &Path, program: &str, words: usize, expected: &str) -> serde_json::Value {
+    fs::write(dir.join("main.hl"), program).unwrap();
     build_derived(dir);
     check_export(dir, expected);
     let (code, out, err) = verify(dir);
@@ -42,16 +39,14 @@ fn copy_steps_read_the_updated_history_and_preserve_error_priority() {
         return;
     }
     let dir = window_modules("wasm-copy-state");
-    let mut m = check(
-        &dir,
-        "sliding_window.hl",
-        "group windowSlices",
-        r#"group copyUnbounded = { copyRunUnbounded };
-claims { copyRunLimit: require refines(all copyUnbounded, copyRunSpec); }
-fn main() {
-    let ab = put(66, put(65, Octets { }));
-    let four = tick(tick(tick(tick(Span { }))));
-    let xy = put(88, put(89, Octets { }));
+    let definitions = definitions("sliding_window.hl", "group windowSlices");
+    let program = format!(
+        r#"{definitions}group copyUnbounded = {{ copyRunUnbounded }};
+claims {{ copyRunLimit: require refines(all copyUnbounded, copyRunSpec); }}
+fn main() {{
+    let ab = put(66, put(65, Octets {{ }}));
+    let four = tick(tick(tick(tick(Span {{ }}))));
+    let xy = put(88, put(89, Octets {{ }}));
     let exact = copyRunUnbounded(four, 4, ab, 2, 2);
     std::test::assert(status(exact) == 0, "ended");
     std::test::assert(totalBytes(exact) == 262, "overlap");
@@ -61,11 +56,10 @@ fn main() {
     std::test::assert(status(copyRunUnbounded(four, 0, ab, 2, 1)) == 4, "distance before full");
     std::test::assert(status(copyRunUnbounded(four, 3, ab, 0, 4)) == 4, "zero distance");
     std::test::assert(status(copyRunUnbounded(four, 3, xy, 3, 4)) == 4, "short history");
-}
-"#,
-        3,
-        "0\n",
+}}
+"#
     );
+    let mut m = check(&dir, &program, 3, "0\n");
     let state = &mut m["artifact"]["bindings"][0]["state"];
     assert!(state["inline"]["copier"].is_string());
     assert!(state.get("update").is_none());
@@ -92,30 +86,27 @@ fn telemetry_preserves_the_supplied_readings_and_the_named_update() {
         return;
     }
     let dir = scratch("wasm-reading-state");
-    let mut m = check(
-        &dir,
-        "ring_telemetry.hl",
-        "group ringSlices",
-        r#"fn boundedLog(ev: Events, quota: Int, log: Readings, horizon: Int) -> Trace {
+    let definitions = definitions("ring_telemetry.hl", "group ringSlices");
+    let program = format!(
+        r#"{definitions}fn boundedLog(ev: Events, quota: Int, log: Readings, horizon: Int) -> Trace {{
     return capTrace(expandTelemetry(ev, log, horizon), quota);
-}
-group rawStreams = { streamUnbounded };
-claims { readingLimit: require refines(all rawStreams, boundedLog); }
-fn main() {
-    let end = Events { node: EventStep::Done };
-    let echo = Events { node: EventStep::Echo(2, end) };
-    let entry = Events { node: EventStep::Record(20, echo) };
-    let log = Readings { node: SampleCell::Empty };
+}}
+group rawStreams = {{ streamUnbounded }};
+claims {{ readingLimit: require refines(all rawStreams, boundedLog); }}
+fn main() {{
+    let end = Events {{ node: EventStep::Done }};
+    let echo = Events {{ node: EventStep::Echo(2, end) }};
+    let entry = Events {{ node: EventStep::Record(20, echo) }};
+    let log = Readings {{ node: SampleCell::Empty }};
     let seed = pushReading(10, log);
     println(traceDigest(streamUnbounded(entry, 2, seed, 2)));
     println(traceDigest(streamUnbounded(entry, 1, seed, 2)));
     println(traceDigest(streamUnbounded(entry, 3, log, 4)));
     println(traceDigest(streamUnbounded(entry, 2, seed, 1)));
-}
-"#,
-        2,
-        "320\n213\n212\n212\n0\n",
+}}
+"#
     );
+    let mut m = check(&dir, &program, 2, "320\n213\n212\n212\n0\n");
     let state = &mut m["artifact"]["bindings"][0]["state"];
     assert!(state["update"].is_string());
     assert!(state.get("inline").is_none());
