@@ -35,6 +35,20 @@ fn term(v: &Value) -> Option<String> {
     })
 }
 
+/// The same term as data, for the row. The audit renders it again, as a
+/// `Frame.Val` and as a term of the source equations.
+fn as_data(v: &Value) -> serde_json::Value {
+    match v {
+        Value::Slot(i) => json!({"param": i}),
+        Value::Lit(n) => json!({"word": *n as u64}),
+        Value::Construct(family, tag, args) => {
+            json!({"ctor": [family, tag, args.iter().map(as_data).collect::<Vec<_>>()]})
+        }
+        Value::Apply(f, args) => json!({"app": [f, args.iter().map(as_data).collect::<Vec<_>>()]}),
+        Value::Binary(..) | Value::Branch(..) => serde_json::Value::Null,
+    }
+}
+
 fn terms(vs: &[Value]) -> Option<String> {
     Some(lean_list(&vs.iter().map(term).collect::<Option<Vec<_>>>()?))
 }
@@ -344,10 +358,10 @@ theorem {theorem} : HaleNative.Frame.agrees frame_{n}_linked frame_{n}_defs
                     "data": data.iter().map(|(a, d)| json!([a, d.len()])).collect::<Vec<_>>()},
                 "linked": linked_row,
                 "source": format!("frame_{n}_source_{i}"),
-                "body": member,
+                "body": as_data(v),
                 "inputs": inputs(program, i),
                 "defs": defs.iter().map(|&f| json!({"function": f,
-                    "body": term(body(program, f).unwrap()).unwrap(),
+                    "body": as_data(body(program, f).unwrap()),
                     "inputs": inputs(program, f),
                     "theorem": format!("frame_{n}_def_{f}")})).collect::<Vec<_>>(),
                 "evidence": "instruction-semantics",

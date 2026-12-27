@@ -1,0 +1,324 @@
+//! Check the straight-line native callers of recursive claims
+//! (`HaleNative.Frame`). Each row's theorems are held to the imported
+//! declarations. Its source body is rendered here again, from the row's
+//! data, both as a `Frame.Val` and as a term of the claim's equations,
+//! and Lean confirms that the package's body is that term and that the
+//! source function is it. With the linked file, the code, the read-only
+//! data and every address the evaluation was given are found again in
+//! the file.
+use super::{native_window, BTreeMap, Decl, Value};
+use crate::verbs::lean_evidence::lean_list;
+use std::fmt::Write;
+
+const OBSERVATION: &str =
+    "the source term the linked caller computes, over its callees, for every value of its arguments";
+const REQUIRES: &str = "the hale arena ABI (the caller's arena first, then the source parameters in order, the result returned), arena services that succeed as contracted";
+/// The most code a caller may have.
+const CODE: u64 = 16 * 1024;
+const ROLES: [(&str, &str); 4] = [
+    ("lotus_arena_create_subregion", "create"),
+    ("lotus_set_caller_arena", "caller"),
+    ("lotus_arena_destroy", "release"),
+    ("lotus_arena_alloc", "alloc"),
+];
+
+fn field<'a>(v: &'a Value, k: &str) -> Result<&'a Value, String> {
+    v.get(k).ok_or_else(|| format!("missing caller {k}"))
+}
+
+fn nat(v: &Value, k: &str) -> Result<u64, String> {
+    field(v, k)?.as_u64().ok_or_else(|| format!("invalid caller {k}"))
+}
+
+/// A row's term as a `Frame.Val`, and as a term of the equations.
+fn render(v: &Value) -> Result<(String, String), String> {
+    let many = |xs: &Value| -> Result<(Vec<String>, String), String> {
+        let mut vals = Vec::new();
+        let mut args = String::new();
+        for x in xs.as_array().ok_or("invalid caller term")? {
+            let (a, b) = render(x)?;
+            vals.push(a);
+            write!(args, " {b}").unwrap();
+        }
+        Ok((vals, args))
+    };
+    if let Some(i) = v.get("param").and_then(Value::as_u64) {
+        return Ok((format!("(.param {i})"), format!("x{i}")));
+    }
+    if let Some(n) = v.get("word").and_then(Value::as_u64) {
+        return Ok((format!("(.word {n})"), format!("({n}#64)")));
+    }
+    if let Some([f, xs]) = v.get("app").and_then(Value::as_array).map(Vec::as_slice) {
+        let f = f.as_u64().ok_or("invalid caller term")?;
+        let (vals, args) = many(xs)?;
+        return Ok((format!("(.app {f} {})", lean_list(&vals)), format!("(f{f}{args})")));
+    }
+    if let Some([k, t, xs]) = v.get("ctor").and_then(Value::as_array).map(Vec::as_slice) {
+        let (k, t) = (
+            k.as_u64().ok_or("invalid caller term")?,
+            t.as_u64().ok_or("invalid caller term")?,
+        );
+        let (vals, args) = many(xs)?;
+        return Ok((format!("(.ctor {k} {t} {})", lean_list(&vals)), format!("(D{k}.c{t}{args})")));
+    }
+    Err("invalid caller term".into())
+}
+
+/// That `f` is `body` in the claim's equations, over typed parameters.
+fn source(out: &mut String, n: u64, f: u64, inputs: &Value, body: &str, theorem: &str) -> Result<(), String> {
+    let mut binders = String::new();
+    let mut args = String::new();
+    for (i, t) in inputs.as_array().ok_or("invalid caller inputs")?.iter().enumerate() {
+        let t = t.as_str().ok_or("invalid caller inputs")?;
+        // Only the equations' own types.
+        if t != "BitVec 64" && !(t.starts_with('D') && t[1..].parse::<u64>().is_ok()) {
+            return Err("invalid caller inputs".into());
+        }
+        write!(binders, " (x{i} : {t})").unwrap();
+        write!(args, " x{i}").unwrap();
+    }
+    let forall = if binders.is_empty() { String::new() } else { format!(" ∀{binders},") };
+    writeln!(
+        out,
+        "open HaleIR.Equations{n} in\nexample :{forall} f{f}{args} = {body} := {theorem}"
+    )
+    .unwrap();
+    Ok(())
+}
+
+/// The `Frame.Linked` and quiet targets of a row's linked names.
+fn linked(row: &Value, arm: bool) -> Result<(String, String), String> {
+    let list = |k: &str| row[k].as_array().cloned().ok_or(format!("missing caller {k}"));
+    let order = if arm {
+        "[0,1,2,3,4,5,6,7,500,501,502,503,504,505,506,507]"
+    } else {
+        "[7,6,2,1,8,9,500,501,502,503,504,505,506,507]"
+    };
+    let mut services = Vec::new();
+    for s in list("services")? {
+        let role = s["role"].as_str().ok_or("invalid caller service")?;
+        if !ROLES.iter().any(|(sym, r)| *r == role && s["symbol"] == *sym) {
+            return Err("invalid caller service".into());
+        }
+        services.push(format!("({},.{role})", nat(&s, "address")?));
+    }
+    let mut routines = Vec::new();
+    for r in list("routines")? {
+        routines.push(format!("({},⟨{},{}⟩)", nat(&r, "address")?, nat(&r, "function")?, nat(&r, "arity")?));
+    }
+    let mut copies = Vec::new();
+    for c in list("copies")? {
+        if !c["symbol"].as_str().is_some_and(|s| s.starts_with("__hale_deep_copy.")) {
+            return Err("invalid caller copier".into());
+        }
+        copies.push(nat(&c, "address")?.to_string());
+    }
+    let mut quiet = Vec::new();
+    for k in ["services", "routines", "copies"] {
+        for x in list(k)? {
+            quiet.push(nat(&x, "address")?.to_string());
+        }
+    }
+    Ok((
+        format!(
+            "{{order := {order}, services := {}, routines := {}, copies := {}}}",
+            lean_list(&services),
+            lean_list(&routines),
+            lean_list(&copies)
+        ),
+        lean_list(&quiet),
+    ))
+}
+
+fn arm(m: &Value) -> Result<bool, String> {
+    let t = m["artifact"]["target"].as_str().ok_or("missing artifact target")?;
+    match hale_types::target::TargetSpec::parse(t).map(|s| s.arch) {
+        Ok(hale_types::target::TargetArch::Aarch64) => Ok(true),
+        Ok(hale_types::target::TargetArch::X86_64) => Ok(false),
+        _ => Err("a native caller on a non-native target".into()),
+    }
+}
+
+pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, String> {
+    let rows = m["artifact"]["callers"].as_array().cloned().unwrap_or_default();
+    if rows.is_empty() {
+        return Ok(String::new());
+    }
+    let arm = arm(m)?;
+    let reader = if arm { "readArm" } else { "readSys" };
+    let mut out = String::new();
+    let mut claims = BTreeMap::new();
+    for row in &rows {
+        let (n, i) = (nat(row, "claim")?, nat(row, "function")?);
+        let theorem = format!("frame_{n}_{i}");
+        let source_name = format!("frame_{n}_source_{i}");
+        let address = nat(field(row, "routine")?, "address")?;
+        let routine = format!("frame_{n}_routine_{address}");
+        let code = format!("frame_code_{address}");
+        let decl = |name: &str| {
+            ds.get(name)
+                .filter(|d| d.module == "Artifact" && d.body_present == Some(true))
+                .ok_or_else(|| format!("missing caller declaration `{name}`"))
+        };
+        let holds = |d: &Decl, names: &[&str]| names.iter().all(|x| d.type_uses.contains(*x));
+        if row["theorem"] != theorem
+            || row["source"] != source_name
+            || row["evidence"] != "instruction-semantics"
+            || row["status"] != "reduced"
+            || row["observation"] != OBSERVATION
+            || row["requires"] != REQUIRES
+            || row["routine"]["symbol"] != row["symbol"]
+            || !decl(&theorem)?.theorem()
+            || !holds(
+                decl(&theorem)?,
+                &[
+                    "HaleNative.Frame.agrees",
+                    &format!("frame_{n}_linked"),
+                    &format!("frame_{n}_defs"),
+                    &format!("frame_{n}_body_{i}"),
+                    &routine,
+                ],
+            )
+            || !decl(&source_name)?.theorem()
+            || !holds(decl(&source_name)?, &[&format!("HaleIR.Equations{n}.f{i}")])
+            || !decl(&routine)?.proof_uses.contains(&format!("HaleProgram.{reader}"))
+            || !decl(&routine)?.proof_uses.contains(&code)
+        {
+            return Err(format!("native caller evidence mismatch for {theorem}"));
+        }
+        let (val, typed) = render(field(row, "body")?)?;
+        writeln!(out, "example : frame_{n}_body_{i} = {val} := rfl").unwrap();
+        source(&mut out, n, i, field(row, "inputs")?, &typed, &source_name)?;
+        writeln!(
+            out,
+            "example : frame_{n}_routine_{address} = HaleProgram.{reader} frame_{n}_quiet {code} := rfl
+example : HaleNative.Frame.agrees frame_{n}_linked frame_{n}_defs
+    ({routine}.read 0 {routine}.start) frame_{n}_body_{i} = true := {theorem}"
+        )
+        .unwrap();
+        // The claim's definitions and linked names, once per claim and
+        // the same in every row.
+        let defs = field(row, "defs")?;
+        let names = field(row, "linked")?;
+        if let Some((d, l)) = claims.get(&n) {
+            if d != defs || l != names {
+                return Err(format!("inconsistent native callers for claim {n}"));
+            }
+            continue;
+        }
+        claims.insert(n, (defs.clone(), names.clone()));
+        let mut pairs = Vec::new();
+        for d in defs.as_array().ok_or("invalid caller defs")? {
+            let f = nat(d, "function")?;
+            let name = format!("frame_{n}_def_{f}");
+            if d["theorem"] != name
+                || !decl(&name)?.theorem()
+                || !holds(decl(&name)?, &[&format!("HaleIR.Equations{n}.f{f}")])
+            {
+                return Err(format!("native caller definition mismatch for {name}"));
+            }
+            let (val, typed) = render(field(d, "body")?)?;
+            pairs.push(format!("({f},{val})"));
+            source(&mut out, n, f, field(d, "inputs")?, &typed, &name)?;
+        }
+        let (l, quiet) = linked(names, arm)?;
+        writeln!(
+            out,
+            "example : frame_{n}_defs = {} := rfl
+example : frame_{n}_linked = {l} := rfl
+example : frame_{n}_quiet = {quiet} := rfl",
+            lean_list(&pairs)
+        )
+        .unwrap();
+    }
+    Ok(out)
+}
+
+/// Read-only bytes of the file at a virtual address: in one loadable,
+/// non-writable segment backed by the file.
+fn readonly(file: &object::File<'_>, address: u64, size: u64) -> Result<Vec<u8>, String> {
+    use object::{Object, ObjectSegment, SegmentFlags};
+    for segment in file.segments() {
+        let writable = match segment.flags() {
+            SegmentFlags::Elf { p_flags } => p_flags & 2 != 0,
+            SegmentFlags::MachO { initprot, .. } => initprot & 2 != 0,
+            _ => true,
+        };
+        if writable {
+            continue;
+        }
+        let data = segment.data().map_err(|e| e.to_string())?;
+        let Some(start) = address.checked_sub(segment.address()) else {
+            continue;
+        };
+        let Some(end) = start.checked_add(size) else {
+            continue;
+        };
+        if end <= data.len() as u64 {
+            return Ok(data[start as usize..end as usize].to_vec());
+        }
+    }
+    Err("caller data outside the file's read-only segments".into())
+}
+
+fn number(bytes: &[u8]) -> String {
+    let mut s = String::from("0x0");
+    for b in bytes.iter().rev() {
+        write!(s, "{b:02x}").unwrap();
+    }
+    s
+}
+
+/// The code, read-only data and addresses of each caller, found again in
+/// the supplied linked file, as equalities against the imported package.
+pub(super) fn input(m: &Value, bytes: &[u8]) -> Result<Option<String>, String> {
+    let rows = m["artifact"]["callers"].as_array().cloned().unwrap_or_default();
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let t = m["artifact"]["target"].as_str().ok_or("missing artifact target")?;
+    let spec = hale_types::target::TargetSpec::parse(t).map_err(|_| "invalid caller target")?;
+    let file = object::File::parse(bytes).map_err(|e| e.to_string())?;
+    let mut check = String::from("import Main\n");
+    let mut seen = std::collections::BTreeSet::new();
+    for row in &rows {
+        let r = field(row, "routine")?;
+        let symbol = r["symbol"].as_str().ok_or("missing caller symbol")?;
+        let w = native_window::window_size(spec, bytes, symbol, false, CODE)?;
+        if r["address"] != w.address || r["size"] != w.bytes.len() {
+            return Err("linked caller window does not match the manifest".into());
+        }
+        if seen.insert(w.address) {
+            let mut data = Vec::new();
+            for d in r["data"].as_array().ok_or("invalid caller data")? {
+                let [a, n] = d.as_array().map(Vec::as_slice).ok_or("invalid caller data")? else {
+                    return Err("invalid caller data".into());
+                };
+                let (a, n) = (a.as_u64().ok_or("invalid caller data")?, n.as_u64().ok_or("invalid caller data")?);
+                data.push(format!("({a},{n},{})", number(&readonly(&file, a, n)?)));
+            }
+            writeln!(
+                check,
+                "example : frame_code_{} = ⟨{},{},{},{}⟩ := rfl",
+                w.address,
+                w.address,
+                w.bytes.len(),
+                number(w.bytes),
+                lean_list(&data)
+            )
+            .unwrap();
+        }
+        // Every linked name at its address in the file.
+        let names = field(row, "linked")?;
+        for (k, public) in [("services", true), ("routines", false), ("copies", false)] {
+            for x in names[k].as_array().ok_or("missing caller names")? {
+                let s = x["symbol"].as_str().ok_or("missing caller symbol")?;
+                let a = native_window::window_size(spec, bytes, s, public, CODE)?.address;
+                if x["address"] != a {
+                    return Err(format!("linked `{s}` is not at the caller row's address"));
+                }
+            }
+        }
+    }
+    Ok(Some(check))
+}
