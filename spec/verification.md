@@ -8793,6 +8793,41 @@ allocators (`lotus_arena_alloc`, `lotus_arena_alloc_reusable`),
   imported entry's addresses and bytes to equal them. Without the file
   the theorems are about the windows the package states.
 
+On the same targets an `initialized-recursive-image` binding proves a
+worker that carries words: a control word, and forwarded words, entered
+by the member with its initial words. The worker takes them in the
+argument registers after the wrapper (X2 onward, or RDX, RCX, R8 and
+R9). `NativeSpine.lean` reads each phase of the linked worker as on
+Wasm32. The self call records the words it passes. A node built over the
+child's result resumes with them, and a worker that hands the child's
+result straight to its copier resumes with no row of its own.
+`HaleNative.Spine.Processes` is the interpretation, as
+`HaleWasm.Heap.Spine.Processes` is for Wasm32. The proof text is the
+Wasm32 text with the entry in place of the module. The word lemmas
+come from the target-neutral part of `StructuralState.lean`. The
+worker's and the copier's windows are opaque definitions, which the
+kernel reads byte by byte.
+
+* The binding records `structural_worker`, `initial_words`, and, as on
+  Wasm32, `forwarded_words` and `initial_offset` where they apply. The
+  entry's `forwarded` is the control word's position, and its arity
+  counts the arena-free arguments.
+* Ingestion checks `Processes` at the initial words for the member and
+  for the reference, the copy, and that the member is the worker entered
+  with exactly those words (`f_member x = f_worker x w₀ …`, by `rfl`).
+* The native reading covers a worker whose words all reach the linked
+  worker, and whose steps it can write. It takes at most four words, the
+  argument registers after the arena and the wrapper. No word may be one
+  that every recursive call passes on unchanged, either as the member's
+  literal or with nothing else reading it: the compiler folds or erases
+  such a word, as on Wasm32 (`carries_register`). And its steps may hold
+  no disjoint bit insertion or shifted mask, whose proof text is written
+  for the Wasm32 reader's forms. Any other worker keeps its claim
+  model-only, and no proof of it is written.
+* An emitted worker whose transitions still do not match the linked
+  code makes the package fail to build, and ingestion refuses it. A
+  changed linked file is refused the same way.
+
 If a projected word sequence has an unconditional
 `structural_projections[].word_fit` proof, a recursive image binding
 can carry `returned_bytes`. It records that range root, the nonterminal
