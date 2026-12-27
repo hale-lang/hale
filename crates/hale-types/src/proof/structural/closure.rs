@@ -1343,6 +1343,53 @@ impl<'a> Plan<'a> {
         (local.len() <= MAX_PAIRS && local.contains(&(target, spec))).then_some(local)
     }
 
+    // A sibling import can fill the global frontier with other callers
+    // of the same operations. Try the declarations beside the functions
+    // in the two original call trees. Provenance narrows hints only.
+    fn dependency_pairs(
+        &self,
+        batch: &Evaluation<'a, '_>,
+        target: usize,
+        spec: usize,
+    ) -> Option<Vec<(usize, usize)>> {
+        self.last_selected?;
+        let ir = self.selection.ir;
+        let mut order = Vec::new();
+        for root in [target, spec] {
+            visit(ir, root, &mut order, &mut BTreeSet::new()).ok()?;
+        }
+        let functions: BTreeSet<_> = order.into_iter().collect();
+        // The model and claim table have independent provenance stores.
+        fn unit(
+            provenance: &hale_model::ProvenanceTable,
+            id: hale_model::ProvenanceId,
+        ) -> Option<(&str, &str)> {
+            let hale_model::Provenance::Source { source, .. } =
+                provenance.records.get(id.index())?
+            else {
+                return None;
+            };
+            let file = provenance.sources.get(source.index())?;
+            Some((&file.path, &file.digest))
+        }
+        let sources: BTreeSet<_> = batch
+            .model
+            .entities
+            .functions
+            .iter()
+            .filter_map(|f| {
+                let index = ir.symbols.get(&f.name)?;
+                functions
+                    .contains(index)
+                    .then(|| unit(&batch.model.provenance, f.provenance))?
+            })
+            .collect();
+        let pairs = hints(batch.model, batch.table, ir, true, |row, _, _| {
+            unit(&batch.table.provenance, row.provenance).is_some_and(|u| sources.contains(&u))
+        });
+        (pairs.len() <= MAX_PAIRS && pairs.contains(&(target, spec))).then_some(pairs)
+    }
+
     pub(super) fn prove(
         &self,
         batch: &Evaluation<'a, '_>,
@@ -1432,8 +1479,15 @@ impl<'a> Plan<'a> {
                 derive(cached.as_ref()?)
             };
             if local_only {
-                let local = self.declared_together(batch, target, spec)?;
-                return attempt(&local);
+                let local = self.declared_together(batch, target, spec);
+                if let Some(proof) = local.as_ref().and_then(|pairs| attempt(pairs)) {
+                    return Some(proof);
+                }
+                let dependencies = self.dependency_pairs(batch, target, spec)?;
+                if local.as_ref() == Some(&dependencies) {
+                    return None;
+                }
+                return attempt(&dependencies);
             }
             // Preserve every successful plan. Only retry a truncated,
             // unsuccessful selection when the entire narrower set fits.

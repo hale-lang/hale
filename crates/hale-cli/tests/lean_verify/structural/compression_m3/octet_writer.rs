@@ -607,3 +607,58 @@ fn changing_the_callers_supplied_trailer_refutes_only_the_last_comparison() {
     assert_eq!(m["not_emitted"][0]["verdict"], "violated");
     fs::remove_dir_all(dir).unwrap();
 }
+
+// The bill and its correctness claim live in the library. Another
+// importer has enough specializations of bill to fill the hint table.
+#[test]
+fn importing_other_plans_preserves_the_monthly_invoice() {
+    let dir = scratch("m3-billing-imports");
+    let library = statements(2);
+    fs::write(dir.join("billing.hl"), &library).unwrap();
+    let report = r#"import "./billing" as bills { Orders, Report, Row, bill, settle, cost };
+fn monthly(xs: Orders) -> Report { return Report { node: Row::Due(73, bill(xs, 0, 0)) }; }
+fn summary(xs: Orders) -> Report { return Report { node: Row::Due(73, settle(cost(xs), 0, 0)) }; }
+group visible = { monthly };
+claims { invoice: require refines(all visible, summary); }
+"#;
+    let module = |src: &str| format!("{src}fn main() {{}}\n");
+    project(&dir, &module(report), true, 2, &[0, 1]);
+    fs::write(dir.join("invoice.hl"), module(report)).unwrap();
+    let mut prices = String::from("import \"./billing\" as bills { Report, Orders, bill };\n");
+    for i in 0..34 {
+        prices.push_str(&format!(
+            "fn advance{i}(xs: Orders) -> Report {{ return bill(xs, {}, 0); }}\n\
+             fn fee{i}(xs: Orders) -> Report {{ return bill(xs, {i} + 1, 0); }}\n\
+             group plan{i} = {{ advance{i} }};\n\
+             claims {{ feeLaw{i}: require refines(all plan{i}, fee{i}); }}\n",
+            i + 1
+        ));
+    }
+    fs::write(dir.join("advances.hl"), module(&prices)).unwrap();
+    let a = r#"import "./advances" as plans { advance0 };"#;
+    let b = r#"import "./invoice" as client { monthly };"#;
+    for imports in [format!("{a}\n{b}\n"), format!("{b}\n{a}\n")] {
+        let src = module(&imports);
+        check(&dir, &src);
+        audit_clean(&dir, "pkg", "audit", 36);
+        let m: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
+        let i = m["theorems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == "client::invoice")
+            .unwrap()["ordinal"]
+            .as_u64()
+            .unwrap() as usize;
+        let plans = (0..36).filter(|n| *n != i && *n != 0).collect::<Vec<_>>();
+        project(&dir, &src, false, 36, &plans);
+        let changed = report.replace("bill(xs, 0, 0)", "bill(xs, 1, 0)");
+        fs::write(dir.join("invoice.hl"), module(&changed)).unwrap();
+        let others = (0..36).filter(|n| *n != i).collect::<Vec<_>>();
+        let m = project(&dir, &src, true, 36, &others);
+        assert_eq!(m["not_emitted"][0]["name"], "client::invoice");
+        fs::write(dir.join("invoice.hl"), module(report)).unwrap();
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

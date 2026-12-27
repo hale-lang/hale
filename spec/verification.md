@@ -4732,7 +4732,7 @@ same result type or specializing a helper used on one side. The compiler
 only retries a selection that fits in full. Definitions and operands
 stay unchanged.
 
-When imported claims compete for the same frontier, a final retry
+When imported claims compete for the same frontier, a focused retry
 can also select equations declared together. The compiler first
 finds every source unit in this claim table declaring the requested
 ordered pair. It takes the union of the comparisons declared in those
@@ -4741,6 +4741,15 @@ must fit the 32-entry limit. Definitions can be shared by several
 importers. Provenance selects candidates only. The compiler still
 reconstructs the proofs from their actual equations. This retry and
 the preceding attempts share the 64-lookup allowance.
+
+An imported comparison may need lemmas from the files that define
+its callees. If the ordinary and declaration-local selections fail,
+the opt-in search can try the comparisons in the source units defining
+the functions in the two checked call trees. The model and claim table
+have separate provenance stores, so the compiler compares source paths
+and content digests across them. It only retries a complete selection
+containing the requested ordered pair and at most 32 pairs in total.
+All proof, traversal and replay limits still apply.
 
 If a caller changes a consumer and one operand, their declarations
 can run in opposite directions. A final opt-in attempt can use a

@@ -233,7 +233,7 @@ What if the input ends partway through a fixed code? Run `hale verify tests/lean
 
 `Width::Full(x, t)` supplies the low nine bits of `x` in code order and any remaining tape `t`. The imported `prefix` claim in `fixed_lookahead.hl` covers that case. Both claims compare the complete plan, including the suffix and final-block behavior. They share the length helpers and continuation parser.
 
-A program can import both `sliding_window.hl` and `overlap_codec.hl` and compare their readers with `baseline`. Both modules use the same wire helpers. If the combined set of candidate equations overflows, the compiler can retry with those declared alongside the requested comparison. Repeating that comparison in a third module includes its candidates too. Each reader still has to establish the result independently.
+A program can import both `sliding_window.hl` and `overlap_codec.hl` and compare their readers with `baseline`. Both modules use the same wire helpers. If the combined set of candidate equations overflows, the compiler can retry with those declared alongside the requested comparison. Repeating that comparison in a third module includes its candidates too. If the needed equation lives with a helper, the compiler can also try the files defining the functions called on both sides. Each reader still has to establish the result independently.
 
 In `packed_matches.hl`, `write` puts literals and length/distance pairs directly into octets. To see where the thirteenth bit goes, follow `Symbol::Extended`. If three bits are already present, the pair fills the second octet exactly. If four are present, one bit carries into the next octet. The `packedBits` proof in `Proofs.lean` checks all eight starting positions with an arbitrary carried word.
 
