@@ -506,7 +506,12 @@ example : HaleIR.PrintsWord HaleWasm.stdout HaleWasm.status (fun _ : Unit => Tru
         .unwrap();
     }
     let mut references = super::origin::references(m, declarations)?;
-    references.push_str(&super::spine::checks(m, declarations)?);
+    // Native recursive maps have checks of their own (`native_spine`).
+    references.push_str(&if super::native_spine::native(m) {
+        super::native_spine::checks(m, declarations)?
+    } else {
+        super::spine::checks(m, declarations)?
+    });
     if checks.is_empty() && references.is_empty() {
         return Ok(());
     }
