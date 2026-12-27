@@ -60,6 +60,9 @@ enum Reduction<'a> {
         helpers: &'a [(usize, usize)],
     },
     Induction,
+    // Phase induction reduces call arguments before entering the body.
+    // Keep those results in the current equation's local slot space.
+    Phase(Option<&'a [Value]>),
     DefaultWord,
     Conversion,
     KeepBuilders(Sort),
@@ -108,8 +111,14 @@ fn bind_with(mode: Reduction<'_>, term: &Value, args: &[Value], fuel: &mut usize
     Ok(match term {
         Slot(i) => {
             let x = args.get(*i).ok_or("missing equation argument")?;
-            spend(fuel, size(x))?;
-            x.clone()
+            if matches!(mode, Reduction::Phase(_)) && !matches!(x, Lit(_)) {
+                // Substitute literals now to select the control branch.
+                // The reducer will read every other slot from this frame.
+                Slot(*i)
+            } else {
+                spend(fuel, size(x))?;
+                x.clone()
+            }
         }
         Lit(k) => Lit(*k),
         Binary(op, x, y) => Binary(*op, sub(x)?.into(), sub(y)?.into()),
@@ -255,6 +264,11 @@ fn reduce_with(
             return Ok(term);
         }
     }
+    if let (Reduction::Phase(Some(frame)), Slot(i)) = (mode, &term) {
+        let value = frame.get(*i).ok_or("missing phase argument")?;
+        spend(fuel, size(value))?;
+        return Ok(value.clone());
+    }
     let mut sub = |x| reduce_with(mode, ir, x, hyp, d, fuel);
     let (index, args) = match term {
         Apply(f, xs) => (f, xs.into_iter().map(sub).collect::<Checked<Vec<_>>>()?),
@@ -358,8 +372,13 @@ fn reduce_with(
         }
         _ => mode,
     };
-    let body = match f.equations.as_ref().map_err(Clone::clone)? {
-        Equations::Return(body) => bind_with(mode, body, &args, fuel)?,
+    // From here on, arguments and both arms of a distributed call are
+    // in the outer induction scope. Never interpret their free variables
+    // as slots in the frame that just produced them.
+    let phase = matches!(mode, Reduction::Phase(_));
+    let mode = if phase { Reduction::Phase(None) } else { mode };
+    let (body, slots) = match f.equations.as_ref().map_err(Clone::clone)? {
+        Equations::Return(body) => (body, args),
         Equations::Cases(cases) => {
             // A consumer can inspect the result of a conditional
             // producer. Distribute only the first (matched) argument.
@@ -420,10 +439,16 @@ fn reduce_with(
             let arm = cases.get(*tag).ok_or("missing constructor equation")?;
             let mut slots = args.clone();
             slots.extend_from_slice(fields);
-            bind_with(mode, arm, &slots, fuel)?
+            (arm, slots)
         }
     };
-    reduce_with(mode, ir, body, hyp, d, fuel)
+    let body = bind_with(mode, body, &slots, fuel)?;
+    if phase {
+        reduce_with(Reduction::Phase(Some(&slots)), ir, body, hyp, d, fuel)
+    } else {
+        drop(slots);
+        reduce_with(mode, ir, body, hyp, d, fuel)
+    }
 }
 
 // A residual word equality in a constructor case can use the scalar

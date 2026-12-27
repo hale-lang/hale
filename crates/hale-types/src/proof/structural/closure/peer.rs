@@ -120,7 +120,7 @@ impl<'a> Plan<'a> {
         f: usize,
         g: usize,
         order: &mut Vec<usize>,
-        expansions: &mut usize,
+        expansions: &mut PeerSearch,
     ) -> Result<Option<Derivation>, ProofBudget> {
         let Some(batch) = local else {
             return match self.known(f, g, order)? {
@@ -128,11 +128,8 @@ impl<'a> Plan<'a> {
                 None => self.aligned(f, g, order),
             };
         };
-        if *expansions >= MAX_USES {
-            return Err(limit("closure_peer_expansions", MAX_USES, *expansions + 1));
-        }
-        *expansions += 1;
-        if let Some(miss) = self.misses.borrow().get(&(f, g)) {
+        expansions.charge()?;
+        if let Some(miss) = self.misses.borrow().get(&(f, g, expansions.fallback)) {
             return miss.clone().map_or(Ok(None), Err);
         }
         // Reconstruct the complete comparison in isolation. Keep the
@@ -150,10 +147,18 @@ impl<'a> Plan<'a> {
             }
         }
         let mut exhausted = None;
-        let Some(proof) = self.in_scope(batch, f, g, &mut own, &mut exhausted) else {
+        let proof = self
+            .in_scope(batch, f, g, &mut own, &mut exhausted, false)
+            .or_else(|| {
+                if !expansions.fallback {
+                    return None;
+                }
+                self.in_scope(batch, f, g, &mut own, &mut exhausted, true)
+            });
+        let Some(proof) = proof else {
             let mut misses = self.misses.borrow_mut();
             if misses.len() < MAX_USES {
-                misses.insert((f, g), exhausted.clone());
+                misses.insert((f, g, expansions.fallback), exhausted.clone());
             }
             return exhausted.map_or(Ok(None), Err);
         };
@@ -177,7 +182,7 @@ impl<'a> Plan<'a> {
         target: usize,
         spec: usize,
         order: &mut Vec<usize>,
-        expansions: &mut usize,
+        expansions: &mut PeerSearch,
     ) -> Result<Option<Derivation>, ProofBudget> {
         let local = Some(batch);
         let mut exhausted = match self.via_peer(target, spec, order, expansions, local, true) {
@@ -215,14 +220,9 @@ impl<'a> Plan<'a> {
             };
             let second =
                 checked(self.lookup(local, middle, spec, &mut deps, expansions)).or_else(|| {
-                    if *expansions >= MAX_USES {
-                        return checked(Err(limit(
-                            "closure_peer_expansions",
-                            MAX_USES,
-                            *expansions + 1,
-                        )));
+                    if let Err(budget) = expansions.charge() {
+                        return checked(Err(budget));
                     }
-                    *expansions += 1;
                     checked(self.via_peer(middle, spec, &mut deps, expansions, local, false))
                 });
             let Some(second) = second else { continue };
@@ -246,7 +246,7 @@ impl<'a> Plan<'a> {
         target: usize,
         spec: usize,
         order: &mut Vec<usize>,
-        expansions: &mut usize,
+        expansions: &mut PeerSearch,
         local: Option<&Evaluation<'a, '_>>,
         allow_intermediate: bool,
     ) -> Result<Option<Derivation>, ProofBudget> {
@@ -280,16 +280,24 @@ impl<'a> Plan<'a> {
             let Some(sites) = comparison(peer) else {
                 continue;
             };
-            if !sites.iter().all(|s| {
-                if let Some(batch) = local {
-                    !self
-                        .matching(batch, |a, b| (a, b) == (s.entry, s.reference))
-                        .is_empty()
+            // A caller can replace the consumer and an operand in
+            // opposite directions. Use the declared orientation for
+            // discovery. Replay takes Eq.symm only at the actual site.
+            let mut oriented = Vec::with_capacity(sites.len());
+            for site in sites {
+                let (a, b) = (site.entry, site.reference);
+                let matches;
+                let choices = if let Some(batch) = local {
+                    matches = self.matching(batch, |x, y| (x, y) == (a, b) || (x, y) == (b, a));
+                    &matches[..]
                 } else {
-                    selected(s.entry, s.reference)
+                    candidates
+                };
+                let reverse = !choices.contains(&(a, b));
+                if reverse && (!expansions.fallback || !choices.contains(&(b, a))) {
+                    continue 'peers;
                 }
-            }) {
-                continue;
+                oriented.push((site, reverse));
             }
             let mut deps = order.clone();
             if visit(ir, peer, &mut deps, &mut BTreeSet::new()).is_err() {
@@ -304,53 +312,52 @@ impl<'a> Plan<'a> {
                 })
             };
             let mut steps = vec![];
-            for s in sites {
-                let proof =
-                    available(self.lookup(local, s.entry, s.reference, &mut deps, expansions))
-                        .or_else(|| {
-                            // Only descend to a selected callee of the current
-                            // implementation. The work limit is shared between
-                            // alternatives and is distinct from the proof size.
-                            if s.entry == target {
-                                return None;
-                            }
-                            if *expansions >= MAX_USES {
-                                return available(Err(limit(
-                                    "closure_peer_expansions",
-                                    MAX_USES,
-                                    *expansions + 1,
-                                )));
-                            }
-                            *expansions += 1;
-                            // A comparison of the actual producer can
-                            // itself need a third implementation. Descend
-                            // only at this strict call site. Once a middle
-                            // function is selected neither leg can pick
-                            // another one, even under a further call.
-                            if let Some(batch) = local.filter(|_| allow_intermediate) {
-                                available(self.through_declared(
-                                    batch,
-                                    s.entry,
-                                    s.reference,
-                                    &mut deps,
-                                    expansions,
-                                ))
-                            } else {
-                                available(self.via_peer(
-                                    s.entry,
-                                    s.reference,
-                                    &mut deps,
-                                    expansions,
-                                    local,
-                                    false,
-                                ))
-                            }
-                        });
+            for (s, reverse) in oriented {
+                let (entry, reference) = if reverse {
+                    (s.reference, s.entry)
+                } else {
+                    (s.entry, s.reference)
+                };
+                let proof = available(self.lookup(local, entry, reference, &mut deps, expansions))
+                    .or_else(|| {
+                        // Only descend to a selected callee of the current
+                        // implementation. The work limit is shared between
+                        // alternatives and is distinct from the proof size.
+                        if reverse || s.entry == target {
+                            return None;
+                        }
+                        if let Err(budget) = expansions.charge() {
+                            return available(Err(budget));
+                        }
+                        // A comparison of the actual producer can
+                        // itself need a third implementation. Descend
+                        // only at this strict call site. Once a middle
+                        // function is selected neither leg can pick
+                        // another one, even under a further call.
+                        if let Some(batch) = local.filter(|_| allow_intermediate) {
+                            available(self.through_declared(
+                                batch,
+                                s.entry,
+                                s.reference,
+                                &mut deps,
+                                expansions,
+                            ))
+                        } else {
+                            available(self.via_peer(
+                                s.entry,
+                                s.reference,
+                                &mut deps,
+                                expansions,
+                                local,
+                                false,
+                            ))
+                        }
+                    });
                 let Some(proof) = proof else { continue 'peers };
                 steps.push(Rewrite {
-                    entry: s.entry,
-                    reference: s.reference,
-                    reverse: false,
+                    entry,
+                    reference,
+                    reverse,
                     context: s.context,
                     args: s.args.to_vec(),
                     proof: RewriteProof::Universal(proof),
