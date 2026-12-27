@@ -611,3 +611,67 @@ fn an_unrelated_native_stream_with_six_words_links_on_arm64() {
         refused(&dir, &mutated(&dir, key, patterns, name));
     }
 }
+
+/// Checks of the shared native readers on single instructions, run after
+/// `Events.lean` and `NativeEvents.lean`.
+const ORDER_CHECKS: &str = r#"
+namespace OrderChecks
+open HaleTrace
+
+def stuckAt : Tree → Option Nat
+  | .step _ r => stuckAt r
+  | .stuck pc => some pc
+  | _ => none
+
+def forks : Tree → Bool
+  | .step _ r => forks r
+  | .branch .. => true
+  | _ => false
+
+-- x86-64, a compare of one byte then JL (rel8 and rel32): the sign of
+-- that compare is bit 7, and the jump is not read.
+#guard stuckAt (readSysV 0 [] [0x80, 0x3f, 0x80, 0x7c, 0x01, 0xc3, 0xc3]) == some 3
+#guard stuckAt (readSysV 0 [] [0x80, 0x3f, 0x80, 0x0f, 0x8c, 0x01, 0, 0, 0, 0xc3, 0xc3]) == some 3
+#guard stuckAt (readSysV 0 [] [0x24, 0x80, 0x7c, 0x01, 0xc3, 0xc3]) == some 2
+#guard stuckAt (readSysV 0 [] [0x40, 0x80, 0xe7, 0x80, 0x7c, 0x01, 0xc3, 0xc3]) == some 4
+-- x86-64, a compare of four bytes then JL: read.
+#guard forks (readSysV 0 [] [0x3d, 0, 0, 0, 0x80, 0x7c, 0x01, 0xc3, 0xc3])
+#guard forks (readSysV 0 [] [0x85, 0xc0, 0x7c, 0x01, 0xc3, 0xc3])
+-- ARM64, LDRB W8,[X0]; CMP W8,#16; B.LT: a 32-bit compare of a byte
+-- loaded zero-extended is read.
+#guard forks (readARM 0 [] [0x08, 0x00, 0x40, 0x39, 0x1f, 0x41, 0x00, 0x71,
+  0x4b, 0x00, 0x00, 0x54, 0xc0, 0x03, 0x5f, 0xd6, 0xc0, 0x03, 0x5f, 0xd6])
+end OrderChecks
+"#;
+
+/// A signed branch is read at the width of the compare before it. On
+/// x86-64 a compare of one byte takes its sign from bit 7, which the
+/// reader's signed order (sign extension from bit 31) does not read, so
+/// the branch is not read; after a compare of four bytes it is. On ARM64
+/// a compare of a byte loaded zero-extended is a 32-bit compare, and the
+/// branch is read.
+#[test]
+fn a_signed_branch_is_read_at_the_width_of_its_compare() {
+    let Some(lake) = lake() else {
+        return;
+    };
+    let dir = scratch("native-reader-orders");
+    fs::copy(repo().join("lean/HaleCore/lean-toolchain"), dir.join("lean-toolchain")).unwrap();
+    let mut text = String::from("import Lean\n");
+    for file in ["Events.lean", "NativeEvents.lean"] {
+        text.push_str(&fs::read_to_string(repo().join("lean/Verification").join(file)).unwrap());
+    }
+    text.push_str(ORDER_CHECKS);
+    fs::write(dir.join("Orders.lean"), text).unwrap();
+    let out = Command::new(lake.with_file_name("lean"))
+        .current_dir(&dir)
+        .args(["-M", "4000", "Orders.lean"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

@@ -143,11 +143,14 @@ def Term.wide (t : Term) : Term :=
   .plus (.bxor (.band t (.lit (2^32 - 1))) (.lit (2^31))) (-(2^31))
 
 /-- The signed order `rel` of a compare. Of a whole word it is the order
-    the test reads. Of a compare of one, two or four bytes it is the order
-    of the two operands' low halves sign-extended, read as whole words: a
-    32-bit compare orders exactly those, and a zero-extended load of one
-    or two bytes is the same under either reading. A record of any other
-    width, as the equality record of a conditional compare, has none. -/
+    the test reads. Of a record of one, two or four bytes as ARM64 writes
+    it, a 32-bit compare, it is the order of the two operands' low halves
+    sign-extended, read as whole words: a 32-bit compare orders exactly
+    those, and a zero-extended load of one or two bytes is the same under
+    either reading. On x86-64 a record of one or two bytes comes from an
+    instruction of that width, whose sign is bit 7 or 15, so its reader
+    asks this of four and eight bytes only. A record of any other width,
+    as the equality record of a conditional compare, has none. -/
 def Test.signedOrder (c : Test) (rel : Rel) : Option Test :=
   if c.bytes == 8 then some {c with rel}
   else if c.bytes == 1 || c.bytes == 2 || c.bytes == 4 then
@@ -1095,9 +1098,11 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let c ← s.flags
     let target ← inside code ((pc + 2 : Nat) + signed (← code[pc+1]?) 8)
     -- JE and JNE test equality. JL, JGE, JLE and JG test the signed
-    -- order of the compare (`Test.signedOrder`).
+    -- order of the compare (`Test.signedOrder`), of four or eight bytes:
+    -- an x86-64 compare of one or two bytes takes its sign from bit 7
+    -- or 15, which that order does not read.
     let c ← if b0 < 0x76 then some {c with rel := .eq} else
-      c.signedOrder (if b0 < 0x7e then .lt else .le)
+      if c.bytes < 4 then none else c.signedOrder (if b0 < 0x7e then .lt else .le)
     return if b0 % 2 == 0 then .fork c target (pc+2) s else .fork c (pc+2) target s
   if b0 == 0x72 || b0 == 0x73 || b0 == 0x76 || b0 == 0x77 then
     -- JB, JAE, JBE and JA test the unsigned order, which is the carry
@@ -1114,7 +1119,7 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       return if cc % 2 == 0 then .fork t target (pc+6) s else .fork t (pc+6) target s
     let c ← s.flags
     let c ← if cc == 4 || cc == 5 then some {c with rel := .eq} else
-      if 12 ≤ cc then c.signedOrder (if cc < 14 then .lt else .le) else none
+      if 12 ≤ cc && 4 ≤ c.bytes then c.signedOrder (if cc < 14 then .lt else .le) else none
     return if cc % 2 == 0 then .fork c target (pc+6) s else .fork c (pc+6) target s
   if b0 == 0xc5 || (b0 == 0xc4 && ((← code[pc+1]?) % 32 != 2 ||
       [0x19, 0x28, 0x29, 0x37, 0x45, 0x47, 0x59].contains ((code[pc+3]?).getD 0))) then
