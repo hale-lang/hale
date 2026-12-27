@@ -299,6 +299,10 @@ def frame_{n}_defs : List (Nat × HaleNative.Frame.Val) :=
             lean_list(&def_terms),
         )
         .unwrap();
+        // Each definition that unfolds is the source function it names.
+        for &f in &defs {
+            source(text, n, program, f, &format!("frame_{n}_def_{f}"));
+        }
         let reader = if arm { "readArm" } else { "readSys" };
         for (i, r, v) in members {
             let data = tables(&file, &r.window, arm)?;
