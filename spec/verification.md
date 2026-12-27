@@ -8477,6 +8477,12 @@ parameters. The term holds for every value of the arguments.
   command fails its theorem, and the build reports which caller.
 * The assumptions are the hale arena ABI and arena services that succeed
   as contracted.
+* Open, and not claimed: what the callees and the deep copies compute,
+  that the routine at a callee's address is the source function the row
+  maps it to, and the correspondence between the evaluated term and the
+  caller's memory. The term is about the event tree. No theorem here says
+  the returned word is stored as that term's image, and no row covers the
+  heap or the whole claim.
 * Ingestion renders each row's body and definitions again, as
   `Frame.Val` terms and as terms of the claim's equations, and requires
   the package's body, its definitions and their `rfl` theorems to be
