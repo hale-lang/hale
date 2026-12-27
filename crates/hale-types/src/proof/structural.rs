@@ -1036,9 +1036,13 @@ pub(super) fn try_refinement<'a>(
         }
         let single = ids.len() == 1;
         let plan = || {
-            batch.reuse.plan.get_or_init(|| {
-                closure::Plan::new(ir, &hints(model, table, ir, true, |_, _, _| true))
-            }).as_ref()
+            batch
+                .reuse
+                .plan
+                .get_or_init(|| {
+                    closure::Plan::new(ir, &hints(model, table, ir, true, |_, _, _| true))
+                })
+                .as_ref()
         };
         for id in ids {
             let f = key(id).ok_or_else(|| Missing("unresolved inductive implementation".into()))?;

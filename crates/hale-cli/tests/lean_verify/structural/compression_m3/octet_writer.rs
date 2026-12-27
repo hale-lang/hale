@@ -434,10 +434,33 @@ fn a_common_ledger_requires_both_equations_at_the_same_arguments() {
         .replace("all reports, ledger", "all reports, month")
         .replace("all estimates, charge", "all estimates, estimate");
     let src = format!("{left}fn month({right}");
+    // Removing every unrelated comparison must preserve the proof.
+    let small = src
+        .lines()
+        .filter(|line| {
+            !line.starts_with("fn aaa")
+                && !line.starts_with("group unrelated")
+                && !line.trim().starts_with("other:")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    for small_input in [small.clone(), reverse_laws(&small)] {
+        let proof = check(&dir, &small_input);
+        assert!(proof.contains("Eq.symm (Cut_"));
+        audit_clean(&dir, "pkg", "audit", 6);
+    }
     for input in [src.clone(), reverse_laws(&src)] {
         let proof = check(&dir, &input);
-        assert!(proof.contains("Eq.symm"));
+        assert!(proof.contains("Eq.symm (Cut_"));
         audit_clean(&dir, "pkg", "audit", 7);
+    }
+    // Neither half of a cycle may serve as evidence for the other.
+    for (input, kept) in [(&src, &[0, 2, 4, 5, 6][..]), (&small, &[1, 3, 4, 5][..])] {
+        let cycle = input.replace("all reports, month", "all reports, invoice");
+        let m = project(&dir, &cycle, true, kept.len() + 2, kept);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], "uncertified");
+        }
     }
     let missing = src.replace("months: require refines(all reports, month);", "");
     let m = project(&dir, &missing, true, 6, &[0, 1, 3, 4, 5]);

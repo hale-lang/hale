@@ -1371,11 +1371,9 @@ impl<'a> Plan<'a> {
         if let Some(d) = self.in_scope(batch, target, spec, order, exhausted, true) {
             return Some(d);
         }
-        let result = if self.last_selected.is_some() {
-            self.through_declared(batch, target, spec, order, &mut work)
-        } else {
-            self.via_peer(target, spec, order, &mut work, Some(batch), false)
-        };
+        // A comparison through a common result has the same
+        // meaning even if all declarations fit the first selection.
+        let result = self.through_declared(batch, target, spec, order, &mut work);
         result.unwrap_or_else(|budget| {
             exhausted.get_or_insert(budget);
             None
