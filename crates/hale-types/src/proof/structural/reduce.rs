@@ -61,6 +61,7 @@ enum Reduction<'a> {
     Conversion,
     KeepBuilders(Sort),
     Retain(&'a BTreeSet<usize>, Sort, u8),
+    Advance(usize, u8),
     Case {
         slot: usize,
         value: i64,
@@ -76,7 +77,7 @@ impl Reduction<'_> {
     fn conversion(self) -> bool {
         matches!(
             self,
-            Self::Conversion | Self::KeepBuilders(_) | Self::Retain(..)
+            Self::Conversion | Self::KeepBuilders(_) | Self::Retain(..) | Self::Advance(..)
         )
     }
 
@@ -235,6 +236,14 @@ fn reduce_with(
         )
     })?;
     spend(fuel, 1)?;
+    // Keep other result-producing calls intact, including their inputs.
+    // They can occur behind an impossible branch. Only the independent
+    // guard proof can rule that branch out.
+    if let (Reduction::Advance(worker, _), Apply(i, _)) = (mode, &term) {
+        if *i != worker && ir.functions[*i].result == ir.functions[worker].result {
+            return Ok(term);
+        }
+    }
     let mut sub = |x| reduce_with(mode, ir, x, hyp, d, fuel);
     let (index, args) = match term {
         Apply(f, xs) => (f, xs.into_iter().map(sub).collect::<Checked<Vec<_>>>()?),
@@ -322,6 +331,12 @@ fn reduce_with(
     // Keep each kernel conversion short. The next stage resumes at
     // this actual call, with the same reduced arguments and case tag.
     let mode = match mode {
+        Reduction::Advance(worker, n) if index == worker => {
+            if n == 0 {
+                return Ok(Apply(index, args));
+            }
+            Reduction::Advance(worker, n - 1)
+        }
         Reduction::Retain(ids, output, n)
             if f.result == output && matches!(f.equations, Ok(Equations::Cases(_))) =>
         {

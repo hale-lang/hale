@@ -45,6 +45,8 @@ pub struct Guarded {
     pub right: Value,
     pub names: Vec<usize>,
     pub indicator: Term,
+    /// A finite guard domain recovered from the routing of a shifted field.
+    pub range: Option<crate::proof::bits::Window>,
     pub structure: Comparison,
     /// Word tests discharged by the opt-in offset comparison.
     pub offsets: Vec<Offset>,

@@ -112,6 +112,7 @@ crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#24	order	require 
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#27	tickets	require refines(all handlers, explicitKey)	Uncertified	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#3	ringBound	require refines(all ringSlices, ringBytesSpec)	Invalid	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#3	sameReadings	require refines(all readings, expected)	Uncertified	None
+crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#31	total	require refines(all measurements, slow)	Uncertified	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#4	headerLaw	require refines(all parsers, fields)	Invalid	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#4	initialized	require refines(all frames, independent)	Uncertified	None
 crates/hale-cli/tests/lean_verify/structural/compression_m3.rs#5	channel	require refines(all sensors, original)	Holds	None

@@ -5,7 +5,7 @@ use hale_model::proof::Term;
 
 mod window;
 pub use window::{window, Window};
-pub(super) use window::{search, Outcome, CANDIDATES, VALUES};
+pub(super) use window::{inferred, search, Outcome, CANDIDATES, VALUES};
 
 pub fn certifies(x: &Term, y: &Term) -> bool {
     agrees(x, y) || window(x, y).is_some()
@@ -66,11 +66,13 @@ fn route(t: &Term, i: u8) -> Wire {
     }
 }
 
+const ROUTE_NODES: usize = 512;
+
 /// Whether to emit the general bit-extensionality certificate for this
 /// equality. Ordinary arithmetic keeps its own discovery and replay.
 pub fn agrees(x: &Term, y: &Term) -> bool {
     x != y
-        && x.nodes() + y.nodes() <= 512
+        && x.nodes() + y.nodes() <= ROUTE_NODES
         && supported(x)
         && supported(y)
         && (0..64).all(|i| route(x, i) == route(y, i))

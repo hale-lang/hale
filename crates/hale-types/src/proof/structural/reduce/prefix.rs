@@ -231,13 +231,23 @@ pub(super) fn inspect(ir: &Program, target: usize, spec: usize) -> Option<Deriva
         };
         let (lhs, left) = eval(target)?;
         let (rhs, right) = eval(spec)?;
-        let paths = [lhs, rhs];
+        let mut paths = [lhs, rhs];
         let guard = if left == right {
             None
         } else {
-            let Some(proof) = guarded::guarded(left, right, &[], &fields, &mut fuel, true) else {
-                return Ok(None);
-            };
+            // Keep the ordinary comparison and its budget first. Hold
+            // the operands for a retry only when the reader has a
+            // strict prefix and the copy fits the remaining allowance.
+            let cost = size(&left) + size(&right);
+            let retry = alignment(ir, &left, &right)
+                .filter(|_| cost <= fuel)
+                .map(|hint| (hint, [left.clone(), right.clone()]));
+            let mut proof = guarded::guarded(left, right, &[], &fields, &mut fuel, true);
+            if let (None, Some((hint, ends))) = (&proof, retry) {
+                spend(&mut fuel, cost)?;
+                proof = advance(ir, hint, ends, &mut paths, &fields, &mut fuel)?;
+            }
+            let Some(proof) = proof else { return Ok(None) };
             Some(proof)
         };
         Ok(Some(Inspection {
@@ -299,4 +309,110 @@ fn enumerate<T>(
         }
     }
     None
+}
+
+// Two calls of the same reader may begin at different positions in
+// a concrete prefix. Advance the earlier call only as far as the exact
+// suffix found on the other side. This proposes a conversion, not an
+// assumption about how many steps actually run.
+struct Alignment {
+    side: usize,
+    worker: usize,
+    steps: usize,
+}
+
+fn alignment(ir: &Program, mut a: &Value, mut b: &Value) -> Option<Alignment> {
+    while let (Branch(c, x, yes, no), Branch(d, y, t, e)) = (a, b) {
+        if c != d || x != y {
+            return None;
+        }
+        (a, b) = if yes == t {
+            (no, e)
+        } else if no == e {
+            (yes, t)
+        } else {
+            return None;
+        };
+    }
+    let (Apply(i, xs), Apply(j, ys)) = (a, b) else {
+        return None;
+    };
+    if i != j || !matches!(ir.functions[*i].equations, Ok(Equations::Cases(_))) {
+        return None;
+    }
+    let Sort::Data(k) = *ir.functions[*i].inputs.first()? else {
+        return None;
+    };
+    let count = |mut longer: &Value, shorter: &Value| {
+        for n in 1..=MAX_DEPTH {
+            let Construct(family, tag, fields) = longer else {
+                return None;
+            };
+            if *family != k {
+                return None;
+            }
+            let mut tails = ir.families[k].variants[*tag]
+                .1
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| **s == Sort::Data(k));
+            let (pos, _) = tails.next()?;
+            if tails.next().is_some() {
+                return None;
+            }
+            longer = fields.get(pos)?;
+            if longer == shorter {
+                return Some(n);
+            }
+        }
+        None
+    };
+    let (x, y) = (xs.first()?, ys.first()?);
+    [(x, y), (y, x)]
+        .into_iter()
+        .enumerate()
+        .find_map(|(side, (long, short))| {
+            Some(Alignment {
+                side,
+                worker: *i,
+                steps: count(long, short)?,
+            })
+        })
+}
+
+// Check each constructor separately. A single definitional equality
+// can force evaluation past the common suffix on concrete inputs.
+// No induction hypothesis or unchecked lower bound enters the chain.
+fn advance(
+    ir: &Program,
+    Alignment {
+        side,
+        worker,
+        steps,
+    }: Alignment,
+    mut ends: [Value; 2],
+    paths: &mut [Vec<Conversion>; 2],
+    fields: &[Sort],
+    fuel: &mut usize,
+) -> Checked<Option<Guarded>> {
+    let mode = Reduction::Advance(worker, 1);
+    for _ in 0..steps {
+        let old = &ends[side];
+        spend(fuel, size(old))?;
+        let next = reduce_with(mode, ir, old.clone(), None, DEPTH, fuel)?;
+        if old == &next {
+            return Ok(None);
+        }
+        let prev = std::mem::replace(&mut ends[side], next);
+        paths[side].push(conversion(
+            ir,
+            mode,
+            prev,
+            &ends[side],
+            fields.len() + 1,
+            fuel,
+        )?);
+    }
+    let [x, y] = ends;
+    Ok(guarded::aligned(x, y, fields, fuel))
 }
