@@ -700,7 +700,12 @@ fn collect_derivation_seeds(derivation: &Derivation, seeds: &mut BTreeSet<usize>
                 }
             }
         }
-        Derivation::Rewrite { steps, .. } | Derivation::Closure { steps, .. } => {
+        Derivation::Rewrite { steps, .. }
+        | Derivation::Closure { steps, .. }
+        | Derivation::Dispatch { steps, .. } => {
+            if let Derivation::Dispatch { call, .. } = derivation {
+                collect_value_fns(call, seeds);
+            }
             for step in steps {
                 seeds.extend([step.entry, step.reference]);
                 collect_value_fns(&step.context, seeds);
@@ -1073,7 +1078,9 @@ end {ns}"
             Derivation::Measure(m) => {
                 measure::emit(out, self.program, i, reference, m, extra, guards)
             }
-            Derivation::Rewrite { steps, .. } | Derivation::Closure { steps, .. } => {
+            Derivation::Rewrite { steps, .. }
+            | Derivation::Closure { steps, .. }
+            | Derivation::Dispatch { steps, .. } => {
                 let mut terms = vec![];
                 for (j, step) in steps.iter().enumerate() {
                     // Fresh names for auxiliary inductions. All steps use
@@ -1140,6 +1147,26 @@ end {ns}"
                     terms.push(format!(
                         "(congrArg (fun x{arity} : {ty} => {context}) {equality})"
                     ));
+                }
+                if let Derivation::Dispatch { at, call, .. } = derivation {
+                    let Value::Apply(f, xs) = call.as_ref() else {
+                        unreachable!()
+                    };
+                    let [Value::Branch(op, test, yes, no), rest @ ..] = xs.as_slice() else {
+                        unreachable!("checked conditional argument")
+                    };
+                    let ty = sort(self.program.functions[*f].inputs[0]);
+                    let tail = rest
+                        .iter()
+                        .map(|v| format!(" {}", term(v)))
+                        .collect::<String>();
+                    let guard = comparison(*op, &term(&test[0]), &term(&test[1]));
+                    let lifted = format!(
+                        "(apply_ite (fun x{arity} : {ty} => f{f} x{arity}{tail}) {guard} {} {})",
+                        term(yes),
+                        term(no)
+                    );
+                    terms.insert(*at, lifted);
                 }
                 if matches!(derivation, Derivation::Rewrite { through_cases: true, .. }) {
                     // Leave each gap as an explicit equality. Replay must

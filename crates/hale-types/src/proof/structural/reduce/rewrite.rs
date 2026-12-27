@@ -883,9 +883,17 @@ pub(in crate::proof::structural) fn forwarded(
     Ok(None)
 }
 
+pub(in crate::proof::structural) fn instantiate(
+    term: &Value,
+    args: &[Value],
+    fuel: &mut usize,
+) -> Checked<Value> {
+    bind_with(Reduction::Conversion, term, args, fuel)
+}
+
 // Align the complete actual tuple by definitional conversion. In a
 // chain the final pair can be the two contexts with the same free hole.
-fn same_terms<'a>(
+pub(in crate::proof::structural) fn same_terms<'a>(
     ir: &Program,
     pairs: impl Iterator<Item = (&'a Value, &'a Value)>,
     fuel: &mut usize,

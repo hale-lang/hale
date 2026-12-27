@@ -20,7 +20,7 @@ pub mod supply;
 
 use super::failure::Failure;
 type Checked<T> = Result<T, Failure>;
-const NORMALIZATION: usize = 131072;
+pub(super) const NORMALIZATION: usize = 131072;
 const DEPTH: u8 = 96;
 const CONTEXT: usize = 16;
 const LINEAR: usize = 4;

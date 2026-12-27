@@ -235,6 +235,14 @@ pub enum Derivation {
     /// Rewriting through case equations can leave conversion steps
     /// between consecutive equalities. Replay checks those too.
     Rewrite { steps: Vec<Rewrite>, through_cases: bool },
+    /// After `at` unconditional substitutions, distribute the consumer
+    /// over its conditional first argument. All further substitutions
+    /// are unconditional equalities under the original test.
+    Dispatch {
+        steps: Vec<Rewrite>,
+        at: usize,
+        call: Box<Value>,
+    },
     /// The last frontier used in this replayed equation.
     Closure { round: usize, steps: Vec<Rewrite> },
     Prefixes(Vec<Prefix>),
@@ -289,18 +297,23 @@ impl Derivation {
             Self::Staged(plan) => plan.lemmas.len(),
             Self::FoldResults(plan) => plan.states.len(),
             Self::Measure(plan) => plan.steps.len(),
-            Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => steps
-                .iter()
-                .map(|step| match &step.proof {
-                    RewriteProof::Universal(p) => 1 + p.extra_inductions(),
-                    RewriteProof::Restricted { steps, .. } => {
-                        1 + steps
-                            .iter()
-                            .map(|s| 1 + s.proof.extra_inductions())
-                            .sum::<usize>()
-                    }
-                })
-                .sum(),
+            Self::Rewrite { steps, .. }
+            | Self::Closure { steps, .. }
+            | Self::Dispatch { steps, .. } => {
+                steps
+                    .iter()
+                    .map(|step| match &step.proof {
+                        RewriteProof::Universal(p) => 1 + p.extra_inductions(),
+                        RewriteProof::Restricted { steps, .. } => {
+                            1 + steps
+                                .iter()
+                                .map(|s| 1 + s.proof.extra_inductions())
+                                .sum::<usize>()
+                        }
+                    })
+                    .sum::<usize>()
+                    + usize::from(matches!(self, Self::Dispatch { .. }))
+            }
             Self::Direct(_)
             | Self::Congruence { .. }
             | Self::Guard(_)
@@ -342,14 +355,14 @@ impl Derivation {
             Self::FoldSteps { steps, outer } => {
                 uses(outer) || steps.iter().any(|s| s.proof.uses_offsets())
             }
-            Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => {
-                steps.iter().any(|s| match &s.proof {
-                    RewriteProof::Universal(p) => p.uses_offsets(),
-                    RewriteProof::Restricted { lemma, steps } => {
-                        uses(lemma) || steps.iter().any(|s| s.proof.uses_offsets())
-                    }
-                })
-            }
+            Self::Rewrite { steps, .. }
+            | Self::Closure { steps, .. }
+            | Self::Dispatch { steps, .. } => steps.iter().any(|s| match &s.proof {
+                RewriteProof::Universal(p) => p.uses_offsets(),
+                RewriteProof::Restricted { lemma, steps } => {
+                    uses(lemma) || steps.iter().any(|s| s.proof.uses_offsets())
+                }
+            }),
             _ => false,
         }
     }
@@ -379,14 +392,14 @@ impl Derivation {
             | Self::Split { lemma: l, .. }
             | Self::Precompose { outer: l, .. } => uses(l),
             Self::Measure(m) => !m.laws.is_empty(),
-            Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => {
-                steps.iter().any(|s| match &s.proof {
-                    RewriteProof::Universal(p) => p.uses_bits(),
-                    RewriteProof::Restricted { lemma, steps } => {
-                        uses(lemma) || steps.iter().any(|s| s.proof.uses_bits())
-                    }
-                })
-            }
+            Self::Rewrite { steps, .. }
+            | Self::Closure { steps, .. }
+            | Self::Dispatch { steps, .. } => steps.iter().any(|s| match &s.proof {
+                RewriteProof::Universal(p) => p.uses_bits(),
+                RewriteProof::Restricted { lemma, steps } => {
+                    uses(lemma) || steps.iter().any(|s| s.proof.uses_bits())
+                }
+            }),
             Self::Compose(c) => uses(&c.outer) || uses(&c.inner),
             Self::FoldPrefixes { helper, cases, .. } => uses(helper) || prefixes(cases),
             Self::Prefixes(cs) => prefixes(cs),

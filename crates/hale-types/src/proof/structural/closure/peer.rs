@@ -5,6 +5,8 @@ use super::super::{Refusal, RewriteProof};
 use super::*;
 use Value::{Apply, Branch, Slot};
 
+mod dispatch;
+
 // An exact call site. Leave the guard, its operands and the other
 // result in the context reconstructed by Lean's congrArg.
 struct Site<'a> {
