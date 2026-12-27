@@ -3166,6 +3166,52 @@ def main (args : List String) : IO Unit := do
     );
 }
 
+// The unsigned operation must be interpreted even though the original
+// signed law will fail. At -10, the first remainder is -3. For the
+// second operation the unsigned interpretation of -13 gives 3 mod 31.
+fn check_unsigned_step(dir: &Path, function: u64) {
+    let unsigned = fs::read(dir.join("app.wasm")).unwrap();
+    let probe = scratch("wasm-unsigned-step");
+    mutate_word(&probe, &unsigned, &[0x42, 31, 0x82], 1, 0);
+    let check = probe.join("Step.lean");
+    fs::write(
+        &check,
+        format!(
+            r#"import Artifact
+open HaleWasm.Heap.Spine
+def main (args : List String) : IO Unit := do
+  let [modified, zero] := args | throw (IO.userError "expected two modules")
+  let read := fun path => do
+    let data ← IO.FS.readBinFile path
+    pure (⟨data.size, data.data.foldr (fun x n => n * 256 + x.toNat) 1⟩ : HaleWasm.Bytes)
+  let step := fun b phase => advance b LinkedMap0_{function}.Prior.entry ⟨1,[some (-10),none]⟩ [phase]
+  unless step artifactBytes 12 == some (.resume [13] (some ⟨1,[some (-13),none]⟩)) do
+    throw (IO.userError "lost signed result")
+  unless step (← read modified) 12 == some (.resume [13] (some ⟨1,[some 3,none]⟩)) do
+    throw (IO.userError "lost unsigned result or phase")
+  let trap ← read zero
+  unless (step trap 12).isNone && step trap 15 == some (.stop ⟨0,[]⟩) do
+    throw (IO.userError "zero divisor must reject only the taken path")
+"#
+        ),
+    )
+    .unwrap();
+    let result = std::process::Command::new(lake().unwrap())
+        .current_dir(dir.join("pkg"))
+        .args(["env", "lean", "--run"])
+        .arg(check)
+        .arg(dir.join("app.wasm"))
+        .arg(probe.join("app.wasm"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
 #[test]
 fn forwarded_words_remain_live_across_two_signed_remainders() {
     if !available() {
@@ -3198,6 +3244,7 @@ fn forwarded_words_remain_live_across_two_signed_remainders() {
     let bytes = fs::read(dir.join("app.wasm")).unwrap();
     mutate_word(&dir, &bytes, &[0x42, 31, 0x81], 2, 0x82);
     execute(&dir, 27, 0);
+    check_unsigned_step(&dir, b["function"].as_u64().unwrap());
     let (code, out, err) = verify(&dir);
     assert_ne!(code, 0, "{out} {err}");
     assert!(
