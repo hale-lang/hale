@@ -7,6 +7,8 @@ use serde_json::{json, Value};
 
 #[path = "compression_m3/octet_writer.rs"]
 mod octet_writer;
+#[path = "compression_m3/traversal.rs"]
+mod traversal;
 
 fn project(dir: &Path, src: &str, derive: bool, count: usize, proved: &[usize]) -> Value {
     fs::write(dir.join("main.hl"), src).unwrap();
@@ -192,6 +194,8 @@ fn sliding_window_and_single_pass_decoder_preserve_bounds_and_malformed_preceden
     // Before clipping, a malformed frame can emit a prefix. The
     // individual words fit independently of any caller-supplied size.
     assert!(proof.contains("theorem c_15_word_fit"));
+    assert!(proof.contains("theorem c_15_traversal_bound"));
+    assert!(proof.contains("span y ≤ preparedSpan x0"));
     assert!(!proof.contains("theorem c_15_capacity"));
     assert!(proof.contains("theorem c_18_capacity_bytes"));
     assert!(proof.contains("theorem c_19_capacity_bytes"));

@@ -3726,6 +3726,24 @@ the checked history lookup through checksum inspection. The original
 refinement retains the result tag. In particular, a checksum failure
 can follow a nonempty prefix of bytes.
 
+With `--lean-derive`, a composition of two or more linear traversals
+can also supply `structural_projections[].traversal_bound`. The theorem
+`c_N_traversal_bound` counts nonterminal constructors in the natural
+numbers. Each pass stops, skips to its direct child or emits one cell
+and recurses on that child. The proof checks both branches of a choice
+with arbitrary values of the other arguments. Induction bounds each
+result by its input. Transitivity and the original refinement transport
+the bound to every execution of every group member.
+
+The measure starts at argument zero. An optional `prepared` entry
+selects a constructor, field and unary producer on that field. The
+count then measures the producer's result, with zero on all other
+constructors. Ingestion checks each constructor equation with the
+producer abstracted so even a constant function preserves the choice
+of field. For `payloadSpec`, the measured sequence is the action list
+from `framedBlock(body)`. A compressed word can generate many actions.
+This proof alone gives no bound on physical storage or linked writes.
+
 The optional `sequence_bounds[].word_fit` identifies the model theorem
 and its `_buffer` adapter. It discharges only `each_word_fits_one_byte`.
 The original conditional theorem remains intact. `Ready.write` applies

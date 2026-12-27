@@ -144,3 +144,28 @@ private def checkPayload (view span : Name) (tag field : Nat) : MetaM Unit := do
       unless Kernel.isDefEqGuarded env {} (← mkLambdaFVars xs actual)
           (← mkLambdaFVars xs expected) do
         throwError "incorrect payload observation for {ctor}"
+
+-- The bound counts a particular producer's result on one field.
+-- Check that open equation and zero on every other input constructor.
+private def checkPreparedSpan (view span producer : Name) (tag field : Nat) : MetaM Unit := do
+  let .defnInfo v ← getConstInfo view | throwError "expected a definition for {view}"
+  let some family := v.type.bindingDomain!.constName?
+    | throwError "expected a tagged input for {view}"
+  let info ← getConstInfoInduct family
+  unless tag < info.ctors.length do throwError "unknown input tag for {view}"
+  let env ← getEnv
+  -- Abstract the producer so that a constant or discarding function
+  -- cannot make two different fields look definitionally equal.
+  withLocalDeclD `make (← getConstInfo producer).type fun make => do
+    let abstractCall (body : Expr) := body.replace fun e =>
+      if e.isConstOf producer then some make else none
+    for ctor in info.ctors, i in [:info.ctors.length] do
+      forallTelescope (← getConstInfo ctor).type fun xs _ => do
+        let expected ← if i == tag then do
+            let some x := xs[field]? | throwError "unknown input field for {view}"
+            mkAppM span #[← mkAppM producer #[x]]
+          else pure (toExpr (0 : Nat))
+        let actual := mkApp v.value (mkAppN (mkConst ctor) xs)
+        let close (e : Expr) := mkLambdaFVars (#[make] ++ xs) (abstractCall e)
+        unless Kernel.isDefEqGuarded env {} (← close actual) (← close expected) do
+          throwError "incorrect input observation for {ctor}"

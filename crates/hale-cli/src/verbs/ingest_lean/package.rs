@@ -364,6 +364,7 @@ fn inventory_with_origins<'a>(
             }
             if let Some(size) = byte_output::projected_size(row, id)? {
                 if !indices.contains(&size.reference)
+                    || size.producer().is_some_and(|i| !indices.contains(&i))
                     || !size.members.iter().all(|i| indices.contains(i))
                     || !roots.insert(size.theorem)
                     || size.slice.is_some_and(|name| !roots.insert(name))
@@ -691,6 +692,7 @@ fn inventory_with_origins<'a>(
         for binding in rows(a, "bindings")? {
             let id = ordinal(binding)?;
             if binding.get("payload_size").is_some()
+                || binding.get("traversal_bound").is_some()
                 || binding.get("payload_slice").is_some()
                 || binding.get("word_fit").is_some()
             {
@@ -766,6 +768,7 @@ fn inventory_with_origins<'a>(
                 }
                 for member in members {
                     if member.get("payload_size").is_some()
+                        || member.get("traversal_bound").is_some()
                         || member.get("payload_slice").is_some()
                         || member.get("word_fit").is_some()
                     {
@@ -2736,7 +2739,12 @@ mod tests {
 
     #[test]
     fn payload_observations_do_not_grant_a_target_result() {
-        for key in ["payload_size", "payload_slice", "word_fit"] {
+        for key in [
+            "payload_size",
+            "payload_slice",
+            "word_fit",
+            "traversal_bound",
+        ] {
             let mut member = json!({"ordinal": 1, "theorem": "linked"});
             member[key] = json!(format!("c_1_{key}"));
             let mut m = json!({
