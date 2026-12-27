@@ -104,8 +104,9 @@ pub(super) fn emit(
             writeln!(ih, "    obtain ⟨{names}⟩ := ih{j}").unwrap();
         }
         let bits = bits.replace("\n  ", "\n    ");
-        writeln!(out, "  | c{k}{pattern} =>
-{ih}    refine ⟨{goals}⟩
+        writeln!(out, "  | c{k}{pattern} =>").unwrap();
+        out.push_str(&ih);
+        writeln!(out, "    refine ⟨{goals}⟩
     all_goals intros
     all_goals simp (config := {{ decide := true, failIfUnchanged := false }}) only [{defs}, *]{bits}").unwrap();
     }
