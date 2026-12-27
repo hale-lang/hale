@@ -3,8 +3,8 @@
 //! never an axiom, evaluator result or application-specific proof script.
 use hale_model::proof::structural::{Equations, Op, Sort, Value};
 use hale_types::proof::structural::{
-    BitLaw, Capacity, Comparison, Derivation, FoldStep, Guarded, Lemma, Prefix, Proof, Recovery,
-    RewriteProof,
+    BitLaw, Capacity, Comparison, Conversion, Derivation, FoldStep, Guarded, Lemma, Prefix, Proof,
+    Recovery, RewriteProof,
 };
 use std::{
     cell::RefCell,
@@ -622,10 +622,18 @@ fn collect_derivation_seeds(derivation: &Derivation, seeds: &mut BTreeSet<usize>
         Derivation::Inspect(cases) => {
             for case in cases {
                 for link in case.paths.iter().flatten() {
-                    collect_value_fns(&link.left, seeds);
-                    collect_value_fns(&link.right, seeds);
-                    if let Some((_, t)) = &link.suffix {
-                        collect_value_fns(t, seeds);
+                    match link {
+                        Conversion::Reduce { left, right, suffix } => {
+                            collect_value_fns(left, seeds);
+                            collect_value_fns(right, seeds);
+                            if let Some((_, t)) = suffix {
+                                collect_value_fns(t, seeds);
+                            }
+                        }
+                        Conversion::Word { context, equation } => {
+                            collect_value_fns(context, seeds);
+                            collect_guarded_fns(equation, seeds);
+                        }
                     }
                 }
                 if let Some(g) = &case.guard {
@@ -1036,25 +1044,45 @@ end {ns}"
                         write!(binders, " (x{slot} : {})", sort(*t)).unwrap();
                         write!(args, " x{slot}").unwrap();
                     }
-                    let mut chain = if let Some(law) = &case.guard {
-                        guarded::emit_with(out, &name, law, true);
+                    let checked = |out: &mut String, label: &str, law: &Guarded| {
+                        guarded::emit_with(out, label, law, true);
                         let used = law
                             .slots
                             .iter()
                             .map(|(slot, _)| format!(" x{slot}"))
                             .collect::<String>();
-                        format!("({name}{used})")
-                    } else {
-                        "rfl".to_string()
+                        format!("({label}{used})")
                     };
+                    let mut chain = case.guard.as_ref().map_or_else(
+                        || "rfl".to_string(),
+                        |law| checked(out, &name, law),
+                    );
                     // Each step checks just a few case reductions. Use
                     // opaque equality proofs so replay need never unfold a
                     // whole recursive prefix in one conversion.
                     for (side, path) in case.paths.iter().enumerate() {
                         for (j, pair) in path.iter().enumerate().rev() {
                             let link = format!("{name}_step_{side}_{j}");
-                            let (x, y) = (term(&pair.left), term(&pair.right));
-                            let (suffix, actual) = if let Some((ty, tail)) = &pair.suffix {
+                            let compose = |step: String, rest: &str| {
+                                if side == 0 {
+                                    format!("(Eq.trans {step} {rest})")
+                                } else {
+                                    format!("(Eq.trans {rest} (Eq.symm {step}))")
+                                }
+                            };
+                            let (left, right, tail) = match pair {
+                                Conversion::Reduce { left, right, suffix } => (left, right, suffix),
+                                Conversion::Word { context, equation } => {
+                                    let eq = checked(out, &link, equation);
+                                    let hole = case.fields.len() + 1;
+                                    let body = term(context);
+                                    let step = format!("(congrArg (fun x{hole} : BitVec 64 => {body}) {eq})");
+                                    chain = compose(step, &chain);
+                                    continue;
+                                }
+                            };
+                            let (x, y) = (term(left), term(right));
+                            let (suffix, actual) = if let Some((ty, tail)) = tail {
                                 let var = case.fields.len() + 1;
                                 (
                                     format!(" (x{var} : {})", sort(*ty)),
@@ -1067,8 +1095,8 @@ end {ns}"
                             // conversion can force both copies of a large continuation
                             // before comparing their arguments in an independent kernel.
                             let mut dispatch = BTreeSet::new();
-                            if pair.suffix.is_some() {
-                                collect_value_fns(&pair.left, &mut dispatch);
+                            if tail.is_some() {
+                                collect_value_fns(left, &mut dispatch);
                                 dispatch.retain(|&id| {
                                     let g = &self.program.functions[id];
                                     g.result == f.result
@@ -1086,11 +1114,7 @@ end {ns}"
                             };
                             writeln!(out, "theorem {link}{binders}{suffix} : {x} = {y} := {by}")
                                 .unwrap();
-                            chain = if side == 0 {
-                                format!("(Eq.trans ({link}{args}{actual}) {chain})")
-                            } else {
-                                format!("(Eq.trans {chain} (Eq.symm ({link}{args}{actual})))")
-                            };
+                            chain = compose(format!("({link}{args}{actual})"), &chain);
                         }
                     }
                     write!(proof, "\n  | {} => exact {chain}", term(&case.input)).unwrap();

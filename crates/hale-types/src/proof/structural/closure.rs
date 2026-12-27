@@ -831,6 +831,20 @@ impl Scope {
         true
     }
 
+    // In a saturated pipeline an alternative producer can reach a
+    // familiar result through an unrelated call. Retain the output
+    // comparisons, the actual producers and specializations of calls
+    // occurring in the original dependency set, before hint expansion.
+    fn on_path(&self, ir: &Program, entry: usize) -> bool {
+        let (Some(target), Some(primary)) = (self.target, &self.primary) else {
+            return true;
+        };
+        let f = &ir.functions[entry];
+        f.result == ir.functions[target].result
+            || primary.contains(&entry)
+            || matches!(&f.equations, Ok(Equations::Return(Value::Apply(h, _))) if primary.contains(h))
+    }
+
     fn admits(&self, ir: &Program, entry: usize, reference: usize) -> bool {
         let f = &ir.functions[entry];
         if f.inputs.iter().any(|s| !self.sorts.contains(s)) {
@@ -1276,17 +1290,37 @@ impl<'a> Plan<'a> {
         };
         derive(self).or_else(|| {
             let ir = self.selection.ir;
-            let pairs = self.focused_pairs(target, spec, |scope| {
-                self.matching(batch, |a, b| scope.admits(ir, a, b))
-            })?;
-            if self.same_frontier(&pairs) {
-                return None;
-            }
-            let mut cached = batch.reuse.focused.borrow_mut();
-            if !cached.as_ref().is_some_and(|p| p.same_frontier(&pairs)) {
-                *cached = Self::new(ir, &pairs);
-            }
-            derive(cached.as_ref()?)
+            let select = |direct: bool| {
+                self.focused_pairs(target, spec, |scope| {
+                    self.matching(batch, |a, b| {
+                        scope.admits(ir, a, b)
+                            && (!direct || !scope.require_producer_sorts || scope.on_path(ir, a))
+                    })
+                })
+            };
+            let mut attempt = |pairs: &[(usize, usize)]| {
+                if self.same_frontier(pairs) {
+                    return None;
+                }
+                let mut cached = batch.reuse.focused.borrow_mut();
+                if !cached.as_ref().is_some_and(|p| p.same_frontier(pairs)) {
+                    *cached = Self::new(ir, pairs);
+                }
+                derive(cached.as_ref()?)
+            };
+            // Preserve every successful plan. Only retry a truncated,
+            // unsuccessful selection when the entire narrower set fits.
+            let pairs = select(false)?;
+            attempt(&pairs).or_else(|| {
+                if pairs.len() <= MAX_PAIRS {
+                    return None;
+                }
+                let direct = select(true)?;
+                if direct.len() > MAX_PAIRS || !direct.contains(&(target, spec)) {
+                    return None;
+                }
+                attempt(&direct)
+            })
         })
     }
 

@@ -438,12 +438,21 @@ pub struct Inspection {
     pub guard: Option<Guarded>,
 }
 
-/// A short definitional equality, optionally generalized over an unread suffix.
+/// A checked equality along one side of a reader comparison.
 #[derive(Debug)]
-pub struct Conversion {
-    pub left: Value,
-    pub right: Value,
-    pub suffix: Option<(Sort, Value)>,
+pub enum Conversion {
+    /// Definitional reduction, possibly over an arbitrary unread suffix.
+    Reduce {
+        left: Value,
+        right: Value,
+        suffix: Option<(Sort, Value)>,
+    },
+    /// Congruence over all occurrences of one proved word equality.
+    /// The hole is the first slot after the case fields.
+    Word {
+        context: Value,
+        equation: Box<Guarded>,
+    },
 }
 
 /// One constructor pattern in a complete recursive case split.

@@ -3678,10 +3678,8 @@ fn mixed_frames_preserve_all_independent_reader_and_trailer_equations() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn nested_packet_calls_preserve_the_actual_siblings_and_arguments() {
-    let dir = scratch("m3-nested-history");
-    let src = before_main(
+fn nested_packets() -> String {
+    before_main(
         mixed_history(),
         r#"fn prepend(xs: Feed, saved: Feed, mode: Int) -> Feed {
     return join(xs, join(saved, rotated(xs, saved, mode)));
@@ -3702,7 +3700,13 @@ claims {
     forwarded: require refines(all chooseFormat, original);
 }
 "#,
-    );
+    )
+}
+
+#[test]
+fn nested_packet_calls_preserve_the_actual_siblings_and_arguments() {
+    let dir = scratch("m3-nested-history");
+    let src = nested_packets();
     project(&dir, &src, false, 7, &[2, 3]);
     project(&dir, &reverse_laws(&src), true, 7, &[0, 1, 2, 3, 4, 5, 6]);
     check(&dir, &src);
@@ -3974,6 +3978,184 @@ fn main() {}
         assert_ne!(src, changed);
         let m = project(&dir, &changed, true, 1, &[]);
         assert_eq!(m["not_emitted"][0]["verdict"], expected);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+// Use the two-length reader in the existing dispatch program. Its
+// bitwise specification and the fixed and stored paths stay unchanged.
+fn packed_dispatch(dir: &Path) -> String {
+    let src = mixed_blocks(dir);
+    let reader = repo().join("tests/lean/verification/packed_lengths.hl");
+    fs::copy(reader, dir.join("packed_lengths.hl")).unwrap();
+    src.replace(
+        r#"import "./dynamic_header" as counts { afterKind };"#,
+        r#"import "./packed_lengths" as groups { second };"#,
+    )
+    .replace("afterKind(t, x, cap)", "second(t, x, cap)")
+}
+
+#[test]
+fn packed_dispatch_proves_the_count_before_advancing_past_two_lengths() {
+    let dir = scratch("m3-packed-dispatch");
+    let src = packed_dispatch(&dir);
+    project(&dir, &src, false, 28, &[6, 8, 11, 16, 25, 26]);
+    let m = project(
+        &dir,
+        &reverse_laws(&src),
+        true,
+        28,
+        &(0..28).collect::<Vec<_>>(),
+    );
+    assert_eq!(m["sequence_bounds"].as_array().unwrap().len(), 3);
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_independent_bill_uses_the_same_rate_in_the_guard_and_every_charge() {
+    let dir = scratch("m3-rate");
+    let src = r#"type Log { node: Event = Event::End; }
+type Event = enum { End, Seen(Int, Log) };
+type Bill { status: Outcome = Outcome::Short; }
+type Outcome = enum { Short, Denied, Posted(Int) };
+
+fn record(x: Int, rest: Log) -> Log {
+    return Log { node: Event::Seen(x, rest) };
+}
+fn settle(xs: Log, left: Int, amount: Int) -> Bill {
+    return match xs.node {
+        Event::End -> Bill { status: Outcome::Short },
+        Event::Seen(x, rest) -> if left == 1 { Bill { status: Outcome::Posted(amount + x) } }
+        else { settle(rest, left - 1, amount + x) },
+    };
+}
+fn batch(xs: Log, a: Int, b: Int, cap: Int) -> Bill {
+    return quote(xs, a, b, cap, (a & 15) | ((b & 7) << 4));
+}
+fn quote(xs: Log, a: Int, b: Int, cap: Int, rate: Int) -> Bill {
+    return if rate > cap { Bill { status: Outcome::Denied } }
+    else { settle(xs, 1 + (rate >> 4), rate + a + b) };
+}
+fn each(xs: Log, a: Int, b: Int, cap: Int) -> Bill {
+    return post(xs, a, b, cap, (a & 1) + 2 * ((a >> 1) & 1) + 4 * ((a >> 2) & 1)
+        + 8 * ((a >> 3) & 1) + 16 * (b & 7));
+}
+fn post(xs: Log, a: Int, b: Int, cap: Int, rate: Int) -> Bill {
+    return if rate > cap { Bill { status: Outcome::Denied } }
+    else { settle(record(a, record(b, xs)), 3 + (rate >> 4), rate) };
+}
+group charges = { batch };
+claims { receipt: require refines(all charges, each); }
+
+fn main() {}
+"#;
+    project(&dir, src, false, 1, &[]);
+    let proof = check(&dir, src);
+    assert!(proof.contains("congrArg (fun x") && proof.contains(" : BitVec 64 => (if"));
+    audit_clean(&dir, "pkg", "audit", 1);
+    let reversed = src
+        .replace("{ batch }", "{ each }")
+        .replace("charges, each", "charges, batch");
+    check(&dir, &reversed);
+    for (from, to, expected) in [
+        ("rate > cap", "rate >= cap", "violated"),
+        ("(a & 15)", "(a & 7)", "uncertified"),
+        ("rate + a + b", "rate + a + a", "uncertified"),
+        ("rate >> 4), rate", "rate >> 4), 0", "uncertified"),
+        ("Outcome::Denied", "Outcome::Short", "violated"),
+        ("1 + (rate >> 4)", "0 + (rate >> 4)", "violated"),
+    ] {
+        let changed = src.replacen(from, to, 1);
+        assert_ne!(src, changed);
+        let m = project(&dir, &changed, true, 1, &[]);
+        assert_eq!(m["not_emitted"][0]["verdict"], expected);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn packed_dispatch_keeps_independent_laws_when_an_operand_changes() {
+    let dir = scratch("m3-packed-arguments");
+    let src = packed_dispatch(&dir);
+    for (call, verdict) in [
+        ("second(t, x >> 1, cap)", "uncertified"),
+        ("second(t, x, cap + 1)", "uncertified"),
+        ("second(xs, x, cap)", "violated"),
+    ] {
+        let changed = src.replacen("second(t, x, cap)", call, 1);
+        assert_ne!(src, changed);
+        let m = project(&dir, &changed, true, 28, &(4..28).collect::<Vec<_>>());
+        assert_eq!(m["not_emitted"][0]["verdict"], verdict);
+        for row in &m["not_emitted"].as_array().unwrap()[1..] {
+            assert_eq!(row["verdict"], "uncertified");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn packed_dispatch_composes_with_the_existing_single_pass_decoder() {
+    let dir = scratch("m3-packed-decoder");
+    let src = mixed_decoder(&dir);
+    fs::write(dir.join("mixed_blocks.hl"), packed_dispatch(&dir)).unwrap();
+    let m = project(&dir, &src, true, 53, &(0..53).collect::<Vec<_>>());
+    let bounds = m["sequence_bounds"].as_array().unwrap();
+    assert_eq!(bounds.len(), 25);
+    for ordinal in 0..5 {
+        assert!(bounds
+            .iter()
+            .any(|b| b["ordinal"] == ordinal && b["argument"] == 1 && b["word_fit"].is_object()));
+    }
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn unrelated_packet_producers_cannot_displace_the_selected_history() {
+    let dir = scratch("m3-packet-views");
+    // Each alternative really does refine pack, which is also used
+    // inside both packet readers. None occurs on their call paths.
+    let mut alternatives = String::from(
+        "fn relay(xs: Feed, w: Int, n: Int, p: Int) -> Log { return pack(xs, w, n, p); }\n",
+    );
+    let names: Vec<_> = (0..34).map(|i| format!("audit{i}")).collect();
+    for name in &names {
+        alternatives.push_str(&format!(
+            "fn {name}(xs: Feed, w: Int, n: Int, p: Int) -> Log {{ return relay(xs, w, n, p); }}\n"
+        ));
+    }
+    alternatives.push_str(&format!(
+        "group calculations = {{ {} }};\nclaims {{ views: require refines(all calculations, pack); }}\n",
+        names.join(", ")
+    ));
+    let base = nested_packets();
+    let first = base.replace("group history", &format!("{alternatives}group history"));
+    let last = before_main(base, &alternatives);
+    project(&dir, &first, true, 8, &(0..8).collect::<Vec<_>>());
+    check(&dir, &last);
+    audit_clean(&dir, "pkg", "audit", 8);
+    for (from, to, kept) in [
+        ("pack(xs, 3, 0, 0)", "pack(xs, 3, 1, 0)", vec![3, 7]),
+        (
+            "prepend(xs, saved, digits(saved))",
+            "prepend(xs, saved, digits(xs))",
+            vec![0, 1, 2, 3, 4, 5, 7],
+        ),
+        (
+            "return relay(xs, w, n, p);",
+            "return relay(xs, w, n, 0);",
+            (0..7).collect(),
+        ),
+    ] {
+        let changed = last.replacen(from, to, 1);
+        assert_ne!(last, changed);
+        let m = project(&dir, &changed, true, 8, &kept);
+        for row in m["not_emitted"].as_array().unwrap() {
+            assert_eq!(row["verdict"], "violated");
+        }
     }
     fs::remove_dir_all(dir).unwrap();
 }

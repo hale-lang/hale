@@ -4403,6 +4403,14 @@ the other continuations. The comparison must still prove equality of
 the actual results, including early exits, all caller arguments and
 the unconsumed suffix. It assumes no induction hypothesis.
 
+When the guards contain different word expressions, the compiler
+can first prove a smaller expression equal to the larger one over
+the original 64-bit inputs. It uses no branch assumption. Lean
+replays that equality by congruence in the complete expression,
+including every use in the guard and the reader arguments. The guard
+path, reader, direction and number of steps must then agree. A field
+mask that agrees only on the chosen branch is insufficient.
+
 For a remaining guard, discovery can infer a finite range for a
 shifted expression shared by every free variable occurrence. Lean
 checks that masking it preserves all 64 bits, then checks the guard
@@ -4515,6 +4523,15 @@ consumer signature. This requires a nested call as an argument.
 The compiler keeps that alternative only if the requested pair now
 fits. This is a choice of inputs to the existing search. It adds
 no proof rounds or premises.
+
+If the last selection still overflows and fails to prove the goal,
+the compiler can retry with the original dependencies of the caller,
+before adding any suggested comparisons. It retains comparisons at
+the goal result type. At other result types it keeps only entries
+that occur in the dependency set or directly apply a function from
+that set. This preserves specializations such as a bounded lookup
+on a truncated history. The entire selection must now fit and contain
+the requested pair. No successful plan is displaced.
 
 These filters select suggestions. The retry keeps model order and the
 32-pair limit. A plan is shared only for the same selection. Each

@@ -150,7 +150,7 @@ fn conversion(
                         let mut y = right.clone();
                         staged::replace(&mut y, t, hole);
                         if reduce_with(mode, ir, x.clone(), None, DEPTH, fuel)? == y {
-                            return Ok(Conversion {
+                            return Ok(Conversion::Reduce {
                                 left: x,
                                 right: y,
                                 suffix: Some((Sort::Data(*family), t.clone())),
@@ -164,7 +164,7 @@ fn conversion(
         }
     }
     spend(fuel, size(right))?;
-    Ok(Conversion {
+    Ok(Conversion::Reduce {
         left,
         right: right.clone(),
         suffix: None,
@@ -319,13 +319,16 @@ struct Alignment {
     side: usize,
     worker: usize,
     steps: usize,
+    changed_test: bool,
 }
 
 fn alignment(ir: &Program, mut a: &Value, mut b: &Value) -> Option<Alignment> {
+    let mut changed_test = false;
     while let (Branch(c, x, yes, no), Branch(d, y, t, e)) = (a, b) {
-        if c != d || x != y {
+        if c != d {
             return None;
         }
+        changed_test |= x != y;
         (a, b) = if yes == t {
             (no, e)
         } else if no == e {
@@ -376,6 +379,7 @@ fn alignment(ir: &Program, mut a: &Value, mut b: &Value) -> Option<Alignment> {
                 side,
                 worker: *i,
                 steps: count(long, short)?,
+                changed_test,
             })
         })
 }
@@ -389,12 +393,44 @@ fn advance(
         side,
         worker,
         steps,
+        changed_test,
     }: Alignment,
     mut ends: [Value; 2],
     paths: &mut [Vec<Conversion>; 2],
     fields: &[Sort],
     fuel: &mut usize,
 ) -> Checked<Option<Guarded>> {
+    if changed_test {
+        // An unequal branch test is only a hint. Prove a word equation
+        // without taking either branch as a hypothesis, then recheck
+        // the entire guard path before consuming any constructors.
+        let Some((from, to)) = guard_words(&ends[side], &ends[1 - side]) else {
+            return Ok(None);
+        };
+        if size(from) <= size(to) {
+            return Ok(None);
+        }
+        spend(fuel, size(&ends[side]) + size(from) + size(to))?;
+        let Some(equation) = guarded::guarded(from.clone(), to.clone(), &[], fields, fuel, true)
+        else {
+            return Ok(None);
+        };
+        let mut context = ends[side].clone();
+        let hole = fields.len() + 1;
+        abstract_word(&mut context, from, hole, fuel)?;
+        let mut args = (0..hole).map(Slot).collect::<Vec<_>>();
+        args.push(to.clone());
+        ends[side] = bind_with(Reduction::Conversion, &context, &args, fuel)?;
+        if !alignment(ir, &ends[0], &ends[1]).is_some_and(|a| {
+            !a.changed_test && a.side == side && a.worker == worker && a.steps == steps
+        }) {
+            return Ok(None);
+        }
+        paths[side].push(Conversion::Word {
+            context,
+            equation: Box::new(equation),
+        });
+    }
     let mode = Reduction::Advance(worker, 1);
     for _ in 0..steps {
         let old = &ends[side];
@@ -415,4 +451,64 @@ fn advance(
     }
     let [x, y] = ends;
     Ok(guarded::aligned(x, y, fields, fuel))
+}
+
+// Seek one pair of word expressions under matching comparisons and
+// operators. A disagreement outside this pair must disappear under
+// the very same substitution or the caller will reject the candidate.
+fn word_pair<'a>(x: &'a Value, y: &'a Value) -> Option<(&'a Value, &'a Value)> {
+    if x == y {
+        return None;
+    }
+    match (x, y) {
+        (Branch(op, t, a, b), Branch(other, u, c, d)) if op == other => word_pair(&t[0], &u[0])
+            .or_else(|| word_pair(&t[1], &u[1]))
+            .or_else(|| word_pair(a, c))
+            .or_else(|| word_pair(b, d)),
+        (Binary(op, a, b), Binary(other, c, d)) if op == other => {
+            word_pair(a, c).or_else(|| word_pair(b, d))
+        }
+        (Binary(..), Binary(..)) => Some((x, y)),
+        _ => None,
+    }
+}
+
+fn guard_words<'a>(mut x: &'a Value, mut y: &'a Value) -> Option<(&'a Value, &'a Value)> {
+    while let (Branch(_, a, t, f), Branch(_, b, u, g)) = (x, y) {
+        if a != b {
+            return word_pair(&a[0], &b[0]).or_else(|| word_pair(&a[1], &b[1]));
+        }
+        (x, y) = if t == u { (f, g) } else { (t, u) };
+    }
+    None
+}
+
+// Unlike suffix abstraction, include arithmetic operands and tests.
+fn abstract_word(v: &mut Value, from: &Value, hole: usize, fuel: &mut usize) -> Checked<()> {
+    spend(fuel, 1)?;
+    if v == from {
+        *v = Slot(hole);
+        return Ok(());
+    }
+    let mut visit = |v: &mut Value| abstract_word(v, from, hole, fuel);
+    match v {
+        Slot(_) | Lit(_) => (),
+        Apply(_, xs) | Construct(_, _, xs) => {
+            for x in xs {
+                visit(x)?;
+            }
+        }
+        Binary(_, x, y) => {
+            visit(x)?;
+            visit(y)?;
+        }
+        Branch(_, args, t, f) => {
+            for a in args.iter_mut() {
+                visit(a)?;
+            }
+            visit(t)?;
+            visit(f)?;
+        }
+    }
+    Ok(())
 }
