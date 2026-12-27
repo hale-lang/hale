@@ -52,14 +52,6 @@ pub(super) fn emit(
         write!(rules, ", {name}").unwrap();
     }
     write!(rules, ", f{producer}, {ARITHMETIC}, {}", replay.guards).unwrap();
-    let args = induction(
-        out,
-        &i.to_string(),
-        family,
-        lemma,
-        "",
-        &rules,
-        replay.guards,
-    );
+    let args = induction(out, &i.to_string(), family, lemma, "", &rules, replay);
     format!("exact induction_{i} x0{args}")
 }

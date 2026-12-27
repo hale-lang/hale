@@ -433,13 +433,13 @@ fn induction(
     lemma: &Lemma,
     stage: &str,
     defs: &str,
-    guards: &str,
+    replay: &Replay,
 ) -> String {
     let mut direct = String::new();
     let mut branches_checked = String::new();
     for (k, law) in lemma.guarded.iter().enumerate() {
         let name = format!("guarded_{i}_{k}");
-        guarded::emit(out, &name, law);
+        guarded::emit_case(out, &name, law, Some(&replay.phase_routes.tables));
         // Match the entire residual equation, before rewriting any of
         // its subexpressions. An induction may have several cases.
         let args = " _".repeat(law.slots.len());
@@ -461,7 +461,7 @@ fn induction(
     } else {
         ", failIfUnchanged := false"
     };
-    let route = routes(out, i, &lemma.bits, guards);
+    let route = routes(out, i, &lemma.bits, replay.guards);
     let vars = lemma
         .params
         .iter()
@@ -992,7 +992,7 @@ end {ns}"
         let stage = if arity > 1 { local_stage.as_str() } else { "" };
         let (defs, guards) = (local_defs.as_str(), self.guards);
         let prove = |out: &mut String, name: &str, data: usize, l: &Lemma| {
-            induction(out, name, data, l, stage, defs, guards)
+            induction(out, name, data, l, stage, defs, self)
         };
         let literal = |j: usize| {
             matches!(
@@ -1019,7 +1019,7 @@ end {ns}"
                 });
                 let staged =
                     retained || law.recovery.is_some() && (literal(i) || literal(reference));
-                guarded::emit_with(out, &name, law, staged);
+                guarded::emit_with(out, &name, law, staged, None);
                 // Discovery reserved slot zero for the constructor subject.
                 // This equation still quantifies over the whole subject.
                 let args = law.slots.iter()
@@ -1067,7 +1067,7 @@ end {ns}"
                             } else {
                                 self.fold_rules(out, &child_ns, a, steps, defs, depth + 1)
                             };
-                            induction(out, &a.to_string(), k, lemma, stage, &rules, guards);
+                            induction(out, &a.to_string(), k, lemma, stage, &rules, self);
                             writeln!(out, "end {ns}").unwrap();
                             format!("({ns}.induction_{a}{actual})")
                         }
@@ -1123,7 +1123,15 @@ end {ns}"
             Derivation::FoldPrefixes { family: sub, helper, split, cases } => {
                 let name = format!("aux_{i}");
                 let test = split.map(|(slot, value)| split_test(slot, value));
-                induction(out, &name, *sub, helper, test.as_deref().unwrap_or(""), defs, guards);
+                induction(
+                    out,
+                    &name,
+                    *sub,
+                    helper,
+                    test.as_deref().unwrap_or(""),
+                    defs,
+                    self,
+                );
                 let rules = format!("{defs}, induction_{name}");
                 prefixes(out, i, reference, &f.inputs, cases, &rules, guards)
             }
@@ -1142,7 +1150,7 @@ end {ns}"
                         write!(args, " x{slot}").unwrap();
                     }
                     let checked = |out: &mut String, label: &str, law: &Guarded| {
-                        guarded::emit_with(out, label, law, true);
+                        guarded::emit_with(out, label, law, true, None);
                         let used = law
                             .slots
                             .iter()
@@ -1237,7 +1245,7 @@ end {ns}"
                 let name = format!("helper_{i}");
                 prove(out, &name, *sub, helper);
                 let rules = format!("{defs}, induction_{name}");
-                let args = induction(out, &i.to_string(), family, outer, stage, &rules, guards);
+                let args = induction(out, &i.to_string(), family, outer, stage, &rules, self);
                 format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
             }
             Derivation::Aligned(steps) | Derivation::Inline { steps, .. } => {
@@ -1276,7 +1284,7 @@ end {ns}"
             }
             Derivation::FoldSteps { steps, outer } => {
                 let rules = self.fold_rules(out, ns_path, i, steps, defs, depth);
-                let args = induction(out, &i.to_string(), family, outer, stage, &rules, guards);
+                let args = induction(out, &i.to_string(), family, outer, stage, &rules, self);
                 if steps.is_empty() {
                     // simp may unfold a word-valued guard but leave the
                     // original decision instance attached to the test.
@@ -1312,7 +1320,7 @@ end {ns}"
             }
             Derivation::Split { lemma, slot, value } => {
                 let test = split_test(*slot, *value);
-                let args = induction(out, &i.to_string(), family, lemma, &test, defs, guards);
+                let args = induction(out, &i.to_string(), family, lemma, &test, defs, self);
                 format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
             }
             Derivation::Congruence {

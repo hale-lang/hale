@@ -3255,6 +3255,13 @@ value. A failed search leaves other structural comparisons available.
 The observation of the declared claim is the ordinary reader's result.
 A reader can reject mismatches and return the entire remaining suffix.
 
+During structural induction the same finite table may occur at
+several call sites. A package can reuse the closed kernel decision
+only for the same mask and the same ordered pair of expressions
+after substitution. Each application still supplies its own arity
+and operand, recovers the original terms and proves its branch
+result. A different table requires a separate kernel decision.
+
 For these countdowns the compiler also tries to infer one repeated
 constructor from the builder itself. In a separate budget of 32768
 units it substitutes each helper's actual arguments and compares the
