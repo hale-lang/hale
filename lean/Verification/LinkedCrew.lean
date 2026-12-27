@@ -21,6 +21,11 @@ def value (xs : List (Option W)) (e : Expr) : Option W :=
 structure Cell where
   words : List Expr
   inputs : List (Option W)
+  -- The floating-point numbers the cell is entered with, by register.
+  floats : List (Nat × Rat) := []
+  -- The word of the message that is a number with its fraction dropped,
+  -- and how the cell computes it. The expression at that word is not used.
+  float : Option (Nat × HaleRaster.Float.Execution) := none
 
 /-- A worker as its code has it: its cells, in order. -/
 structure Worked where
@@ -46,14 +51,24 @@ structure Handled where
 def Cell.beside (c : Cell) (draws word : Nat) : List (Option W) :=
   (c.words.eraseIdx word).map (value (List.replicate draws none ++ c.inputs))
 
+/-- The words and numbers a cell is entered with, as a cell that computes
+    in floating point reads them. -/
+def Cell.frame (c : Cell) : HaleRaster.Float.Frame := (c.inputs.map (·.getD 0), c.floats)
+
 /-- The message a worker sends at a cell, as the collector takes it. -/
 def Cell.job (c : Cell) (draws : Nat) (h : Handled) : Option Job := do
   let e ← c.words[h.word]?
   let o ← value ((c.beside draws h.word).insertIdx h.word none) h.place
   let d := o.toInt - h.base
-  guard (0 ≤ d && d % 8 == 0 && d < 8 * h.size && (others draws e).all fun i => (c.inputs.getD i none).isSome)
-  return ⟨(d / 8).toNat,draws,fun xs =>
-    (e.eval (xs.map (BitVec.ofNat 64) ++ c.inputs.map (·.getD 0))).getD 0⟩
+  guard (0 ≤ d && d % 8 == 0 && d < 8 * h.size)
+  match c.float with
+  | none =>
+    guard ((others draws e).all fun i => (c.inputs.getD i none).isSome)
+    return ⟨(d / 8).toNat,draws,fun xs =>
+      (e.eval (xs.map (BitVec.ofNat 64) ++ c.inputs.map (·.getD 0))).getD 0⟩
+  | some (i,m) =>
+    guard (i == h.word)
+    return ⟨(d / 8).toNat,draws,fun xs => BitVec.ofInt 64 ((m.printed c.frame xs).getD 0)⟩
 
 structure Linked where
   workers : List Worked
@@ -176,7 +191,7 @@ def Task.sends (t : Task k n) : List (List W) :=
 /-- The code of a worker sends, cell by cell, the coordinates the source
     task sends. The total is one summand for each draw, and each summand
     is the reference's on every answer its draw can have. -/
-def Cell.matches (x : Cell) (d : Sweep k) (spec : HaleIR.Body k) (word draws : Nat) (c : List W) :
+def Cell.exact (x : Cell) (d : Sweep k) (spec : HaleIR.Body k) (word draws : Nat) (c : List W) :
     Bool :=
   match x.words[word]? with
   | none => false
@@ -189,6 +204,34 @@ def Cell.matches (x : Cell) (d : Sweep k) (spec : HaleIR.Body k) (word draws : N
       ((others draws e).all fun i => (x.inputs.getD i none).isSome) &&
       (List.range d.domain).all fun r => ts.all fun s =>
         s.run draws (x.inputs.map (·.getD 0)) r == some (d.source spec (c.map (·.toNat)) r)
+
+/-- The words a number reads. -/
+def numWords : HaleRaster.Float.Num → List Expr
+  | .word e | .bits e => [e]
+  | .add a b | .sub a b | .mul a b | .div a b => numWords a ++ numWords b
+  | .pick _ l r h m => numWords l ++ numWords r ++ numWords h ++ numWords m
+  | _ => []
+
+/-- A cell whose total is a number with its fraction dropped. It sends the
+    source task's coordinates, its sum adds each draw once, every word its
+    numbers read is known, and the comparison of a cell that computes in
+    floating point holds at the coordinates it sends: the print is the
+    source's integer total of the draws' contributions on every answer. -/
+def Cell.shaded (x : Cell) (d : Sweep k) (spec : HaleIR.Body k) (word draws : Nat) (c : List W)
+    (i : Nat) (m : HaleRaster.Float.Execution) : Bool :=
+  i == word && decide (word < x.words.length) && x.beside draws word == c.map some &&
+  m.draws == draws && m.bound == d.domain &&
+  decide (m.sum.leaves.Perm (List.range m.draws)) && m.shadeOf.length == m.draws &&
+  m.shadeOf.all (· < m.shades.length) &&
+  ((m.scale :: m.offset :: m.shades).all fun n =>
+    (numWords n).all fun e => (value (some 0 :: x.inputs) e).isSome) &&
+  HaleRaster.Float.cellFit d spec m (c.map (·.toNat)) x.frame
+
+def Cell.matches (x : Cell) (d : Sweep k) (spec : HaleIR.Body k) (word draws : Nat) (c : List W) :
+    Bool :=
+  match x.float with
+  | none => x.exact d spec word draws c
+  | some (i,m) => x.shaded d spec word draws c i m
 
 def Worked.matches (w : Worked) (d : Sweep k) (spec : HaleIR.Body k) (word : Nat) (t : Task k n) :
     Bool :=
@@ -207,6 +250,24 @@ def Handled.matches (h : Handled) (d : Sweep k) (word : Nat) (a : Source k n) : 
     the checked source output. -/
 def Works (d : Sweep k) {spec : HaleIR.Body k} (_ : Rendered d spec) (word : Nat) (t : Task k n)
     (w : Option Worked) : Prop := w.any (·.matches d spec word t) = true
+
+/-- Whether a worker computes a cell in binary64. -/
+def Worked.binary64 (w : Worked) : Bool := w.cells.any (·.float.isSome)
+
+/-- A worker is read as its task, and computes no cell in binary64: the
+    theorem of a worker of a crew whose code is integer arithmetic. -/
+def WorksInteger (d : Sweep k) {spec : HaleIR.Body k} (_ : Rendered d spec) (word : Nat)
+    (t : Task k n) (w : Option Worked) : Prop :=
+  w.any (fun x => x.matches d spec word t && !x.binary64) = true
+
+theorem WorksInteger.works {d : Sweep k} {spec : HaleIR.Body k} {r : Rendered d spec}
+    {word : Nat} {t : Task k n} {w : Option Worked} (h : WorksInteger d r word t w) :
+    Works d r word t w := by
+  cases w with
+  | none => simp [WorksInteger] at h
+  | some x =>
+    simp only [WorksInteger, Option.any_some, Bool.and_eq_true] at h
+    simpa [Works] using h.1
 
 /-- Each task of the source has its thread, in the same order. -/
 def Staffed (d : Sweep k) (spec : HaleIR.Body k) (word : Nat) : List (Task k n) → List (Option Worked) → Prop
@@ -258,7 +319,48 @@ private theorem job_pays {x : Cell} {draws : Nat} {h : Handled} {a : Source k n}
     (lands : (value (((List.ofFn (t.sent q)).map some).insertIdx word none) h.place).map (·.toInt) =
       some (h.base + 8 * ((t.job a.index q).cell : Int))) :
     ∃ j, x.job draws h = some j ∧ key j = key (t.job a.index q) ∧ Pays d spec j := by
+  have pos : (List.ofFn (t.sent q)).map (·.toNat) = t.position q := by
+    simp [Task.position, List.map_ofFn, Function.comp_def]
   unfold Cell.matches at same
+  cases hf : x.float with
+  | some im =>
+  obtain ⟨i,m⟩ := im
+  simp only [hf] at same
+  simp only [Cell.shaded, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true] at same
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨iw,wide⟩,beside⟩,mdraws⟩,mbound⟩,perm⟩,kl⟩,ka⟩,_⟩,fit⟩ := same
+  have kinds : ∀ k, k < m.draws → ∃ j, m.shadeOf[k]? = some j ∧ j < m.shades.length := by
+    intro k hk
+    have lt : k < m.shadeOf.length := kl ▸ hk
+    exact ⟨m.shadeOf[k], List.getElem?_eq_getElem lt, ka _ (List.getElem_mem lt)⟩
+  obtain ⟨B,η,checked⟩ : ∃ B η, HaleRaster.Float.cellB d spec m B η
+      ((List.ofFn (t.sent q)).map (·.toNat)) x.frame = true := by
+    simp only [HaleRaster.Float.cellFit] at fit
+    split at fit
+    next => exact ⟨_,_,fit⟩
+    next => contradiction
+  rw [pos] at checked
+  obtain ⟨o,ho,at_⟩ := Option.map_eq_some_iff.mp lands
+  generalize cell_ : (t.job a.index q).cell = cell at *
+  have offset : o.toInt - h.base = 8 * (cell : Int) := by omega
+  have test : (decide (0 ≤ 8 * (cell : Int)) && 8 * (cell : Int) % 8 == 0 &&
+      decide (8 * (cell : Int) < 8 * h.size)) = true := by
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq]
+    exact ⟨⟨by omega,by omega⟩,by omega⟩
+  obtain ⟨e,he⟩ : ∃ e, x.words[word]? = some e := ⟨_,List.getElem?_eq_getElem wide⟩
+  refine ⟨⟨cell,draws,fun xs => BitVec.ofInt 64 ((m.printed x.frame xs).getD 0)⟩,?_,?_,?_⟩
+  · simp only [Cell.job, added, he, beside, ho, offset, hf, iw, Option.bind_eq_bind,
+      Option.bind_some, test, guard, ite_true, beq_self_eq_true, Option.pure_def]
+    congr 2
+    omega
+  · simp only [key, cell_]; rw [count]; rfl
+  · intro xs len low
+    simp only [row]
+    rw [HaleRaster.Float.cell_printed checked perm kinds xs (mdraws ▸ len)
+      (fun r hr => mbound ▸ low r hr)]
+    rfl
+  | none =>
+  simp only [hf] at same
+  unfold Cell.exact at same
   split at same
   next => cases same
   next e total =>
@@ -274,22 +376,19 @@ private theorem job_pays {x : Cell} {draws : Nat} {h : Handled} {a : Source k n}
   generalize cell_ : (t.job a.index q).cell = cell at *
   have offset : o.toInt - h.base = 8 * (cell : Int) := by omega
   have test : (decide (0 ≤ 8 * (cell : Int)) && 8 * (cell : Int) % 8 == 0 &&
-      decide (8 * (cell : Int) < 8 * h.size) &&
-      (others draws e).all fun i => (x.inputs.getD i none).isSome) = true := by
+      decide (8 * (cell : Int) < 8 * h.size)) = true := by
     simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq]
-    exact ⟨⟨⟨by omega,by omega⟩,by omega⟩,known⟩
+    exact ⟨⟨by omega,by omega⟩,by omega⟩
   refine ⟨⟨cell,draws,fun xs =>
     (e.eval (xs.map (BitVec.ofNat 64) ++ x.inputs.map (·.getD 0))).getD 0⟩,?_,?_,?_⟩
-  · simp only [Cell.job, added, total, beside, ho, offset, Option.bind_eq_bind, Option.bind_some,
-      test, guard, ite_true, Option.pure_def]
+  · simp only [Cell.job, added, total, beside, ho, offset, hf, Option.bind_eq_bind, Option.bind_some,
+      test, known, guard, ite_true, Option.pure_def]
     congr 2
     omega
   · simp only [key, cell_]; rw [count]; rfl
   · intro xs len low
     have len : xs.length = draws := len
     simp only [row]
-    have pos : (List.ofFn (t.sent q)).map (·.toNat) = t.position q := by
-      simp [Task.position, List.map_ofFn, Function.comp_def]
     rw [pos] at terms
     let g := d.source spec (t.position q)
     have each : ∀ s ∈ ts, s.run xs.length (x.inputs.map (·.getD 0)) (xs.getD s.draw 0) =

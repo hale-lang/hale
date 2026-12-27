@@ -48,7 +48,12 @@ fn linked(manifest: &Value, dump: &Dump) -> Result<(), String> {
     let wasm = artifact["target"]
         .as_str()
         .is_some_and(|t| t.starts_with("wasm32"));
-    let contract = if wasm {
+    // A command whose cells compute in binary64 has its own row: its
+    // reader, its theorem and one more premise.
+    let float = command["arithmetic"] == "binary64";
+    let contract = if wasm && float {
+        crate::verbs::lean_evidence::sampling::linked_float(index, row)
+    } else if wasm {
         crate::verbs::lean_evidence::sampling::linked(index, row)
     } else {
         let number = |key: &str| {
@@ -56,12 +61,12 @@ fn linked(manifest: &Value, dump: &Dump) -> Result<(), String> {
                 .as_u64()
                 .ok_or("linked sampling contract mismatch")
         };
-        crate::verbs::lean_evidence::sampling::linked_native(
-            index,
-            row,
-            number("draw")?,
-            number("cell")?,
-        )
+        let row_of = if float {
+            crate::verbs::lean_evidence::sampling::linked_native_float
+        } else {
+            crate::verbs::lean_evidence::sampling::linked_native
+        };
+        row_of(index, row, number("draw")?, number("cell")?)
     };
     if source["status"] != "checked"
         || *command != contract
@@ -82,11 +87,28 @@ fn linked(manifest: &Value, dump: &Dump) -> Result<(), String> {
         theorem(out, "theorem")?,
         theorem(&out["trace"], "theorem")?,
     ];
-    let (corresponds, certified, reads): (_, _, &[&str]) = if wasm {
+    let (corresponds, certified, reads): (_, _, &[&str]) = if wasm && float {
+        (
+            "HaleRaster.Float.Corresponds",
+            "HaleRaster.Float.certified",
+            &["HaleWasm.RasterFloat.readCommand", "artifactBytes"],
+        )
+    } else if wasm {
         (
             "HaleWasm.Raster.Corresponds",
             "HaleWasm.Raster.certified",
             &["HaleWasm.Raster.readCommand", "artifactBytes"],
+        )
+    } else if float {
+        (
+            "HaleRaster.Float.Corresponds",
+            "HaleRaster.Float.certified",
+            &[
+                "HaleRaster.Native.readFloat",
+                "renderTarget",
+                "commandImage",
+                "renderData",
+            ],
         )
     } else {
         (
@@ -147,6 +169,14 @@ fn linked_crew(artifact: &Value, row: &Value, dump: &Dump) -> Result<(), String>
         .ok_or("missing linked crew target")?
         .starts_with("wasm32");
     let threads = if wasm { 0 } else { workers };
+    // Each worker's theorem names the crew's arithmetic: one whose code is
+    // integer arithmetic shows no cell of it computes in binary64, so a
+    // package whose workers do cannot leave the binary64 premise out.
+    let (works, other) = if command["code"]["arithmetic"] == "binary64" {
+        ("HaleRaster.Crew.Works", "HaleRaster.Crew.WorksInteger")
+    } else {
+        ("HaleRaster.Crew.WorksInteger", "HaleRaster.Crew.Works")
+    };
     let contract = crate::verbs::lean_evidence::sampling::linked_crew;
     if crew["status"] != "checked"
         || crew["threads"].as_u64() != Some(threads)
@@ -230,15 +260,10 @@ fn linked_crew(artifact: &Value, row: &Value, dump: &Dump) -> Result<(), String>
         good = good
             && root.type_uses.contains(&thread)
             && root.proof_uses.contains(&checked)
+            && !find(&checked, true)?.type_uses.contains(other)
             && holds(
                 &find(&checked, true)?.type_uses,
-                &[
-                    "HaleRaster.Crew.Works",
-                    &thread,
-                    &format!("{entry}_{i}"),
-                    sweep,
-                    output,
-                ],
+                &[works, &thread, &format!("{entry}_{i}"), sweep, output],
             )
             && holds(&find(&thread, false)?.proof_uses, reads);
     }
@@ -282,6 +307,24 @@ fn crew(out: &Value, dump: &Dump, sampling: &str, sweep: &str) -> Result<(), Str
     Ok(())
 }
 
+/// Whether a Wasm32 command row says how its cells compute as the module
+/// does: `arithmetic` is `binary64` exactly where `main` keeps a binary64
+/// local. `module` is the supplied file, or without one the package's
+/// own `artifactBytes`, which its theorems are about.
+pub(super) fn wasm_arithmetic(manifest: &Value, module: &[u8]) -> Result<(), String> {
+    let command = &manifest["artifact"]["command"];
+    if command["theorem"] != "command_rendered"
+        || command["observation"] == "any_schedule_sampled_image"
+    {
+        return Ok(());
+    }
+    let float = crate::verbs::check::lean::float_main(module);
+    if (command["arithmetic"] == "binary64") != float {
+        return Err("linked sampling input mismatch".into());
+    }
+    Ok(())
+}
+
 /// A native linked sampling theorem is about the package's own image,
 /// data and reader. Find the three again in the linked file, as the
 /// compiler does, and state in Lean that the package's are those. The
@@ -293,7 +336,16 @@ pub(super) fn native_input(manifest: &Value, file: &[u8]) -> Result<Option<Strin
     let command = &artifact["command"];
     let triple = artifact["target"].as_str().unwrap_or_default();
     let crewed = command["observation"] == "any_schedule_sampled_image";
-    if command["theorem"] != "command_rendered" || triple.starts_with("wasm32") && !crewed {
+    if command["theorem"] != "command_rendered" {
+        return Ok(None);
+    }
+    if triple.starts_with("wasm32") && !crewed {
+        // The module is compared elsewhere. How its cells compute is
+        // found again here, in the supplied file; without one, in the
+        // package's own module (`wasm_arithmetic`).
+        if !file.is_empty() {
+            wasm_arithmetic(manifest, file)?;
+        }
         return Ok(None);
     }
     let target = hale_types::target::TargetSpec::known()
@@ -318,7 +370,10 @@ pub(super) fn native_input(manifest: &Value, file: &[u8]) -> Result<Option<Strin
     }
     let found = crate::verbs::check::lean::render_inputs(target, file)
         .map_err(|_| "linked sampling input mismatch")?;
-    if command["draw"] != found.draw || command["cell"] != found.cell {
+    if command["draw"] != found.draw
+        || command["cell"] != found.cell
+        || (command["arithmetic"] == "binary64") != found.float
+    {
         return Err("linked sampling input mismatch".into());
     }
     Ok(Some(format!(

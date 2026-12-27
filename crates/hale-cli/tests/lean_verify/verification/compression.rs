@@ -109,12 +109,9 @@ const ONE: [u8; 9] = [120, 1, 75, 4, 0, 0, 98, 0, 98];
 /// "AAAA" as a literal and a copy of length 3 at distance 1.
 const RUN: [u8; 10] = [120, 1, 115, 4, 2, 0, 2, 142, 1, 5];
 
-#[test]
-fn a_linked_decoder_copies_over_its_own_output_and_refuses_malformed_frames() {
-    if lake().is_none() {
-        return;
-    }
-    let (dir, library) = library("sliding_window.hl", "compression-frames");
+// Each linked file gets its own kernel check against the same source.
+fn decoder_command(tag: &str) -> (PathBuf, String) {
+    let (dir, library) = library("sliding_window.hl", tag);
     // Four bytes from distance two: the last two are read back from
     // what the copy wrote. The malformed frames are checked in the same
     // command: header bytes that are no multiple of 31, a dictionary
@@ -129,15 +126,41 @@ fn a_linked_decoder_copies_over_its_own_output_and_refuses_malformed_frames() {
     body += "    let ab = put(66, put(65, end));
     let four = tick(tick(tick(tick(Span { node: Steps::End }))));
     println(status(copyRunFromWindow(four, 4, ab, 2, 2)));\n";
-    let copy = with_main(&library, &body);
+    (dir, with_main(&library, &body))
+}
+
+#[test]
+fn a_linked_decoder_copies_over_its_own_output_and_refuses_malformed_frames() {
+    if lake().is_none() {
+        return;
+    }
+    let (dir, copy) = decoder_command("compression-frames");
     accepts(&dir, &copy, "0");
     assert_eq!(manifest(&dir)["artifact"]["command"]["assertions"], 3);
     audited(&dir);
-    // Neither error shows in the status. The first gets each byte
-    // wrong, and the second never reads back what the copy wrote.
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_linked_decoder_with_wrong_bytes_is_refused_despite_matching_status() {
+    if lake().is_none() {
+        return;
+    }
+    let (dir, copy) = decoder_command("compression-wrong-bytes");
+    fs::write(dir.join("main.hl"), &copy).unwrap();
     let load = "if d == 1 { b & 255 } else { windowLoad(t, d - 1, rem - 1) }";
     let bytes = edit(&copy, &[(load, &load.replace("b & 255", "(b + 1) & 255"))]);
     refuses(&dir, "bytes", &bytes, "0");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_linked_decoder_that_skips_copy_feedback_is_refused_despite_matching_status() {
+    if lake().is_none() {
+        return;
+    }
+    let (dir, copy) = decoder_command("compression-stale-history");
+    fs::write(dir.join("main.hl"), &copy).unwrap();
     let push = "pushBounded(windowLoad(h, d, window), h, window),
                                     d,
                                     window,

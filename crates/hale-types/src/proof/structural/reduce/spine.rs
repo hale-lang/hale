@@ -231,7 +231,7 @@ pub use accumulator::{accumulator, lookup, Accumulator, Lookup, Scalar};
 mod builder;
 pub use builder::{Choice, Helper, Piece, Writer};
 mod machine;
-pub use machine::{machine, Forward, Machine, Step};
+pub use machine::{machine, register_pair, register_pass, Forward, Machine, RegisterPass, Step};
 
 /// A reference of the form observe(read(input), room). Only the
 /// reader runs as a second implementation. The observer is an
@@ -289,18 +289,20 @@ pub enum Producer {
     Writer(Writer),
     Framed(Framed),
     Forwarded(Forward),
+    Registers(RegisterPass),
 }
 
 pub enum Reader {
     Map(Vec<Row>),
     Initialized(Machine),
     Guarded(Forward),
+    Registers(RegisterPass),
 }
 
 impl Composition {
     pub fn worker(&self) -> usize {
         match &self.second {
-            Reader::Map(_) | Reader::Guarded(_) => self.outer,
+            Reader::Map(_) | Reader::Guarded(_) | Reader::Registers(_) => self.outer,
             Reader::Initialized(m) => m.worker,
         }
     }
@@ -321,6 +323,15 @@ pub fn composition(
     let Sort::Data(middle) = p.functions[*inner].result else {
         return None;
     };
+    if let Some((first, second)) = register_pair(p, member) {
+        return Some(Composition {
+            inner: *inner,
+            outer: *outer,
+            middle,
+            first: Producer::Registers(first),
+            second: Reader::Registers(second),
+        });
+    }
     if p.functions[*outer].inputs.first() != Some(&Sort::Data(middle))
         || p.functions[*outer].inputs.get(1..)? != f.inputs.get(1..)?
         || words.len() + 1 != f.inputs.len()

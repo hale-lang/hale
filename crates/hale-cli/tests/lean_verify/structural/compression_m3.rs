@@ -3548,6 +3548,17 @@ fn mixed_blocks(dir: &Path) -> String {
 fn mixed_blocks_replay_both_guarded_arms_and_their_callers() {
     let dir = scratch("m3-mixed-blocks");
     let src = mixed_blocks(&dir);
+    check(&dir, &src);
+    audit_clean(&dir, "pkg", "audit", 21);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+// Order and runtime checks consume only Hale source. Keep the full
+// generated package and dependency audit together in the replay test.
+#[test]
+fn mixed_blocks_keep_the_default_subset_and_run_with_both_arms() {
+    let dir = scratch("m3-mixed-blocks-orders");
+    let src = mixed_blocks(&dir);
     project(&dir, &src, false, 21, &[6, 8, 11, 16, 18, 19]);
     project(
         &dir,
@@ -3556,8 +3567,7 @@ fn mixed_blocks_replay_both_guarded_arms_and_their_callers() {
         21,
         &(0..21).collect::<Vec<_>>(),
     );
-    check(&dir, &src);
-    audit_clean(&dir, "pkg", "audit", 21);
+    fs::write(dir.join("main.hl"), &src).unwrap();
     let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
     assert_eq!(code, 0, "{out} {err}");
     fs::remove_dir_all(dir).unwrap();
