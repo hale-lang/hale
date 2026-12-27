@@ -22,6 +22,11 @@ def act (xs : List W) : Plan → Option Action
       let value := Term.eval 128 (fun _ => 8) (environment xs) v
       act (xs ++ [value.srem (BitVec.ofNat 64 k)]) next
     else none
+  | .urem i v k next =>
+    if xs.length = i ∧ 0 < k ∧ k < 2^64 then
+      let value := Term.eval 128 (fun _ => 8) (environment xs) v
+      act (xs ++ [value.umod (BitVec.ofNat 64 k)]) next
+    else none
   | .resume args emit =>
     let eval := Term.eval 128 (fun _ => 8) (environment xs)
     some (.resume (args.map eval) (emit.map fun (j,fs) => ⟨j,fs.map (Option.map eval)⟩))

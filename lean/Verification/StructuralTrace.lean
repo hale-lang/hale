@@ -24,6 +24,7 @@ inductive Plan where
   | expand (rows : List (Nat × List (Option Term)))
   | suffix (head tail : Row)
   | srem (slot : Nat) (dividend : Term) (divisor : Nat) (next : Plan)
+  | urem (slot : Nat) (dividend : Term) (divisor : Nat) (next : Plan)
   | reject
   deriving Repr
 
@@ -34,7 +35,7 @@ def Plan.eval (xs : List W) : Plan → Option Row
     some ⟨tag,fs.map (Option.map (Term.eval 128 (fun _ => 8) (environment xs)))⟩
   | .fork c l r =>
     if c.holds 128 (fun _ => 8) (environment xs) then l.eval xs else r.eval xs
-  | .expand .. | .suffix .. | .resume .. | .srem .. | .reject => none
+  | .expand .. | .suffix .. | .resume .. | .srem .. | .urem .. | .reject => none
 
 private inductive Cell where
   | arena | scratch | wrapper | payload | child | result | copied | held
@@ -318,6 +319,31 @@ private def InputFrame.step (input : InputFrame) (c : Code) (s : Frame) (e : Eve
   | .alloc => none
   | _ => call c s f args
 
+-- Trace reserves -0x82 for i64.rem_u. A temporary occupies the next
+-- environment slot, but its result is read at the original event site.
+-- A zero divisor traps. No dynamic divisor or pointer is a scalar here.
+private def unsignedStep (s : Frame) (base : Nat) (ev : Event)
+    (next : Frame → Plan) : Plan :=
+  match ev with
+  | .call (-130) [v,.lit k] [] =>
+    match scalar s v with
+    | some x =>
+      if k > 0 && k < 2^64 then
+        let i := base + s.temporaries
+        .urem i x k (next {s with
+          temporaries := s.temporaries + 1, sites := s.sites ++ [some (.scalar (.arg i))]})
+      else .reject
+    | none => .reject
+  | _ => .reject
+
+-- A fixed phase consumes no environment slot. Reserve the first slot
+-- for a node's data word, even when this tag has no payload.
+private def remainderBase (input : InputFrame) (s : Frame) : Nat :=
+  let words := s.args.countP fun
+    | .scalar (.arg _) => true
+    | _ => false
+  match input with | .node .. => words + 1 | _ => words
+
 private def follow (c : Code) (input : InputFrame) : Tree → Frame → Plan
   | .ret v,s =>
     if s.live then .reject
@@ -341,18 +367,15 @@ private def follow (c : Code) (input : InputFrame) : Tree → Frame → Plan
     match scalar s v with
     | some x =>
       if k > 0 && k < 2^64 && (input.isWords || (c.copy.isSome && s.args.length > 2)) then
-        -- Only a staged worker drops a fixed phase. Keep every
-        -- forwarded word and reserve slot zero for the node field.
-        -- Each temporary extends the environment checked by act.
-        let words := s.args.countP fun
-          | .scalar (.arg _) => true
-          | _ => false
-        let base := match input with | .node .. => words + 1 | _ => words
-        let i := base + s.temporaries
+        let i := remainderBase input s + s.temporaries
         .srem i x k (follow c input rest {s with
           temporaries := s.temporaries + 1, sites := s.sites ++ [some (.scalar (.arg i))]})
       else .reject
     | none => .reject
+  | .step ev@(.call (-130) ..) rest,s =>
+    if input.isWords || (c.copy.isSome && s.args.length > 2) then
+      unsignedStep s (remainderBase input s) ev fun u => follow c input rest u
+    else .reject
   | .step e rest,s =>
     match input.step c s e with
     | none => .reject
@@ -611,12 +634,12 @@ private theorem limited_eval {k : Nat} (x : W) (xs : List W) {t : Term} (h : lim
 def Plan.limitedTo (k : Nat) : Plan → Bool
   | .done _ fs => fs.all fun f => f.all (limited k)
   | .fork t y n => limited k t.a && limited k t.b && y.limitedTo k && n.limitedTo k
-  | .expand .. | .suffix .. | .resume .. | .srem .. | .reject => false
+  | .expand .. | .suffix .. | .resume .. | .srem .. | .urem .. | .reject => false
 
 private theorem factor {k : Nat} (x : W) (xs : List W) {p : Plan} (h : p.limitedTo k) :
     p.eval (x::xs) = p.eval [x &&& BitVec.ofNat 64 k] := by
   induction p with
-  | reject | expand | suffix | resume | srem => contradiction
+  | reject | expand | suffix | resume | srem | urem => contradiction
   | fork t y n ih jh =>
     simp only [Plan.limitedTo,Bool.and_eq_true] at h
     simp only [Plan.eval,Test.holds,limited_eval x xs h.1.1.1,limited_eval x xs h.1.1.2,ih h.1.2,jh h.2]
