@@ -181,6 +181,32 @@ fn capacity(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
             writeln!(transfer, "  refine Nat.le_trans (shorter{j}{}) ?_", " _".repeat(step.args.len())).unwrap();
         }
     }
+    let consume = format!("exact consumes _ x{n}{inferred}");
+    let conclusion = match &p.program.functions[subject].equations {
+        Ok(Equations::Return(Value::Branch(op, test, yes, _))) => {
+            // The other arm is a checked terminal. Split on the actual
+            // condition, with no premise from the branch in either proof.
+            let stop = "exact Nat.zero_le _";
+            let (left, right) = if matches!(**yes, Value::Apply(..)) {
+                (consume.as_str(), stop)
+            } else {
+                (stop, consume.as_str())
+            };
+            // Reduce the tuple pattern in entry before selecting the
+            // conditional. A bare split can instead select that pattern.
+            let condition = comparison(*op, &term(&test[0]), &term(&test[1]));
+            format!(
+                "change span (f{subject} {args}) ≤ x{n}.toNat
+  unfold f{subject}
+  by_cases h : {condition}
+  · rw [if_pos h]
+    {left}
+  · rw [if_neg h]
+    {right}"
+            )
+        }
+        _ => consume,
+    };
     writeln!(
         out,
         "theorem consumes (xs : D{t}) (n : BitVec 64){state} :
@@ -191,7 +217,7 @@ fn capacity(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
   all_goals solve_by_elim [HaleIR.boundStep, Nat.zero_le, Ne.symm]
 theorem referenceBound {binders} :
     span (entry{reference} ({tuple})) ≤ x{n}.toNat := by
-{transfer}  exact consumes _ x{n}{inferred}
+{transfer}  {conclusion}
 end {ns}"
     )
     .unwrap();
@@ -882,9 +908,6 @@ impl Replay<'_> {
         defs: &str,
         depth: usize,
     ) -> String {
-        if steps.is_empty() {
-            return defs.to_owned();
-        }
         let lift_name = format!("ite_lift_{i}_{depth}");
         writeln!(
             out,
@@ -1039,7 +1062,11 @@ end {ns}"
                             let Sort::Data(k) = entry.inputs[0] else {
                                 unreachable!()
                             };
-                            let rules = self.fold_rules(out, &child_ns, a, steps, defs, depth + 1);
+                            let rules = if steps.is_empty() {
+                                defs.to_owned()
+                            } else {
+                                self.fold_rules(out, &child_ns, a, steps, defs, depth + 1)
+                            };
                             induction(out, &a.to_string(), k, lemma, stage, &rules, guards);
                             writeln!(out, "end {ns}").unwrap();
                             format!("({ns}.induction_{a}{actual})")
@@ -1250,6 +1277,22 @@ end {ns}"
             Derivation::FoldSteps { steps, outer } => {
                 let rules = self.fold_rules(out, ns_path, i, steps, defs, depth);
                 let args = induction(out, &i.to_string(), family, outer, stage, &rules, guards);
+                if steps.is_empty() {
+                    // simp may unfold a word-valued guard but leave the
+                    // original decision instance attached to the test.
+                    // Reduce the same guard inside that instance before
+                    // moving the nested test to the outside.
+                    let mut tests = BTreeSet::new();
+                    for term in [&outer.left, &outer.right] {
+                        if let Value::Branch(_, test, ..) = term {
+                            if let Value::Apply(f, _) = test[0] {
+                                tests.insert(format!("f{f}"));
+                            }
+                        }
+                    }
+                    let tests = tests.into_iter().collect::<Vec<_>>().join(", ");
+                    writeln!(out, "  all_goals try dsimp +instances only [{tests}]\n  all_goals simp only [↓ite_lift_{i}_{depth}, BitVec.reduceEq, ite_true, ite_false]").unwrap();
+                }
                 format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
             }
             Derivation::Phases(lemmas) => phases::emit(out, self, ns_path, i, family, lemmas, defs),

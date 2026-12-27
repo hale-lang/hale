@@ -3187,6 +3187,25 @@ result is a sequence of bytes with an `End` or `Full` terminal. The
 capacity is the unsigned interpretation of the room word. Physical
 allocation, publication and ownership require separate evidence.
 
+In `bounded_transfer.hl` the input to the decoder is a complete
+frame. The caller discards incomplete encodings, including a valid
+prefix with a missing trailer byte. Its specification tests the length
+of the independent encoding against the first capacity and returns
+`Full` with no bytes on failure. On success it returns the original
+low octets limited by the second capacity, preserving the terminal.
+The comparison covers arbitrary finite inputs and both unsigned
+word capacities. The encoder and caller have different observations.
+The separate writer claim retains every partial encoded byte.
+
+For this result, `--lean-derive` can infer a capacity through a
+conditional with a terminal on one arm and a bounded call on the
+other. It checks the terminal has no recursive tail and follows the
+callee's budget back to an unchanged public word. Replay splits on
+the actual test. Zero length discharges the terminal arm, and the
+other arm applies the callee's bound at the exact arguments. A
+changed budget expression or a nonterminal exit rules out this
+inference without invalidating an independent equality.
+
 A recursive word observation can also expose the effect of a builder
 on an arbitrary existing sequence. For a comparison of
 `observe(build(xs, args))` with `observe(xs) + cost(args)`, discovery
@@ -4870,6 +4889,26 @@ definitional reduction. No assumption about the guard is available
 to the callee. The proof includes the intermediate reference and its
 dependencies even when neither original function invokes it directly.
 This attempt cannot request another guarded substitution.
+
+If that guarded equation is itself needed by another comparison,
+the final opt-in pass can reconstruct the declared pair in its
+own dependency scope. A declaration selects candidates only.
+The proof must include the complete derivation at the actual
+arguments. The pass skips back edges to pending comparisons in
+either orientation and shares the existing search depth, expansion
+and replay limits. A guarded substitution cannot recursively ask
+for a guarded substitution.
+
+Two induction cases arise in `frame_readback.hl`. A recursive test
+can expose a conditional inside an equality. The compiler distributes
+the test across both results and checks each constructor case. Lean
+reduces the corresponding decision instance as well as its value.
+A constructor case can also use a map through a consumer when the
+other operands are unchanged. The helper equation can require one
+further fold induction. Its output map cannot reach the consumer,
+and the consumer cannot reintroduce the input map. This proves
+that masking a frame before parsing preserves the observed result,
+including malformed input. No guard is assumed true.
 
 For a constructor result that exhausted structural normalization,
 opt-in induction can leave pure word functions on word arguments

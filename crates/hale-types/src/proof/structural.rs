@@ -704,6 +704,36 @@ impl Capacity {
         c.check_rows(ir, rows, with_state, &Value::Slot(1))
     }
 
+    // A failure arm may return a terminal before the consumer starts.
+    // Only the consumer's own capacity matters, even when the test uses
+    // a different public word. Never infer a bound from the test.
+    fn guarded(ir: &Program, subject: usize) -> Option<Self> {
+        use Value::*;
+        let f = &ir.functions[subject];
+        let Equations::Return(Branch(_, _, yes, no)) = f.equations.as_ref().ok()? else {
+            return None;
+        };
+        let (callee, args, family, tag) = match (&**yes, &**no) {
+            (Apply(i, xs), Construct(k, tag, _)) | (Construct(k, tag, _), Apply(i, xs)) => {
+                (i, xs, k, tag)
+            }
+            _ => return None,
+        };
+        let mut c = Self::discover(ir, *callee, true)?;
+        if *family != c.result || c.tails.get(*tag)?.is_some() {
+            return None;
+        }
+        let Slot(slot) = args.get(c.budget)? else {
+            return None;
+        };
+        if !(1..MAX_INPUTS).contains(slot) || f.inputs.get(*slot) != Some(&Sort::Word) {
+            return None;
+        }
+        c.subject = subject;
+        c.budget = *slot;
+        Some(c)
+    }
+
     fn tails(ir: &Program, result: usize) -> Option<Vec<Option<usize>>> {
         let mut tails = Vec::new();
         for (_, fields) in &ir.families[result].variants {
@@ -1120,8 +1150,6 @@ pub(super) fn try_refinement<'a>(
                     proof.delivery = steps;
                 }
             }
-            proof.bytes = range::discover(&proof);
-            proof.observed_reader = spine::observed_reader(&proof);
             if decl.inputs.len() == 1 {
                 proof.expansion = proof.entries.iter().find_map(|&(_, i, _)| Expansion::discover(ir, i));
                 if proof.expansion.is_none() && proof.capacity.is_none() {
@@ -1134,9 +1162,18 @@ pub(super) fn try_refinement<'a>(
                     proof.payload = Payload::discover(ir, spec);
                     if proof.payload.is_none() {
                         proof.traversal = Traversal::discover(ir, spec);
+                        // Preserve existing size observations. A guarded
+                        // bound can add a quota to a byte-only result.
+                        if proof.traversal.is_none() {
+                            proof.capacity = std::iter::once(spec)
+                                .chain(proof.entries.iter().map(|&(_, member, _)| member))
+                                .find_map(|i| Capacity::guarded(ir, i));
+                        }
                     }
                 }
             }
+            proof.bytes = range::discover(&proof);
+            proof.observed_reader = spine::observed_reader(&proof);
             for &(_, member, _) in &proof.entries {
                 if let Some(guard) = spine::remainder(ir, member) {
                     proof.remainders.push(guard);

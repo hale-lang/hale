@@ -1018,11 +1018,16 @@ impl Scope {
 
 #[derive(Default)]
 struct PeerSearch {
+    path: Vec<(usize, usize)>,
     count: usize,
     fallback: bool,
 }
 
 impl PeerSearch {
+    fn pending(&self, f: usize, g: usize) -> bool {
+        self.path.contains(&(f, g)) || self.path.contains(&(g, f))
+    }
+
     fn charge(&mut self) -> Result<(), ProofBudget> {
         if self.count >= MAX_USES {
             return Err(limit("closure_peer_expansions", MAX_USES, self.count + 1));
@@ -1434,6 +1439,14 @@ impl<'a> Plan<'a> {
             })
             .or_else(|| {
                 self.guarded_call(batch, target, spec, order, &mut work)
+                    .unwrap_or_else(|budget| {
+                        exhausted.get_or_insert(budget);
+                        None
+                    })
+            })
+            .or_else(|| {
+                work.path.push((target, spec));
+                self.through_declared(batch, target, spec, order, &mut work)
                     .unwrap_or_else(|budget| {
                         exhausted.get_or_insert(budget);
                         None

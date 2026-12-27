@@ -336,11 +336,9 @@ fn a_statement_can_recover_the_original_input_inside_the_proved_result() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn a_guarded_statement_preserves_every_arm_and_the_original_amount() {
-    let dir = scratch("m3-guarded-statement");
+fn issued_statement() -> String {
     // Keep the recursive reference visible instead of expanding it at xs.
-    let src = statement_program()
+    statement_program()
         .replace(
             "return account(xs, Feed { row: Entry::End }, n);",
             "return account(original(xs), Feed { row: Entry::End }, n);",
@@ -374,7 +372,13 @@ group calls ="#,
         .replace(
             "    actualStatement:",
             "    issued: require refines(all sent, confirm);\n    actualStatement:",
-        );
+        )
+}
+
+#[test]
+fn a_guarded_statement_preserves_every_arm_and_the_original_amount() {
+    let dir = scratch("m3-guarded-statement");
+    let src = issued_statement();
     for input in [&src, &reverse_laws(&src)] {
         let proof = check(&dir, input);
         assert!(proof.contains("congrArg"));
@@ -443,5 +447,246 @@ claims {
     let changed = input.replace("stated(t, n + amount(x))", "stated(t, n + amount(x + 1))");
     let m = project(&dir, &changed, true, 1, &[]);
     assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_saved_statement_reuses_only_the_proved_guarded_equation() {
+    let dir = scratch("m3-saved-statement");
+    let src = issued_statement()
+        .replace(
+            "group sent =",
+            r#"fn store(xs: Feed, n: Int) -> Packet { return save(issue(xs, n)); }
+fn listed(xs: Feed, n: Int) -> Packet { return save(confirm(xs, n)); }
+group records = { store };
+group sent ="#,
+        )
+        .replace(
+            "    issued:",
+            "    stored: require refines(all records, listed);\n    issued:",
+        );
+    for input in [&src, &reverse_laws(&src)] {
+        check(&dir, input);
+        audit_clean(&dir, "pkg", "audit", 8);
+    }
+    let wrong = src.replace("save(confirm(xs, n))", "save(confirm(xs, n + 1))");
+    let m = project(&dir, &wrong, true, 8, &[1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    let missing = src.replace("issued: require refines(all sent, confirm);", "");
+    let m = project(&dir, &missing, true, 7, &[1, 2, 3, 4, 5, 6]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    let circular = src.replace(
+        "actualStatement: require refines(all calls, total);",
+        "same: require refines(all sent, issue);",
+    );
+    let m = project(&dir, &circular, true, 8, &[2, 3, 4, 5, 6, 7]);
+    for row in m["not_emitted"].as_array().unwrap() {
+        assert_eq!(row["verdict"], "uncertified");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_conditional_fee_decision_covers_pause_and_every_remaining_budget() {
+    let dir = scratch("m3-charge-guard");
+    let body = r#"type Ledger { next: Entry = Entry::Closed; }
+type Entry = enum { Closed, Pause, Charge(Int, Ledger) };
+type Report { state: Posting = Posting::Declined; }
+type Posting = enum { Declined, Accepted(Ledger) };
+fn attach(result: Report, amount: Int) -> Report {
+    return match result.state {
+        Posting::Declined -> Report { state: Posting::Declined },
+        Posting::Accepted(t) -> Report {
+            state: Posting::Accepted(Ledger { next: Entry::Charge(amount + 4, t) }),
+        },
+    };
+}
+fn commit(xs: Ledger, budget: Int) -> Report {
+    return match xs.next {
+        Entry::Closed -> Report { state: Posting::Accepted(Ledger { next: Entry::Closed }) },
+        Entry::Pause -> Report { state: Posting::Declined },
+        Entry::Charge(a, t) -> if budget < 2 { Report { state: Posting::Declined } }
+        else { attach(commit(t, budget - 2), a) },
+    };
+}
+fn due(xs: Ledger) -> Ledger {
+    return match xs.next {
+        Entry::Closed -> Ledger { next: Entry::Closed },
+        Entry::Pause -> Ledger { next: Entry::Pause },
+        Entry::Charge(a, t) -> Ledger { next: Entry::Charge(a + 4, due(t)) },
+    };
+}
+fn rate(xs: Ledger, budget: Int) -> Int {
+    return match xs.next {
+        Entry::Closed -> 9,
+        Entry::Pause -> 2,
+        Entry::Charge(a,t) -> if budget < 2 { 0 } else { rate(t, budget - 2) },
+    };
+}
+fn expected(xs: Ledger, budget: Int) -> Report {
+    return if rate(xs,budget) == 9 { Report { state: Posting::Accepted(due(xs)) } }
+    else { Report { state: Posting::Declined } };
+}
+group payments = { commit };
+claims { charges: require refines(all payments, expected); }
+"#;
+    let src = format!("{body}fn main() {{}}\n");
+    let proof = check(&dir, &src);
+    assert!(proof.contains("ite_lift_"));
+    audit_clean(&dir, "pkg", "audit", 1);
+    for (from, to, verdict) in [
+        ("rate(t, budget - 2)", "rate(t, budget - 1)", "uncertified"),
+        ("Entry::Pause -> 2", "Entry::Pause -> 9", "violated"),
+        ("amount + 4", "amount + 3", "uncertified"),
+    ] {
+        let other = src.replace(from, to);
+        assert_ne!(src, other);
+        let m = project(&dir, &other, true, 1, &[]);
+        assert_eq!(m["not_emitted"][0]["verdict"], verdict);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn nested_posting_requires_the_complete_invoice_and_the_exact_charge() {
+    let dir = scratch("m3-nested-posting");
+    let body = r#"type Events { next: Event = Event::End; }
+type Event = enum { End, Pause, Credit(Int, Events) };
+type Receipt { row: Result = Result::Empty; }
+type Result = enum { Empty, Last(Int), More(Events, Int) };
+
+fn add(xs: Events, x: Int) -> Events { return Events { next: Event::Credit(x, xs) }; }
+fn trim(xs: Events) -> Events {
+    return match xs.next {
+        Event::End -> Events { next: Event::End },
+        Event::Pause -> Events { next: Event::Pause },
+        Event::Credit(x, t) -> add(trim(t), x + 7),
+    };
+}
+fn adjust(r: Receipt) -> Receipt {
+    return match r.row {
+        Result::Empty -> Receipt { row: Result::Empty },
+        Result::Last(n) -> Receipt { row: Result::Last(n + 7) },
+        Result::More(rest,n) -> Receipt { row: Result::More(trim(rest), n + 7) },
+    };
+}
+fn append(r: Receipt, x: Int) -> Receipt {
+    return match r.row {
+        Result::Empty -> Receipt { row: Result::Last(x) },
+        Result::Last(n) -> Receipt { row: Result::More(add(Events { next: Event::End }, x), n) },
+        Result::More(t,n) -> Receipt { row: Result::More(add(t,x), n) },
+    };
+}
+fn collect(xs: Events) -> Receipt {
+    return match xs.next {
+        Event::End -> Receipt { row: Result::Empty },
+        Event::Pause -> Receipt { row: Result::Empty },
+        Event::Credit(x,t) -> append(collect(t),x),
+    };
+}
+fn posted(xs: Events, skip: Int) -> Receipt {
+    return match xs.next {
+        Event::End -> Receipt { row: Result::Empty },
+        Event::Pause -> Receipt { row: Result::Empty },
+        Event::Credit(x,t) -> if skip == 0 {collect(t)} else {posted(t,skip-1)},
+    };
+}
+fn both(r: Receipt, x: Int) -> Receipt { return append(adjust(r), x + 7); }
+fn revised(r: Receipt, x: Int) -> Receipt { return adjust(append(r, x)); }
+fn received(xs: Events) -> Receipt { return collect(trim(xs)); }
+fn revisedBatch(xs: Events) -> Receipt { return adjust(collect(xs)); }
+fn sent(xs: Events, k:Int) -> Receipt { return posted(trim(xs),k); }
+fn expected(xs: Events, k:Int) -> Receipt { return adjust(posted(xs,k)); }
+group records = { both };
+group batches = { received };
+group entries = { sent };
+claims {
+    delivery: require refines(all entries, expected);
+    invoice: require refines(all batches, revisedBatch);
+    amount: require refines(all records, revised);
+}
+"#;
+    let src = format!("{body}fn main() {{}}\n");
+    for input in [&src, &reverse_laws(&src)] {
+        check(&dir, input);
+        audit_clean(&dir, "pkg", "audit", 3);
+    }
+    let rate = src.replace("append(adjust(r), x + 7)", "append(adjust(r), x + 8)");
+    let m = project(&dir, &rate, true, 3, &[]);
+    assert_eq!(m["not_emitted"][0]["name"], "delivery");
+    assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    assert_eq!(m["not_emitted"][1]["verdict"], "uncertified");
+    assert_eq!(m["not_emitted"][2]["verdict"], "violated");
+    let changed = src.replace("adjust(posted(xs,k))", "adjust(posted(xs,k+1))");
+    let m = project(&dir, &changed, true, 3, &[1, 2]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    let missing = src.replace("invoice: require refines(all batches, revisedBatch);", "");
+    let m = project(&dir, &missing, true, 2, &[1]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_guarded_page_limit_uses_only_the_actual_quota_slot() {
+    let dir = scratch("m3-page-quota");
+    let body = r#"type Pages { item: Row = Row::End; }
+type Row = enum { End, Locked, Page(Int, Pages) };
+
+fn page(w: Int, rest: Pages) -> Pages { return Pages { item: Row::Page(w, rest) }; }
+fn read(xs: Pages, available: Int) -> Pages {
+    return match xs.item {
+        Row::End -> Pages { item: Row::End },
+        Row::Locked -> Pages { item: Row::Locked },
+        Row::Page(w, t) -> if available == 0 { Pages { item: Row::Locked } }
+            else { page(w & 255, read(t, available - 1)) },
+    };
+}
+fn allowed(xs: Pages, key: Int, quota: Int) -> Pages {
+    return if key == 0 { Pages { item: Row::Locked } } else { read(xs, quota) };
+}
+fn denied(xs: Pages, key: Int, quota: Int) -> Pages {
+    return if key == 0 { read(xs, quota) } else { Pages { item: Row::Locked } };
+}
+fn publicView(xs: Pages, key: Int, quota: Int) -> Pages { return allowed(xs, key, quota); }
+fn privateView(xs: Pages, key: Int, quota: Int) -> Pages { return denied(xs, key, quota); }
+group known = { publicView };
+group unknown = { privateView };
+claims {
+    permitted: require refines(all known, allowed);
+    blocked: require refines(all unknown, denied);
+}
+"#;
+    let src = format!("{body}fn main() {{}}\n");
+    for (input, slot) in [
+        (src.clone(), 2),
+        (src.replace("read(xs, quota)", "read(xs, key)"), 1),
+    ] {
+        let proof = check(&dir, &input);
+        let m: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
+        let bounds = m["sequence_bounds"].as_array().unwrap();
+        assert_eq!(bounds.len(), 2);
+        for (i, b) in bounds.iter().enumerate() {
+            assert_eq!(b["ordinal"], i);
+            assert_eq!(b["argument"], slot);
+            assert!(b["word_fit"].is_object());
+            assert!(proof.contains(b["theorem"].as_str().unwrap()));
+        }
+        audit_clean(&dir, "pkg", "audit", 2);
+    }
+    // Both implementations still agree, but the original word no
+    // longer limits the result. Retain both equalities.
+    let (worker, entries) = src.split_once("fn allowed").unwrap();
+    let emits = entries.replace("{ Pages { item: Row::Locked } }", "{ page(0, xs) }");
+    for changed in [
+        src.replace("read(xs, quota)", "read(xs, quota + 1)"),
+        format!("{worker}fn allowed{emits}"),
+    ] {
+        assert_ne!(src, changed);
+        let m = project(&dir, &changed, true, 2, &[0, 1]);
+        assert!(m
+            .get("sequence_bounds")
+            .is_none_or(|rows| rows.as_array().unwrap().is_empty()));
+    }
     fs::remove_dir_all(dir).unwrap();
 }

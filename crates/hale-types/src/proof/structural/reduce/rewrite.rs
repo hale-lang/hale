@@ -332,6 +332,8 @@ pub(in crate::proof::structural) fn seed(
         .or_else(|| attempt(ir, target, spec, order, hints, Pass::Initialized))
         .or_else(|| prefix::inspect(ir, target, spec, hints, order))
         .or_else(|| prefix::with_parameters(ir, target, spec))
+        .or_else(|| fold::lifted(ir, target, spec))
+        .or_else(|| fold::nested(ir, target, spec, order, hints))
 }
 
 pub(in crate::proof::structural) fn directed(
@@ -362,6 +364,7 @@ pub(in crate::proof::structural) fn conditional(
         .or_else(|| supply::derive(ir, target, spec))
         .or_else(|| fold::multi(ir, target, spec, order, hints))
         .or_else(|| prefix::inspect(ir, target, spec, hints, order))
+        .or_else(|| fold::lifted(ir, target, spec))
 }
 
 // A valid inner rewrite can destroy the input pattern of a larger
