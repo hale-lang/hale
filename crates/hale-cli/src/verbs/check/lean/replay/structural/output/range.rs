@@ -201,6 +201,15 @@ fn facts(
     batch: &hale_types::proof::structural::range::Plan,
 ) -> (String, String) {
     if let Some(t) = &batch.transport {
+        if t.offsets {
+            const OFFSET: &str = include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../lean/Verification/ByteOffset.lean"
+            ));
+            if !out.contains(OFFSET) {
+                out.push_str(OFFSET);
+            }
+        }
         if !t.states.is_empty() || t.contracts.signed {
             phase::prelude(out);
         }

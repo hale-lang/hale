@@ -159,18 +159,67 @@ fn body(
     }
 }
 
+// Lean's runtime can encode constructor tags 0..=243 with payloads.
+// A projection combines the dependency lists of several independent
+// comparisons, so the traversal limit on a single comparison is not
+// a limit on the size of this family. Keep the same indexed requests
+// and patterns, grouping only when the flat declaration would fail.
+const TAGS: usize = 244;
+
+fn requests(out: &mut String, p: &Proof<'_>, functions: &[usize]) {
+    let grouped = functions.len() > TAGS;
+    for (part, chunk) in functions.chunks(TAGS).enumerate() {
+        let name = if grouped {
+            format!("RequestPart{part}")
+        } else {
+            "Request".to_owned()
+        };
+        writeln!(out, "inductive {name} : Type → Type where").unwrap();
+        for &i in chunk {
+            let f = &p.program.functions[i];
+            let args = f
+                .inputs
+                .iter()
+                .map(|t| format!("{} → ", sort(*t)))
+                .collect::<String>();
+            writeln!(out, "  | r{i} : {args}{name} ({})", sort(f.result)).unwrap();
+        }
+    }
+    if !grouped {
+        return;
+    }
+    // Parameterizing the outer family keeps the result in Type.
+    // Each public name unfolds to exactly one constructor pair.
+    writeln!(out, "inductive Request (α : Type) : Type where").unwrap();
+    for part in 0..functions.len().div_ceil(TAGS) {
+        writeln!(out, "  | part{part} : RequestPart{part} α → Request α").unwrap();
+    }
+    for (index, &i) in functions.iter().enumerate() {
+        let f = &p.program.functions[i];
+        let mut binders = String::new();
+        let mut args = String::new();
+        for (j, t) in f.inputs.iter().enumerate() {
+            write!(binders, " (x{j} : {})", sort(*t)).unwrap();
+            write!(args, " x{j}").unwrap();
+        }
+        writeln!(
+            out,
+            "@[match_pattern] def Request.r{i}{binders} : Request ({}) := .part{} (.r{i}{args})",
+            sort(f.result),
+            index / TAGS
+        )
+        .unwrap();
+    }
+}
+
 pub(super) fn emit(out: &mut String, p: &Proof<'_>, ordinal: u32, ns: &str) {
     let functions = structural_functions(p);
-    writeln!(out, "namespace {ns}\nopen HaleIR.Structural\nset_option maxRecDepth 4096\ninductive Request : Type → Type where").unwrap();
-    for &i in &functions {
-        let f = &p.program.functions[i];
-        let args = f
-            .inputs
-            .iter()
-            .map(|t| format!("{} → ", sort(*t)))
-            .collect::<String>();
-        writeln!(out, "  | r{i} : {args}Request ({})", sort(f.result)).unwrap();
-    }
+    writeln!(
+        out,
+        "namespace {ns}\nopen HaleIR.Structural\nset_option maxRecDepth 4096"
+    )
+    .unwrap();
+    requests(out, p, &functions);
     writeln!(out, "def source : Bodies Request").unwrap();
     let mut runs = String::new();
     let (guards, mut goals, mut proofs) = guard::emit(out, p, ns);
@@ -217,7 +266,15 @@ pub(super) fn emit(out: &mut String, p: &Proof<'_>, ordinal: u32, ns: &str) {
         goals = format!("(∀{vars} value, Runs source (.call (.r{i}{xs})) value ↔ Runs source (.call (.r{reference}{xs})) value) ∧ {goals}");
         proofs = format!("And.intro (fun{xs} => Projects.substitute (run_{i}{xs}).projects (run_{reference}{xs}).projects (returns_{i} {value} trivial)) ({proofs})");
     }
-    writeln!(out, "{runs}end {ns}\n{guards}open {ns} HaleIR.Structural in\ntheorem c_{ordinal}_projection : {goals} := {proofs}").unwrap();
+    // The projection collects every run in one conjunction. With a
+    // grouped family keep the source's elaboration depth in scope for
+    // this theorem too, without changing its type or the order of runs.
+    let scope = if functions.len() > TAGS {
+        "set_option maxRecDepth 4096 in\n"
+    } else {
+        ""
+    };
+    writeln!(out, "{runs}end {ns}\n{guards}{scope}open {ns} HaleIR.Structural in\ntheorem c_{ordinal}_projection : {goals} := {proofs}").unwrap();
 
     if let Some(entry) = structural_command(p) {
         command::emit(out, entry, p, ordinal, ns);
