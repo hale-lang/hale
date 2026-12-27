@@ -1871,12 +1871,18 @@ def main (args : List String) : IO Unit := do
   let sym := helper.toList.map Char.toNat
   let some checksumPlan := readWords b sym 3 | throw (IO.userError "missing checksum step")
   expect "helper arity" (readWords b sym 2).isNone
-  expect "signed remainders" (act [-65525, -65528, 261] checksumPlan == some (.stop ⟨0, [some (-6)]⟩))
+  let sample : List (BitVec 64) := [-65525, -65528, 261]
+  let signed := act sample checksumPlan
+  expect "signed remainders" (signed == some (.stop ⟨0, [some (-6)]⟩))
   expect "ordered words" (act [-4, 65522, 257] checksumPlan == some (.stop ⟨0, [some (-2)]⟩))
   expect "swapped words" (act [65522, -4, 257] checksumPlan == some (.stop ⟨0, [some 65519]⟩))
-  let some bad := readWords (← readBytes unsignedRem) sym 3
+  let some mixedPlan := readWords (← readBytes unsignedRem) sym 3
     | throw (IO.userError "missing mutated helper")
-  expect "unsigned rem" (act [-65525, -65528, 261] bad).isNone
+  -- The inner dividend is -65523. Its unsigned residue is
+  -- (2^64 - 65523) % 65521 = 50623. The outer rem_s stays signed.
+  let mixed := act sample mixedPlan
+  expect "unsigned inner remainder" (mixed == some (.stop ⟨0, [some (-14902)]⟩))
+  expect "mutated helper cannot supply the signed word" (mixed != signed)
   let name := "windowLoad".toList.map Char.toNat
   let layout := [[], [false, true]]
   let worker : HaleWasm.Heap.Spine.Entry := ⟨"trimStep".toList.map Char.toNat, copy.toList.map Char.toNat,
@@ -3166,6 +3172,66 @@ def main (args : List String) : IO Unit := do
     );
 }
 
+// The unsigned operation must be interpreted even though the original
+// signed law will fail. At -10, the first remainder is -3. For the
+// second operation the unsigned interpretation of -13 gives 3 mod 31.
+fn check_arithmetic_steps(dir: &Path, function: u64) {
+    let unsigned = fs::read(dir.join("app.wasm")).unwrap();
+    let probe = scratch("wasm-unsigned-step");
+    mutate_word(&probe, &unsigned, &[0x42, 31, 0x82], 1, 0);
+    // Replace i64.const 31 and rem_u by local.get phase and shl. This
+    // keeps the first remainder live at slot 2 and the new result at 3.
+    let mut shifted = unsigned;
+    let offset = shifted
+        .windows(3)
+        .position(|b| b == [0x42, 31, 0x82])
+        .unwrap();
+    shifted[offset..offset + 3].copy_from_slice(&[0x20, 2, 0x86]);
+    fs::write(probe.join("shift.wasm"), shifted).unwrap();
+    let check = probe.join("Step.lean");
+    fs::write(
+        &check,
+        format!(
+            r#"import Artifact
+open HaleWasm.Heap.Spine
+def main (args : List String) : IO Unit := do
+  let [modified, zero, shift] := args | throw (IO.userError "expected three modules")
+  let read := fun path => do
+    let data ← IO.FS.readBinFile path
+    pure (⟨data.size, data.data.foldr (fun x n => n * 256 + x.toNat) 1⟩ : HaleWasm.Bytes)
+  let step := fun b phase => advance b LinkedMap0_{function}.Prior.entry ⟨1,[some (-10),none]⟩ [phase]
+  unless step artifactBytes 12 == some (.resume [13] (some ⟨1,[some (-13),none]⟩)) do
+    throw (IO.userError "lost signed result")
+  unless step (← read modified) 12 == some (.resume [13] (some ⟨1,[some 3,none]⟩)) do
+    throw (IO.userError "lost unsigned result or phase")
+  let trap ← read zero
+  unless (step trap 12).isNone && step trap 15 == some (.stop ⟨0,[]⟩) do
+    throw (IO.userError "zero divisor must reject only the taken path")
+  let shifted ← read shift
+  for (n,v) in [(64,-13),(65,-26),(-1,9223372036854775808)] do
+    unless step shifted n == some (.resume [n+1] (some ⟨1,[some v,none]⟩)) do
+      throw (IO.userError "lost shift mask, value or recursive phase")
+"#
+        ),
+    )
+    .unwrap();
+    let result = std::process::Command::new(lake().unwrap())
+        .current_dir(dir.join("pkg"))
+        .args(["env", "lean", "--run"])
+        .arg(check)
+        .arg(dir.join("app.wasm"))
+        .arg(probe.join("app.wasm"))
+        .arg(probe.join("shift.wasm"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
 #[test]
 fn forwarded_words_remain_live_across_two_signed_remainders() {
     if !available() {
@@ -3198,6 +3264,7 @@ fn forwarded_words_remain_live_across_two_signed_remainders() {
     let bytes = fs::read(dir.join("app.wasm")).unwrap();
     mutate_word(&dir, &bytes, &[0x42, 31, 0x81], 2, 0x82);
     execute(&dir, 27, 0);
+    check_arithmetic_steps(&dir, b["function"].as_u64().unwrap());
     let (code, out, err) = verify(&dir);
     assert_ne!(code, 0, "{out} {err}");
     assert!(
