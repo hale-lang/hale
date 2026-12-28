@@ -4287,7 +4287,11 @@ length three and distance one. The preceding stored block supplies
 the first byte. The next two copies read bytes of the same match.
 Both decoders must return the entire visible prefix and terminal
 status for every capacity. This example fixes the last dictionary
-and quantifies over the run values and number of runs. A separate
+and quantifies over the run values and number of runs.
+`dynamic_stream.hl` feeds those same frames to the unaligned
+decoder and the bounded single-pass reader. Their comparisons
+with `expected` keep the original capacity, even when it cuts a
+copy in the middle. A separate
 regression checks a dictionary missing its end code after an arbitrary
 stored prefix. The caller keeps an earlier capacity failure or
 reports the header error after delivering that prefix.
