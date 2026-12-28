@@ -5066,6 +5066,21 @@ A capacity failure before the last byte takes precedence over a bad
 checksum. This covers frames from these writers, with no assumption
 that the compressed bytes agree. It gives no additional linked claim.
 
+A comparison through a second implementation needs both the changed
+call sites and a proof that this implementation meets the requested
+specification. At the outermost comparison the compiler checks that
+last prerequisite first. If it fails, the compiler can skip spending
+lookups on the differing call sites. The proof still uses the original
+order. The final step applies to the entire input tuple, after all the
+call sites have been justified. An unsuccessful alternative contributes
+no facts or dependencies. The 64-lookup and 64-use limits still apply.
+
+`trailer_stream.hl` uses this search to compare the unaligned and
+single-pass readers of the dynamic frame with the scalar reader of
+the fixed frame. Each path also has its own comparison with the
+weighted checksum specification. These results concern the returned
+bytes and status, including truncation before a checksum failure.
+
 When imported claims compete for the same frontier, a focused retry
 can also select equations declared together. The compiler first
 finds every source unit in this claim table declaring the requested

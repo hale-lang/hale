@@ -1,5 +1,5 @@
 //! Resolve imported structural equations at their actual call sites.
-use super::{audit_clean, check, copy_deflate, fs, project, repo, run, scratch};
+use super::{audit_clean, check, copy_deflate, fs, project, repo, run, scratch, Path};
 
 #[test]
 fn qualified_stored_writer_preserves_words_body_and_reader_fields() {
@@ -78,11 +78,8 @@ fn qualified_ledger_binds_nested_aliases_without_local_fallback() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn reader_agreement_includes_the_supplied_trailer_and_capacity() {
-    let dir = scratch("m3-supplied-trailer");
+fn supplied_writers(dir: &Path) {
     let base = repo().join("tests/lean/verification");
-    copy_deflate(&dir);
     for file in [
         "checksum.hl",
         "distance_writer.hl",
@@ -91,6 +88,14 @@ fn reader_agreement_includes_the_supplied_trailer_and_capacity() {
     ] {
         fs::copy(base.join(file), dir.join(file)).unwrap();
     }
+}
+
+#[test]
+fn reader_agreement_includes_the_supplied_trailer_and_capacity() {
+    let dir = scratch("m3-supplied-trailer");
+    let base = repo().join("tests/lean/verification");
+    copy_deflate(&dir);
+    supplied_writers(&dir);
     let src = fs::read_to_string(base.join("supplied_trailer.hl")).unwrap();
     let all = (0..38).collect::<Vec<_>>();
     let m = project(&dir, &src, true, 38, &all);
@@ -133,5 +138,49 @@ fn reader_agreement_includes_the_supplied_trailer_and_capacity() {
             .iter()
             .all(|row| row["verdict"] == "uncertified"));
     }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_trailer_comparison_reaches_both_streaming_implementations() {
+    let dir = scratch("m3-trailer-stream");
+    let base = repo().join("tests/lean/verification");
+    super::mixed_decoder(&dir);
+    fs::write(
+        dir.join("unaligned_widths.hl"),
+        super::unaligned_widths(&dir),
+    )
+    .unwrap();
+    supplied_writers(&dir);
+    for file in ["unaligned_decoder.hl", "supplied_trailer.hl"] {
+        fs::copy(base.join(file), dir.join(file)).unwrap();
+    }
+    let src = fs::read_to_string(base.join("trailer_stream.hl")).unwrap();
+    let m = project(&dir, &src, true, 100, &(0..100).collect::<Vec<_>>());
+    let bounds = m["sequence_bounds"].as_array().unwrap();
+    for (ordinal, name) in [
+        "boundedResult",
+        "directResult",
+        "boundedAgreement",
+        "directAgreement",
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert_eq!(m["theorems"][ordinal]["name"], *name);
+        assert!(bounds
+            .iter()
+            .any(|r| r["ordinal"] == ordinal && r["argument"] == 2 && r["word_fit"].is_object()));
+    }
+
+    // The other reader, its agreement, the comparison of arbitrary
+    // frames and every imported law still use the original allowance.
+    let call = "unaligned(wrap(dynamicBits(xs), w), n)";
+    assert_eq!(src.matches(call).count(), 1);
+    let changed = src.replace(call, "unaligned(wrap(dynamicBits(xs), w), n + 1)");
+    let keep = [0, 2].into_iter().chain(4..100).collect::<Vec<_>>();
+    let m = project(&dir, &changed, true, 100, &keep);
+    assert_eq!(m["not_emitted"][0]["name"], "directResult");
+    assert_eq!(m["not_emitted"][1]["name"], "directAgreement");
     fs::remove_dir_all(dir).unwrap();
 }

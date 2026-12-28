@@ -772,3 +772,69 @@ fn packet(h: Holder, width: Int, n: Int, p: Int) -> Log {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_failed_peer_does_not_spend_the_search_on_its_callees() {
+    use std::fmt::Write;
+    let dir = scratch("packet-prerequisites");
+    let packet = example();
+    let (library, _) = packet.split_once("fn afterSmall").unwrap();
+    let mut src = library.to_owned();
+    src += r#"
+fn bad(x: Feed) -> Feed { return add(0, x); }
+fn invoice(x: Feed, y: Feed, n: Int) -> Feed { return if n == 0 { readings(x) } else { readings(y) }; }
+fn charged(x: Feed, y: Feed, n: Int) -> Feed { return if n == 0 { large(x) } else { large(y) }; }
+fn issued(x: Feed, y: Feed, n: Int) -> Feed { return if n == 0 { small(x) } else { small(y) }; }
+group packet = { small };
+group other = { large };
+group summary = { issued };
+group order = { charged };
+"#;
+    // Each alternative has a valid first arm and a wrong second arm.
+    // Neither its result comparison nor the bad callee is a premise.
+    let mut names = Vec::new();
+    for i in 0..30 {
+        names.push(format!("alt{i}"));
+        writeln!(src, "fn alt{i}(x: Feed, y: Feed, n: Int) -> Feed {{ return if n == 0 {{ readings(x) }} else {{ bad(y) }}; }}").unwrap();
+    }
+    writeln!(src, "group samples = {{ {} }};", names.join(", ")).unwrap();
+    let mut laws = [
+        "    samplesLaw: require refines(all samples, charged);",
+        "    compare: require refines(all summary, charged);",
+        "    billed: require refines(all summary, invoice);",
+        "    fixed: require refines(all order, invoice);",
+        "    first: require refines(all packet, readings);",
+        "    second: require refines(all other, readings);",
+        "    incorrect: require refines(all packet, bad);",
+    ];
+    for _ in 0..2 {
+        let program = format!(
+            "{src}\nclaims {{\n{}\n}}\nfn main() {{}}\n",
+            laws.join("\n")
+        );
+        fs::write(dir.join("main.hl"), program).unwrap();
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean-derive", "--lean", "pkg"],
+            &dir,
+        );
+        assert_eq!(code, 1, "{out} {err}");
+        let m = manifest(&dir);
+        assert_eq!(m["term_proofs"], json!([1, 2, 3, 4, 5]));
+        let missing = m["not_emitted"].as_array().unwrap();
+        assert_eq!(missing.len(), 2);
+        for row in missing {
+            assert_eq!(row["verdict"], "violated");
+            assert!(row["name"] == "samplesLaw" || row["name"] == "incorrect");
+        }
+        if let Some(lake) = lake() {
+            let built = Command::new(lake)
+                .current_dir(dir.join("pkg"))
+                .arg("build")
+                .output()
+                .unwrap();
+            assert!(built.status.success(), "{built:?}");
+        }
+        laws.reverse();
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
