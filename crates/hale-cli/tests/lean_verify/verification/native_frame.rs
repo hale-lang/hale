@@ -551,7 +551,7 @@ fn pipes(dir: &Path, caller: &str, flip: u64) {
         }
         *at = value;
         fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
-        let (code, out, err) = audit(dir, name, false);
+        let (code, out, err) = audit(dir, &format!("{caller}_{name}"), false);
         let text = format!("{out}{err}");
         assert_ne!(code, 0, "{caller} {name}: {text}");
         assert!(text.contains(expected), "{caller} {name}: {text}");
