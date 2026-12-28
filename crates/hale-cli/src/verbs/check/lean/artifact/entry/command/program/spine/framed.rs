@@ -18,6 +18,27 @@ def ProcessWrapped (b : Bytes) (writer : Entry) (terminal wrapper : List Nat)
 end HaleWasm.Heap.Spine
 "#;
 
+/// How the framed proof text names the linked reading: Wasm32's module
+/// and entry, or a native entry with its terminal helper. Wasm32's spelling
+/// leaves the text exactly as it is.
+#[derive(Clone, Copy)]
+pub(in super::super) struct Framing<'a> {
+    /// What stands for `artifactBytes entry`.
+    pub(in super::super) at: &'a str,
+    /// The definitions of `terminal` and `wrapper` in place of Wasm32's
+    /// symbol names.
+    pub(in super::super) terminal: Option<&'a str>,
+    /// More rewrites for an action, as `machine::Ctx::rules`.
+    pub(in super::super) rules: &'a str,
+    /// The reduction budget for the stage table: a native writer walks
+    /// its whole window for each stage.
+    pub(in super::super) steps: usize,
+    /// How many stages one table decides.
+    pub(in super::super) per: usize,
+}
+pub(in super::super) const WASM: Framing =
+    Framing { at: "artifactBytes entry", terminal: None, rules: "", steps: 1_000_000, per: machine::STAGES_PER_PROOF };
+
 pub(super) fn library(out: &mut String) {
     builder::library(out);
     if !out.contains(COMPOSE) {
@@ -73,6 +94,7 @@ pub(super) fn chain(label: &str, middle: usize, pieces: &[Piece], mut suffix: St
 }
 
 pub(super) fn action(
+    f: Framing,
     out: &mut String,
     plans: &[String],
     index: usize,
@@ -82,8 +104,8 @@ pub(super) fn action(
     call: &str,
     ops: &[String],
 ) {
-    let slot = index % machine::STAGES_PER_PROOF;
-    let group = index / machine::STAGES_PER_PROOF;
+    let slot = index % f.per;
+    let group = index / f.per;
     writeln!(
         out,
         "theorem {name}{bind} :
@@ -96,15 +118,16 @@ pub(super) fn action(
         lean_list(ops)
     )
     .unwrap();
-    accumulator::simplify_action(
-        out,
+    let rules = format!(
+        "{}{}",
         concat!(
             ", Piece.mapWords, WriterPlan.eval, BitVec.zero_xor, BitVec.xor_zero, ",
             "List.cons_append, List.nil_append, List.length_cons, List.length_nil, ",
             "BitVec.and_comm, BitVec.xor_comm"
         ),
-        "framed writer",
+        f.rules
     );
+    accumulator::simplify_action(out, &rules, "framed writer");
 }
 
 fn applied(args: &[String]) -> String {
@@ -119,9 +142,10 @@ fn binders(vars: &str) -> String {
     }
 }
 
-pub(super) fn emit(
+pub(in super::super) fn emit(
+    f: Framing,
     label: &str,
-    out: &mut String,
+    whole: &mut String,
     p: &Program,
     input: usize,
     wrapper: usize,
@@ -154,24 +178,41 @@ pub(super) fn emit(
         format!(" generalizing{free}")
     };
     let payload = format!("x{}", w.initial.len() + 1);
+    let mut text = String::new();
+    let out = &mut text;
+    if let Some(defs) = f.terminal {
+        writeln!(out, "{defs}").unwrap();
+    }
     writeln!(
         out,
-        "def terminal : List Nat := {}
-def wrapper : List Nat := {}
-set_option cbv.maxSteps 1000000
+        "{}set_option cbv.maxSteps {}
 set_option maxRecDepth 32768
 set_option linter.unusedSimpArgs false
 set_option linter.unusedVariables false",
-        lean_list(p.functions[w.terminal].name.as_bytes()),
-        lean_list(p.functions[wrapper].name.as_bytes())
+        if f.terminal.is_some() {
+            String::new()
+        } else {
+            format!(
+                "def terminal : List Nat := {}\ndef wrapper : List Nat := {}\n",
+                lean_list(p.functions[w.terminal].name.as_bytes()),
+                lean_list(p.functions[wrapper].name.as_bytes())
+            )
+        },
+        f.steps
     )
     .unwrap();
     let mut plans = vec!["readSeed artifactBytes entry terminal".to_owned()];
     plans.extend((0..w.arms.len()).map(|t| format!("readFold artifactBytes entry terminal {t}")));
-    if !w.inline {
+    // A native root states the writer alone: its caller's code, wrapper
+    // or member, is read by the caller's own proof.
+    if !w.inline && f.terminal.is_none() {
         plans.push("readWrapped artifactBytes entry terminal wrapper".to_owned());
     }
-    machine::known_stages(out, &plans);
+    if f.terminal.is_some() {
+        machine::checked_stages(out, &plans, f.per);
+    } else {
+        machine::known_stages(out, &plans);
+    }
     let mut cases = String::new();
     for (tag, arm) in w.arms.iter().enumerate() {
         let args = arm.arguments.iter().map(term).collect::<Vec<_>>();
@@ -185,6 +226,7 @@ set_option linter.unusedVariables false",
                 format!("D{middle}.c{}", end.empty),
             );
             action(
+                f,
                 out,
                 &plans,
                 0,
@@ -234,6 +276,7 @@ set_option linter.unusedVariables false",
         let built = chain(label, middle, &arm.pieces, tail.clone());
         let mut vars = binders(&vars);
         action(
+            f,
             out,
             &plans,
             tag + 1,
@@ -289,6 +332,13 @@ set_option linter.unusedVariables false",
         applied(&init)
     )
     .unwrap();
+    if f.terminal.is_some() {
+        // A native caller builds the header itself, and the caller's own
+        // proof covers it: the header term is all that is needed here.
+        writeln!(out, "def assembled (x : D{input}) := {}", prefix.result).unwrap();
+        whole.push_str(&text.replace("artifactBytes entry", f.at));
+        return;
+    }
     if w.inline {
         writeln!(
             out,
@@ -302,9 +352,11 @@ theorem _root_.{label}_map (x : D{input}) :
             prefix.steps
         )
         .unwrap();
+        whole.push_str(&text.replace("artifactBytes entry", f.at));
         return;
     }
     action(
+        f,
         out,
         &plans,
         plans.len() - 1,
@@ -323,6 +375,7 @@ theorem _root_.{label}_map (x : D{input}) :
         wrapper, prefix.steps
     )
     .unwrap();
+    whole.push_str(&text.replace("artifactBytes entry", f.at));
 }
 
 pub(super) fn piped(ns: &str, arity: usize) -> String {

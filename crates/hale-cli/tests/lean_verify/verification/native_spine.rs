@@ -56,12 +56,10 @@ fn linked_claim(source: &str, tag: &str, observation: &str, ordinal: u64, model_
     let m = manifest(&dir);
     let a = &m["artifact"];
     assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!(model_only));
-    let b = &a["bindings"][0];
+    let (b, e) = (&a["bindings"][bound(&m, ordinal)], &a["entries"][entry(&m, ordinal)]);
     assert_eq!(b["observation"], observation);
-    assert_eq!(b["ordinal"], ordinal);
     let root = b["theorem"].as_str().unwrap().to_owned();
     assert!(root.starts_with(&format!("c_{ordinal}_f")) && root.ends_with("_bytes"), "{root}");
-    let e = &a["entries"][0];
     assert_eq!(e["requires"], REQUIRES);
     assert_eq!(e["evidence"], "instruction-semantics");
     assert_eq!(e["worker"]["symbol"], b["symbol"]);
@@ -72,11 +70,25 @@ fn linked_claim(source: &str, tag: &str, observation: &str, ordinal: u64, model_
     for (name, with_file) in [("graph", true), ("unbound", false)] {
         let (code, out, err) = audit(&dir, name, with_file);
         assert_eq!(code, 0, "{out} {err}");
-        assert!(format!("{out}{err}").contains("1 linked claims"), "{out} {err}");
+        let claims = format!("{} linked claims", a["bindings"].as_array().unwrap().len());
+        assert!(format!("{out}{err}").contains(&claims), "{out} {err}");
         assert!(format!("{out}{err}").contains(" 0 flagged"), "{out} {err}");
     }
     replay(&dir, &root);
     dir
+}
+
+/// Where claim `ordinal`'s binding sits among the rows: a file can bind
+/// more than one claim, as stored.hl does on ARM64.
+fn bound(m: &serde_json::Value, ordinal: u64) -> usize {
+    m["artifact"]["bindings"].as_array().unwrap().iter().position(|b| b["ordinal"] == ordinal).unwrap()
+}
+
+/// Where claim `ordinal`'s entry sits among the rows.
+fn entry(m: &serde_json::Value, ordinal: u64) -> usize {
+    let a = &m["artifact"];
+    let invocation = format!("c_{ordinal}_f{}_map", a["bindings"][bound(m, ordinal)]["function"]);
+    a["entries"].as_array().unwrap().iter().position(|e| e["invocation"] == invocation.as_str()).unwrap()
 }
 
 /// The audit's roots, exported and checked again by `leanchecker` and
@@ -134,8 +146,13 @@ fn replay(dir: &Path, root: &str) {
 /// of `key` (the worker or the copier): exactly one of `patterns` occurs
 /// there exactly once, and is replaced by its counterpart.
 fn mutated(dir: &Path, key: &str, patterns: &[(&[u8], &[u8])], name: &str) -> String {
+    mutated_at(dir, 0, key, patterns, name)
+}
+
+/// As `mutated`, in the entry at `at`.
+fn mutated_at(dir: &Path, at: usize, key: &str, patterns: &[(&[u8], &[u8])], name: &str) -> String {
     let m = manifest(dir);
-    let w = &m["artifact"]["entries"][0][key];
+    let w = &m["artifact"]["entries"][at][key];
     let (start, len) = (w["offset"].as_u64().unwrap() as usize, w["window"].as_u64().unwrap() as usize);
     let mut bytes = fs::read(dir.join("app")).unwrap();
     let window = &bytes[start..start + len];
@@ -629,10 +646,13 @@ fn a_native_stream_with_six_words_links_on_arm64() {
     if lake().is_none() {
         return;
     }
-    let dir = linked_claim("stored.hl", "native-spine-stored", "initialized-recursive-image", 2, &[0, 1, 3]);
+    // On ARM64 the corrupting and direct round trips bind as well, as
+    // compositions (native_prior.rs).
+    let model_only: &[u64] = if ARM { &[3] } else { &[0, 1, 3] };
+    let dir = linked_claim("stored.hl", "native-spine-stored", "initialized-recursive-image", 2, model_only);
     check_examples(&dir, "native-spine-x86");
     let m = manifest(&dir);
-    let b = &m["artifact"]["bindings"][0];
+    let b = &m["artifact"]["bindings"][bound(&m, 2)];
     assert_eq!(b["symbol"], "stream");
     assert_eq!(b["initial_words"], serde_json::json!([0, 0, 0, 1, 0]));
     assert_eq!(b["forwarded_words"], 1);
@@ -640,9 +660,10 @@ fn a_native_stream_with_six_words_links_on_arm64() {
     if !ARM {
         // Tampering with the manifest's jump-table address is refused by
         // the audit.
-        let t0 = &m["artifact"]["entries"][0]["tables"][0];
+        let at = entry(&m, 2);
+        let t0 = &m["artifact"]["entries"][at]["tables"][0];
         let mut altered = m.clone();
-        altered["artifact"]["entries"][0]["tables"][0]["address"] =
+        altered["artifact"]["entries"][at]["tables"][0]["address"] =
             serde_json::json!(t0["address"].as_u64().unwrap() + 4);
         audit_results(
             &dir,
@@ -681,14 +702,15 @@ fn a_native_stream_carries_its_capacity_bound() {
     }
     let dir = stored_stream("native-spine-stored-capacity");
     let m = manifest(&dir);
-    assert_eq!(m["artifact"]["bindings"][0]["capacity"], "c_2_capacity");
+    let at = bound(&m, 2);
+    assert_eq!(m["artifact"]["bindings"][at]["capacity"], "c_2_capacity");
     let lean = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
     assert!(lean.contains("span (f19 x x1) ≤ x1.toNat := by\n  refine ⟨?_, c_2_capacity.2 x x1⟩"), "missing bound");
     let mut other = m.clone();
-    other["artifact"]["bindings"][0]["capacity"] = serde_json::json!("c_3_capacity");
+    other["artifact"]["bindings"][at]["capacity"] = serde_json::json!("c_3_capacity");
     audit_results(&dir, "app", &other, "other_bound", Some("native recursive image evidence mismatch"));
     let mut none = m.clone();
-    none["artifact"]["bindings"][0].as_object_mut().unwrap().remove("capacity");
+    none["artifact"]["bindings"][at].as_object_mut().unwrap().remove("capacity");
     audit_results(&dir, "app", &none, "no_bound", Some("native recursive image evidence mismatch"));
     // A package whose root drops the bound, with the row still naming it:
     // the audit restates the root with the bound and refuses.
@@ -743,8 +765,9 @@ fn a_native_stream_with_six_words_refuses_changed_arithmetic() {
             ),
         ]
     };
+    let at = entry(&manifest(&dir), 2);
     for (patterns, name) in patterns {
-        refused(&dir, &mutated(&dir, "worker", patterns, name));
+        refused(&dir, &mutated_at(&dir, at, "worker", patterns, name));
     }
 }
 
@@ -763,7 +786,7 @@ fn a_native_stream_with_six_words_refuses_a_changed_bit_test() {
         // TEST R15B,0x20 as 0x10.
         &[(&[0x41, 0xf6, 0xc7, 0x20], &[0x41, 0xf6, 0xc7, 0x10])]
     };
-    refused(&dir, &mutated(&dir, "worker", bit, "app_bit"));
+    refused(&dir, &mutated_at(&dir, entry(&manifest(&dir), 2), "worker", bit, "app_bit"));
 }
 
 /// stored.hl with its frame, copier or dispatch changed: on x86-64 the
@@ -775,14 +798,15 @@ fn a_native_stream_with_six_words_refuses_a_changed_frame_copier_or_table() {
         return;
     }
     let dir = stored_stream("native-spine-stored-frame");
-    refused(&dir, &mutated(&dir, "copier", COPIER_TAG, "app_copy"));
+    let at = entry(&manifest(&dir), 2);
+    refused(&dir, &mutated_at(&dir, at, "copier", COPIER_TAG, "app_copy"));
     if !ARM {
         // MOV R11,[RSP+0x58] (`room`) as [RSP+0x50] (`b`).
         let stack_room: &[(&[u8], &[u8])] =
             &[(&[0x4c, 0x8b, 0x5c, 0x24, 0x58], &[0x4c, 0x8b, 0x5c, 0x24, 0x50])];
-        refused(&dir, &mutated(&dir, "worker", stack_room, "app_stack_room"));
+        refused(&dir, &mutated_at(&dir, at, "worker", stack_room, "app_stack_room"));
         let m = manifest(&dir);
-        let t0 = &m["artifact"]["entries"][0]["tables"][0];
+        let t0 = &m["artifact"]["entries"][at]["tables"][0];
         let off = t0["offset"].as_u64().unwrap() as usize;
         let mut bytes = fs::read(dir.join("app")).unwrap();
         let (first, second) = (bytes[off..off + 4].to_vec(), bytes[off + 4..off + 8].to_vec());

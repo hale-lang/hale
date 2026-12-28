@@ -54,6 +54,8 @@ mod native_crew;
 mod native_render;
 #[path = "verification/native_frame.rs"]
 mod native_frame;
+#[path = "verification/native_prior.rs"]
+mod native_prior;
 #[path = "verification/native_spine.rs"]
 mod native_spine;
 #[path = "verification/word_bits.rs"]
