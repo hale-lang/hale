@@ -4204,8 +4204,11 @@ model facts. Physical buffer ownership, address bounds, allocation
 and correspondence with a linked reader need separate evidence.
 
 In `stored_faults.hl` any number of valid stored bytes can precede
-a truncated length, a bad one's complement, a reserved block type
-or a complete extra byte. Both readers are compared with a separate
+a truncated length, a bad one's complement, a reserved block type,
+a complete extra byte or a dynamic dictionary missing symbol 256.
+The dynamic block is nonfinal. The input can contain any further
+segments from this writer, including more errors. The header error
+must take precedence over them. Both readers are compared with a separate
 recursion over this input. It returns the exact payload prefix and
 `Full` if another byte needs a slot. Otherwise the format error
 wins even at exact capacity, independently of the supplied checksum.

@@ -4,13 +4,24 @@ import "./deflate" as wire {
     clippedDelivery, delivery, windowed, windowSpec, baseline, inflate
 };
 
-// The sender can stop part way through the last block or send a
-// malformed ending after arbitrarily many valid payload bytes.
+// A format error can follow arbitrarily many valid payload bytes.
+// Broken also carries a suffix. The error must survive any later blocks.
 type Message { part: Segment = Segment::Cut; }
-type Segment = enum { Cut, BadLength, IllegalType, Extra(Int), More(Int, Message) };
+type Segment = enum {
+    Cut,
+    BadLength,
+    Broken(Message),
+    IllegalType,
+    Extra(Int),
+    More(Int, Message)
+};
 
 fn body(xs: Message) -> Octets {
     return match xs.part {
+        // Nonfinal dynamic block without the required end symbol 256.
+        Segment::Broken(t) -> put(4, put(192, put(183, put(13, put(0, put(0,
+            put(12, put(195, put(48, put(242, put(255, put(171, put(1, body(t)))))))),
+        )))))),
         Segment::Cut -> put(1, put(0, Octets { node: Item::End })),
         Segment::BadLength -> put(
             1,
@@ -26,6 +37,7 @@ fn body(xs: Message) -> Octets {
 }
 fn commands(xs: Message) -> Plan {
     return match xs.part {
+        Segment::Broken(t) -> Plan { node: Action::Header },
         Segment::Cut -> Plan { node: Action::Short },
         Segment::BadLength -> Plan { node: Action::Length },
         Segment::IllegalType -> Plan { node: Action::Header },
@@ -35,6 +47,7 @@ fn commands(xs: Message) -> Plan {
 }
 fn fault(xs: Message) -> Output {
     return match xs.part {
+        Segment::Broken(t) -> Output { node: ResultCode::Header },
         Segment::Cut -> Output { node: ResultCode::Short },
         Segment::BadLength -> Output { node: ResultCode::Length },
         Segment::IllegalType -> Output { node: ResultCode::Header },
@@ -46,6 +59,7 @@ fn fault(xs: Message) -> Output {
 // replace an earlier format error, even if all payload bytes fit.
 fn prefixSpec(xs: Message, n: Int) -> Output {
     return match xs.part {
+        Segment::Broken(t) -> Output { node: ResultCode::Header },
         Segment::Cut -> Output { node: ResultCode::Short },
         Segment::BadLength -> Output { node: ResultCode::Length },
         Segment::IllegalType -> Output { node: ResultCode::Header },
@@ -91,6 +105,13 @@ claims {
 }
 fn main() {
     let cut = Message { part: Segment::Cut };
+    let suffix = Message { part: Segment::More(401, cut) };
+    let malformed = Message { part: Segment::Broken(suffix) };
+    let two = Message { part: Segment::More(66, malformed) };
+    let stream = Message { part: Segment::More(321, two) };
+    std::test::assert(status(bounded(stream, 1, 2)) == 2, "missing end before following blocks");
+    std::test::assert(totalBytes(plain(stream, 0, 2)) == 131, "prefix only");
+    std::test::assert(status(plain(stream, 0, 1)) == 5, "capacity before missing end");
     let invalid = Message { part: Segment::IllegalType };
     let length = Message { part: Segment::BadLength };
     let trailing = Message { part: Segment::Extra(256) };
