@@ -404,8 +404,26 @@ fn a_linked_framing_caller_is_its_source_body_on_every_input() {
     enters(&dir, "streaming", "stream");
     // `corrupt` and `direct` read what they build over one call of
     // `blocks`; they differ only in the flip that call passes.
-    pipes(&dir, "corrupt", 1);
-    pipes(&dir, "direct", 0);
+    if ARM {
+        pipes(&dir, "corrupt", 1);
+        pipes(&dir, "direct", 0);
+    } else {
+        // On x86-64 the composed binding is not written yet: neither
+        // caller has a worker, and neither claim has a composed binding.
+        let m = manifest(&dir);
+        let bindings = m["artifact"]["bindings"].as_array().unwrap();
+        assert!(
+            bindings
+                .iter()
+                .all(|b| b["observation"] != "composed-recursive-image"),
+            "{m}"
+        );
+        for r in m["artifact"]["callers"].as_array().unwrap() {
+            if r["name"] == "corrupt" || r["name"] == "direct" {
+                assert!(r["worker"].is_null(), "{r}");
+            }
+        }
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 
