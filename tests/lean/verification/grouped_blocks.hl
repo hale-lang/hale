@@ -1,0 +1,54 @@
+import "./deflate" as wire {
+    Octets, Item, put, Plan, Output, framedBlock, wrap, adler, baseline, inflate,
+    observed, status, totalBytes
+};
+import "./distance_writer" as grouper { Chunks, Batch, chunks, raw, planned, baseline4 };
+// The existing grouper partitions arbitrary input into single words
+// and runs of four. Each group starts at a byte boundary. A run
+// crosses from a stored literal to an overlapping fixed-block copy,
+// then uses an empty nonfinal stored block to align the next group.
+fn zeroLength(t: Octets) -> Octets { return put(0, put(0, put(255, put(255, t)))); }
+fn stored(x: Int, t: Octets) -> Octets {
+    return put(0, put(1, put(0, put(254, put(255, put(x & 255, t))))));
+}
+// The fixed header and match use 15 bits. The seven-bit end code
+// puts the next stored header at bit 22. Its third bit and padding
+// occupy the fourth byte. LEN and NLEN describe an empty block.
+fn copies(t: Octets) -> Octets {
+    return put(2, put(2, put(0, put(0, zeroLength(t)))));
+}
+fn encode(xs: Chunks) -> Octets {
+    return match xs.node {
+        Batch::End -> put(1, zeroLength(Octets { node: Item::End })),
+        Batch::One(x, t) -> stored(x, encode(t)),
+        Batch::Four(x, t) -> stored(x, copies(encode(t))),
+    };
+}
+fn commands(xs: Chunks) -> Plan { return framedBlock(encode(xs)); }
+fn framed(xs: Chunks) -> Octets { return wrap(encode(xs), adler(raw(xs), 1, 0)); }
+fn checked(xs: Chunks, n: Int) -> Output { return baseline(framed(xs), n); }
+fn stream(xs: Chunks, n: Int) -> Output { return inflate(framed(xs), n); }
+fn send(xs: Octets) -> Octets { return framed(chunks(xs)); }
+fn slow(xs: Octets, n: Int) -> Output { return baseline(send(xs), n); }
+fn fast(xs: Octets, n: Int) -> Output { return inflate(send(xs), n); }
+group blocks = { commands };
+group batched = { checked, stream };
+group allCalls = { slow, fast };
+group live = { fast };
+group readers = { inflate };
+claims {
+    sequence: require refines(all blocks, planned);
+    result: require refines(all batched, baseline4);
+    output: require refines(all allCalls, observed);
+    agreement: require refines(all live, slow);
+    frames: require refines(all readers, baseline);
+}
+
+fn main() {
+    let xs = put(1, put(321, put(321, put(321, put(321, put(-1, Octets { }))))));
+    std::test::assert(totalBytes(fast(xs, 6)) == 516, "two singletons and a run");
+    std::test::assert(status(slow(xs, 6)) == 0, "exact fit");
+    std::test::assert(status(fast(xs, 4)) == 5, "cross-block copy");
+    std::test::assert(totalBytes(fast(xs, 4)) == 196, "two copies visible");
+    std::test::assert(status(fast(Octets { }, 0)) == 0, "complete empty frame");
+}

@@ -1,0 +1,45 @@
+import "./qualified_calls/south" as south;
+import "./qualified_calls/west" as west;
+
+type Ledger { row: Item = Item::Empty; }
+type Item = enum { Empty, Charge(Int, Ledger) };
+fn adjust(x: Int) -> Int { return x + 1; }
+
+fn posted(xs: Ledger) -> Ledger {
+    return match xs.row {
+        Item::Empty -> Ledger { row: Item::Empty },
+        Item::Charge(x, t) -> Ledger {
+            row: Item::Charge(west::adjust(south::adjust(x), adjust(x)), posted(t)),
+        },
+    };
+}
+fn flat(xs: Ledger) -> Ledger {
+    return match xs.row {
+        Item::Empty -> Ledger { row: Item::Empty },
+        Item::Charge(x, t) -> Ledger { row: Item::Charge(3, flat(t)) },
+    };
+}
+fn copy(xs: Ledger) -> Ledger {
+    return match xs.row {
+        Item::Empty -> Ledger { row: Item::Empty },
+        Item::Charge(x, t) -> Ledger { row: Item::Charge(x, copy(t)) },
+    };
+}
+fn original(xs: Ledger) -> Ledger { return xs; }
+
+group postings = { posted };
+group archive = { copy };
+claims {
+    fees: require refines(all postings, flat);
+    keep: require refines(all archive, original);
+}
+fn charge(xs: Ledger) -> Int {
+    return match xs.row {
+        Item::Empty -> 0,
+        Item::Charge(x, t) -> x + charge(t),
+    };
+}
+fn main() {
+    let sample = Ledger { row: Item::Charge(9223372036854775807, Ledger { }) };
+    std::test::assert(charge(posted(sample)) == 3, "wrapping balance");
+}

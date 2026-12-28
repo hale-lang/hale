@@ -19,6 +19,7 @@ mod reduce;
 pub use reduce::supply;
 pub use reduce::spine;
 pub use reduce::modular::{Modular, ModularCase};
+pub use reduce::cursor;
 mod closure;
 use super::{Evidence, Refusal};
 use hale_model::{
@@ -203,6 +204,7 @@ pub enum Derivation {
     Guard(Box<Guarded>),
     Transport(Box<Transport>),
     Supply(Box<supply::Supply>),
+    Cursor(Box<cursor::CursorProof>),
     Direct(Lemma),
     /// Equality of a single field proves equality of the enclosing
     /// constructors. The slot after the public inputs denotes the field.
@@ -235,6 +237,14 @@ pub enum Derivation {
     /// Rewriting through case equations can leave conversion steps
     /// between consecutive equalities. Replay checks those too.
     Rewrite { steps: Vec<Rewrite>, through_cases: bool },
+    /// After `at` unconditional substitutions, distribute the consumer
+    /// over its conditional first argument. All further substitutions
+    /// are unconditional equalities under the original test.
+    Dispatch {
+        steps: Vec<Rewrite>,
+        at: usize,
+        call: Box<Value>,
+    },
     /// The last frontier used in this replayed equation.
     Closure { round: usize, steps: Vec<Rewrite> },
     Prefixes(Vec<Prefix>),
@@ -285,22 +295,28 @@ impl Derivation {
             // The step summaries, extension and empty-cursor equation
             // precede the induction comparing the two allowances.
             Self::Supply(plan) => plan.summaries.len() + 2,
+            Self::Cursor(plan) => plan.observers.len(),
             Self::Phases(lemmas) => lemmas.len(),
             Self::Staged(plan) => plan.lemmas.len(),
             Self::FoldResults(plan) => plan.states.len(),
             Self::Measure(plan) => plan.steps.len(),
-            Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => steps
-                .iter()
-                .map(|step| match &step.proof {
-                    RewriteProof::Universal(p) => 1 + p.extra_inductions(),
-                    RewriteProof::Restricted { steps, .. } => {
-                        1 + steps
-                            .iter()
-                            .map(|s| 1 + s.proof.extra_inductions())
-                            .sum::<usize>()
-                    }
-                })
-                .sum(),
+            Self::Rewrite { steps, .. }
+            | Self::Closure { steps, .. }
+            | Self::Dispatch { steps, .. } => {
+                steps
+                    .iter()
+                    .map(|step| match &step.proof {
+                        RewriteProof::Universal(p) => 1 + p.extra_inductions(),
+                        RewriteProof::Restricted { steps, .. } => {
+                            1 + steps
+                                .iter()
+                                .map(|s| 1 + s.proof.extra_inductions())
+                                .sum::<usize>()
+                        }
+                    })
+                    .sum::<usize>()
+                    + usize::from(matches!(self, Self::Dispatch { .. }))
+            }
             Self::Direct(_)
             | Self::Congruence { .. }
             | Self::Guard(_)
@@ -326,6 +342,7 @@ impl Derivation {
                         .iter()
                         .any(|c| c.guard.as_ref().is_some_and(|g| !g.offsets.is_empty()))
             }
+            Self::Cursor(p) => p.observers.iter().any(|(_, l)| uses(l)),
             Self::Guard(g) => !g.offsets.is_empty(),
             Self::FoldResults(p) => p
                 .states
@@ -342,14 +359,14 @@ impl Derivation {
             Self::FoldSteps { steps, outer } => {
                 uses(outer) || steps.iter().any(|s| s.proof.uses_offsets())
             }
-            Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => {
-                steps.iter().any(|s| match &s.proof {
-                    RewriteProof::Universal(p) => p.uses_offsets(),
-                    RewriteProof::Restricted { lemma, steps } => {
-                        uses(lemma) || steps.iter().any(|s| s.proof.uses_offsets())
-                    }
-                })
-            }
+            Self::Rewrite { steps, .. }
+            | Self::Closure { steps, .. }
+            | Self::Dispatch { steps, .. } => steps.iter().any(|s| match &s.proof {
+                RewriteProof::Universal(p) => p.uses_offsets(),
+                RewriteProof::Restricted { lemma, steps } => {
+                    uses(lemma) || steps.iter().any(|s| s.proof.uses_offsets())
+                }
+            }),
             _ => false,
         }
     }
@@ -361,6 +378,10 @@ impl Derivation {
         };
         match self {
             Self::Modular(m) => m.terminal.is_some(),
+            Self::Cursor(p) => {
+                p.observers.iter().any(|(_, l)| uses(l))
+                    || p.cases.iter().any(|c| !c.bits.is_empty())
+            }
             Self::Transport(_) | Self::Supply(_) => false,
             Self::Inspect { cases, reader } => {
                 reader.as_ref().is_some_and(|r| r.proof.uses_bits())
@@ -379,14 +400,14 @@ impl Derivation {
             | Self::Split { lemma: l, .. }
             | Self::Precompose { outer: l, .. } => uses(l),
             Self::Measure(m) => !m.laws.is_empty(),
-            Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => {
-                steps.iter().any(|s| match &s.proof {
-                    RewriteProof::Universal(p) => p.uses_bits(),
-                    RewriteProof::Restricted { lemma, steps } => {
-                        uses(lemma) || steps.iter().any(|s| s.proof.uses_bits())
-                    }
-                })
-            }
+            Self::Rewrite { steps, .. }
+            | Self::Closure { steps, .. }
+            | Self::Dispatch { steps, .. } => steps.iter().any(|s| match &s.proof {
+                RewriteProof::Universal(p) => p.uses_bits(),
+                RewriteProof::Restricted { lemma, steps } => {
+                    uses(lemma) || steps.iter().any(|s| s.proof.uses_bits())
+                }
+            }),
             Self::Compose(c) => uses(&c.outer) || uses(&c.inner),
             Self::FoldPrefixes { helper, cases, .. } => uses(helper) || prefixes(cases),
             Self::Prefixes(cs) => prefixes(cs),
@@ -554,6 +575,8 @@ pub struct Proof<'a> {
     pub entries: Vec<(FunctionId, usize, Derivation)>,
     pub order: Vec<usize>,
     pub capacity: Option<Capacity>,
+    /// When present, the prefix and quota proofs apply in this arm.
+    pub quota_case: Option<spine::QuotaCase>,
     /// Outer to inner, each operation keeps a prefix of its selected input.
     pub delivery: Vec<spine::PrefixStep<'a>>,
     pub bytes: Option<range::Plan>,
@@ -1055,6 +1078,7 @@ pub(super) fn try_refinement<'a>(
         entries: vec![],
         order: vec![],
         capacity: None,
+        quota_case: None,
         delivery: vec![],
         bytes: None,
         state_guards: vec![],
@@ -1172,6 +1196,17 @@ pub(super) fn try_refinement<'a>(
                             proof.capacity = std::iter::once(spec)
                                 .chain(proof.entries.iter().map(|&(_, member, _)| member))
                                 .find_map(|i| Capacity::guarded(ir, i));
+                            if proof.capacity.is_none() {
+                                let mut candidates = std::iter::once(spec)
+                                    .chain(proof.entries.iter().map(|&(_, f, _)| f));
+                                if let Some((bound, case, steps)) =
+                                    candidates.find_map(|f| spine::dispatched(ir, f))
+                                {
+                                    proof.capacity = Some(bound);
+                                    proof.quota_case = Some(case);
+                                    proof.delivery = steps;
+                                }
+                            }
                         }
                     }
                 }

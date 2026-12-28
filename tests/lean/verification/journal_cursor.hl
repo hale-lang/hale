@@ -1,0 +1,55 @@
+type Ledger { row: Item = Item::Empty; }
+type Item = enum { Empty, Post(Int, Ledger), Correction(Int, Ledger) };
+type Log { row: Event = Event::End; }
+type Event = enum { Link(Log, Int), End };
+fn write(t: Log, x: Int) -> Log { return Log { row: Event::Link(t, x) }; }
+// A correction carries the original amount. The reader applies its sign.
+fn publish(xs: Ledger) -> Log {
+    return match xs.row {
+        Item::Empty -> write(Log { row: Event::End }, 0),
+        Item::Post(x, t) -> write(write(publish(t), x), 1),
+        Item::Correction(x, t) -> write(write(publish(t), x), 2),
+    };
+}
+fn drop(xs: Log) -> Log {
+    return match xs.row {
+        Event::End -> Log { row: Event::End },
+        Event::Link(rest, x) -> rest,
+    };
+}
+fn first(xs: Log) -> Int {
+    return match xs.row {
+        Event::End -> -1,
+        Event::Link(rest, x) -> x,
+    };
+}
+fn post(xs: Ledger, x: Int) -> Ledger { return Ledger { row: Item::Post(x, xs) }; }
+fn walk(steps: Log, xs: Log) -> Ledger {
+    return match steps.row {
+        Event::End -> Ledger { row: Item::Empty },
+        Event::Link(remaining, y) -> if first(xs) == 0 { Ledger { row: Item::Empty } }
+        else { post(walk(remaining, drop(drop(xs))), if first(xs) == 1 { first(drop(xs)) }
+            else { -first(drop(xs)) }) },
+    };
+}
+fn importLog(xs: Ledger) -> Ledger { return walk(publish(xs), publish(xs)); }
+fn normal(xs: Ledger) -> Ledger {
+    return match xs.row {
+        Item::Empty -> Ledger { row: Item::Empty },
+        Item::Post(x, t) -> post(normal(t), x),
+        Item::Correction(x, t) -> post(normal(t), -x),
+    };
+}
+group readers = { importLog };
+claims { exact: require refines(all readers, normal); }
+fn total(xs: Ledger) -> Int {
+    return match xs.row {
+        Item::Empty -> 0,
+        Item::Post(x, t) -> x + total(t),
+        Item::Correction(x, t) -> total(t) - x,
+    };
+}
+fn main() {
+    let xs = Ledger { row: Item::Post(7, Ledger { row: Item::Correction(2, Ledger { }) }) };
+    std::test::assert(total(importLog(xs)) == 5, "charge after correction");
+}

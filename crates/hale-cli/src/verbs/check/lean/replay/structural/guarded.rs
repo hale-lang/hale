@@ -217,6 +217,7 @@ fn proof(c: &Comparison, steps: &mut Steps<'_>) -> String {
 // terms and the equality of the full branches all stay local.
 #[derive(Default)]
 pub(super) struct Tables {
+    pub(super) modifiers: std::cell::RefCell<Vec<std::ops::Range<usize>>>,
     proofs: std::cell::RefCell<std::collections::HashMap<(i64, Term, Term), usize>>,
 }
 
@@ -226,9 +227,12 @@ impl Tables {
         let mut proofs = self.proofs.borrow_mut();
         let next = proofs.len();
         let id = proofs.entry((w.mask, w.left.clone(), w.right.clone())).or_insert_with(|| {
+            let start = out.len();
+            out.push_str("private ");
+            self.modifiers.borrow_mut().push(start..out.len());
             writeln!(
                 out,
-                "private theorem _root_.HaleIR.Bits.tableCheck{next} : HaleIR.Bits.table {} {} (({} : BitVec 64).toNat + 1) = true := by decide +kernel",
+                "theorem _root_.HaleIR.Bits.tableCheck{next} : HaleIR.Bits.table {} {} (({} : BitVec 64).toNat + 1) = true := by decide +kernel",
                 word(&w.left), word(&w.right), w.mask
             ).unwrap();
             next

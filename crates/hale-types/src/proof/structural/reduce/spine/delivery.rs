@@ -168,3 +168,77 @@ pub fn payload_prefix<'a>(p: &'a Proof<'_>, site: &'a ReaderUse) -> Option<Vec<P
     }
     (!path.is_empty() && value == &Slot(hole)).then_some(path)
 }
+
+/// One arm invokes a bounded consumer. Every other arm returns a
+/// terminal. The argument here belongs to the match, before tracing
+/// it back to the public signature.
+#[derive(Debug)]
+pub struct QuotaCase {
+    pub function: usize,
+    pub arm: usize,
+    pub argument: usize,
+}
+
+// Follow complete results, including wrappers which construct the
+// scrutinee. Constructor fields are not caller arguments. In particular
+// a word stored in a successful result cannot witness a public quota.
+pub(crate) fn dispatched(
+    ir: &Program,
+    subject: usize,
+) -> Option<(Capacity, QuotaCase, Vec<PrefixStep<'_>>)> {
+    let f = &ir.functions[subject];
+    let Sort::Data(result) = f.result else {
+        return None;
+    };
+    let mut slots = (0..f.inputs.len()).map(Some).collect::<Vec<_>>();
+    let mut function = subject;
+    for _ in 0..CONTEXT {
+        let g = &ir.functions[function];
+        let rows = match g.equations.as_ref().ok()? {
+            Equations::Return(Apply(i, args)) => {
+                slots = args
+                    .iter()
+                    .map(|v| match v {
+                        Slot(k) => slots.get(*k).copied().flatten(),
+                        _ => None,
+                    })
+                    .collect();
+                function = *i;
+                continue;
+            }
+            Equations::Cases(rows) => rows,
+            _ => return None,
+        };
+        let tails = Capacity::tails(ir, result)?;
+        let mut consumer = None;
+        for (tag, row) in rows.iter().enumerate() {
+            match row {
+                Construct(k, t, _) if *k == result && tails.get(*t)?.is_none() => {}
+                Apply(i, args) if consumer.is_none() && *i != function => {
+                    consumer = Some((tag, *i, args));
+                }
+                _ => return None,
+            }
+        }
+        let (arm, callee, args) = consumer?;
+        let (mut c, steps) = Capacity::discover(ir, callee, true)
+            .map(|c| (c, vec![]))
+            .or_else(|| delivered(ir, callee))?;
+        let Slot(argument) = *args.get(c.budget)? else {
+            return None;
+        };
+        let budget = (*slots.get(argument)?)?;
+        if !(1..MAX_INPUTS).contains(&budget) || f.inputs[budget] != Sort::Word {
+            return None;
+        }
+        c.subject = subject;
+        c.budget = budget;
+        let case = QuotaCase {
+            function,
+            arm,
+            argument,
+        };
+        return Some((c, case, steps));
+    }
+    None
+}

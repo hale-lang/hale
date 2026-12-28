@@ -245,41 +245,76 @@ def octets(data):
     return xs
 
 
-def check_writer(hale):
+def writer_frames(hale, source, name, inputs, dependencies=()):
     # Execute the same source with every law present. Add only a byte
     # observer and calls to the public compressor to the existing entry.
-    src = (LIBRARY.parent / "distance_writer.hl").read_text()
+    src = (LIBRARY.parent / source).read_text()
     observer = DRIVER[DRIVER.index("fn outputBytes"):DRIVER.index("fn checkBlock")]
-    messages = [b"", b"abc", b"aaaa" * 5, b"bbbba", b"abbbbc" * 2,
-                bytes([143, 144, 255, 0]) * 2, bytes(range(12))]
-    for b in [0, 143, 144, 255]:
-        messages.extend(bytes([b]) * n for n in range(1, 10))
-    calls = "\n".join(f"    outputBytes(compact({octets(m)}));" for m in messages)
+    calls = "\n".join(f"    outputBytes({name}({octets(m)}));" for m in inputs)
     if src.count("fn main() {") != 1:
-        raise ValueError("missing distance writer entry")
+        raise ValueError(f"missing writer entry in {source}")
     driver = src.replace("fn main() {", observer + "\nfn main() {\n" + calls)
     with tempfile.TemporaryDirectory() as path:
         shutil.copytree(LIBRARY, Path(path) / "deflate")
+        for file in dependencies:
+            shutil.copyfile(LIBRARY.parent / file, Path(path) / file)
         (Path(path) / "main.hl").write_text(driver)
         subprocess.run([hale, "build", "--lean-derive", "main.hl", "--target", "wasm32",
                         "-o", "main.wasm"], cwd=path, check=True)
         for target, cmd in [("native", [hale, "run", "--lean-derive", "main.hl"]),
                             ("wasm", ["node", "main.mjs"])]:
             writes = subprocess.check_output(cmd, cwd=path, text=True).strip().split("-1")
-            if len(writes) != len(messages) + 1 or writes[-1].strip():
+            if len(writes) != len(inputs) + 1 or writes[-1].strip():
                 raise ValueError(f"{target} emitted an unexpected number of frames")
-            for text, message in zip(writes, messages):
-                frame = bytes(map(int, text.split()))
-                decoder = zlib.decompressobj()
-                if (decoder.decompress(frame) != message or not decoder.eof
-                        or decoder.unused_data or decoder.unconsumed_tail or frame[2] & 7 != 3):
-                    raise ValueError(f"{target} emitted an invalid run for {message!r}")
-                # Four equal octets require 8 or 9 literal bits, 7 length
-                # bits, 5 distance bits and 10 header/end bits. Four
-                # uncompressed literal codes cannot meet this bound.
-                if len(message) == 4 and len(frame) > 10:
-                    raise ValueError(f"{target} failed to compact {message!r}")
-            print(target, len(messages), "coalescing writer frames decoded by host zlib")
+            yield target, [bytes(map(int, text.split())) for text in writes[:-1]]
+
+
+def check_writer(hale):
+    messages = [b"", b"abc", b"aaaa" * 5, b"bbbba", b"abbbbc" * 2,
+                bytes([143, 144, 255, 0]) * 2, bytes(range(12))]
+    for b in [0, 143, 144, 255]:
+        messages.extend(bytes([b]) * n for n in range(1, 10))
+    for target, frames in writer_frames(hale, "distance_writer.hl", "compact", messages):
+        for frame, message in zip(frames, messages):
+            decoder = zlib.decompressobj()
+            if (decoder.decompress(frame) != message or not decoder.eof
+                    or decoder.unused_data or decoder.unconsumed_tail or frame[2] & 7 != 3):
+                raise ValueError(f"{target} emitted an invalid run for {message!r}")
+            # Four equal octets require 8 or 9 literal bits, 7 length
+            # bits, 5 distance bits and 10 header/end bits. Four
+            # uncompressed literal codes cannot meet this bound.
+            if len(message) == 4 and len(frame) > 10:
+                raise ValueError(f"{target} failed to compact {message!r}")
+        print(target, len(messages), "coalescing writer frames decoded by host zlib")
+
+
+def check_interleaved(hale):
+    # The first byte comes from a stored block. A fixed block must be
+    # able to copy it three times, including two reads of its own output.
+    inputs = [[], [-1], [256], [321, 66], [0, 143, 144, 255], list(range(12))]
+    inputs.extend([b] * n for b in [0, 255] for n in range(1, 6))
+    for target, frames in writer_frames(hale, "interleaved_runs.hl", "send", inputs):
+        for frame, xs in zip(frames, inputs):
+            expected = bytes(x & 255 for x in xs for _ in range(4))
+            decoder = zlib.decompressobj()
+            if (decoder.decompress(frame) != expected or not decoder.eof
+                    or decoder.unused_data or decoder.unconsumed_tail):
+                raise ValueError(f"{target} emitted an invalid cross-block frame for {xs!r}")
+        print(target, len(inputs), "cross-block frames decoded by host zlib")
+
+
+    # A mixed payload can switch between literals and copies in either
+    # order. Decode the original low bytes regardless of the grouping.
+    inputs = [[], [321] * 4, [1] + [321] * 4 + [-1], list(range(8))]
+    inputs.extend([65] * n + [66] * (10 - n) for n in range(11))
+    for target, frames in writer_frames(hale, "grouped_blocks.hl", "send", inputs,
+                                        dependencies=("distance_writer.hl",)):
+        for frame, xs in zip(frames, inputs):
+            decoder = zlib.decompressobj()
+            if (decoder.decompress(frame) != bytes(x & 255 for x in xs) or not decoder.eof
+                    or decoder.unused_data or decoder.unconsumed_tail):
+                raise ValueError(f"{target} emitted an invalid grouped frame for {xs!r}")
+        print(target, len(inputs), "grouped frames decoded by host zlib")
 
 
 def check_overlap_and_single_pass(hale):
@@ -373,6 +408,7 @@ def main():
     messages = [b"", b"hello", bytes(range(13))]
     messages += [bytes([0, 143, 144, 255]) + bytes([200]) * i for i in range(8)]
     check_writer(hale)
+    check_interleaved(hale)
     check_overlap_and_single_pass(hale)
     check(hale, vectors(), [*frames(), *mixed()], messages)
     # A fresh process bounds retained Wasm arena space for the long

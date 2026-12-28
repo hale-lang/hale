@@ -1,0 +1,65 @@
+import "./deflate" as wire {
+    Octets, Plan, Output, put, framedBlock, commands, wrap, limit, status, totalBytes,
+    restored, payload, checkedPrefix, restricted, clippedDelivery, delivery,
+    windowed, windowSpec, baseline, inflate, observed
+};
+import "./checksum" as sums { messageSpec, weightedTrailer };
+import "./stored_writer" as source { body, sent, framed };
+
+// The actual block reader receives the emitted bytes as both its input
+// and its allowance. Compare the complete command stream, including End.
+fn parsed(xs: Octets) -> Plan { return framedBlock(body(xs)); }
+
+// Both readers consume the original stored writer's exact frame.
+fn scalar(xs: Octets, n: Int) -> Output { return baseline(sent(xs), n); }
+fn streamed(xs: Octets, n: Int) -> Output { return inflate(sent(xs), n); }
+fn rewrapped(xs: Octets, n: Int) -> Output { return baseline(framed(xs), n); }
+
+// Hold the body fixed and supply any trailer. The reference uses the
+// original payload and a separate weighted sum, including on failure.
+fn plain(xs: Octets, w: Int, n: Int) -> Output { return baseline(wrap(body(xs), w), n); }
+fn bounded(xs: Octets, w: Int, n: Int) -> Output { return inflate(wrap(body(xs), w), n); }
+fn expected(xs: Octets, w: Int, n: Int) -> Output {
+    return limit(messageSpec(xs, w & 4294967295), n);
+}
+group arbitrary = { plain, bounded };
+group online = { bounded };
+group canonical = { rewrapped };
+group readers = { parsed };
+group outputs = { scalar, streamed };
+group fast = { streamed };
+group expanded = { restored };
+group clipped = { checkedPrefix };
+group limited = { clippedDelivery };
+group windows = { windowed };
+group zlib = { inflate };
+
+claims {
+    reference: require refines(all canonical, observed);
+    outcomes: require refines(all arbitrary, expected);
+    checkedFrame: require refines(all online, plain);
+    sequence: require refines(all readers, commands);
+    roundtrip: require refines(all outputs, observed);
+    same: require refines(all fast, scalar);
+    content: require refines(all expanded, payload);
+    checked: require refines(all clipped, restricted);
+    failures: require refines(all limited, delivery);
+    expansion: require refines(all windows, windowSpec);
+    frame: require refines(all zlib, baseline);
+}
+
+fn main() {
+    let end = Octets { };
+    let xs = put(-1, put(320, put(257, end)));
+    let w = weightedTrailer(xs);
+    std::test::assert(status(streamed(end, 0)) == 0, "empty final block");
+    std::test::assert(status(scalar(xs, 3)) == 0, "last byte fits");
+    std::test::assert(totalBytes(streamed(xs, 3)) == 320, "three blocks");
+    std::test::assert(status(streamed(xs, 2)) == 5, "full");
+    std::test::assert(totalBytes(streamed(xs, 2)) == 319, "two complete blocks");
+    std::test::assert(status(bounded(xs, w + 4294967296, 3)) == 0, "wire checksum");
+    std::test::assert(status(bounded(xs, w ^ 1, 3)) == 6, "late failure");
+    std::test::assert(totalBytes(bounded(xs, w ^ 1, 3)) == 320, "all bytes visible");
+    std::test::assert(status(bounded(xs, w ^ 1, 2)) == 5, "capacity first");
+    std::test::assert(totalBytes(bounded(xs, w ^ 1, 2)) == 319, "only prefix visible");
+}

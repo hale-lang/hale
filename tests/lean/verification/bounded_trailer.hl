@@ -1,0 +1,98 @@
+import "./deflate" as wire {
+    Octets,
+    Output,
+    ResultCode,
+    put,
+    status,
+    totalBytes,
+    wrap,
+    observed,
+    baseline
+};
+import "./overlap_codec" as runs { Runs, coalesceRuns };
+import "./packed_matches" as symbols { direct };
+import "./bounded_writer" as worker { byte, stream };
+import "./frame_readback" as publication { Transfer, publish, staged, allowed, fits, reload };
+import "./bounded_transfer" as reader { delivered };
+import "./bounded_codec" as fast { decode };
+import "./supplied_runs" as reference { expected, receive };
+import "./checksum" as sums { weightedTrailer };
+
+// The trailer may be wrong. A frame that does not fit is never decoded.
+fn write(xs: Runs, w: Int, room: Int) -> Output {
+    return if room == 0 { Output { node: ResultCode::Full } } else {
+        byte(120, if room - 1 == 0 { Output { node: ResultCode::Full } } else {
+            byte(1, stream(xs, w, room - 1 - 1))
+        })
+    };
+}
+fn snapshot(xs: Runs, w: Int, room: Int) -> Output {
+    return observed(wrap(direct(xs), w), room);
+}
+fn frame(xs: Octets, w: Int) -> Octets { return wrap(direct(coalesceRuns(xs)), w); }
+fn send(xs: Octets, w: Int, space: Int) -> Output { return write(coalesceRuns(xs), w, space); }
+fn encode(xs: Octets, w: Int, space: Int) -> Output { return observed(frame(xs, w), space); }
+fn store(xs: Octets, w: Int, space: Int) -> Transfer { return publish(send(xs, w, space)); }
+fn saved(xs: Octets, w: Int, space: Int) -> Transfer { return publish(encode(xs, w, space)); }
+fn copied(xs: Octets, w: Int, space: Int) -> Transfer { return staged(frame(xs, w), space); }
+fn permitted(xs: Octets, w: Int, space: Int) -> Transfer { return allowed(frame(xs, w), space); }
+fn read(xs: Octets, w: Int, n: Int) -> Output { return reload(frame(xs, w), n); }
+fn raw(xs: Octets, w: Int, n: Int) -> Output { return baseline(frame(xs, w), n); }
+fn deliver(xs: Octets, w: Int, space: Int, n: Int) -> Output {
+    return decode(store(xs, w, space), n);
+}
+fn scalar(xs: Octets, w: Int, space: Int, n: Int) -> Output {
+    return delivered(store(xs, w, space), n);
+}
+fn batch(xs: Octets, w: Int, space: Int, n: Int) -> Output {
+    return delivered(permitted(xs, w, space), n);
+}
+fn checked(xs: Octets, w: Int, space: Int, n: Int) -> Output {
+    return if fits(frame(xs, w), space) == 1 { read(xs, w, n) }
+    else { Output { node: ResultCode::Full } };
+}
+fn result(xs: Octets, w: Int, space: Int, n: Int) -> Output {
+    return if fits(frame(xs, w), space) == 1 { expected(xs, w, n) }
+    else { Output { node: ResultCode::Full } };
+}
+group writers = { write };
+group directCalls = { send };
+group stored = { store };
+group buffered = { saved };
+group stagedFrames = { copied };
+group requests = { deliver };
+group received = { scalar };
+group batches = { batch };
+group transmitted = { checked };
+group storedRead = { read };
+group scalarRead = { raw };
+claims {
+    outcome: require refines(all requests, result);
+    receivedResult: require refines(all received, result);
+    deliveredResult: require refines(all batches, result);
+    service: require refines(all requests, scalar);
+    stagedResult: require refines(all received, batch);
+    written: require refines(all batches, checked);
+    visible: require refines(all transmitted, result);
+    restored: require refines(all storedRead, expected);
+    lowBytes: require refines(all storedRead, raw);
+    scalarResult: require refines(all scalarRead, receive);
+    delivery: require refines(all stored, permitted);
+    entering: require refines(all stored, saved);
+    bytes: require refines(all buffered, permitted);
+    savedFrame: require refines(all buffered, copied);
+    packedFrame: require refines(all stagedFrames, permitted);
+    request: require refines(all directCalls, encode);
+    layout: require refines(all writers, snapshot);
+}
+fn main() {
+    let xs = put(65, put(66, put(65, put(66, put(65, put(66, Octets { }))))));
+    let w = weightedTrailer(xs);
+    std::test::assert(status(deliver(xs, w, 64, 6)) == 0, "correct trailer");
+    std::test::assert(status(deliver(xs, w ^ 1, 2, 6)) == 5, "no publication");
+    std::test::assert(totalBytes(deliver(xs, w ^ 1, 2, 6)) == 0, "nothing visible");
+    std::test::assert(status(deliver(xs, w ^ 1, 64, 5)) == 5, "no room");
+    std::test::assert(totalBytes(deliver(xs, w ^ 1, 64, 5)) == 327, "clipped prefix");
+    std::test::assert(status(deliver(xs, w ^ 1, 64, 6)) == 6, "late failure");
+    std::test::assert(totalBytes(deliver(xs, w ^ 1, 64, 6)) == 393, "all bytes visible");
+}

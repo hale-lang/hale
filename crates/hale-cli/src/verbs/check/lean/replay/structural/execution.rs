@@ -212,7 +212,7 @@ fn requests(out: &mut String, p: &Proof<'_>, functions: &[usize]) {
     }
 }
 
-pub(super) fn emit(out: &mut String, p: &Proof<'_>, ordinal: u32, ns: &str) {
+pub(super) fn emit(out: &mut String, p: &Proof<'_>, ordinal: u32, ns: &str) -> usize {
     let functions = structural_functions(p);
     writeln!(
         out,
@@ -274,7 +274,9 @@ pub(super) fn emit(out: &mut String, p: &Proof<'_>, ordinal: u32, ns: &str) {
     } else {
         ""
     };
-    writeln!(out, "{runs}end {ns}\n{guards}{scope}open {ns} HaleIR.Structural in\ntheorem c_{ordinal}_projection : {goals} := {proofs}").unwrap();
+    writeln!(out, "{runs}end {ns}").unwrap();
+    let end = out.len();
+    writeln!(out, "{guards}{scope}open {ns} HaleIR.Structural in\ntheorem c_{ordinal}_projection : {goals} := {proofs}").unwrap();
 
     if let Some(entry) = structural_command(p) {
         command::emit(out, entry, p, ordinal, ns);
@@ -309,6 +311,7 @@ theorem {theorem} {{H O : Type}}{decoders}
         )
         .unwrap();
     }
+    end
 }
 
 /// A checked strict call path. Each completed operand must supply the

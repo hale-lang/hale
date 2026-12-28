@@ -1,0 +1,108 @@
+import "./deflate" as wire {
+    Octets, Item, put, Plan, Action, Output, ResultCode, expand, framedBlock, wrap,
+    limit, normalized, adler, baseline, inflate, status, totalBytes, openFrame, contents,
+    checkedPrefix, restricted, clippedDelivery, delivery, windowed, windowSpec, stamped, original
+};
+
+// Each input word stands for four equal octets. A stored block puts
+// the first byte into the history. A nonfinal fixed block copies it
+// three times at distance one before the next stored block.
+type Blocks { tag: Block = Block::Empty; }
+type Block = enum { Empty, First(Int, Blocks), Continue(Int, Blocks), Finish };
+fn follow(xs: Octets) -> Blocks {
+    return match xs.node {
+        Item::End -> Blocks { tag: Block::Finish },
+        Item::More(x, t) -> Blocks { tag: Block::Continue(x, follow(t)) },
+    };
+}
+fn runs(xs: Octets) -> Blocks {
+    return match xs.node {
+        Item::End -> Blocks { tag: Block::Empty },
+        Item::More(x, t) -> Blocks { tag: Block::First(x, follow(t)) },
+    };
+}
+fn payload(xs: Octets) -> Octets {
+    return match xs.node {
+        Item::End -> Octets { node: Item::End },
+        Item::More(x, t) -> put(x, put(x, put(x, put(x, payload(t))))),
+    };
+}
+fn stored(x: Int, t: Octets) -> Octets {
+    return put(1, put(0, put(254, put(255, put(x & 255, t)))));
+}
+// 3 header bits, 7 bits for symbol 257, 5 for distance one, then
+// 7 for end of block. The next stored header starts at bit 22.
+fn afterCopy(last: Int, t: Octets) -> Octets {
+    return put(2, put(2, put(last << 6, put(0, t))));
+}
+fn encoded(s: Blocks) -> Octets {
+    return match s.tag {
+        Block::Empty -> put(1, put(0, put(0, put(255, put(255, Octets { node: Item::End }))))),
+        Block::First(x, t) -> put(0, stored(x, encoded(t))),
+        Block::Continue(x, t) -> afterCopy(0, stored(x, encoded(t))),
+        Block::Finish -> afterCopy(
+            1,
+            put(0, put(0, put(255, put(255, Octets { node: Item::End })))),
+        ),
+    };
+}
+fn copyThree(t: Plan) -> Plan {
+    return Plan { node: Action::Copy(1, Plan { node: Action::Copy(1,
+        Plan { node: Action::Copy(1, t) }) }) };
+}
+fn commands(s: Blocks) -> Plan {
+    return match s.tag {
+        Block::Empty -> Plan { node: Action::End },
+        Block::First(x, t) -> Plan { node: Action::Literal(x & 255, commands(t)) },
+        Block::Continue(x, t) -> copyThree(Plan { node: Action::Literal(x & 255, commands(t)) }),
+        Block::Finish -> copyThree(Plan { node: Action::End }),
+    };
+}
+fn read(s: Blocks) -> Plan { return framedBlock(encoded(s)); }
+fn after(xs: Octets, b: Int, h: Octets) -> Output {
+    return expand(commands(follow(xs)), put(b, h), 32768);
+}
+fn remaining(xs: Octets, b: Int, h: Octets) -> Output {
+    return normalized(put(b, put(b, put(b, payload(xs)))));
+}
+fn decoded(xs: Octets) -> Output {
+    return expand(commands(runs(xs)), Octets { node: Item::End }, 32768);
+}
+fn originalData(xs: Octets) -> Output { return normalized(payload(xs)); }
+fn send(xs: Octets) -> Octets { return wrap(encoded(runs(xs)), adler(payload(xs), 1, 0)); }
+fn scalar(xs: Octets, n: Int) -> Output { return baseline(send(xs), n); }
+fn fused(xs: Octets, n: Int) -> Output { return inflate(send(xs), n); }
+fn expected(xs: Octets, n: Int) -> Output { return limit(originalData(xs), n); }
+group readers = { scalar, fused };
+group streaming = { fused };
+group sequences = { read };
+group starts = { decoded };
+group tails = { after };
+group frames = { openFrame };
+group sums = { stamped };
+group clipped = { checkedPrefix };
+group limited = { clippedDelivery };
+group windows = { windowed };
+group zlib = { inflate };
+claims {
+    outcomes: require refines(all readers, expected);
+    agreement: require refines(all streaming, scalar);
+    sequence: require refines(all sequences, commands);
+    bytes: require refines(all starts, originalData);
+    pending: require refines(all tails, remaining);
+    envelope: require refines(all frames, contents);
+    checksum: require refines(all sums, original);
+    checkedFrame: require refines(all clipped, restricted);
+    failures: require refines(all limited, delivery);
+    expansion: require refines(all windows, windowSpec);
+    frame: require refines(all zlib, baseline);
+}
+fn main() {
+    let empty = Octets { };
+    let ys = put(321, put(66, empty));
+    std::test::assert(status(scalar(empty, 0)) == 0, "empty");
+    std::test::assert(status(scalar(ys, 8)) == 0, "complete");
+    std::test::assert(totalBytes(fused(ys, 8)) == 524, "two runs");
+    std::test::assert(status(fused(ys, 6)) == 5, "second copy clipped");
+    std::test::assert(totalBytes(fused(ys, 6)) == 392, "four plus two");
+}

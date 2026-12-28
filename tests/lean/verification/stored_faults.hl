@@ -1,0 +1,105 @@
+import "./deflate" as wire {
+    Octets, Item, Plan, Action, Output, ResultCode, put, framedBlock, expand,
+    inspect, wrap, limit, status, totalBytes, openFrame, contents, checkedPrefix, restricted,
+    clippedDelivery, delivery, windowed, windowSpec, baseline, inflate
+};
+
+// The sender can stop part way through the last block or send a
+// malformed ending after arbitrarily many valid payload bytes.
+type Message { part: Segment = Segment::Cut; }
+type Segment = enum { Cut, BadLength, IllegalType, Extra(Int), More(Int, Message) };
+
+fn body(xs: Message) -> Octets {
+    return match xs.part {
+        Segment::Cut -> put(1, put(0, Octets { node: Item::End })),
+        Segment::BadLength -> put(
+            1,
+            put(0, put(0, put(254, put(255, Octets { node: Item::End })))),
+        ),
+        Segment::IllegalType -> put(7, Octets { node: Item::End }),
+        Segment::Extra(x) -> put(
+            1,
+            put(0, put(0, put(255, put(255, put(x, Octets { node: Item::End }))))),
+        ),
+        Segment::More(x, t) -> put(0, put(1, put(0, put(254, put(255, put(x & 255, body(t))))))),
+    };
+}
+fn commands(xs: Message) -> Plan {
+    return match xs.part {
+        Segment::Cut -> Plan { node: Action::Short },
+        Segment::BadLength -> Plan { node: Action::Length },
+        Segment::IllegalType -> Plan { node: Action::Header },
+        Segment::Extra(x) -> Plan { node: Action::Trailing },
+        Segment::More(x, t) -> Plan { node: Action::Literal(x & 255, commands(t)) },
+    };
+}
+fn fault(xs: Message) -> Output {
+    return match xs.part {
+        Segment::Cut -> Output { node: ResultCode::Short },
+        Segment::BadLength -> Output { node: ResultCode::Length },
+        Segment::IllegalType -> Output { node: ResultCode::Header },
+        Segment::Extra(x) -> Output { node: ResultCode::Trailing },
+        Segment::More(x, t) -> Output { node: ResultCode::Byte(x & 255, fault(t)) },
+    };
+}
+// A slot is spent only on a delivered byte. No checksum word can
+// replace an earlier format error, even if all payload bytes fit.
+fn prefixSpec(xs: Message, n: Int) -> Output {
+    return match xs.part {
+        Segment::Cut -> Output { node: ResultCode::Short },
+        Segment::BadLength -> Output { node: ResultCode::Length },
+        Segment::IllegalType -> Output { node: ResultCode::Header },
+        Segment::Extra(x) -> Output { node: ResultCode::Trailing },
+        Segment::More(x, t) -> if n == 0 { Output { node: ResultCode::Full } }
+        else { Output { node: ResultCode::Byte(x & 255, prefixSpec(t, n - 1)) } },
+    };
+}
+fn truncated(xs: Message, n: Int) -> Output { return limit(fault(xs), n); }
+fn parsed(xs: Message) -> Plan { return framedBlock(body(xs)); }
+fn expanded(xs: Message, h: Octets, window: Int) -> Output {
+    return expand(commands(xs), h, window);
+}
+fn result(xs: Message, h: Octets, window: Int) -> Output { return fault(xs); }
+fn checked(xs: Message, w: Int, a: Int, b: Int) -> Output { return inspect(fault(xs), w, a, b); }
+fn earlier(xs: Message, w: Int, a: Int, b: Int) -> Output { return fault(xs); }
+fn plain(xs: Message, w: Int, n: Int) -> Output { return baseline(wrap(body(xs), w), n); }
+fn bounded(xs: Message, w: Int, n: Int) -> Output { return inflate(wrap(body(xs), w), n); }
+fn expected(xs: Message, w: Int, n: Int) -> Output { return prefixSpec(xs, n); }
+group readers = { plain, bounded };
+group limits = { truncated };
+group fast = { bounded };
+group sequences = { parsed };
+group expandedCalls = { expanded };
+group checksums = { checked };
+group frames = { openFrame };
+group clipped = { checkedPrefix };
+group limited = { clippedDelivery };
+group windows = { windowed };
+group zlib = { inflate };
+claims {
+    outcomes: require refines(all readers, expected);
+    agreement: require refines(all fast, plain);
+    sequence: require refines(all sequences, commands);
+    bytes: require refines(all expandedCalls, result);
+    priority: require refines(all checksums, earlier);
+    envelope: require refines(all frames, contents);
+    checkedFrame: require refines(all clipped, restricted);
+    failures: require refines(all limited, delivery);
+    expansion: require refines(all windows, windowSpec);
+    frame: require refines(all zlib, baseline);
+    bound: require refines(all limits, prefixSpec);
+}
+fn main() {
+    let cut = Message { part: Segment::Cut };
+    let invalid = Message { part: Segment::IllegalType };
+    let length = Message { part: Segment::BadLength };
+    let trailing = Message { part: Segment::Extra(256) };
+    let prefix = Message { part: Segment::More(321, Message { part: Segment::More(66, length) }) };
+    std::test::assert(status(bounded(cut, 0, 0)) == 1, "missing length");
+    std::test::assert(status(plain(invalid, 1, 0)) == 2, "reserved block type");
+    std::test::assert(status(bounded(trailing, 1, 0)) == 8, "whole extra byte");
+    std::test::assert(status(bounded(prefix, 0, 2)) == 9, "invalid complement before checksum");
+    std::test::assert(totalBytes(plain(prefix, 0, 2)) == 131, "prefix before bad block");
+    std::test::assert(status(plain(prefix, 0, 1)) == 5, "capacity first");
+    std::test::assert(totalBytes(bounded(prefix, 0, 1)) == 65, "one byte fit");
+}

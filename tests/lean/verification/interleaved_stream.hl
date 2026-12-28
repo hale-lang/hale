@@ -1,0 +1,23 @@
+import "./deflate" as wire { Octets, put, Output, baseline, status, totalBytes };
+import "./interleaved_runs" as writer { scalar, fused, expected, send };
+import "./unaligned_decoder" as decoder { unaligned };
+
+fn receive(xs: Octets, n: Int) -> Output { return unaligned(send(xs), n); }
+group readers = { unaligned };
+group calls = { receive };
+claims {
+    everyFrame: require refines(all readers, baseline);
+    output: require refines(all calls, expected);
+    online: require refines(all calls, fused);
+    batch: require refines(all calls, scalar);
+}
+
+fn main() {
+    let xs = put(-1, put(257, Octets { }));
+    std::test::assert(status(receive(xs, 3)) == 5, "first overlap clipped");
+    std::test::assert(totalBytes(receive(xs, 4)) == 1020, "end of first copy");
+    std::test::assert(status(receive(xs, 4)) == 5, "no room for next stored byte");
+    std::test::assert(totalBytes(receive(xs, 7)) == 1023, "second overlap clipped");
+    std::test::assert(status(receive(xs, 8)) == 0, "exact fit");
+    std::test::assert(totalBytes(receive(xs, 8)) == 1024, "all bytes");
+}

@@ -2261,7 +2261,7 @@ impl Lowered {
     }
 
     /// The `Claim` and `Cert` the package states.
-    fn lean(&self) -> (String, String) {
+    fn lean(&self, closure_cert: impl FnOnce(&[usize]) -> String) -> (String, String) {
         let cmp_text = |c: &CountCmpIr| match c {
             CountCmpIr::Eq => ".eq",
             CountCmpIr::Le => ".le",
@@ -2270,11 +2270,11 @@ impl Lowered {
         match self {
             Lowered::ForbidReaches { s, d, via, avoid, during, closure, .. } => (
                 format!(".forbidReaches {} {} ⟨{}, {}⟩ {} {}", s, d, via.0, via.1, lean_list(avoid), opt(*during)),
-                format!(".closure {}", lean_list(closure)),
+                closure_cert(closure),
             ),
             Lowered::ForbidReachesEffects { s, atoms, via, avoid, during, closure, .. } => (
                 format!(".forbidReachesEffects {} {} ⟨{}, {}⟩ {} {}", s, lean_list(atoms), via.0, via.1, lean_list(avoid), opt(*during)),
-                format!(".closure {}", lean_list(closure)),
+                closure_cert(closure),
             ),
             Lowered::OnlyEdges { s, d, grants, .. } => {
                 let mut ts: Vec<Option<usize>> = grants.iter().map(|(_, t)| *t).collect();
@@ -2290,7 +2290,16 @@ impl Lowered {
             Lowered::NoSilentLossGroup { g, .. } => (format!(".noSilentLossGroup {}", g), ".none".to_string()),
             Lowered::RequireSealed { g, .. } => (format!(".requireSealed {}", g), ".none".to_string()),
             Lowered::RequireListens { g, class, .. } => (format!(".requireListens {} .{}", g, class.as_str()), ".none".to_string()),
-            Lowered::ForbidBuilds { g, ty, fields, closure, .. } => (format!(".forbidBuilds {} {} {}", g, ty, lean_list(fields)), format!(".closure {}", lean_list(closure))),
+            Lowered::ForbidBuilds {
+                g,
+                ty,
+                fields,
+                closure,
+                ..
+            } => (
+                format!(".forbidBuilds {} {} {}", g, ty, lean_list(fields)),
+                closure_cert(closure),
+            ),
             Lowered::ForbidFlows { ty, field, g, mods, sum, left, up, down, .. } => {
                 let mods: Vec<String> = mods.iter().map(|m| lean_list(&m.iter().map(|x| lean_string(x)).collect::<Vec<_>>())).collect();
                 let sum: Vec<String> = sum.iter().map(|(f, i)| format!("({}, {})", f, i)).collect();
@@ -2311,7 +2320,15 @@ impl Lowered {
                 let rendered: Vec<String> = table.iter().map(|(v, w)| format!("({}, {})", v, w)).collect();
                 (format!(".bound {} {} {}", g, lean_list(atoms), limit), format!(".fold {}", lean_list(&rendered)))
             }
-            Lowered::Causes { root, allowed, closure, .. } => (format!(".causes {} {}", root, lean_list(allowed)), format!(".closure {}", lean_list(closure))),
+            Lowered::Causes {
+                root,
+                allowed,
+                closure,
+                ..
+            } => (
+                format!(".causes {} {}", root, lean_list(allowed)),
+                closure_cert(closure),
+            ),
             Lowered::Depends { l, declared, reached, .. } => (format!(".depends {} {}", l, lean_list(declared)), format!(".loci {}", lean_list(reached))),
         }
     }
@@ -3359,10 +3376,11 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut sampling = Vec::new();
     let mut sample_bounds = replay::sampling::capacity::Index::default();
     let mut theorems: Vec<Theorem> = Vec::new();
+    let mut cert_members = String::new();
     let mut not_emitted: Vec<NotEmitted> = Vec::new();
     let mut diagnostics = BTreeMap::new();
     let mut structural_definitions = String::new();
-    let phase_routes = replay::PhaseRoutes::default();
+    let mut modules = replay::equations::Modules::default();
     let mut has_structural_command = false;
     let mut has_offsets = false;
     let mut sequence_bounds = Vec::new();
@@ -3601,7 +3619,13 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                         }
                     }
                     has_interval |= evidence.iter().any(replay::uses_interval);
-                    let (statement, proof, extra) = replay::statement(&evidence, row.ordinal, &mut structural_definitions, routine_sites, &phase_routes);
+                    let (statement, proof, extra) = replay::statement(
+                        &evidence,
+                        row.ordinal,
+                        &mut structural_definitions,
+                        routine_sites,
+                        &mut modules,
+                    );
                     public_names.terms(row.ordinal, model, q, &evidence);
                     transfers.extend(extra);
                     theorems.push(Theorem { ordinal: row.ordinal, name: row.name.clone(),
@@ -3681,7 +3705,21 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     });
                     continue;
                 }
-                let (claim, mut cert) = lowered.lean();
+                let slice = std::mem::replace(lowered.slice_mut(), Slice::Whole);
+                let (claim, cert) = lowered.lean(|ids| {
+                    if matches!(slice, Slice::Expanded(_)) {
+                        // The last-step proof reads the edges and effect labels directly.
+                        return ".none".into();
+                    }
+                    // One closure may exceed Lean's list elaboration depth even
+                    // when the edge checks themselves are already split.
+                    if ids.len() <= CHUNK {
+                        return format!(".closure {}", lean_list(ids));
+                    }
+                    let name = format!("closureFns_{}", row.ordinal);
+                    let members = group_members(&mut cert_members, &name, "Fn", ids);
+                    format!(".closure ({members})")
+                });
                 match &lowered {
                     Lowered::Depends { l, declared, .. } => {
                         incoming.insert(row.ordinal, delivery::Incoming { locus: *l, declared: declared.clone() });
@@ -3709,11 +3747,6 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     }
                     _ => None,
                 };
-                let slice = std::mem::replace(lowered.slice_mut(), Slice::Whole);
-                if matches!(slice, Slice::Expanded(_)) {
-                    // The last-step proof reads the edges and effect labels directly.
-                    cert = ".none".into();
-                }
                 theorems.push(Theorem {
                     ordinal: row.ordinal,
                     name: row.name.clone(),
@@ -3736,13 +3769,14 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     files.insert(
         "lakefile.toml".to_string(),
         format!(
-            "# Generated by `hale verify --lean`; regenerated every build. Do not edit:\n# `hale verify --lean-check` refuses a directory that differs from a fresh\n# emission, and `--check-lean` refuses files whose digests MANIFEST.json\n# does not state.\nname = \"hale_program\"\nversion = \"0.1.0\"\ndefaultTargets = [\"Hale\"]\n\n[[lean_lib]]\nname = \"HaleCore\"\n\n[[lean_lib]]\nname = \"Hale\"\nroots = [{}{}]\n",
+            "# Generated by `hale verify --lean`; regenerated every build. Do not edit:\n# `hale verify --lean-check` refuses a directory that differs from a fresh\n# emission, and `--check-lean` refuses files whose digests MANIFEST.json\n# does not state.\nname = \"hale_program\"\nversion = \"0.1.0\"\ndefaultTargets = [\"Hale\"]\n\n[[lean_lib]]\nname = \"HaleCore\"\n\n[[lean_lib]]\nname = \"Hale\"\nroots = [{}{}{}]\n",
             if with_derivation {
                 "\"Model\", \"Claims\", \"Certs\", \"Proofs\", \"Lower\", \"Derivation\", \"Main\""
             } else {
                 "\"Model\", \"Claims\", \"Certs\", \"Proofs\", \"Main\""
             },
-            if opts.artifact.is_some() { ", \"Artifact\"" } else { "" }
+            if opts.artifact.is_some() { ", \"Artifact\"" } else { "" },
+            modules.roots()
         ),
     );
     // Model.lean: the projection's rows, in the model's canonical order.
@@ -4106,7 +4140,8 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
             let (n, src, av, d) = (t.ordinal, ro.s, lean_list(&ro.avoid), opt(ro.during));
             let via = format!("⟨{}, {}⟩", ro.via.0, ro.via.1);
             let check = match &t.slice {
-                Slice::Edges(edges, _) if edges.len() > CHUNK && !absent(t) =>
+                Slice::Edges(edges, _)
+                    if slice_replay::split(edges.len(), p.edges.len()) && !absent(t) =>
                     slice_replay::emit(&mut dv, &mut slice_loaded, n, ro, edges.len(), p.edges.len()),
                 _ => "(by decide +kernel)".to_string(),
             };
@@ -4148,6 +4183,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     // Claims.lean, Certs.lean, Proofs.lean: one definition per certified row.
     let mut c = String::from("-- Generated by `hale verify --lean`: the certified law rows as claims, in law\n-- ordinal order. A row the judgment did not certify, or the projection does\n-- not carry, is named in MANIFEST.json and has no claim here.\nimport HaleCore\nopen HaleCore\n\n");
     let mut k = String::from("-- Generated by `hale verify --lean`: the compiler's certificate for each claim.\nimport HaleCore\nopen HaleCore\n\n");
+    k.push_str(&cert_members);
     let mut pr = String::from("-- Generated by `hale verify --lean`: each claim, proved from its certificate by\n-- HaleCore.check_sound; the kernel evaluates `check` on the stated rows.\nimport HaleCore\nimport Model\nimport Claims\nimport Certs\n");
     let has_terms = theorems.iter().any(|t| matches!(t.proof, Proof::Terms { .. }));
     let adapters = !model.analyses.proof_bodies.adapters.is_empty();
@@ -4221,6 +4257,25 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         pr.push_str(include_str!("../../../../../lean/Verification/Refinement.lean"));
         pr.push('\n');
     }
+    let libraries = |pr: &mut String| {
+        pr.push_str(include_str!(
+            "../../../../../lean/Verification/Structural.lean"
+        ));
+        if has_offsets {
+            pr.push_str(include_str!(
+                "../../../../../lean/Verification/Offsets.lean"
+            ));
+        }
+        if has_structural_command {
+            pr.push_str(include_str!(
+                "../../../../../lean/Verification/StructuralCommand.lean"
+            ));
+        }
+    };
+    if modules.split() {
+        libraries(&mut pr);
+        modules.emit(&mut files, &mut pr, &mut structural_definitions);
+    }
     // A negative witness can be replayed even when no positive law
     // was admitted. Keep the failed ordinal out of the theorem list.
     for (_, witness) in &restarts {
@@ -4246,14 +4301,8 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     if (stream_size || !sequence_bounds.is_empty() || opts.artifact.is_some()) && !replay::buffer::uses_memory(model) {
         pr.push_str(include_str!("../../../../../lean/Verification/Spans.lean"));
     }
-    if !structural_definitions.is_empty() {
-        pr.push_str(include_str!("../../../../../lean/Verification/Structural.lean"));
-        if has_offsets {
-            pr.push_str(include_str!("../../../../../lean/Verification/Offsets.lean"));
-        }
-        if has_structural_command {
-            pr.push_str(include_str!("../../../../../lean/Verification/StructuralCommand.lean"));
-        }
+    if !modules.split() && !structural_definitions.is_empty() {
+        libraries(&mut pr);
     }
     if positions {
         pr.push_str(include_str!("../../../../../lean/Verification/Position.lean"));
@@ -4462,7 +4511,11 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                 &buffer_pipelines,
             )?;
         for part in replay::buffer::TRACE.into_iter().chain([BIT_ROUTES]) {
-            if files["Proofs.lean"].contains(part) {
+            if files["Proofs.lean"].contains(part)
+                || files
+                    .get("HaleEquations0.lean")
+                    .is_some_and(|s| s.contains(part))
+            {
                 module = module.replace(part, "");
             }
         }
@@ -4587,7 +4640,8 @@ pub(crate) fn write(em: &Emission, dir: &Path) -> Result<(), String> {
         // Only a module this emitter writes optionally, at the package's
         // root, is ever removed: a manifest naming anything else names
         // nothing the emitter owns, whatever digest it states.
-        if !OPTIONAL_MODULES.contains(&path.as_str()) || em.files.contains_key(&path) {
+        let optional = OPTIONAL_MODULES.contains(&path.as_str()) || replay::equations::part(&path);
+        if !optional || em.files.contains_key(&path) {
             continue;
         }
         let full = dir.join(&path);

@@ -1,0 +1,39 @@
+import "./deflate" as wire {
+    Octets, Output, ResultCode, put, wrap, status, totalBytes
+};
+import "./bounded_codec" as decoder { decode };
+import "./bounded_transfer" as scalar { delivered };
+import "./frame_readback" as frame { staged, fits };
+import "./sliding_window" as reference { frameSpec };
+
+// The sender is outside the application. Even a malformed frame must
+// fit in the input buffer before the reader can observe it.
+fn read(xs: Octets, space: Int, room: Int) -> Output {
+    return decode(staged(xs, space), room);
+}
+fn plain(xs: Octets, space: Int, room: Int) -> Output {
+    return delivered(staged(xs, space), room);
+}
+fn expected(xs: Octets, space: Int, room: Int) -> Output {
+    return if fits(xs, space) == 1 { frameSpec(xs, room) }
+    else { Output { node: ResultCode::Full } };
+}
+group streaming = { read };
+group scalarCalls = { plain };
+claims {
+    input: require refines(all streaming, expected);
+    scalarInput: require refines(all scalarCalls, expected);
+    sameResult: require refines(all streaming, plain);
+}
+fn main() {
+    let end = Octets { };
+    let invalid = put(392, end);
+    std::test::assert(status(read(end, 0, 0)) == 1, "published empty frame");
+    std::test::assert(status(read(invalid, 0, 0)) == 5, "no header inspection");
+    std::test::assert(status(read(invalid, 1, 0)) == 2, "invalid header");
+    let damaged = wrap(put(115, put(4, put(0, end))), 0);
+    std::test::assert(totalBytes(read(damaged, 8, 1)) == 0, "unpublished");
+    std::test::assert(status(read(damaged, 9, 0)) == 5, "clipped first");
+    std::test::assert(totalBytes(read(damaged, 9, 1)) == 65, "decoded prefix");
+    std::test::assert(status(read(damaged, 9, 1)) == 6, "bad trailer");
+}

@@ -460,28 +460,22 @@ impl Reader<'_, '_> {
             Expr::Call {
                 id, callee, args, ..
             } => {
-                let Expr::Ident(c) = callee.as_ref() else {
-                    return Err(Unsupported("needs a direct free function"));
+                let name = match callee.as_ref() {
+                    Expr::Ident(c) if !scope.contains_key(&c.name) => c.name.as_str(),
+                    Expr::Path(path) if path.segments.len() > 1 => {
+                        self.sites.imported_function(path).map_err(Unsupported)?
+                    }
+                    _ => return Err(Unsupported("needs a direct free function")),
                 };
                 let i = *self
                     .ir
                     .symbols
-                    .get(&c.name)
+                    .get(name)
                     .ok_or(Unsupported("missing structural signature"))?;
                 let f = &self.ir.functions[i];
-                if id.is_none()
-                    || f.result != ty
-                    || scope.contains_key(&c.name)
-                    || !self
-                        .typed
-                        .omitted_args()
-                        .calls_at(id.0, &[])
-                        .is_some_and(|rs| {
-                            rs.len() == 1
-                                && rs.iter().all(|r| {
-                                    r.from.is_none() && r.callee == Some(self.decls[i].id.0)
-                                })
-                        })
+                if f.result != ty
+                    || crate::proof::execute::check_target(*id, self.decls[i].id, self.typed)
+                        .is_err()
                 {
                     return Err(Unsupported("unresolved structural call"));
                 }

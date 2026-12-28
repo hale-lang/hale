@@ -1,0 +1,54 @@
+// A logger submits single measurements or three successive channels.
+// Each sample has a tag and a value, and costs one iteration to read.
+type Samples { item: Reading = Reading::End; }
+type Reading = enum { End, One(Int, Samples), Three(Int, Int, Int, Samples) };
+type Trace { step: Event = Event::Empty; }
+type Event = enum { Push(Trace, Int), Empty };
+
+fn push(t: Trace, v: Int) -> Trace { return Trace { step: Event::Push(t, v) }; }
+fn sample(v: Int, t: Trace) -> Trace { return push(push(t, v), 1); }
+fn record(xs: Samples) -> Trace {
+    return match xs.item {
+        Reading::End -> push(Trace { step: Event::Empty }, 0),
+        Reading::One(a, t) -> sample(a, record(t)),
+        Reading::Three(a, b, c, t) -> sample(a, sample(b, sample(c, record(t)))),
+    };
+}
+fn rest(xs: Trace) -> Trace {
+    return match xs.step {
+        Event::Push(t, v) -> t,
+        Event::Empty -> Trace { step: Event::Empty },
+    };
+}
+fn value(xs: Trace) -> Int {
+    return match xs.step {
+        Event::Push(t, v) -> v,
+        Event::Empty -> 0,
+    };
+}
+fn read(fuel: Trace, xs: Trace) -> Trace {
+    return match fuel.step {
+        Event::Empty -> Trace { step: Event::Empty },
+        Event::Push(remaining, ignored) -> if value(xs) == 0 { Trace { step: Event::Empty } }
+        else { push(read(remaining, rest(rest(xs))), value(rest(xs)) + 1) },
+    };
+}
+fn receive(xs: Samples) -> Trace { return read(record(xs), record(xs)); }
+fn corrected(xs: Samples) -> Trace {
+    return match xs.item {
+        Reading::End -> Trace { step: Event::Empty },
+        Reading::One(a, t) -> push(corrected(t), a + 1),
+        Reading::Three(a, b, c, t) -> push(push(push(corrected(t), c + 1), b + 1), a + 1),
+    };
+}
+group streams = { receive };
+claims { exact: require refines(all streams, corrected); }
+fn main() {
+    let tail = Samples { item: Reading::One(4, Samples { }) };
+    let xs = Samples { item: Reading::Three(8, -1, 11, tail) };
+    let ys = receive(xs);
+    std::test::assert(value(ys) == 9, "first");
+    std::test::assert(value(rest(ys)) == 0, "second");
+    std::test::assert(value(rest(rest(ys))) == 12, "third");
+    std::test::assert(value(rest(rest(rest(ys)))) == 5, "following group");
+}

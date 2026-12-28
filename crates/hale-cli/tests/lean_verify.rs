@@ -2280,9 +2280,13 @@ fn main() {{ App {{ }}; scan(); }}
     let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg", "--lean-derive"], &dir);
     assert_eq!(code, 0, "{out}\n{err}");
     let pkg = dir.join("pkg");
+    let lists = std::fs::read_to_string(pkg.join("Certs.lean")).unwrap();
     let certs = std::fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
     let rows = manifest(&pkg);
     for n in [0, 1] {
+        assert!(lists.contains(&format!(
+            "def cert_{n} : Cert := .closure (closureFns_{n}_0 ++ closureFns_{n}_1)"
+        )));
         let line = rows["theorems"][n]["line"].as_u64().unwrap() as usize;
         let theorem = certs.lines().nth(line - 1).unwrap();
         assert!(theorem.starts_with(&format!("theorem c_{n} :")));
@@ -2314,6 +2318,24 @@ fn main() {{ App {{ }}; scan(); }}
     if let Some(lake) = lake() {
         let (code, out, err) = run(&["verify", "main.hl", "--check-lean", "pkg"], &dir);
         assert_eq!(code, 0, "{out}\n{err}");
+        // Keep the complete slice and remove only the last certificate chunk.
+        // Ask the kernel directly, independently of the manifest digests.
+        let truncated = "import Proofs\nopen HaleCore\n\
+            example : check claim_0 model_0 (.closure closureFns_0_0) = false := by decide +kernel\n\
+            example : check claim_1 model_1 (.closure closureFns_1_0) = false := by decide +kernel\n";
+        std::fs::write(pkg.join("Truncated.lean"), truncated).unwrap();
+        let result = Command::new(&lake)
+            .current_dir(&pkg)
+            .args(["env", "lean", "Truncated.lean"])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+
         // Move the final destination out of the closure and into the roots.
         // This still satisfies the slice membership test. The edge from scan
         // requires the destination in the certificate itself.
@@ -2361,5 +2383,105 @@ fn main() {{ App {{ }}; scan(); }}
     let (code, out, err) = run(&["verify", "main.hl", "--lean", "changed", "--lean-derive"], &dir);
     assert_eq!(code, 1, "{out}\n{err}");
     assert!(manifest(&dir.join("changed"))["theorems"].as_array().unwrap().is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// The last 65 calls belong to the selected caller. Each membership
+// lookup can still visit all 1,026 edges, including the unrelated calls.
+#[test]
+fn short_slices_check_the_last_membership_in_a_large_table() {
+    let dir = scratch("long_membership");
+    let mut leaves = String::new();
+    let mut inside = String::new();
+    let mut outside = String::new();
+    for i in 0..1024 {
+        leaves.push_str(&format!("fn leaf_{i:04}() {{}}\n"));
+        let calls = if i < 959 { &mut outside } else { &mut inside };
+        calls.push_str(&format!("    leaf_{i:04}();\n"));
+    }
+    let src = format!(
+        r#"effect write;
+@effects(is: {{ write }})
+fn commit() {{}}
+{leaves}fn unrelated() {{
+{outside}}}
+fn visit() {{
+{inside}}}
+group tasks = {{ visit }};
+group sinks = {{ commit }};
+main locus App {{
+    claims {{
+        no_commit: forbid reaches(tasks, sinks);
+        no_writes: forbid reaches(tasks, effects(write));
+    }}
+}}
+fn main() {{ App {{ }}; unrelated(); visit(); }}
+"#
+    );
+    let source = dir.join("main.hl");
+    std::fs::write(&source, &src).unwrap();
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out}\n{err}");
+    let pkg = dir.join("pkg");
+    let proof = std::fs::read_to_string(pkg.join("Derivation.lean")).unwrap();
+    let certs = std::fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
+    for n in [0, 1] {
+        assert!(!certs.contains(&format!("namespace Closure_{n}\n")));
+        assert!(proof.contains(&format!("Slice_{n}.ok c_{n}")));
+        assert!(proof.contains(&format!("theorem c_{n}_runs ")));
+    }
+    assert_eq!(
+        proof
+            .matches("HaleSlice.split 63 sub_0_block_0 sub_0_block_1")
+            .count(),
+        2
+    );
+    assert_eq!(
+        proof
+            .matches("private theorem kept_4 : edgesAll_4.all")
+            .count(),
+        2
+    );
+    if let Some(lake) = lake() {
+        let (code, out, err) = run(&["verify", "main.hl", "--check-lean", "pkg"], &dir);
+        assert_eq!(code, 0, "{out}\n{err}");
+        // Change only the table searched for the last two slice edges.
+        // A checker that lost the tail would have no failing obligation.
+        let (prefix, _) = proof.split_once("private theorem sub_0 :").unwrap();
+        let forged = prefix.replace(
+            "(edges_0_0.drop 63).all (HaleSlice.subset full)",
+            "(edges_0_0.drop 63).all (HaleSlice.subset { full with edges := [] })",
+        );
+        assert_ne!(prefix, forged);
+        std::fs::write(pkg.join("Last.lean"), format!("{forged}end Slice_0\n")).unwrap();
+        let result = Command::new(lake)
+            .current_dir(&pkg)
+            .args(["env", "lean", "Last.lean"])
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            !result.status.success()
+                && errors.contains("List.drop 63 edges_0_0")
+                && errors.contains("HaleSlice.subset")
+                && errors.contains("is false"),
+            "{errors}"
+        );
+    }
+    let changed = src.replace("fn leaf_1023() {}", "fn leaf_1023() { commit(); }");
+    std::fs::write(source, changed).unwrap();
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean", "changed", "--lean-derive"],
+        &dir,
+    );
+    assert_eq!(code, 1, "{out}\n{err}");
+    let manifest = manifest(&dir.join("changed"));
+    assert!(manifest["theorems"].as_array().unwrap().is_empty());
+    let rejected = manifest["not_emitted"].as_array().unwrap();
+    assert_eq!(rejected.len(), 2);
+    assert!(rejected.iter().all(|r| r["verdict"] == "violated"));
     std::fs::remove_dir_all(dir).unwrap();
 }
