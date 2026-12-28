@@ -3648,11 +3648,29 @@ with the first and second expansion results in order. Both expansions
 take the same prepared pointer. Ingestion reconstructs the application
 chain from the caller's own projection, down to the input and constants.
 
-This observation ends at the parser request. It does not prove that
-the preparation replies represent the source values, that the parser
-returns the specified plan or that later calls forward the room and
-result. Those obligations stay open. If the caller was specialized
-away, the record has no `parser_call` field.
+The `parser_call` observation ends at the request. If the caller was
+specialized away, the record has no `parser_call` field.
+
+An optional `continuation` checks the remaining linked caller on an
+arbitrary typed parser reply. It follows that reply into the result
+copier, including the distinct copier for a nested expansion, and
+checks the copied pointer, original room and fresh empty history at
+the stream call. Header tags select literal or projected word arguments
+for the stream and optional inspection. Delivery uses the same header
+and the latest result. The caller must return the last copy after
+releasing its scratch arenas. The proof assumes the validated private
+ABI, live immutable input, successful fresh allocation, noninterfering
+arena operations and sufficient stack and memory.
+
+The conditional frame theorem composes that continuation with the
+paired expansion. It accepts the direct input or a checked preparation
+return and field selection. Its `parser_correspondence` premise requires
+the named parser on the two ordered expansion images to return the
+source consumer's complete image. Under that premise the linked result
+is the reference image at the caller's input and room, including the
+exact terminal and any prefix retained on failure. Ingestion checks
+the linked site, copy and stage dependencies and reconstructs the
+premise and result from the source application.
 
 When the outer delivery worker survives linking, `delivery_worker`
 names its checked body. The worker takes the parent arena, a header
@@ -3663,12 +3681,12 @@ retained prefix on failure passes through the same deep copy as a
 successful result. Ingestion checks the header image, the two operands
 in the caller and the output copier from the same linked module.
 
-The `open` list records the remaining input mapping, outer invocation,
-parser and destination stores. It also includes delivery when that
-worker is unavailable. The bit expansion alone cannot establish that
-the linked parser consumes both tapes. Even a checked delivery worker
-leaves its invocation with the right operands to be proved separately.
-A frame cannot fill a claim binding.
+The `open` list tracks outstanding obligations. A checked continuation
+removes `outer_caller`. Parser correspondence remains open without
+separate evidence. Delivery stays open when its worker is unavailable.
+Mapping external input to a well-formed image and writing physical
+output bytes require separate proofs. A frame cannot fill a claim
+binding.
 
 In `plan_ranges.hl`, `expand` requires byte-valued `Literal` fields and
 passes unrestricted `Copy` distances to the window and lookup checks.

@@ -92,13 +92,11 @@ fn initialized_worker_checks_its_returned_header() {
         .as_str()
         .unwrap()
         .ends_with(".Initial.onEnd"));
+    // A terminal-only preparation leaves the recursive reply open.
+    assert!(f.get("continuation").is_none());
     assert_eq!(
         f["open"],
-        serde_json::json!(["input_mapping", "parser", "output_stores"])
-    );
-    assert_eq!(
-        f["continuation"]["requires"],
-        serde_json::json!(["parser_correspondence"])
+        serde_json::json!(["input_mapping", "outer_caller", "parser", "output_stores"])
     );
     audit_results(&dir, "app.wasm", &m, "checked", None);
     let f = &mut m["artifact"]["byte_transfers"][0]["source_calls"][0]["prepared"]["frames"][0];
