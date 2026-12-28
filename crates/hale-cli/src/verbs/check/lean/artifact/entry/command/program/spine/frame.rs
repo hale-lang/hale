@@ -77,6 +77,7 @@ pub(super) fn emit(
                     out.push_str(invocation::LIBRARY);
                 }
                 if frame.get("initial_step").is_some() && !out.contains(preparation::LIBRARY) {
+                    out.push_str(preparation::PAYLOAD);
                     out.push_str(preparation::LIBRARY);
                 }
                 out.push_str(&proof);
@@ -242,7 +243,7 @@ theorem sameFamily{k} (x : D{k}) : {reader}.Family{k}.image (lift{k} x) = Family
     };
     let first = selector
         .as_ref()
-        .and_then(|_| preparation::emit(out, ir, bytes, &operands[0], &pair));
+        .and_then(|_| preparation::emit(out, ir, bytes, &operands[0], &pair, &root));
     let mut step = String::new();
     let mut start = String::new();
     if let Some(evidence) = &first {
@@ -250,6 +251,7 @@ theorem sameFamily{k} (x : D{k}) : {reader}.Family{k}.image (lift{k} x) = Family
             ("run", true),
             ("onEnd", evidence.terminal),
             ("checked", evidence.deferred.is_some()),
+            ("complete", evidence.complete),
         ] {
             if enabled {
                 write!(step, "(type_of% (Initial.{name} x0)) ∧\n    ").unwrap();
@@ -301,6 +303,9 @@ end {ns}"
                 json!({"theorem":format!("{ns}.Initial.checked"),"deferred":i});
             if linked {
                 frame["guarded_return"]["request"] = json!(format!("{ns}.Initial.send"));
+                if evidence.complete {
+                    frame["guarded_return"]["complete"] = json!(format!("{ns}.Initial.complete"));
+                }
             }
         }
         if evidence.terminal {

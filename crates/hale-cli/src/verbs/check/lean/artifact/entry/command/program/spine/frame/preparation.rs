@@ -2,9 +2,15 @@
 //! a masked input field to a recursive request on the actual tail.
 //! Never use the model equation as a linked recursive return.
 mod guarded;
+mod payload;
 use super::*;
 use hale_model::proof::{structural::Op, Compare};
 use Value::*;
+
+pub(super) const PAYLOAD: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../lean/Verification/StructuralPayload.lean"
+));
 
 pub(super) const LIBRARY: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -25,6 +31,7 @@ fn mask(v: &Value) -> bool {
 pub(super) struct Evidence {
     pub worker: usize,
     pub terminal: bool,
+    pub complete: bool,
     pub deferred: Option<(usize, bool)>,
 }
 
@@ -34,6 +41,7 @@ pub(super) fn emit(
     bytes: &[u8],
     header: &Value,
     pair: &Json,
+    root: &str,
 ) -> Option<Evidence> {
     let Apply(i, args) = header else { return None };
     let [Slot(0), p @ Lit(_), q @ Lit(_)] = args.as_slice() else {
@@ -66,6 +74,7 @@ pub(super) fn emit(
     };
     let mut guarded = None;
     let mut callee = String::new();
+    let mut fold = None;
     let mut endings = String::new();
     let mut cases = String::new();
     let mut transitions = String::new();
@@ -167,14 +176,6 @@ pub(super) fn emit(
                     )?;
                 }
                 let target = gate.target(ir, bytes, t, output, result);
-                if let Some(name) = target {
-                    writeln!(
-                        callee,
-                        "def callee : List Nat := {}",
-                        lean_list(name.as_bytes())
-                    )
-                    .unwrap();
-                }
                 guarded = Some((
                     (gate.deferred, target.is_some()),
                     gate.emit(
@@ -188,6 +189,26 @@ pub(super) fn emit(
                         target.is_some(),
                     ),
                 ));
+                if let Some(name) = target {
+                    fold = payload::emit(
+                        ir,
+                        *i,
+                        gate.deferred,
+                        *input,
+                        output,
+                        (t, tag, result),
+                        &a,
+                        &words,
+                        root,
+                        &plans,
+                    );
+                    writeln!(
+                        callee,
+                        "def callee : List Nat := {}",
+                        lean_list(name.as_bytes())
+                    )
+                    .unwrap();
+                }
             }
             writeln!(endings,"  | c{tag} x3 x4 =>
     by_cases h : {test}
@@ -258,10 +279,14 @@ theorem onEnd (x0 : D{input}) :
         writeln!(out, "{proof}").unwrap();
         id
     });
+    if let Some(proof) = &fold {
+        writeln!(out, "{proof}").unwrap();
+    }
     writeln!(out, "end Initial").unwrap();
     Some(Evidence {
         worker: *i,
         terminal: end.is_some(),
+        complete: fold.is_some(),
         deferred,
     })
 }

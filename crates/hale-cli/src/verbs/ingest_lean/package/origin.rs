@@ -102,6 +102,10 @@ impl<'a> Roots<'a> {
                                             if let Some(request) = g.get("request") {
                                                 expected["guarded_return"]["request"] =
                                                     request.clone();
+                                                if let Some(done) = g.get("complete") {
+                                                    expected["guarded_return"]["complete"] =
+                                                        done.clone();
+                                                }
                                             }
                                         }
                                     }
