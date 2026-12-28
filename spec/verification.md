@@ -3255,10 +3255,25 @@ the consumers. Discovery substitutes the producer inputs into the
 test and requires the same comparison and operands in the reference.
 Replay distributes the consumer over that conditional with Lean's
 `apply_ite`, holding every other argument fixed. Each result must
-agree by conversion or by at most two independently proved equations
-at the same arguments. Neither branch can assume a verdict for a
-declared claim. The search shares the existing expansion and replay
-limits. Unsupported shapes leave the dependent comparison open.
+agree by conversion or by independently proved equations. Discovery
+first tries one or two comparisons at the reference call's arguments.
+If a declared implementation forwards to another call, discovery can
+instantiate that body once. It compares the consumer result with the
+inner call, either directly or through a common result. Both inner
+equations use the exact substituted arguments. Only the last equation
+uses the outer arguments. Replay checks each equality, including any
+use of symmetry, inside the original conditional. Neither branch can
+assume a verdict for a declared claim. The search shares the existing
+selection, expansion, normalization and replay limits. Unsupported
+shapes leave the dependent comparison open.
+
+In `published_groups.hl`, publication depends on the encoded length
+of the chosen implementation. Both the fixed and dynamic writers
+include the supplied trailer. If the frame fits, the observable
+result consists of the decoded bytes and status at the original
+reader quota. If it does not fit, the result is `Full` with no
+bytes. This compares each path to its own fit test. It establishes
+no equality of frame lengths or guarantee about physical storage.
 
 A recursive word observation can also expose the effect of a builder
 on an arbitrary existing sequence. For a comparison of
@@ -9203,6 +9218,14 @@ normalizes a phase's whole plan to connect the two.
   with exactly those words (`f_member x = f_worker x w₀ …`, by `rfl`).
   A law over the input and forwarded words names its functions through
   their uncurried entries, as on Wasm32.
+* If the original law has a sequence bound on a forwarded word, the
+  binding's `capacity` names that theorem, as on Wasm32, and the linked
+  conclusion includes the same output's nonterminal count bounded by that
+  argument read as an unsigned word (`stored.hl`'s `stream`,
+  `framed_sums.hl`'s `frames`, and `literal_run.hl`'s `scan` on ARM64).
+  Ingestion requires the row to name the claim's own bound at the same
+  argument, and the root's proof to use it, and restates the root with the
+  bound. There is no credit for writes into caller-owned storage here.
 * A step may take a signed remainder by a constant, which the compiler
   writes on ARM64 as the high word of a signed product (SMULH), shifts
   and a multiply back. The reader names the high word as a reserved call
@@ -9448,6 +9471,26 @@ the copy and the resulting observation against every declared member.
 All words use the existing 64-bit semantics. The entry assumptions for
 live immutable values and successful allocation still apply. Selection
 and argument setup by a caller are separate obligations.
+
+A checked paired call may have a separate worker proof in
+`artifact.parser_results`. Each `parser_execution` root relates the
+two argument images, in order, to the image of the projected function's
+return. A worker can inspect both tags and head words. The Wasm reader
+keeps separate result slots for repeated calls, checks the actual child
+pointer on recursive descent and follows the returned reference through
+construction and copying. Every reached call needs its own execution
+derivation, including a call whose answer is ignored by the next worker.
+The existing immutable input, private symbol and arena assumptions apply.
+
+The `all` domain covers two independent finite input spines. In
+`empty_first_or_short_second` the first input is empty or the second
+has at most one cell. This includes the recursive path through a short
+block with arbitrary fuel and arbitrary head words. A nonempty expansion
+of a whole octet already exceeds the short tape bound. The result
+therefore gives no general parser guarantee for such packets. Ingestion
+checks the frame's parser, projected symbols, ordered targets, domain,
+images and result type. These worker roots leave the enclosing frame's
+open obligations and claim count unchanged.
 
 A structural worker with a proved call invariant can have a retained
 word helper even when its whole frame cannot yet be read. The optional

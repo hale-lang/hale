@@ -898,6 +898,7 @@ fn inventory_with_origins<'a>(
             }
         }
         for (key, root) in [
+            ("parser_results", "parser_execution"),
             ("word_helpers", "word_execution"),
             ("state_updates", "update_execution"),
         ] {

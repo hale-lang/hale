@@ -563,6 +563,7 @@ fn a_native_worker_that_inserts_a_bit_links_on_arm64() {
     let dir = linked_claim("literal_run.hl", "native-spine-literal-run", "initialized-recursive-image", 0, &[1, 2]);
     let b = &manifest(&dir)["artifact"]["bindings"][0];
     assert_eq!(b["symbol"], "scan");
+    assert_eq!(b["capacity"], "c_0_capacity");
     assert_eq!(b["initial_words"], serde_json::json!([0, 0]));
     assert_eq!(b["forwarded_words"], 1);
     // CMP X21,#23, the end of the six-bit codes, as #24; CMP X21,#191, the
@@ -595,6 +596,12 @@ fn an_unrelated_native_worker_that_inserts_bits_links_on_arm64() {
     let dir = linked_claim("pair_bits.hl", "native-spine-pair-bits", "initialized-recursive-image", 0, &[]);
     let b = &manifest(&dir)["artifact"]["bindings"][0];
     assert_eq!(b["symbol"], "pack");
+    // Its claim bounds nothing, so the binding carries no bound, and a row
+    // given one is refused.
+    assert!(b.get("capacity").is_none(), "{b}");
+    let mut altered = manifest(&dir);
+    altered["artifact"]["bindings"][0]["capacity"] = serde_json::json!("c_0_capacity");
+    audit_results(&dir, "app", &altered, "added_bound", Some("native recursive image evidence mismatch"));
     assert_eq!(b["initial_words"], serde_json::json!([0, 0]));
     // BFI X22,X24,#2,#62 as #61; CMP X21,#3, the last phase, as #2; and
     // the copier's tag.
@@ -629,6 +636,7 @@ fn a_native_stream_with_six_words_links_on_arm64() {
     assert_eq!(b["symbol"], "stream");
     assert_eq!(b["initial_words"], serde_json::json!([0, 0, 0, 1, 0]));
     assert_eq!(b["forwarded_words"], 1);
+    assert_eq!(b["capacity"], "c_2_capacity");
     if !ARM {
         // Tampering with the manifest's jump-table address is refused by
         // the audit.
@@ -660,26 +668,64 @@ fn stored_stream(tag: &str) -> PathBuf {
     dir
 }
 
-/// stored.hl's worker with its arithmetic changed: the reciprocal of the
-/// Adler remainder, the modulus multiplied back, and the dictionary bit.
+/// stored.hl's bounded reader carries its claim's sequence bound onto the
+/// linked image, as on Wasm32: the root states that the output's
+/// nonterminal count is at most `room`, from the claim's own `c_2_capacity`.
+/// The audit refuses a row naming another claim's bound or none, which the
+/// entry's evidence digest covers, and a package whose root drops the
+/// bound while the row names it: its proof no longer uses the bound.
+#[test]
+fn a_native_stream_carries_its_capacity_bound() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = stored_stream("native-spine-stored-capacity");
+    let m = manifest(&dir);
+    assert_eq!(m["artifact"]["bindings"][0]["capacity"], "c_2_capacity");
+    let lean = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert!(lean.contains("span (f19 x x1) ≤ x1.toNat := by\n  refine ⟨?_, c_2_capacity.2 x x1⟩"), "missing bound");
+    let mut other = m.clone();
+    other["artifact"]["bindings"][0]["capacity"] = serde_json::json!("c_3_capacity");
+    audit_results(&dir, "app", &other, "other_bound", Some("native recursive image evidence mismatch"));
+    let mut none = m.clone();
+    none["artifact"]["bindings"][0].as_object_mut().unwrap().remove("capacity");
+    audit_results(&dir, "app", &none, "no_bound", Some("native recursive image evidence mismatch"));
+    // A package whose root drops the bound, with the row still naming it:
+    // the audit restates the root with the bound and refuses.
+    let artifact = dir.join("pkg/Artifact.lean");
+    let weaker = lean.replace(
+        " ∧\n    span (f19 x x1) ≤ x1.toNat := by\n  refine ⟨?_, c_2_capacity.2 x x1⟩\n",
+        " := by\n",
+    );
+    assert_ne!(weaker, lean);
+    fs::write(&artifact, &weaker).unwrap();
+    let digest: String = openssl::sha::sha256(weaker.as_bytes()).iter().map(|x| format!("{x:02x}")).collect();
+    let mut m = manifest(&dir);
+    m["files"]["Artifact.lean"] = digest.into();
+    fs::write(dir.join("pkg/MANIFEST.json"), serde_json::to_vec(&m).unwrap()).unwrap();
+    let (code, out, err) = audit(&dir, "weaker_root", true);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(format!("{out}{err}").contains("missing native recursive capacity"), "{out} {err}");
+}
+
+/// stored.hl's worker with its remainder changed: the reciprocal of the
+/// Adler remainder and the modulus multiplied back.
 #[test]
 fn a_native_stream_with_six_words_refuses_changed_arithmetic() {
     if lake().is_none() {
         return;
     }
     let dir = stored_stream("native-spine-stored-arithmetic");
-    let patterns: [(&[(&[u8], &[u8])], &str); 3] = if ARM {
+    let patterns: [(&[(&[u8], &[u8])], &str); 2] = if ARM {
         // MOV X8,#0xe2e7, the low half of the reciprocal, as #0xe2e8; MOV
-        // W11,#65521, the modulus multiplied back, as #65520; TBNZ W28,#5,
-        // the dictionary bit, as #4.
+        // W11,#65521, the modulus multiplied back, as #65520.
         [
             (&[(&[0xe8, 0x5c, 0x9c, 0xd2], &[0x08, 0x5d, 0x9c, 0xd2])], "app_reciprocal"),
             (&[(&[0x2b, 0xfe, 0x9f, 0x52], &[0x0b, 0xfe, 0x9f, 0x52])], "app_modulus"),
-            (&[(&[0xdc, 0x06, 0x28, 0x37], &[0xdc, 0x06, 0x20, 0x37])], "app_bit"),
         ]
     } else {
         // MOVABS RSI,0x800780708697e2e7 as 0x800780708697e2e8; IMUL RAX,RDX,65521
-        // before SUB R12,RAX as 65520; TEST R15B,0x20 as 0x10.
+        // before SUB R12,RAX as 65520.
         [
             (
                 &[(
@@ -695,12 +741,29 @@ fn a_native_stream_with_six_words_refuses_changed_arithmetic() {
                 )],
                 "app_modulus",
             ),
-            (&[(&[0x41, 0xf6, 0xc7, 0x20], &[0x41, 0xf6, 0xc7, 0x10])], "app_bit"),
         ]
     };
     for (patterns, name) in patterns {
         refused(&dir, &mutated(&dir, "worker", patterns, name));
     }
+}
+
+/// stored.hl's worker with the header's dictionary bit tested at another
+/// bit, in its own build so that no test carries three refusals.
+#[test]
+fn a_native_stream_with_six_words_refuses_a_changed_bit_test() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = stored_stream("native-spine-stored-bit");
+    let bit: &[(&[u8], &[u8])] = if ARM {
+        // TBNZ W28,#5 as #4.
+        &[(&[0xdc, 0x06, 0x28, 0x37], &[0xdc, 0x06, 0x20, 0x37])]
+    } else {
+        // TEST R15B,0x20 as 0x10.
+        &[(&[0x41, 0xf6, 0xc7, 0x20], &[0x41, 0xf6, 0xc7, 0x10])]
+    };
+    refused(&dir, &mutated(&dir, "worker", bit, "app_bit"));
 }
 
 /// stored.hl with its frame, copier or dispatch changed: on x86-64 the
@@ -744,6 +807,7 @@ fn an_unrelated_native_stream_with_six_words_links_on_arm64() {
     let dir = linked_claim("framed_sums.hl", "native-spine-frames", "initialized-recursive-image", 0, &[]);
     let b = &manifest(&dir)["artifact"]["bindings"][0];
     assert_eq!(b["symbol"], "frames");
+    assert_eq!(b["capacity"], "c_0_capacity");
     assert_eq!(b["initial_words"], serde_json::json!([0, 0, 0, 1, 0]));
     if ARM {
         // MOV X8,#0xe2e7, the low half of the reciprocal, as #0xe2e8; TBNZ

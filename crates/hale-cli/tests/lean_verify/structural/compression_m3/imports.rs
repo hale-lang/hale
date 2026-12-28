@@ -184,3 +184,41 @@ fn the_trailer_comparison_reaches_both_streaming_implementations() {
     assert_eq!(m["not_emitted"][1]["name"], "directAgreement");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn publication_checks_the_encoded_size_and_passes_the_original_reader_quota() {
+    let dir = scratch("m3-published-groups");
+    let base = repo().join("tests/lean/verification");
+    copy_deflate(&dir);
+    supplied_writers(&dir);
+    for file in ["frame_readback.hl", "supplied_trailer.hl"] {
+        fs::copy(base.join(file), dir.join(file)).unwrap();
+    }
+    let src = fs::read_to_string(base.join("published_groups.hl")).unwrap();
+    let all = (0..53).collect::<Vec<_>>();
+    let m = project(&dir, &src, true, 53, &all);
+    let bounds = m["sequence_bounds"].as_array().unwrap();
+    for (ordinal, (name, arg)) in [
+        ("transferResult", 1),
+        ("fixedCapacity", 3),
+        ("dynamicCapacity", 3),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(m["theorems"][ordinal]["name"], name);
+        assert!(bounds
+            .iter()
+            .any(|b| b["ordinal"] == ordinal && b["argument"] == arg && b["word_fit"].is_object()));
+    }
+
+    // Even for identical payloads the two encoded lengths can differ.
+    // Changing just the fit test must preserve the other path and imports.
+    let guard = "fits(dictionary(xs, w), space)";
+    assert_eq!(src.matches(guard).count(), 1);
+    let changed = src.replace(guard, "fits(compact(xs, w), space)");
+    let keep = (0..53).filter(|&i| i != 2).collect::<Vec<_>>();
+    let m = project(&dir, &changed, true, 53, &keep);
+    assert_eq!(m["not_emitted"][0]["name"], "dynamicCapacity");
+    fs::remove_dir_all(dir).unwrap();
+}

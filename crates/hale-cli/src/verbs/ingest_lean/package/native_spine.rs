@@ -6,6 +6,7 @@
 #[path = "native_spine_x86.rs"]
 mod x86;
 use super::{native_window, ordinal, rows, theorem, BTreeMap, Decl, Value};
+use hale_types::proof::structural::Capacity;
 use crate::verbs::lean_evidence::{label, lean_list};
 use std::fmt::Write;
 
@@ -96,7 +97,8 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             let mut values = (1..=forwarded).map(|j| format!("x{j}")).collect::<Vec<_>>();
             values.splice(control..control, initial);
             let keys = 10 + usize::from(row.get("forwarded_words").is_some())
-                + usize::from(row.get("initial_offset").is_some());
+                + usize::from(row.get("initial_offset").is_some())
+                + usize::from(row.get("capacity").is_some());
             (worker, values, control, keys)
         } else {
             (i, Vec::new(), 0, 8)
@@ -148,6 +150,33 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         {
             return Err(format!("inconsistent recursive group for {claim}"));
         }
+        // The claim's sequence bound on a forwarded word, carried onto the
+        // linked image as on Wasm32: the row names the claim's own bound,
+        // and the root states it beside the image.
+        let mut limit = String::new();
+        let bound = m["sequence_bounds"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|b| b["ordinal"] == id);
+        if let Some(b) = bound.filter(|_| forwarded > 0) {
+            let slot = b["argument"]
+                .as_u64()
+                .filter(|n| (1..=forwarded as u64).contains(n))
+                .ok_or("invalid native recursive capacity argument")?;
+            let name = theorem(b, "theorem")?;
+            if row["capacity"] != name
+                || Capacity::theorem_at(id, slot).as_deref() != Some(name)
+                || b["interpretation"] != "unsigned"
+                || b["unit"] != "nonterminal_constructor"
+                || !uses.proof_uses.contains(name)
+            {
+                return Err(format!("missing native recursive capacity for {root}"));
+            }
+            limit = format!(" ∧ {source}.span ({source}.f{r} x{extra}) ≤ x{slot}.toNat");
+        } else if row.get("capacity").is_some() {
+            return Err(format!("unexpected native recursive capacity for {root}"));
+        }
         let copy = format!("HaleNative.Spine.Runs {ns}.entry .copy");
         let run = if initialized {
             format!("HaleNative.Spine.Processes {ns}.entry {}", lean_list(&values))
@@ -163,7 +192,7 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 example : {ns}.entry.forwarded = {control} := rfl
 example : ∀ x, {copy} ({ns}.Output.image x) ({ns}.Output.image x) := @{refinement}
 example : ∀ x{extra}, {run} ({ns}.Input.image x) ({ns}.Output.image ({source}.f{i} x{extra})) := @{exec}
-example : ∀ x{extra}, {run} ({ns}.Input.image x) ({ns}.Output.image ({source}.f{r} x{extra})) := @{root}"
+example : ∀ x{extra}, {run} ({ns}.Input.image x) ({ns}.Output.image ({source}.f{r} x{extra})){limit} := @{root}"
         )
         .unwrap();
         x86::check_entry(arm, entry, &ns, &mut tests)?;

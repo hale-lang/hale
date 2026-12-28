@@ -503,6 +503,22 @@ pub(in super::super::super) fn emit(
                 }
                 entry["forwarded"] = json!(m.control);
             }
+            // Carry the claim's proved unsigned sequence bound onto the same
+            // linked image, as on Wasm32: the output's nonterminal count is at
+            // most the bounding word. No byte-store claim follows.
+            let mut limit = String::new();
+            let mut establish = String::new();
+            if let Some(c) = proof
+                .capacity
+                .as_ref()
+                .filter(|c| matches!(plan, Plan::Machine(_)) && (1..=arguments).contains(&c.budget))
+            {
+                let capacity = c.theorem(n);
+                let suffix = ".2".repeat(proof.entries.len());
+                binding["capacity"] = json!(capacity);
+                limit = format!(" ∧\n    span (f{reference} x{args}) ≤ x{}.toNat", c.budget);
+                establish = format!("  refine ⟨?_, {capacity}{suffix} x{args}⟩\n");
+            }
             let lean_tables = if arm {
                 String::new()
             } else {
@@ -551,8 +567,8 @@ pub(in super::super::super) fn emit(
                 text,
                 "end {ns}\nopen HaleIR.Equations{n} {ns} in
 theorem {root} (x : D{k}){bind} :
-    {run} ({ns}.Input.image x) ({ns}.Output.image (f{reference} x{args})) := by
-  have same : f{i} x{args} = f{reference} x{args} := c_{n}.2.2{member}.1 {input} trivial
+    {run} ({ns}.Input.image x) ({ns}.Output.image (f{reference} x{args})){limit} := by
+{establish}  have same : f{i} x{args} = f{reference} x{args} := c_{n}.2.2{member}.1 {input} trivial
   rw [← same]
   exact {label}_map x{args}"
             )
