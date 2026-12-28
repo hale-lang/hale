@@ -9177,10 +9177,18 @@ normalizes a phase's whole plan to connect the two.
   must be by 65521 or 31. No word may be one that every recursive call
   passes on unchanged, either as the member's literal or with nothing
   else reading it: the compiler folds or erases such a word, as on
-  Wasm32 (`carries_register`). And its steps may hold no disjoint bit
-  insertion or shifted mask, whose proof text is written for the Wasm32
-  reader's forms. Any other worker keeps its claim model-only, and no
-  proof of it is written.
+  Wasm32 (`carries_register`). And its steps may hold no shifted mask,
+  whose proof text is written for the Wasm32 reader's form of a shift.
+  Any other worker keeps its claim model-only, and no proof of it is
+  written.
+* On ARM64 a step may insert low bits below a shifted word,
+  `(x & k) ^ (y << n)` with `k` below `2^n`, as `literal_run.hl`'s `scan`
+  and `pair_bits.hl`'s `pack` do. The transition proofs rewrite it as the
+  code leaves it, a shift (`joinLowShl`), where Wasm32's `joinLow` writes
+  a product by a power of two, and drop the mask a bit-field insert keeps
+  under the shift when it covers every bit the shift keeps (`shlMasked`).
+  On x86-64 the compiler writes the insertion as an addition, which these
+  proofs do not rewrite, and such a worker keeps its claim model-only.
 * An emitted worker whose transitions still do not match the linked
   code makes the package fail to build, and ingestion refuses it. A
   changed linked file is refused the same way.
@@ -9221,6 +9229,17 @@ parameters. The term holds for every value of the arguments.
   command fails its theorem, and the build reports which caller.
 * The assumptions are the hale arena ABI and arena services that succeed
   as contracted.
+* A member whose body is one call of a worker that an
+  `initialized-recursive-image` binding of the same claim proves, with the
+  binding's words, also has `worker` on its row. That is the theorem
+  `frame_n_i_worker`, decided: the linked member evaluates to exactly that
+  call, its target is the binding's `entry.worker`, and no other linked
+  address is that function. The words are the binding's own list: the
+  member's forwarded parameters, with `initial_words` spliced in at
+  `initial_offset`. The binding's `_map` theorem then covers the call the
+  linked member makes. Ingestion finds the binding again, rebuilds the
+  words, requires the row's body to be that call, and restates the theorem.
+  The row stays `reduced`.
 * Open, and not claimed: what the callees and the deep copies compute,
   that the routine at a callee's address is the source function the row
   maps it to, and the correspondence between the evaluated term and the

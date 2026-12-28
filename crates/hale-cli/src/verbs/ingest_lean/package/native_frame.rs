@@ -254,6 +254,106 @@ fn open_set(
     Ok(())
 }
 
+/// A caller that enters a worker proved by a native
+/// `initialized-recursive-image` binding: the binding is in the package
+/// for this member and worker, the call passes exactly the binding's
+/// words (rebuilt as its audit does), and the decided theorem says so of
+/// the linked caller and the binding's own entry address.
+fn worker(
+    out: &mut String,
+    m: &Value,
+    ds: &BTreeMap<String, Decl>,
+    row: &Value,
+    n: u64,
+    i: u64,
+    routine: &str,
+) -> Result<(), String> {
+    let w = &row["worker"];
+    let theorem = format!("frame_{n}_{i}_worker");
+    let wf = nat(w, "function")?;
+    let b = m["artifact"]["bindings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|b| {
+            b["observation"] == "initialized-recursive-image"
+                && b["ordinal"] == n
+                && b["structural_member"] == i
+                && b["structural_worker"] == wf
+        })
+        .ok_or_else(|| format!("native caller {theorem} enters no bound worker"))?;
+    let f = nat(b, "function")?;
+    let ns = format!("NativeMap{n}_{f}");
+    let entry = format!("{ns}.entry");
+    // The words: x1..x{forwarded} with the initial literals at the offset.
+    let forwarded = b
+        .get("forwarded_words")
+        .map_or(Ok(0), |x| x.as_u64().ok_or("invalid forwarded words"))?;
+    let control = b.get("initial_offset").map_or(Ok(forwarded), |x| {
+        x.as_u64().ok_or("invalid initial offset")
+    })?;
+    let mut words: Vec<Value> = (1..=forwarded)
+        .map(|j| serde_json::json!({"param": j}))
+        .collect();
+    let initial = b["initial_words"]
+        .as_array()
+        .ok_or("missing initial words")?;
+    if control as usize > words.len() {
+        return Err(format!("invalid initial offset for {theorem}"));
+    }
+    let lits: Vec<Value> = initial
+        .iter()
+        .map(|x| {
+            x.as_i64()
+                .map(|v| serde_json::json!({"word": v as u64}))
+                .ok_or("invalid initial word")
+        })
+        .collect::<Result<_, _>>()?;
+    words.splice(control as usize..control as usize, lits);
+    let mut expected = vec![serde_json::json!({"param": 0})];
+    expected.extend(words);
+    let body = field(row, "body")?;
+    if w["theorem"] != theorem
+        || w["entry"] != entry
+        || w["map"] != format!("{ns}.c_{n}_f{f}_map")
+        || *body != serde_json::json!({"app": [wf, expected]})
+    {
+        return Err(format!("native caller worker mismatch for {theorem}"));
+    }
+    let d = ds
+        .get(&theorem)
+        .filter(|d| d.module == "Artifact" && d.body_present == Some(true) && d.theorem())
+        .ok_or_else(|| format!("missing caller declaration `{theorem}`"))?;
+    if ![
+        "HaleNative.Frame.evaluate",
+        &format!("frame_{n}_linked"),
+        routine,
+        entry.as_str(),
+    ]
+    .iter()
+    .all(|x| d.type_uses.contains(*x))
+    {
+        return Err(format!("native caller worker mismatch for {theorem}"));
+    }
+    let arity = row["linked"]["routines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|r| r["function"] == wf)
+        .and_then(|r| r["arity"].as_u64())
+        .ok_or_else(|| format!("native caller {theorem} does not link its worker"))?;
+    let (val, _) = render(body)?;
+    writeln!(
+        out,
+        "example : (HaleNative.Frame.evaluate frame_{n}_linked ({routine}.read 0 {routine}.start)
+    == some {val}) = true ∧
+    frame_{n}_linked.routines.lookup ((({entry}.worker : Nat)) : Int) = some ⟨{wf}, {arity}⟩ ∧
+    (frame_{n}_linked.routines.filter (·.2.fn == {wf})).length = 1 := {theorem}"
+    )
+    .unwrap();
+    Ok(())
+}
+
 pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, String> {
     let rows = m["artifact"]["callers"]
         .as_array()
@@ -371,6 +471,9 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             if r["symbol"] != name_of(nat(r, "function")?)? {
                 return Err(format!("native caller routine name mismatch for {theorem}"));
             }
+        }
+        if !row["worker"].is_null() {
+            worker(&mut out, m, ds, row, n, i, &routine)?;
         }
         let (val, typed) = render(field(row, "body")?)?;
         writeln!(out, "example : frame_{n}_body_{i} = {val} := rfl").unwrap();

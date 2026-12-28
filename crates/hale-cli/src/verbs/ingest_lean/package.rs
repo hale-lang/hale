@@ -803,6 +803,9 @@ fn inventory_with_origins<'a>(
                 for d in rows(caller, "defs")? {
                     roots.insert(origins.read(d, "theorem")?);
                 }
+                if caller.get("worker").is_some_and(|w| !w.is_null()) {
+                    roots.insert(origins.read(&caller["worker"], "theorem")?);
+                }
                 claim
                     .as_object_mut()
                     .unwrap()

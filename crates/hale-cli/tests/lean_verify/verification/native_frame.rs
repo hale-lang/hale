@@ -391,7 +391,67 @@ fn a_linked_framing_caller_is_its_source_body_on_every_input() {
         "streaming",
     );
     tampered(&dir);
+    enters(&dir, "streaming", "stream");
     fs::remove_dir_all(dir).unwrap();
+}
+
+/// On both supported targets `worker` is a bound worker: an
+/// `initialized-recursive-image` binding of `caller`'s claim. Both the
+/// binding and `caller`'s decided call must be there, so a run with
+/// neither cannot pass or skip the controls below: the linked `caller`
+/// enters the binding's worker address with exactly its words, and a row
+/// naming another binding namespace or theorem is refused.
+fn enters(dir: &Path, caller: &str, worker_symbol: &str) {
+    let m = manifest(dir);
+    let callers = m["artifact"]["callers"].as_array().unwrap();
+    let (k, row) = callers
+        .iter()
+        .enumerate()
+        .find(|(_, r)| r["name"] == caller)
+        .unwrap();
+    let w = &row["worker"];
+    let binding = m["artifact"]["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| {
+            b["observation"] == "initialized-recursive-image"
+                && b["ordinal"] == row["ordinal"]
+                && b["structural_member"] == row["function"]
+        })
+        .unwrap_or_else(|| panic!("no worker binding for {caller}'s claim: {m}"));
+    assert_eq!(binding["symbol"], worker_symbol, "{binding}");
+    assert!(w.is_object(), "streaming's row has no worker: {row}");
+    assert_eq!(
+        w["theorem"],
+        format!("frame_{}_{}_worker", row["ordinal"], row["function"]),
+        "{row}"
+    );
+    let worker = row["linked"]["routines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["function"] == w["function"])
+        .unwrap();
+    assert_eq!(worker["symbol"], worker_symbol, "{row}");
+    let path = dir.join("pkg/MANIFEST.json");
+    let original = fs::read(&path).unwrap();
+    for (name, key, value) in [
+        ("other_entry", "entry", "NativeMap9_9.entry"),
+        ("other_map", "map", "NativeMap9_9.c_9_f9_map"),
+    ] {
+        let mut bad = m.clone();
+        bad["artifact"]["callers"][k]["worker"][key] = serde_json::json!(value);
+        fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
+        let (code, out, err) = audit(dir, name, false);
+        let text = format!("{out}{err}");
+        assert_ne!(code, 0, "{name}: {text}");
+        assert!(
+            text.contains("native caller worker mismatch"),
+            "{name}: {text}"
+        );
+    }
+    fs::write(&path, original).unwrap();
 }
 
 #[test]
@@ -413,5 +473,25 @@ fn an_unrelated_linked_caller_is_its_source_body_on_every_input() {
         &[(&[0x48, 0x89, 0xda], &[0x4c, 0x89, 0xf2])]
     };
     refused(&dir, &mutated(&dir, "run", count, "app_count"), "run");
+    if ARM {
+        // `scan` is a bound worker on ARM64, and `run` enters it with its
+        // words.
+        enters(&dir, "run", "scan");
+    } else {
+        // On x86-64 LLVM writes the bit insertion as a LEA the reader does
+        // not cover: `scan` has no binding there, and `run` no worker.
+        let m = manifest(&dir);
+        assert!(
+            m["artifact"]["bindings"].as_array().unwrap().is_empty(),
+            "{m}"
+        );
+        let run = m["artifact"]["callers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "run")
+            .unwrap();
+        assert!(run["worker"].is_null(), "{run}");
+    }
     fs::remove_dir_all(dir).unwrap();
 }

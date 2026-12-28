@@ -1,0 +1,61 @@
+// Pack the low two bits of each cell, four cells to a byte, first cell
+// highest. A list that ends inside a byte is short.
+type Bits { node: Cell = Cell::End; }
+type Cell = enum { End, Next(Int, Bits) };
+type Packed { node: Item = Item::Done; }
+type Item = enum { Done, Short, Byte(Int, Packed) };
+
+fn join(acc: Int, x: Int) -> Int { return (acc << 2) | (x & 3); }
+fn collect(xs: Bits, phase: Int, acc: Int) -> Packed {
+    return match xs.node {
+        Cell::End -> if phase == 0 { Packed { node: Item::Done } }
+        else { Packed { node: Item::Short } },
+        Cell::Next(x, rest) -> if phase == 3 {
+            Packed { node: Item::Byte(join(acc, x), collect(rest, 0, 0)) }
+        } else { collect(rest, phase + 1, join(acc, x)) },
+    };
+}
+fn grouped(xs: Bits) -> Packed { return collect(xs, 0, 0); }
+
+// The worker inserts each pair below the shifted accumulator.
+fn put(acc: Int, x: Int) -> Int { return (x & 3) ^ (acc << 2); }
+fn pack(xs: Bits, phase: Int, acc: Int) -> Packed {
+    return match xs.node {
+        Cell::End -> if phase == 0 { Packed { node: Item::Done } }
+        else { Packed { node: Item::Short } },
+        Cell::Next(x, rest) -> if phase == 3 {
+            Packed { node: Item::Byte(put(acc, x), pack(rest, 0, 0)) }
+        } else { pack(rest, phase + 1, put(acc, x)) },
+    };
+}
+fn packing(xs: Bits) -> Packed { return pack(xs, 0, 0); }
+group packers = { packing };
+claims { packed: require refines(all packers, grouped); }
+
+fn cell(x: Int, xs: Bits) -> Bits { return Bits { node: Cell::Next(x, xs) }; }
+fn first(xs: Packed) -> Int {
+    return match xs.node {
+        Item::Byte(b, rest) -> b,
+        Item::Done -> 0 - 1,
+        Item::Short -> 0 - 2,
+    };
+}
+fn status(xs: Packed) -> Int {
+    return match xs.node {
+        Item::Byte(b, rest) -> status(rest),
+        Item::Done -> 0,
+        Item::Short -> 1,
+    };
+}
+
+fn main() {
+    let end = Bits { };
+    // 1, 2, 3, 0 packs to 0b01_10_11_00 = 108; the high bits of 7 are dropped.
+    let one = cell(1, cell(2, cell(7, cell(0, end))));
+    std::test::assert(first(packing(one)) == 108, "one byte");
+    std::test::assert(status(packing(one)) == 0, "complete");
+    std::test::assert(status(packing(cell(1, end))) == 1, "short");
+    std::test::assert(status(packing(end)) == 0, "empty");
+    std::test::assert(first(packing(one)) == first(grouped(one)), "same byte");
+    println(first(packing(one)));
+}
