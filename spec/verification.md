@@ -9218,6 +9218,14 @@ normalizes a phase's whole plan to connect the two.
   with exactly those words (`f_member x = f_worker x w₀ …`, by `rfl`).
   A law over the input and forwarded words names its functions through
   their uncurried entries, as on Wasm32.
+* If the original law has a sequence bound on a forwarded word, the
+  binding's `capacity` names that theorem, as on Wasm32, and the linked
+  conclusion includes the same output's nonterminal count bounded by that
+  argument read as an unsigned word (`stored.hl`'s `stream`,
+  `framed_sums.hl`'s `frames`, and `literal_run.hl`'s `scan` on ARM64).
+  Ingestion requires the row to name the claim's own bound at the same
+  argument, and the root's proof to use it, and restates the root with the
+  bound. There is no credit for writes into caller-owned storage here.
 * A step may take a signed remainder by a constant, which the compiler
   writes on ARM64 as the high word of a signed product (SMULH), shifts
   and a multiply back. The reader names the high word as a reserved call
