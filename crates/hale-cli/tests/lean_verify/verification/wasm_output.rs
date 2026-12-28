@@ -116,6 +116,43 @@ fn strip_main(src: &str) -> &str {
     &src[..idx]
 }
 
+// Keep every executable declaration and the compiled `app.wasm` binary
+// unchanged, and check one universal claim per kernel run so CI shards
+// schedule each induction independently (matching `wasm_structural.rs`).
+fn select_claim(src: &str, claim: &str) -> String {
+    let wanted = format!("{claim}: require refines(");
+    let single = src
+        .lines()
+        .filter(|l| !l.contains("require refines(") || l.trim_start().starts_with(&wanted))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(
+        single.matches("require refines(").count(),
+        1,
+        "missing claim {claim}"
+    );
+    format!("{single}\n")
+}
+
+fn emit_wasm_manifest(dir: &Path, pkg_dir: &str) -> serde_json::Value {
+    let (code, out, err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "--lean-derive",
+            "--lean",
+            pkg_dir,
+            "--lean-artifact",
+            "app.wasm",
+        ],
+        dir,
+    );
+    assert_eq!(code, 0, "{out}\n{err}");
+    serde_json::from_slice(&fs::read(dir.join(pkg_dir).join("MANIFEST.json")).unwrap()).unwrap()
+}
+
 fn find_writer_code_range(wasm: &[u8], target_name: &str) -> (usize, usize) {
     fn read_uleb(bytes: &[u8], pos: &mut usize) -> u64 {
         let mut val = 0u64;
@@ -368,17 +405,28 @@ fn existing_stored_fixture_keeps_caller_only_publication_boundary() {
     }
     let dir = fixture("stored.hl", "wasm-output-stored-boundary");
     build_wasm(&dir);
-    let (code, out, err) = verify_wasm(&dir);
-    assert_eq!(code, 0, "{out}\n{err}");
-    let m = manifest(&dir);
-    let transfers = m["artifact"]["byte_transfers"].as_array().unwrap();
-    assert_eq!(transfers.len(), 2);
-    for t in transfers {
+
+    // Check full 4-claim manifest inventory on the unmodified module (`streaming` + `transcode`).
+    let m_all = emit_wasm_manifest(&dir, "pkg_all");
+    let all_transfers = m_all["artifact"]["byte_transfers"].as_array().unwrap();
+    assert_eq!(all_transfers.len(), 2);
+    for t in all_transfers {
         assert_eq!(t["scope"], "caller");
         assert!(t.get("output_writers").is_none(), "unexpected writers: {t}");
     }
 
-    // Forging a linked_stores entry pointing at the caller adapter theorem must fail closed.
+    // Kernel-verify `bounded` (`streaming`) against the unmodified `app.wasm` and confirm
+    // forging a `linked_stores` entry pointing at the caller adapter theorem fails closed.
+    let src = fs::read_to_string(dir.join("main.hl")).unwrap();
+    fs::write(dir.join("main.hl"), select_claim(&src, "bounded")).unwrap();
+    let (code, out, err) = verify_wasm(&dir);
+    assert_eq!(code, 0, "{out}\n{err}");
+    let m = manifest(&dir);
+    let transfers = m["artifact"]["byte_transfers"].as_array().unwrap();
+    assert_eq!(transfers.len(), 1);
+    assert_eq!(transfers[0]["scope"], "caller");
+    assert!(transfers[0].get("output_writers").is_none());
+
     let mut forged = m.clone();
     let pub_thm = forged["artifact"]["byte_transfers"][0]["theorem"]
         .as_str()
@@ -422,20 +470,11 @@ fn existing_stored_fixture_keeps_caller_only_publication_boundary() {
     assert!(!dir.join("forged-graph/coverage.json").exists());
 }
 
-#[test]
-fn wasm_compression_output_writers_prove_physical_writes_bounds_prefix_frame_and_refusal() {
-    if !wasm_available() {
-        return;
-    }
-
-    // 1. Smallest real M3 compression fixture (`stored.hl`) + physical `[U8; 16]` writer.
-    //    Keep the fixture's existing `main()` assertions intact so both `streaming` and
-    //    `transcode` (`streaming(encode(xs), room)`) remain un-inlined linked `byte_transfers`.
-    let dir = scratch("wasm-output-stored-writer");
+fn stored_writer_source() -> String {
     let stored_base = fs::read_to_string(repo().join("tests/lean/verification/stored.hl")).unwrap();
     let s_idx = stored_base.find("\nfn main()").unwrap();
     let s_end = stored_base.rfind('}').unwrap();
-    let stored_prog = format!(
+    format!(
         "{}\n{}{}\n{}\n}}\n",
         &stored_base[..s_idx],
         r#"
@@ -490,10 +529,56 @@ fn write_output(xs: Output, dst: [U8; 16], off: Int, room: Int) -> Int {
     std::test::assert(write_output(streaming(external, 2), guard_buf, -1, 2) == -1, "neg off");
     std::test::assert(write_output(streaming(external, 2), guard_buf, 2, -1) == -1, "neg room");
     std::test::assert(Int(guard_buf[0]) == 238 && Int(guard_buf[14]) == 238 && Int(guard_buf[15]) == 238, "refusal zero stores");"#
+    )
+}
+
+fn assert_stored_writer_row(w: &serde_json::Value) {
+    assert_eq!(w["symbol"], "write_output");
+    assert_eq!(w["capacity"], 16);
+    assert_eq!(w["byte_tag"], 1);
+    assert_eq!(w["tail_slot"], 1);
+    assert_eq!(
+        w["slots"],
+        json!({"input": 0, "buffer": 1, "offset": 2, "room": 3})
     );
+    assert_eq!(w["bits"], 32);
+    assert_eq!(w["scope"], "linked_stores");
+    assert_eq!(w["evidence"], "instruction-semantics");
+    assert_eq!(
+        w["requires"],
+        json!([
+            "validated_wasm32_module",
+            "declared_bytes_inside_initial_wasm_memory",
+            "live_disjoint_input_image_and_destination_buffer",
+            "noninterfering_arena_subregion_operations"
+        ])
+    );
+}
+
+#[test]
+fn wasm_stored_bounded_output_writer_proves_physical_writes_bounds_prefix_frame_and_refusal() {
+    if !wasm_available() {
+        return;
+    }
+
+    let dir = scratch("wasm-output-stored-bounded-writer");
+    let stored_prog = stored_writer_source();
     fs::write(dir.join("main.hl"), &stored_prog).unwrap();
     build_wasm(&dir);
     run_node_wasm(&dir);
+
+    // Confirm both `streaming` (`bounded`) and `transcode` (`delivered`) link `write_output`.
+    let m_all = emit_wasm_manifest(&dir, "pkg_all");
+    let all_transfers = m_all["artifact"]["byte_transfers"].as_array().unwrap();
+    assert_eq!(all_transfers.len(), 2);
+    for t in all_transfers {
+        let writers = t["output_writers"].as_array().unwrap();
+        assert_eq!(writers.len(), 1);
+        assert_stored_writer_row(&writers[0]);
+    }
+
+    // Kernel-verify, audit, and dual-kernel-replay `bounded` (`streaming` + `write_output`).
+    fs::write(dir.join("main.hl"), select_claim(&stored_prog, "bounded")).unwrap();
     let (code, out, err) = verify_wasm(&dir);
     assert_eq!(code, 0, "{out}\n{err}");
 
@@ -503,43 +588,45 @@ fn write_output(xs: Output, dst: [U8; 16], off: Int, room: Int) -> Int {
 
     let m = manifest(&dir);
     let transfers = m["artifact"]["byte_transfers"].as_array().unwrap();
-    assert_eq!(transfers.len(), 2);
-    for t in transfers {
-        let writers = t["output_writers"].as_array().unwrap();
-        assert_eq!(writers.len(), 1);
-        let w = &writers[0];
-        assert_eq!(w["symbol"], "write_output");
-        assert_eq!(w["capacity"], 16);
-        assert_eq!(w["byte_tag"], 1);
-        assert_eq!(w["tail_slot"], 1);
-        assert_eq!(
-            w["slots"],
-            json!({"input": 0, "buffer": 1, "offset": 2, "room": 3})
-        );
-        assert_eq!(w["bits"], 32);
-        assert_eq!(w["scope"], "linked_stores");
-        assert_eq!(w["evidence"], "instruction-semantics");
-        assert_eq!(
-            w["requires"],
-            json!([
-                "validated_wasm32_module",
-                "declared_bytes_inside_initial_wasm_memory",
-                "live_disjoint_input_image_and_destination_buffer",
-                "noninterfering_arena_subregion_operations"
-            ])
-        );
-    }
+    assert_eq!(transfers.len(), 1);
+    assert_stored_writer_row(&transfers[0]["output_writers"][0]);
+
     let cov = audit_and_verify_policies(&dir, "graph");
     let roots = cov["roots"].as_array().unwrap();
-    for t in transfers {
-        let thm = &t["output_writers"][0]["theorem"];
-        assert!(roots.contains(thm), "missing root {thm} in {roots:?}");
+    let thm = &transfers[0]["output_writers"][0]["theorem"];
+    assert!(roots.contains(thm), "missing root {thm} in {roots:?}");
+}
+
+#[test]
+fn wasm_stored_transcode_output_writer_proves_wrapped_encoder_decoder_publication() {
+    if !wasm_available() {
+        return;
     }
 
-    // 2. Second M3 compression fixture (`plan_ranges.hl` + `./deflate`) with stateful LZ77
-    //    overlapping sliding-window copy expansion (`stream.rs`), conditional byte-fit,
-    //    reordered parameters `(dst, off, room, xs)`, and `ResultCode::Byte` at `byte_tag = 10`.
-    let def_dir = scratch("wasm-output-deflate-plan-ranges-writer");
+    let dir = scratch("wasm-output-stored-transcode-writer");
+    let stored_prog = stored_writer_source();
+    fs::write(dir.join("main.hl"), &stored_prog).unwrap();
+    build_wasm(&dir);
+    run_node_wasm(&dir);
+
+    // Kernel-verify, audit, and dual-kernel-replay `delivered` (`transcode` + `write_output`).
+    fs::write(dir.join("main.hl"), select_claim(&stored_prog, "delivered")).unwrap();
+    let (code, out, err) = verify_wasm(&dir);
+    assert_eq!(code, 0, "{out}\n{err}");
+
+    let m = manifest(&dir);
+    let transfers = m["artifact"]["byte_transfers"].as_array().unwrap();
+    assert_eq!(transfers.len(), 1);
+    assert_stored_writer_row(&transfers[0]["output_writers"][0]);
+
+    let cov = audit_and_verify_policies(&dir, "graph");
+    let roots = cov["roots"].as_array().unwrap();
+    let thm = &transfers[0]["output_writers"][0]["theorem"];
+    assert!(roots.contains(thm), "missing root {thm} in {roots:?}");
+}
+
+fn prepare_deflate_writer_dir(tag: &str) -> (PathBuf, String) {
+    let def_dir = scratch(tag);
     let deflate_mod = def_dir.join("deflate");
     fs::create_dir(&deflate_mod).unwrap();
     for entry in fs::read_dir(repo().join("tests/lean/verification/deflate")).unwrap() {
@@ -583,27 +670,71 @@ fn write_deflate(dst: [U8; 12], off: Int, room: Int, xs: Output) -> Int {
     fs::write(def_dir.join("main.hl"), &plan_prog).unwrap();
     build_wasm(&def_dir);
     run_node_wasm(&def_dir);
+    (def_dir, plan_prog)
+}
+
+fn assert_deflate_writer_row(w: &serde_json::Value) {
+    assert_eq!(w["symbol"], "write_deflate");
+    assert_eq!(w["capacity"], 12);
+    assert_eq!(w["byte_tag"], 10);
+    assert_eq!(w["tail_slot"], 1);
+    assert_eq!(
+        w["slots"],
+        json!({"input": 3, "buffer": 0, "offset": 1, "room": 2})
+    );
+}
+
+#[test]
+fn wasm_deflate_windowed_output_writer_proves_overlapping_copies_and_reordered_slots() {
+    if !wasm_available() {
+        return;
+    }
+
+    let (def_dir, plan_prog) = prepare_deflate_writer_dir("wasm-output-deflate-windowed-writer");
+    let pm_all = emit_wasm_manifest(&def_dir, "pkg_all");
+    let all_transfers = pm_all["artifact"]["byte_transfers"].as_array().unwrap();
+    assert_eq!(all_transfers.len(), 2);
+    for t in all_transfers {
+        assert_deflate_writer_row(&t["output_writers"][0]);
+    }
+
+    fs::write(
+        def_dir.join("main.hl"),
+        select_claim(&plan_prog, "advertised"),
+    )
+    .unwrap();
     let (pcode, pout, perr) = verify_wasm(&def_dir);
     assert_eq!(pcode, 0, "{pout}\n{perr}");
     let pm = manifest(&def_dir);
     let ptransfers = pm["artifact"]["byte_transfers"].as_array().unwrap();
-    assert!(!ptransfers.is_empty(), "expected byte_transfers in {pm}");
-    for t in ptransfers {
-        let w = &t["output_writers"][0];
-        assert_eq!(w["symbol"], "write_deflate");
-        assert_eq!(w["capacity"], 12);
-        assert_eq!(w["byte_tag"], 10);
-        assert_eq!(w["tail_slot"], 1);
-        assert_eq!(
-            w["slots"],
-            json!({"input": 3, "buffer": 0, "offset": 1, "room": 2})
-        );
-    }
+    assert_eq!(ptransfers.len(), 1);
+    assert_deflate_writer_row(&ptransfers[0]["output_writers"][0]);
     audit_and_verify_policies(&def_dir, "graph");
 }
 
 #[test]
-fn wasm_unrelated_output_writers_cover_conditional_fit_and_narrowed_readings() {
+fn wasm_deflate_fused_output_writer_proves_raw_plan_stream_publication() {
+    if !wasm_available() {
+        return;
+    }
+
+    let (def_dir, plan_prog) = prepare_deflate_writer_dir("wasm-output-deflate-fused-writer");
+    fs::write(
+        def_dir.join("main.hl"),
+        select_claim(&plan_prog, "unrestricted"),
+    )
+    .unwrap();
+    let (pcode, pout, perr) = verify_wasm(&def_dir);
+    assert_eq!(pcode, 0, "{pout}\n{perr}");
+    let pm = manifest(&def_dir);
+    let ptransfers = pm["artifact"]["byte_transfers"].as_array().unwrap();
+    assert_eq!(ptransfers.len(), 1);
+    assert_deflate_writer_row(&ptransfers[0]["output_writers"][0]);
+    audit_and_verify_policies(&def_dir, "graph");
+}
+
+#[test]
+fn wasm_telemetry_output_writer_proves_conditional_fit_and_requires_premise() {
     if !wasm_available() {
         return;
     }
@@ -693,6 +824,13 @@ fn main() {
     );
     assert_ne!(dcode, 0, "{dout}\n{derr}");
     assert!(!m_dir.join("dropped-cond/coverage.json").exists());
+}
+
+#[test]
+fn wasm_paired_readings_output_writer_proves_four_terminals_and_unmasked_narrowing() {
+    if !wasm_available() {
+        return;
+    }
 
     // Unrelated 2: `paired_readings.hl` (instrument-pair sensor domain with `byte_tag = 4`,
     // four distinct terminal outcomes `Done | Missing | Invalid | Limit`, and unmasked `U8(b) or 0`).
@@ -749,7 +887,7 @@ fn main() {
 }
 
 #[test]
-fn wasm_output_writer_negative_controls_fail_closed_on_source_wasm_and_manifest_mutations() {
+fn wasm_output_writer_negative_control_rejects_wrapping_span_guard() {
     if !wasm_available() {
         return;
     }
@@ -757,7 +895,7 @@ fn wasm_output_writer_negative_controls_fail_closed_on_source_wasm_and_manifest_
     let stored_base = fs::read_to_string(repo().join("tests/lean/verification/stored.hl")).unwrap();
     let prefix = strip_main(&stored_base);
 
-    // 1. Source bug: wrapping `off + room > 16` without rejecting negative `off` / `room`.
+    // Source bug: wrapping `off + room > 16` without rejecting negative `off` / `room`.
     let wrap_dir = scratch("wasm-output-neg-wrapping-guard");
     fs::write(
         wrap_dir.join("main.hl"),
@@ -791,14 +929,26 @@ fn main() {
     )
     .unwrap();
     build_wasm(&wrap_dir);
+    let wrap_src = fs::read_to_string(wrap_dir.join("main.hl")).unwrap();
+    fs::write(wrap_dir.join("main.hl"), select_claim(&wrap_src, "bounded")).unwrap();
     let (code, out, err) = verify_wasm(&wrap_dir);
     assert_ne!(code, 0, "wrapping guard must be rejected:\n{out}\n{err}");
     assert!(
         format!("{out}{err}").contains("Artifact.lean"),
         "{out}\n{err}"
     );
+}
 
-    // 2. Source bug: per-byte `off >= 16` accepts invalid region `(off = 14, room = 4)` on 1-byte output.
+#[test]
+fn wasm_output_writer_negative_control_rejects_per_byte_short_region_guard() {
+    if !wasm_available() {
+        return;
+    }
+
+    let stored_base = fs::read_to_string(repo().join("tests/lean/verification/stored.hl")).unwrap();
+    let prefix = strip_main(&stored_base);
+
+    // Source bug: per-byte `off >= 16` accepts invalid region `(off = 14, room = 4)` on 1-byte output.
     let short_dir = scratch("wasm-output-neg-per-byte-guard");
     fs::write(
         short_dir.join("main.hl"),
@@ -832,6 +982,12 @@ fn main() {
     )
     .unwrap();
     build_wasm(&short_dir);
+    let short_src = fs::read_to_string(short_dir.join("main.hl")).unwrap();
+    fs::write(
+        short_dir.join("main.hl"),
+        select_claim(&short_src, "bounded"),
+    )
+    .unwrap();
     let (code, out, err) = verify_wasm(&short_dir);
     assert_ne!(
         code, 0,
@@ -841,14 +997,14 @@ fn main() {
         format!("{out}{err}").contains("Artifact.lean"),
         "{out}\n{err}"
     );
+}
 
-    // 3. Validated Wasm binary mutations + `ingest-lean` manifest tampering on a good build.
-    let good_dir = scratch("wasm-output-neg-mutations");
-    fs::write(
-        good_dir.join("main.hl"),
-        format!(
-            "{prefix}\n{}",
-            r#"
+fn good_negative_control_source() -> String {
+    let stored_base = fs::read_to_string(repo().join("tests/lean/verification/stored.hl")).unwrap();
+    let prefix = strip_main(&stored_base);
+    format!(
+        "{prefix}\n{}",
+        r#"
 fn write_output(xs: Output, dst: [U8; 16], off: Int, room: Int) -> Int {
     if off < 0 || room < 0 || room > 16 - off {
         return -1;
@@ -873,17 +1029,24 @@ fn main() {
     std::test::assert(write_output(transcode(abc(end), 3), buf, 1, -1) == -1, "neg room");
 }
 "#
-        ),
     )
-    .unwrap();
+}
+
+#[test]
+fn wasm_output_writer_negative_controls_reject_manifest_tampering() {
+    if !wasm_available() {
+        return;
+    }
+
+    let good_dir = scratch("wasm-output-neg-manifest-mutations");
+    let src = good_negative_control_source();
+    fs::write(good_dir.join("main.hl"), &src).unwrap();
     build_wasm(&good_dir);
-    let orig_wasm = fs::read(good_dir.join("app.wasm")).unwrap();
+    fs::write(good_dir.join("main.hl"), select_claim(&src, "bounded")).unwrap();
     let (code, out, err) = verify_wasm(&good_dir);
     assert_eq!(code, 0, "{out}\n{err}");
-    let orig_manifest_bytes = fs::read(good_dir.join("pkg/MANIFEST.json")).unwrap();
     let orig_manifest = manifest(&good_dir);
 
-    // 3a. Manifest tampering controls (must all be rejected by `ingest-lean`).
     for (label, mutate) in [
         (
             "wrong_capacity",
@@ -937,21 +1100,30 @@ fn main() {
         assert_ne!(icode, 0, "{label} unexpectedly passed:\n{iout}\n{ierr}");
         assert!(!good_dir.join(label).join("coverage.json").exists());
     }
-    fs::write(good_dir.join("pkg/MANIFEST.json"), &orig_manifest_bytes).unwrap();
+}
 
-    // 3b. Validated Wasm binary mutations inside `write_output`'s code body:
-    //     (i) mutate `i64.const 16` (`0x42 0x10`) -> `i64.const 17` (`0x42 0x11`) (1-byte SLEB128!)
-    //     (ii) mutate `i32.store8` / `i64.store8` alignment/offset immediate `[0x3a|0x3c, 0x00, 0x00]` -> offset 1 `[..., 0x00, 0x01]`
-    let (lo, hi) = find_writer_code_range(&orig_wasm, "write_output");
-    let mut cap_mut = orig_wasm.clone();
+#[test]
+fn wasm_output_writer_negative_control_rejects_capacity_binary_mutation() {
+    if !wasm_available() {
+        return;
+    }
+
+    // Mutate `i64.const 16` (`0x42 0x10`) -> `i64.const 17` (`0x42 0x11`) inside `write_output`.
+    let dir = scratch("wasm-output-neg-cap-binary-mutation");
+    let src = good_negative_control_source();
+    fs::write(dir.join("main.hl"), &src).unwrap();
+    build_wasm(&dir);
+    let mut cap_mut = fs::read(dir.join("app.wasm")).unwrap();
+    let (lo, hi) = find_writer_code_range(&cap_mut, "write_output");
     let cap_pos = cap_mut[lo..hi]
         .windows(2)
         .position(|w| w == [0x42, 0x10])
         .expect("found i64.const 16 in write_output");
     cap_mut[lo + cap_pos + 1] = 0x11;
-    fs::write(good_dir.join("app.wasm"), &cap_mut).unwrap();
-    validate_wasm_bytes(&good_dir, "app.wasm");
-    let (mcode1, mout1, merr1) = verify_wasm(&good_dir);
+    fs::write(dir.join("app.wasm"), &cap_mut).unwrap();
+    validate_wasm_bytes(&dir, "app.wasm");
+    fs::write(dir.join("main.hl"), select_claim(&src, "bounded")).unwrap();
+    let (mcode1, mout1, merr1) = verify_wasm(&dir);
     assert_ne!(
         mcode1, 0,
         "capacity-17 Wasm mutation must be rejected:\n{mout1}\n{merr1}"
@@ -960,16 +1132,30 @@ fn main() {
         format!("{mout1}{merr1}").contains("Artifact.lean"),
         "{mout1}\n{merr1}"
     );
+}
 
-    let mut store_mut = orig_wasm.clone();
+#[test]
+fn wasm_output_writer_negative_control_rejects_store_offset_binary_mutation() {
+    if !wasm_available() {
+        return;
+    }
+
+    // Mutate `i32.store8` / `i64.store8` alignment/offset `[0x3a|0x3c, 0x00, 0x00]` -> offset 1.
+    let dir = scratch("wasm-output-neg-store-binary-mutation");
+    let src = good_negative_control_source();
+    fs::write(dir.join("main.hl"), &src).unwrap();
+    build_wasm(&dir);
+    let mut store_mut = fs::read(dir.join("app.wasm")).unwrap();
+    let (lo, hi) = find_writer_code_range(&store_mut, "write_output");
     let store_pos = store_mut[lo..hi]
         .windows(3)
         .position(|w| (w[0] == 0x3a || w[0] == 0x3c) && w[1] == 0x00 && w[2] == 0x00)
         .expect("found store8 align=0 offset=0 in write_output");
     store_mut[lo + store_pos + 2] = 0x01;
-    fs::write(good_dir.join("app.wasm"), &store_mut).unwrap();
-    validate_wasm_bytes(&good_dir, "app.wasm");
-    let (mcode2, mout2, merr2) = verify_wasm(&good_dir);
+    fs::write(dir.join("app.wasm"), &store_mut).unwrap();
+    validate_wasm_bytes(&dir, "app.wasm");
+    fs::write(dir.join("main.hl"), select_claim(&src, "bounded")).unwrap();
+    let (mcode2, mout2, merr2) = verify_wasm(&dir);
     assert_ne!(
         mcode2, 0,
         "store-offset+1 Wasm mutation must be rejected:\n{mout2}\n{merr2}"
