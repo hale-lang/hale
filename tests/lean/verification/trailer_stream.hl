@@ -1,0 +1,36 @@
+import "./deflate" as wire { Octets, Output, put, wrap, baseline, status, totalBytes };
+import "./checksum" as sums { weightedTrailer };
+import "./distance_writer" as groups { Chunks, chunks };
+import "./dynamic_groups" as mixed { encode as dynamicBits };
+import "./supplied_trailer" as pair { copy, fixed };
+import "./sliding_window" as bounded { inflateSinglePass };
+import "./unaligned_decoder" as decoder { unaligned };
+
+fn windowed(xs: Chunks, w: Int, n: Int) -> Output {
+    return inflateSinglePass(wrap(dynamicBits(xs), w), n);
+}
+fn direct(xs: Chunks, w: Int, n: Int) -> Output {
+    return unaligned(wrap(dynamicBits(xs), w), n);
+}
+group boundedPath = { windowed };
+group directPath = { direct };
+group frames = { unaligned };
+claims {
+    boundedResult: require refines(all boundedPath, copy);
+    directResult: require refines(all directPath, copy);
+    boundedAgreement: require refines(all boundedPath, fixed);
+    directAgreement: require refines(all directPath, fixed);
+    everyFrame: require refines(all frames, baseline);
+}
+
+fn main() {
+    let xs = put(1, put(321, put(321, put(321, put(321, put(-1, Octets { }))))));
+    let w = weightedTrailer(xs);
+    let data = chunks(xs);
+    std::test::assert(status(direct(data, w ^ 1, 6)) == 6, "unaligned checksum");
+    std::test::assert(status(windowed(data, w ^ 1, 6)) == 6, "window checksum");
+    std::test::assert(status(direct(data, w ^ 1, 4)) == 5, "unaligned capacity");
+    std::test::assert(status(windowed(data, w ^ 1, 4)) == 5, "window capacity");
+    std::test::assert(totalBytes(windowed(data, w ^ 1, 4)) == 196, "window prefix");
+    std::test::assert(totalBytes(direct(data, w ^ 1, 4)) == 196, "unaligned prefix");
+}

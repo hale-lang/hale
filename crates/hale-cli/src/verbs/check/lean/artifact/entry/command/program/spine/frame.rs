@@ -1,7 +1,8 @@
 //! Compose a checked reader with an enclosing refinement in its own
-//! projection. A linked caller prefix can reach the parser request.
-//! The remainder of the invocation stays in the source model.
+//! projection. A retained caller can also resume with a typed parser
+//! reply, conditional on correspondence at the paired call.
 //! This adds evidence to a strict use, never an artifact binding.
+mod continuation;
 mod dispatch;
 mod invocation;
 mod preparation;
@@ -76,9 +77,14 @@ pub(super) fn emit(
                 if frame.get("parser_call").is_some() && !out.contains(invocation::LIBRARY) {
                     out.push_str(invocation::LIBRARY);
                 }
-                if frame.get("initial_step").is_some() && !out.contains(preparation::LIBRARY) {
+                if (frame.get("initial_step").is_some() || frame.get("continuation").is_some())
+                    && !out.contains(preparation::LIBRARY)
+                {
                     out.push_str(preparation::PAYLOAD);
                     out.push_str(preparation::LIBRARY);
+                }
+                if frame.get("continuation").is_some() && !out.contains(continuation::LIBRARY) {
+                    out.push_str(continuation::LIBRARY);
                 }
                 out.push_str(&proof);
                 let slot = &mut use_row["prepared"]["frames"];
@@ -259,6 +265,30 @@ theorem sameFamily{k} (x : D{k}) : {reader}.Family{k}.image (lift{k} x) = Family
             }
         }
     }
+    let mut suffix = String::new();
+    let continuation = if invocation.is_some() && delivery.is_some() {
+        continuation::emit(
+            &mut suffix,
+            ir,
+            bytes,
+            row,
+            &pair,
+            site,
+            &path,
+            first.as_ref().is_some_and(|e| e.complete),
+            &reader,
+            &root,
+            &ns,
+            reference,
+        )
+    } else {
+        None
+    };
+    if continuation.is_some() {
+        out.push_str(&suffix);
+        write!(pass, "(type_of% (Return.run{vars})) ∧\n    ").unwrap();
+        write!(inspected, "Return.run{vars}, ").unwrap();
+    }
     let data = term(data);
     let mut initialized = String::new();
     let mut witness = String::new();
@@ -289,6 +319,10 @@ end {ns}"
     if let Some(worker) = delivery {
         frame["delivery_worker"] = worker;
         frame["open"] = json!(["input_mapping", "outer_caller", "parser", "output_stores"]);
+    }
+    if let Some(run) = continuation {
+        frame["continuation"] = run;
+        frame["open"] = json!(["input_mapping", "parser", "output_stores"]);
     }
     if let Some(path) = invocation {
         frame["parser_call"] = path;

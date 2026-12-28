@@ -380,10 +380,8 @@ fn competing_results_of_the_same_producer_exhaust_both_orders() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn a_shared_consumer_does_not_require_the_other_producer() {
+fn competing_readers() -> String {
     use std::fmt::Write;
-    let dir = scratch("packet-producers");
     let mut src = String::from("fn buffered(xs: Feed) -> Log { return pack(xs, 5, 0, 0); }\n");
     // These comparisons fill the first batch. Their signature and
     // reader match the real goal, but only they call buffered.
@@ -399,6 +397,71 @@ fn a_shared_consumer_does_not_require_the_other_producer() {
         .collect::<Vec<_>>()
         .join(", ");
     writeln!(src, "group cached = {{ {names} }};").unwrap();
+    src
+}
+
+#[test]
+fn a_recovered_producer_exposes_the_next_comparison_in_either_order() {
+    let dir = scratch("packet-reading-digits");
+    let packet = example();
+    let (library, _) = packet.split_once("fn afterSmall").unwrap();
+    let mut src = library.to_owned() + &competing_readers();
+    // The first selection is full. Narrowing recovers small = readings
+    // from stamped, but only the reference mentions the input to digitsLaw.
+    src += r#"
+fn digits(xs: Feed) -> Int {
+    return match xs.node {
+        Reading::End -> 0,
+        Reading::Next(x, t) -> x + 100 * digits(t),
+    };
+}
+fn expected(xs: Feed) -> Int {
+    return match xs.node {
+        Reading::End -> 0,
+        Reading::Next(x, t) -> (x & 31) + 100 * expected(t),
+    };
+}
+fn compact(xs: Feed) -> Int { return digits(readings(xs)); }
+fn total(xs: Feed) -> Int { return expected(xs); }
+fn stamped(xs: Feed, mark: Int) -> Int { return mark + digits(small(xs)); }
+fn invoice(xs: Feed, mark: Int) -> Int { return mark + expected(xs); }
+group summaries = { stamped };
+group formatted = { small };
+group readingsSummary = { compact };
+"#;
+    let mut rows = [
+        "    other: require refines(all cached, aaa34);",
+        "    summary: require refines(all summaries, invoice);",
+        "    digitsLaw: require refines(all readingsSummary, total);",
+        "    compactLaw: require refines(all formatted, readings);",
+    ];
+    let program =
+        |rows: &[&str]| format!("{src}claims {{\n{}\n}}\nfn main() {{}}\n", rows.join("\n"));
+    let original = program(&rows);
+    check(&dir, &original);
+    rows.reverse();
+    check(&dir, &program(&rows));
+
+    for edge in [rows[0], rows[1]] {
+        let omitted = original.replace(edge, "");
+        fs::write(dir.join("main.hl"), omitted).unwrap();
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean-derive", "--lean", "pkg"],
+            &dir,
+        );
+        assert_eq!(code, 1, "{out} {err}");
+        let m = manifest(&dir);
+        assert_eq!(m["term_proofs"], json!([0, 2]));
+        assert_eq!(m["not_emitted"][0]["name"], "summary");
+        assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_shared_consumer_does_not_require_the_other_producer() {
+    let dir = scratch("packet-producers");
+    let mut src = competing_readers();
     src += &example().replace(
         "claims {\n",
         "claims {\n    bufferedRead: require refines(all cached, aaa34);\n",
@@ -706,6 +769,72 @@ fn packet(h: Holder, width: Int, n: Int, p: Int) -> Log {
         assert_eq!(m["term_proofs"], json!(keep));
         assert_eq!(m["not_emitted"][0]["name"], lost);
         assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_failed_peer_does_not_spend_the_search_on_its_callees() {
+    use std::fmt::Write;
+    let dir = scratch("packet-prerequisites");
+    let packet = example();
+    let (library, _) = packet.split_once("fn afterSmall").unwrap();
+    let mut src = library.to_owned();
+    src += r#"
+fn bad(x: Feed) -> Feed { return add(0, x); }
+fn invoice(x: Feed, y: Feed, n: Int) -> Feed { return if n == 0 { readings(x) } else { readings(y) }; }
+fn charged(x: Feed, y: Feed, n: Int) -> Feed { return if n == 0 { large(x) } else { large(y) }; }
+fn issued(x: Feed, y: Feed, n: Int) -> Feed { return if n == 0 { small(x) } else { small(y) }; }
+group packet = { small };
+group other = { large };
+group summary = { issued };
+group order = { charged };
+"#;
+    // Each alternative has a valid first arm and a wrong second arm.
+    // Neither its result comparison nor the bad callee is a premise.
+    let mut names = Vec::new();
+    for i in 0..30 {
+        names.push(format!("alt{i}"));
+        writeln!(src, "fn alt{i}(x: Feed, y: Feed, n: Int) -> Feed {{ return if n == 0 {{ readings(x) }} else {{ bad(y) }}; }}").unwrap();
+    }
+    writeln!(src, "group samples = {{ {} }};", names.join(", ")).unwrap();
+    let mut laws = [
+        "    samplesLaw: require refines(all samples, charged);",
+        "    compare: require refines(all summary, charged);",
+        "    billed: require refines(all summary, invoice);",
+        "    fixed: require refines(all order, invoice);",
+        "    first: require refines(all packet, readings);",
+        "    second: require refines(all other, readings);",
+        "    incorrect: require refines(all packet, bad);",
+    ];
+    for _ in 0..2 {
+        let program = format!(
+            "{src}\nclaims {{\n{}\n}}\nfn main() {{}}\n",
+            laws.join("\n")
+        );
+        fs::write(dir.join("main.hl"), program).unwrap();
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean-derive", "--lean", "pkg"],
+            &dir,
+        );
+        assert_eq!(code, 1, "{out} {err}");
+        let m = manifest(&dir);
+        assert_eq!(m["term_proofs"], json!([1, 2, 3, 4, 5]));
+        let missing = m["not_emitted"].as_array().unwrap();
+        assert_eq!(missing.len(), 2);
+        for row in missing {
+            assert_eq!(row["verdict"], "violated");
+            assert!(row["name"] == "samplesLaw" || row["name"] == "incorrect");
+        }
+        if let Some(lake) = lake() {
+            let built = Command::new(lake)
+                .current_dir(dir.join("pkg"))
+                .arg("build")
+                .output()
+                .unwrap();
+            assert!(built.status.success(), "{built:?}");
+        }
+        laws.reverse();
     }
     fs::remove_dir_all(dir).unwrap();
 }

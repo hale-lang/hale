@@ -213,9 +213,42 @@ fn retained_delivery_checks_error_tags_and_the_forwarded_record() {
     assert_eq!(frame["parser_call"], serde_json::json!([]));
     assert_eq!(
         frame["open"],
-        serde_json::json!(["input_mapping", "outer_caller", "parser", "output_stores"])
+        serde_json::json!(["input_mapping", "parser", "output_stores"])
+    );
+    assert_eq!(
+        frame["continuation"]["copier"],
+        "__hale_deep_copy.Events.shared"
+    );
+    assert_eq!(
+        frame["continuation"]["requires"],
+        serde_json::json!(["parser_correspondence"])
     );
     audit_results(&dir, "app.wasm", &m, "checked", None);
+    let mut denied = m.clone();
+    let claim =
+        &mut denied["artifact"]["byte_transfers"][0]["source_calls"][0]["prepared"]["frames"][0];
+    claim["continuation"]["requires"] = serde_json::json!([]);
+    claim["open"] = serde_json::json!(["input_mapping", "output_stores"]);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &denied,
+        "no_parser",
+        Some("invalid linked frame"),
+    );
+    // Both functions have the private copy ABI. A name alone must
+    // not let the writer's copier substitute for the reply copier.
+    let mut swapped = m.clone();
+    let f =
+        &mut swapped["artifact"]["byte_transfers"][0]["source_calls"][0]["prepared"]["frames"][0];
+    f["continuation"]["copier"] = f["writer"]["copier"].clone();
+    audit_results(
+        &dir,
+        "app.wasm",
+        &swapped,
+        "reply_copier",
+        Some("structural observations against the imported package"),
+    );
     let mut wrong = m.clone();
     let f = &mut wrong["artifact"]["byte_transfers"][0]["source_calls"][0]["prepared"]["frames"][0];
     f["delivery_worker"]["symbol"] = f["writer"]["symbol"].clone();

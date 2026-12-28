@@ -1,0 +1,71 @@
+import "./deflate" as wire {
+    Octets, Output, ResultCode, put, wrap, baseline, inflate, status, totalBytes
+};
+import "./checksum" as sums { weightedTrailer };
+import "./distance_writer" as groups { Chunks, chunks };
+import "./grouped_blocks" as plain { encode as fixedBits };
+import "./dynamic_groups" as mixed { encode as dynamicBits };
+import "./supplied_trailer" as pair { copy };
+import "./frame_readback" as transfer { Transfer, Completion, staged, fits };
+
+// Only a complete frame reaches a reader. A failed publication and
+// an interrupted decode both return Full, with different visible bytes.
+fn scalar(frame: Transfer, n: Int) -> Output {
+    return match frame.state {
+        Completion::Short -> Output { node: ResultCode::Full },
+        Completion::Written(xs) -> baseline(xs, n),
+    };
+}
+fn online(frame: Transfer, n: Int) -> Output {
+    return match frame.state {
+        Completion::Short -> Output { node: ResultCode::Full },
+        Completion::Written(xs) -> inflate(xs, n),
+    };
+}
+
+fn compact(xs: Chunks, w: Int) -> Octets { return wrap(fixedBits(xs), w); }
+fn dictionary(xs: Chunks, w: Int) -> Octets { return wrap(dynamicBits(xs), w); }
+
+fn sendFixed(xs: Chunks, w: Int, space: Int, n: Int) -> Output {
+    return scalar(staged(compact(xs, w), space), n);
+}
+fn sendDynamic(xs: Chunks, w: Int, space: Int, n: Int) -> Output {
+    return online(staged(dictionary(xs, w), space), n);
+}
+// The paths agree after publication. The caller must check space
+// against the frame it actually encoded, including header and trailer.
+fn fixedResult(xs: Chunks, w: Int, space: Int, n: Int) -> Output {
+    return if fits(compact(xs, w), space) == 1 { copy(xs, w, n) }
+    else { Output { node: ResultCode::Full } };
+}
+fn dynamicResult(xs: Chunks, w: Int, space: Int, n: Int) -> Output {
+    return if fits(dictionary(xs, w), space) == 1 { copy(xs, w, n) }
+    else { Output { node: ResultCode::Full } };
+}
+
+group streams = { online };
+group fixedPath = { sendFixed };
+group dynamicPath = { sendDynamic };
+claims {
+    transferResult: require refines(all streams, scalar);
+    fixedCapacity: require refines(all fixedPath, fixedResult);
+    dynamicCapacity: require refines(all dynamicPath, dynamicResult);
+}
+
+fn main() {
+    let xs = put(65, put(65, put(65, put(65, Octets { }))));
+    let w = weightedTrailer(xs);
+    let data = chunks(xs);
+    // The four equal bytes take 25 and 35 bytes on the wire.
+    std::test::assert(status(sendFixed(data, w, 24, 4)) == 5, "short fixed frame");
+    std::test::assert(status(sendFixed(data, w, 25, 4)) == 0, "complete fixed frame");
+    std::test::assert(status(sendDynamic(data, w, 34, 4)) == 5, "short dynamic frame");
+    std::test::assert(status(sendDynamic(data, w, 35, 4)) == 0, "complete dynamic frame");
+    std::test::assert(status(sendFixed(data, w, 25, 3)) == 5, "copy interrupted");
+    std::test::assert(status(sendDynamic(data, w, 25, 3)) == 5, "no publication");
+    std::test::assert(totalBytes(sendFixed(data, w, 25, 3)) == 195, "three delivered");
+    std::test::assert(totalBytes(sendDynamic(data, w, 25, 3)) == 0, "none delivered");
+    std::test::assert(status(sendFixed(data, w ^ 1, 25, 4)) == 6, "invalid trailer");
+    std::test::assert(status(sendDynamic(data, w ^ 1, 25, 4)) == 5, "trailer not inspected");
+    std::test::assert(status(sendDynamic(data, w ^ 1, 35, 4)) == 6, "invalid trailer delivered");
+}
