@@ -124,30 +124,27 @@ fn target(p: &Program, i: usize) -> Option<String> {
     ))
 }
 
-fn collect(p: &Program, bytes: &[u8], v: &Value, ids: &mut Vec<usize>, defs: &mut BTreeSet<usize>) {
+fn collect(p: &Program, bytes: &[u8], v: &Value, ids: &mut Vec<usize>) {
     match v {
         Apply(i, args) => {
             for x in args {
-                collect(p, bytes, x, ids, defs);
+                collect(p, bytes, x, ids);
             }
             if matches!(p.functions[*i].result, Sort::Data(_))
                 && candidate(bytes, &p.functions[*i].name)
+                && !ids.contains(i)
             {
-                if !ids.contains(i) {
-                    ids.push(*i);
-                }
-            } else {
-                defs.insert(*i);
+                ids.push(*i);
             }
         }
         Construct(_, _, args) => {
             for x in args {
-                collect(p, bytes, x, ids, defs);
+                collect(p, bytes, x, ids);
             }
         }
         Branch(_, ab, x, y) => {
             for a in [&ab[0], &ab[1], x, y] {
-                collect(p, bytes, a, ids, defs);
+                collect(p, bytes, a, ids);
             }
         }
         _ => {}
@@ -164,7 +161,6 @@ struct Proofs<'a> {
     paths: BTreeMap<(usize, String, String), String>,
     lemmas: String,
     copies: BTreeSet<(usize, usize)>,
-    defs: String,
 }
 
 fn focus(v: &Value) -> Option<(String, String, String)> {
@@ -437,15 +433,19 @@ impl Proofs<'_> {
                 ),
             ))
         };
-        if let Branch(Compare::Eq, ab, y, n) = v {
+        if let Branch(Compare::Eq, ab, y, n) = &v {
             let cond = replay::structural_comparison(Compare::Eq, &term(&ab[0]), &term(&ab[1]));
-            let (yes, positive) = self.result(&y, &inputs)?;
-            let (no, negative) = self.result(&n, &inputs)?;
+            let (yes, positive) = self.result(y, &inputs)?;
+            let (no, negative) = self.result(n, &inputs)?;
             let (step, exec) = run(self, &format!("(if {cond} then {yes} else {no})"))?;
-            let defs = &self.defs;
+            // Ask the kernel to check the specialized source expression
+            // definitionally before rewriting its guard. The equation
+            // compiler can hide a guard under the recursive match.
+            let [left, right] = inputs.each_ref().map(term);
+            let source = term(&v);
             Some(format!(
                 "have step := {step}
-simp only [{defs}]
+change ParserResult.Runs artifactBytes group (Input.image {left}) (Input.image {right}) (Output.image {source})
 by_cases choice : {cond}
 · rw [ite_eq_left choice] at step ⊢
   exact {exec} {positive}
@@ -529,9 +529,8 @@ fn worker(
         .iter()
         .position(|(_, fs)| fs == &[Sort::Word, Sort::Data(k)])?;
     let mut ids = vec![i];
-    let mut defs = BTreeSet::from([i]);
     for v in arms {
-        collect(ir, bytes, v, &mut ids, &mut defs);
+        collect(ir, bytes, v, &mut ids);
     }
     let full = ids.len() == 1;
     let owner = transfer["ordinal"].as_u64()?;
@@ -592,11 +591,6 @@ end Output\n"
         paths: BTreeMap::new(),
         lemmas: String::new(),
         copies: BTreeSet::new(),
-        defs: defs
-            .iter()
-            .map(|i| format!("f{i}"))
-            .collect::<Vec<_>>()
-            .join(", "),
     };
     let proof = p.induction()?;
     machine::known_stages(&mut out, &p.plans);
