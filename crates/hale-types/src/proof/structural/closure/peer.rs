@@ -771,6 +771,20 @@ impl<'a> Plan<'a> {
                     None
                 })
             };
+            // At the outer call the last step must have its own proof.
+            // Check it before spending lookups on substituting callees.
+            // Keep its dependencies separate until that step is replayed.
+            let mut tail = Vec::new();
+            let last = if peer != spec && local.is_some() && expansions.path.is_empty() {
+                let Some(proof) =
+                    available(self.linked_comparison(local, peer, spec, &mut tail, expansions))
+                else {
+                    continue;
+                };
+                Some(proof)
+            } else {
+                None
+            };
             let mut steps = vec![];
             for (s, reverse, declared) in oriented {
                 let (entry, reference) = if reverse {
@@ -830,11 +844,16 @@ impl<'a> Plan<'a> {
                 });
             }
             if peer != spec {
-                let Some(proof) =
+                let Some(proof) = last.or_else(|| {
                     available(self.linked_comparison(local, peer, spec, &mut deps, expansions))
-                else {
+                }) else {
                     continue;
                 };
+                for i in tail {
+                    if !deps.contains(&i) {
+                        deps.push(i);
+                    }
+                }
                 let arity = ir.functions[target].inputs.len();
                 steps.push(Rewrite {
                     entry: peer,

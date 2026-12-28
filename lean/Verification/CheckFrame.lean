@@ -17,7 +17,8 @@ private def checkFrame (root source stream caller outer reference member request
     (path : List Name) (producer writer consumer expand readStage : Name)
     (pass delivery : Option (Name × Name)) (first : List Name)
     (selection : Option (Name × Name))
-    (invocation : Option (Name × List (Name × List Nat))) (initialized : Option Name) : MetaM Unit := do
+    (invocation : Option (Name × List (Name × List Nat))) (initialized : Option Name)
+    (continuation : Option (Name × Name × Name × Name × Name × Name)) : MetaM Unit := do
   let env ← getEnv
   forallTelescope (← getConstInfo caller).type fun xs _ => do
     unless xs.size == 2 do throwError "expected input and room for {root}"
@@ -85,6 +86,17 @@ private def checkFrame (root source stream caller outer reference member request
         throwError "wrong delivery operand for {root}"
       goals := goals ++ [← inferType (mkAppN (mkConst run) body.getAppArgs)]
     let spec := mkAppN (mkConst reference) xs
+    if let some (run,site,input,tape,parsed,output) := continuation then
+      -- Rebuild the conditional obligation at the actual paired call,
+      -- including both arguments and this law's reference result.
+      let copy := mkApp (mkConst writer) data
+      let join := mkApp2 (mkConst consumer) copy copy
+      let expected ← mkAppM `HaleWasm.Heap.Spine.Continuation.Conditional
+        #[mkConst `artifactBytes, mkConst site, mkApp (mkConst input) xs[0]!, xs[1]!,
+          mkApp (mkConst tape) copy, mkApp (mkConst parsed) join, mkApp (mkConst output) spec]
+      unless Kernel.isDefEqGuarded env {} (← getConstInfo run).type (← mkForallFVars xs expected) do
+        throwError "wrong parser continuation for {root}"
+      goals := goals ++ [expected]
     let write ← mkAppM ``frameWrite #[mkConst stream, body, spec, xs[1]!]
     let combined := (goals ++ [← mkEq body spec]).foldr (mkApp2 (mkConst ``And)) write
     unless Kernel.isDefEqGuarded env {} (← getConstInfo root).type (← mkForallFVars xs combined) do

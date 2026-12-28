@@ -1,0 +1,77 @@
+type Feed { row: Entry = Entry::End; }
+type Entry = enum { End, Suspend, Post(Int, Feed) };
+fn post(x: Int, t: Feed) -> Feed { return Feed { row: Entry::Post(x, t) }; }
+fn net(xs: Feed, old: Feed, n: Int, phase: Int, a: Int) -> Feed {
+    return match xs.row {
+        Entry::End -> post(n, old),
+        Entry::Suspend -> old,
+        Entry::Post(x, t) -> if phase == 0 { net(t, old, n, 1, x) }
+        else { net(t, post(a - x, old), n + 1, 0, 0) },
+    };
+}
+fn journal(xs: Feed, old: Feed, n: Int, left: Int, a: Int) -> Feed {
+    return match xs.row {
+        Entry::End -> post(n, old),
+        Entry::Suspend -> old,
+        Entry::Post(x, t) -> if left == 1 {
+            journal(t, post(a - x, old), n + 1, 2, 0)
+        } else { journal(t, old, n, 1, x) },
+    };
+}
+fn ledger(xs: Feed, old: Feed, n: Int) -> Feed { return journal(xs, old, n, 2, 0); }
+fn books(xs: Feed, old: Feed, n: Int) -> Feed { return net(xs, old, n, 0, 0); }
+
+fn posted(xs: Feed, old: Feed, n: Int, a: Int, b: Int) -> Feed {
+    return ledger(xs, post(a - b, old), n + 1);
+}
+fn received(xs: Feed, old: Feed, n: Int, a: Int, b: Int) -> Feed {
+    return books(Feed { row: Entry::Post(a, Feed { row: Entry::Post(b, xs) }) }, old, n);
+}
+fn audit(xs: Feed, old: Feed, n: Int, index: Int, prior: Int) -> Feed {
+    return match xs.row {
+        Entry::End -> post(n, old),
+        Entry::Suspend -> old,
+        Entry::Post(x, t) -> if index == 5 {
+            audit(t, old, n, 9, x)
+        } else { audit(t, post(prior - x, old), n + 1, 5, 0) },
+    };
+}
+fn rolled(xs: Feed, old: Feed, n: Int) -> Feed { return audit(xs, old, n, 5, 0); }
+
+type Review { state: Ruling = Ruling::Empty; }
+type Ruling = enum { Empty, Hold(Feed), Ready(Feed, Feed, Int) };
+fn cleared(xs: Feed, last: Feed, line: Int) -> Review {
+    return Review { state: Ruling::Ready(xs, last, line) };
+}
+fn prepare(xs: Feed, old: Feed, n: Int, a: Int, b: Int) -> Review {
+    return if n < 0 { Review { state: Ruling::Hold(old) } }
+    else { cleared(xs, post(a - b, old), n + 1) };
+}
+fn assigned(xs: Feed, old: Feed, n: Int, a: Int, b: Int) -> Review {
+    return if n < 0 { Review { state: Ruling::Hold(old) } }
+    else { Review { state: Ruling::Ready(xs, post(a - b, old), n + 1) } };
+}
+fn settle(r: Review) -> Feed {
+    return match r.state {
+        Ruling::Empty -> Feed { row: Entry::Suspend },
+        Ruling::Hold(prior) -> prior,
+        Ruling::Ready(xs, last, line) -> rolled(xs, last, line),
+    };
+}
+fn applyBatch(xs: Feed, old: Feed, n: Int, a: Int, b: Int) -> Feed {
+    return settle(prepare(xs, old, n, a, b));
+}
+fn total(xs: Feed, old: Feed, n: Int, a: Int, b: Int) -> Feed {
+    return if n < 0 { old } else { received(xs, old, n, a, b) };
+}
+group statements = { posted };
+group batches = { ledger, rolled };
+group decisions = { prepare };
+group approved = { applyBatch };
+claims {
+    settlement: require refines(all approved, total);
+    authorized: require refines(all decisions, assigned);
+    latest: require refines(all statements, received);
+    allEntries: require refines(all batches, books);
+}
+fn main() { }

@@ -1785,6 +1785,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
     if !components.partial_groups.is_empty() {
         meta["partial_groups"] = json!(components.partial_groups);
     }
+    if !components.parsers.is_empty() {
+        meta["parser_results"] = json!(components.parsers);
+    }
     if !components.words.is_empty() {
         meta["word_helpers"] = json!(components.words);
     }

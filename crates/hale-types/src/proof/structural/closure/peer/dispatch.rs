@@ -11,6 +11,7 @@ struct Link {
     pair: PairId,
     args: Vec<Value>,
     context: Value,
+    reverse: bool,
 }
 
 impl<'a> Plan<'a> {
@@ -27,22 +28,29 @@ impl<'a> Plan<'a> {
     }
 
     // Work backwards from the call on this arm. A direct comparison or
-    // two consecutive comparisons must cover the same tuple. Conversion
-    // verifies the consumer at the other end, including every field.
+    // two comparisons on the same tuple take priority. Conversion verifies
+    // the consumer at the other end, including every field.
     fn arm(
         &self,
         batch: &Evaluation<'a, '_>,
         current: &Value,
         expected: &Value,
+        context: Value,
         work: &mut PeerSearch,
         fuel: &mut usize,
-    ) -> Result<Option<Vec<PairId>>, ProofBudget> {
+    ) -> Result<Option<Vec<Link>>, ProofBudget> {
         let ir = self.selection.ir;
-        let mut same = |v: &Value| {
+        let link = |pair, args: &[Value], reverse| Link {
+            pair,
+            args: args.to_vec(),
+            context: context.clone(),
+            reverse,
+        };
+        let same = |v: &Value, fuel: &mut usize| {
             same_terms(ir, std::iter::once((current, v)), fuel)
                 .or_else(|e| e.budget().map_or(Ok(false), Err))
         };
-        if same(expected)? {
+        if same(expected, fuel)? {
             return Ok(Some(vec![]));
         }
         let Apply(dest, args) = expected else {
@@ -53,9 +61,9 @@ impl<'a> Plan<'a> {
         // levels together, even for a heavily shared result.
         let direct = self.dispatch_pairs(batch, |_, b| b == *dest)?;
         for &(a, b) in &direct {
-            if !work.pending(a, b) && same(&Apply(a, args.clone()))? {
+            if !work.pending(a, b) && same(&Apply(a, args.clone()), fuel)? {
                 work.charge()?;
-                return Ok(Some(vec![(a, b)]));
+                return Ok(Some(vec![link((a, b), args, false)]));
             }
         }
         if direct.is_empty() {
@@ -67,11 +75,69 @@ impl<'a> Plan<'a> {
         if count > MAX_PAIRS {
             return Err(limit("closure_pairs", MAX_PAIRS, count));
         }
-        for (x, y) in prior {
-            if !work.pending(x, y) && !work.pending(y, *dest) && same(&Apply(x, args.clone()))? {
+        for &(x, y) in &prior {
+            if !work.pending(x, y)
+                && !work.pending(y, *dest)
+                && same(&Apply(x, args.clone()), fuel)?
+            {
                 work.charge()?;
                 work.charge()?;
-                return Ok(Some(vec![(x, y), (y, *dest)]));
+                return Ok(Some(vec![
+                    link((x, y), args, false),
+                    link((y, *dest), args, false),
+                ]));
+            }
+        }
+        // An intermediate comparison can be a wrapper around a call on
+        // a different tuple. Instantiate the wrapper once, then look for
+        // a checked equality on exactly the operands of that inner call.
+        // A common result permits a reversed second edge on that tuple.
+        let mut calls = Vec::new();
+        for &(outer, end) in &direct {
+            let Ok(Equations::Return(body @ Apply(..))) = &ir.functions[outer].equations else {
+                continue;
+            };
+            if work.pending(outer, end) {
+                continue;
+            }
+            match instantiate(body, args, fuel) {
+                Ok(Apply(inner, actual)) => calls.push((outer, inner, actual)),
+                Ok(_) => continue,
+                Err(e) => return e.budget().map_or(Ok(None), Err),
+            }
+        }
+        if calls.is_empty() {
+            return Ok(None);
+        }
+        let ends = self.dispatch_pairs(batch, |a, _| calls.iter().any(|(_, f, _)| a == *f))?;
+        let starts = self.dispatch_pairs(batch, |a, b| {
+            calls
+                .iter()
+                .any(|(_, f, _)| a != *f && (b == *f || ends.contains(&(*f, b))))
+        })?;
+        let count = count + starts.len() + ends.len();
+        if count > MAX_PAIRS {
+            return Err(limit("closure_pairs", MAX_PAIRS, count));
+        }
+        for (outer, inner, actual) in calls {
+            for &(entry, reference) in &starts {
+                if entry == inner
+                    || work.pending(entry, reference)
+                    || (inner != reference
+                        && (!ends.contains(&(inner, reference)) || work.pending(inner, reference)))
+                    || !same(&Apply(entry, actual.clone()), fuel)?
+                {
+                    continue;
+                }
+                work.charge()?;
+                let mut chain = vec![link((entry, reference), &actual, false)];
+                if inner != reference {
+                    work.charge()?;
+                    chain.push(link((inner, reference), &actual, true));
+                }
+                work.charge()?;
+                chain.push(link((outer, *dest), args, false));
+                return Ok(Some(chain));
             }
         }
         Ok(None)
@@ -141,10 +207,12 @@ impl<'a> Plan<'a> {
                 };
                 let a = wrap(left.as_ref().clone());
                 let b = wrap(right.as_ref().clone());
-                let Some(first) = self.arm(batch, &a, yes, work, &mut fuel)? else {
+                let then_ctx = Branch(*op, test.clone(), Slot(hole).into(), b.clone().into());
+                let Some(first) = self.arm(batch, &a, yes, then_ctx, work, &mut fuel)? else {
                     continue;
                 };
-                let Some(second) = self.arm(batch, &b, no, work, &mut fuel)? else {
+                let else_ctx = Branch(*op, test.clone(), yes.clone(), Slot(hole).into());
+                let Some(second) = self.arm(batch, &b, no, else_ctx, work, &mut fuel)? else {
                     continue;
                 };
                 let mut links = vec![];
@@ -153,36 +221,18 @@ impl<'a> Plan<'a> {
                         pair: (*f, g),
                         args: inputs.clone(),
                         context: Slot(hole),
+                        reverse: false,
                     });
                 }
                 links.push(Link {
                     pair: (input, split),
                     args: xs.clone(),
                     context: wrap(Slot(hole)),
+                    reverse: false,
                 });
                 let at = links.len();
-                for (pairs, arm, ctx) in [
-                    (
-                        first,
-                        yes,
-                        Branch(*op, test.clone(), Slot(hole).into(), b.into()),
-                    ),
-                    (
-                        second,
-                        no,
-                        Branch(*op, test.clone(), yes.clone(), Slot(hole).into()),
-                    ),
-                ] {
-                    if let Apply(_, args) = arm.as_ref() {
-                        for pair in pairs {
-                            links.push(Link {
-                                pair,
-                                args: args.clone(),
-                                context: ctx.clone(),
-                            });
-                        }
-                    }
-                }
+                links.extend(first);
+                links.extend(second);
                 let mut deps = order.clone();
                 let mut steps = Vec::new();
                 for link in &links {
@@ -198,7 +248,7 @@ impl<'a> Plan<'a> {
                     steps.push(Rewrite {
                         entry,
                         reference,
-                        reverse: false,
+                        reverse: link.reverse,
                         context: link.context.clone(),
                         args: link.args.clone(),
                         proof: RewriteProof::Universal(proof),

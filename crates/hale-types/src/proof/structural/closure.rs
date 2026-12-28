@@ -1135,6 +1135,7 @@ impl<'a> Plan<'a> {
         &self,
         target: usize,
         spec: usize,
+        references: &[usize],
         select: impl Fn(&Scope) -> Vec<(usize, usize)>,
     ) -> Option<Vec<(usize, usize)>> {
         self.last_selected?;
@@ -1205,6 +1206,9 @@ impl<'a> Plan<'a> {
                 if scope.functions.len() == before {
                     break;
                 }
+            }
+            for &reference in references {
+                scope.include(ir, reference);
             }
             // A matching guarded peer can expose an operand that
             // never occurs in the public specification. Retain its
@@ -1497,8 +1501,8 @@ impl<'a> Plan<'a> {
         }
         {
             let ir = self.selection.ir;
-            let select = |focus: Focus| {
-                self.focused_pairs(target, spec, |scope| {
+            let select = |focus: Focus, references: &[usize]| {
+                self.focused_pairs(target, spec, references, |scope| {
                     self.matching(batch, |a, b| {
                         scope.admits(ir, a, b)
                             && (!scope.require_producer_sorts || scope.on_path(ir, a, b, focus))
@@ -1536,19 +1540,46 @@ impl<'a> Plan<'a> {
                 }
                 return attempt(&dependencies);
             }
-            // Preserve every successful plan. Only retry a truncated,
-            // unsuccessful selection when the entire narrower set fits.
-            let pairs = select(Focus::All)?;
+            let pairs = select(Focus::All, &[])?;
             attempt(&pairs)
+                .or_else(|| {
+                    // Narrowing can recover a producer after the canonical
+                    // cutoff. Its reference may expose another operation
+                    // that was invisible when we walked the original prefix.
+                    // Follow one layer, keeping the same sorts and every
+                    // previously selected pair. Reprove all hints as usual.
+                    if pairs.len() >= MAX_PAIRS || !pairs.contains(&(target, spec)) {
+                        return None;
+                    }
+                    let last = self.last_selected?;
+                    let references: Vec<_> = pairs
+                        .iter()
+                        .filter(|&&(a, b)| {
+                            (a, b) > last && ir.functions[a].result != ir.functions[target].result
+                        })
+                        .map(|&(_, b)| b)
+                        .collect();
+                    if references.is_empty() {
+                        return None;
+                    }
+                    let linked = select(Focus::All, &references)?;
+                    if linked.len() > MAX_PAIRS
+                        || linked.len() <= pairs.len()
+                        || !pairs.iter().all(|p| linked.contains(p))
+                    {
+                        return None;
+                    }
+                    attempt(&linked)
+                })
                 .or_else(|| {
                     if pairs.len() <= MAX_PAIRS {
                         return None;
                     }
-                    let mut direct = select(Focus::Producers)?;
+                    let mut direct = select(Focus::Producers, &[])?;
                     if direct.len() > MAX_PAIRS {
                         // Prefer the requested endpoints and specializations
                         // on the corresponding input. This only selects hints.
-                        direct = select(Focus::Forwarded(spec))?;
+                        direct = select(Focus::Forwarded(spec), &[])?;
                     }
                     if direct.len() > MAX_PAIRS || !direct.contains(&(target, spec)) {
                         return None;

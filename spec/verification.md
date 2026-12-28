@@ -3255,10 +3255,25 @@ the consumers. Discovery substitutes the producer inputs into the
 test and requires the same comparison and operands in the reference.
 Replay distributes the consumer over that conditional with Lean's
 `apply_ite`, holding every other argument fixed. Each result must
-agree by conversion or by at most two independently proved equations
-at the same arguments. Neither branch can assume a verdict for a
-declared claim. The search shares the existing expansion and replay
-limits. Unsupported shapes leave the dependent comparison open.
+agree by conversion or by independently proved equations. Discovery
+first tries one or two comparisons at the reference call's arguments.
+If a declared implementation forwards to another call, discovery can
+instantiate that body once. It compares the consumer result with the
+inner call, either directly or through a common result. Both inner
+equations use the exact substituted arguments. Only the last equation
+uses the outer arguments. Replay checks each equality, including any
+use of symmetry, inside the original conditional. Neither branch can
+assume a verdict for a declared claim. The search shares the existing
+selection, expansion, normalization and replay limits. Unsupported
+shapes leave the dependent comparison open.
+
+In `published_groups.hl`, publication depends on the encoded length
+of the chosen implementation. Both the fixed and dynamic writers
+include the supplied trailer. If the frame fits, the observable
+result consists of the decoded bytes and status at the original
+reader quota. If it does not fit, the result is `Full` with no
+bytes. This compares each path to its own fit test. It establishes
+no equality of frame lengths or guarantee about physical storage.
 
 A recursive word observation can also expose the effect of a builder
 on an arbitrary existing sequence. For a comparison of
@@ -3648,11 +3663,29 @@ with the first and second expansion results in order. Both expansions
 take the same prepared pointer. Ingestion reconstructs the application
 chain from the caller's own projection, down to the input and constants.
 
-This observation ends at the parser request. It does not prove that
-the preparation replies represent the source values, that the parser
-returns the specified plan or that later calls forward the room and
-result. Those obligations stay open. If the caller was specialized
-away, the record has no `parser_call` field.
+The `parser_call` observation ends at the request. If the caller was
+specialized away, the record has no `parser_call` field.
+
+An optional `continuation` checks the remaining linked caller on an
+arbitrary typed parser reply. It follows that reply into the result
+copier, including the distinct copier for a nested expansion, and
+checks the copied pointer, original room and fresh empty history at
+the stream call. Header tags select literal or projected word arguments
+for the stream and optional inspection. Delivery uses the same header
+and the latest result. The caller must return the last copy after
+releasing its scratch arenas. The proof assumes the validated private
+ABI, live immutable input, successful fresh allocation, noninterfering
+arena operations and sufficient stack and memory.
+
+The conditional frame theorem composes that continuation with the
+paired expansion. It accepts the direct input or a checked preparation
+return and field selection. Its `parser_correspondence` premise requires
+the named parser on the two ordered expansion images to return the
+source consumer's complete image. Under that premise the linked result
+is the reference image at the caller's input and room, including the
+exact terminal and any prefix retained on failure. Ingestion checks
+the linked site, copy and stage dependencies and reconstructs the
+premise and result from the source application.
 
 When the outer delivery worker survives linking, `delivery_worker`
 names its checked body. The worker takes the parent arena, a header
@@ -3663,12 +3696,12 @@ retained prefix on failure passes through the same deep copy as a
 successful result. Ingestion checks the header image, the two operands
 in the caller and the output copier from the same linked module.
 
-The `open` list records the remaining input mapping, outer invocation,
-parser and destination stores. It also includes delivery when that
-worker is unavailable. The bit expansion alone cannot establish that
-the linked parser consumes both tapes. Even a checked delivery worker
-leaves its invocation with the right operands to be proved separately.
-A frame cannot fill a claim binding.
+The `open` list tracks outstanding obligations. A checked continuation
+removes `outer_caller`. Parser correspondence remains open without
+separate evidence. Delivery stays open when its worker is unavailable.
+Mapping external input to a well-formed image and writing physical
+output bytes require separate proofs. A frame cannot fill a claim
+binding.
 
 In `plan_ranges.hl`, `expand` requires byte-valued `Literal` fields and
 passes unrestricted `Copy` distances to the window and lookup checks.
@@ -5049,6 +5082,37 @@ compared. A reference comparison can also need equations returning the
 same result type or specializing a helper used on one side. The compiler
 only retries a selection that fits in full. Definitions and operands
 stay unchanged.
+
+Narrowing can expose an intermediate comparison beyond the first
+32 pairs. If the selected set fits but fails, the compiler can follow
+one layer of those references whose result type differs from the goal.
+It retains the original input sorts and retries only when the new
+selection contains every prior pair, adds at least one pair and still
+fits. Discovery rechecks the equations from their definitions.
+
+In `supplied_trailer.hl`, one writer uses a fixed block for the copies
+and the other uses a dynamic block. Each reader must produce the same
+bytes and terminal status as the independent weighted checksum
+specification on the low 32 bits of the supplied trailer. The direct
+comparison uses both readers at the same input, trailer and capacity.
+A capacity failure before the last byte takes precedence over a bad
+checksum. This covers frames from these writers, with no assumption
+that the compressed bytes agree. It gives no additional linked claim.
+
+A comparison through a second implementation needs both the changed
+call sites and a proof that this implementation meets the requested
+specification. At the outermost comparison the compiler checks that
+last prerequisite first. If it fails, the compiler can skip spending
+lookups on the differing call sites. The proof still uses the original
+order. The final step applies to the entire input tuple, after all the
+call sites have been justified. An unsuccessful alternative contributes
+no facts or dependencies. The 64-lookup and 64-use limits still apply.
+
+`trailer_stream.hl` uses this search to compare the unaligned and
+single-pass readers of the dynamic frame with the scalar reader of
+the fixed frame. Each path also has its own comparison with the
+weighted checksum specification. These results concern the returned
+bytes and status, including truncation before a checksum failure.
 
 When imported claims compete for the same frontier, a focused retry
 can also select equations declared together. The compiler first
@@ -9190,14 +9254,18 @@ normalizes a phase's whole plan to connect the two.
   whose proof text is written for the Wasm32 reader's form of a shift.
   Any other worker keeps its claim model-only, and no proof of it is
   written.
-* On ARM64 a step may insert low bits below a shifted word,
-  `(x & k) ^ (y << n)` with `k` below `2^n`, as `literal_run.hl`'s `scan`
-  and `pair_bits.hl`'s `pack` do. The transition proofs rewrite it as the
-  code leaves it, a shift (`joinLowShl`), where Wasm32's `joinLow` writes
-  a product by a power of two, and drop the mask a bit-field insert keeps
-  under the shift when it covers every bit the shift keeps (`shlMasked`).
-  On x86-64 the compiler writes the insertion as an addition, which these
-  proofs do not rewrite, and such a worker keeps its claim model-only.
+* On ARM64 and Linux x86-64 a step may insert low bits below a shifted
+  word, `(x & k) ^ (y << n)` with `k` below `2^n`, as `literal_run.hl`'s
+  `scan` and `pair_bits.hl`'s `pack` do. The transition proofs rewrite it
+  as a shift (`joinLowShl`), where Wasm32's `joinLow` writes a product by
+  a power of two, and drop the mask an ARM64 bit-field insert keeps under
+  the shift when it covers every bit the shift keeps (`shlMasked`). On
+  x86-64 the compiler writes the insertion as a 32-bit `andl` and a 64-bit
+  `leaq` doubling sum; `NativeArithX86.lean` folds the outer 32-bit mask
+  (`maskLow32`, `mask32BeforeLow`), collapses `leaq` doubling trees to
+  shifts (`doubleShl1`, `doubleShl2`, `doubleShl3`), and equates the
+  disjoint bitwise combination with the 64-bit sum (`orDisjointShlLeft`,
+  `orDisjointShlRight`, `xorDisjointShlRight`).
 * An emitted worker whose transitions still do not match the linked
   code makes the package fail to build, and ingestion refuses it. A
   changed linked file is refused the same way.
@@ -9464,6 +9532,26 @@ the copy and the resulting observation against every declared member.
 All words use the existing 64-bit semantics. The entry assumptions for
 live immutable values and successful allocation still apply. Selection
 and argument setup by a caller are separate obligations.
+
+A checked paired call may have a separate worker proof in
+`artifact.parser_results`. Each `parser_execution` root relates the
+two argument images, in order, to the image of the projected function's
+return. A worker can inspect both tags and head words. The Wasm reader
+keeps separate result slots for repeated calls, checks the actual child
+pointer on recursive descent and follows the returned reference through
+construction and copying. Every reached call needs its own execution
+derivation, including a call whose answer is ignored by the next worker.
+The existing immutable input, private symbol and arena assumptions apply.
+
+The `all` domain covers two independent finite input spines. In
+`empty_first_or_short_second` the first input is empty or the second
+has at most one cell. This includes the recursive path through a short
+block with arbitrary fuel and arbitrary head words. A nonempty expansion
+of a whole octet already exceeds the short tape bound. The result
+therefore gives no general parser guarantee for such packets. Ingestion
+checks the frame's parser, projected symbols, ordered targets, domain,
+images and result type. These worker roots leave the enclosing frame's
+open obligations and claim count unchanged.
 
 A structural worker with a proved call invariant can have a retained
 word helper even when its whole frame cannot yet be read. The optional

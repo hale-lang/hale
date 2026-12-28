@@ -12,6 +12,8 @@ mod frames;
 mod passes;
 #[path = "wasm_structural/history.rs"]
 mod history;
+#[path = "wasm_structural/parser.rs"]
+mod parser;
 
 fn available() -> bool {
     // Match the compiler's lookup on distributions with only lld-18.
