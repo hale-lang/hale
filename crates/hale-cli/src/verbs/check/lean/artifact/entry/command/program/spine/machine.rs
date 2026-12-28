@@ -159,7 +159,7 @@ pub(super) fn known_stages(out: &mut String, stages: &[String]) {
     for (group, plans) in stages.chunks(STAGES_PER_PROOF).enumerate() {
         writeln!(
             out,
-            "set_option maxRecDepth 32768 in\nset_option linter.defProp false in\nprivate def knownStages{group} := checkedStages {}",
+            "set_option maxRecDepth 32768 in\nprivate theorem knownStages{group} : wasmStageEq {} := by decide +kernel",
             lean_list(plans)
         )
         .unwrap();
@@ -461,7 +461,16 @@ impl Stages {
                 writeln!(out,"set_option maxRecDepth 32768 in\nset_option linter.defProp false in\nprivate def knownStages{i} := show {} = _ from {prior}.knownStages{i}",lean_list(group)).unwrap();
             }
         } else {
-            known_stages(out, &key.1);
+            // Phased workers share this emitter with native files. Keep
+            // their neutral elaborator independent of the Wasm reader.
+            for (group, plans) in key.1.chunks(STAGES_PER_PROOF).enumerate() {
+                writeln!(
+                    out,
+                    "set_option maxRecDepth 32768 in\nset_option linter.defProp false in\nprivate def knownStages{group} := checkedStages {}",
+                    lean_list(plans)
+                )
+                .unwrap();
+            }
             self.0.insert(key, ns.to_owned());
         }
     }
