@@ -121,7 +121,7 @@ fn moves(step: &Step) -> bool {
         .all(|v| matches!(v, Value::Slot(_) | Value::Lit(_)))
 }
 
-fn arithmetic(m: &Machine) -> String {
+fn arithmetic(m: &Machine, native: bool) -> String {
     let mut rules = m
         .helpers
         .iter()
@@ -140,12 +140,23 @@ fn arithmetic(m: &Machine) -> String {
         .unwrap();
     }
     for &(mask, n) in &m.inserts {
-        let power = 1u64 << n;
-        write!(
-            rules,
-            ", joinLow _ _ ({power}#64) ({mask}#64) {n} (by decide) (by decide)"
-        )
-        .unwrap();
+        if native {
+            // A native reader leaves the shift a shift, and a bit-field
+            // insert keeps a mask under it of every bit the shift keeps.
+            let kept = u64::MAX >> n;
+            write!(
+                rules,
+                ", joinLowShl _ _ ({mask}#64) {n} (by decide), shlMasked _ ({kept}#64) {n} (by decide)"
+            )
+            .unwrap();
+        } else {
+            let power = 1u64 << n;
+            write!(
+                rules,
+                ", joinLow _ _ ({power}#64) ({mask}#64) {n} (by decide) (by decide)"
+            )
+            .unwrap();
+        }
     }
     rules
 }
@@ -331,7 +342,7 @@ theorem step{tag}{bind}{guard} :
   all_goals
     try simp only [show ∀ a : BitVec 64, a &&& (18446744073709551615#64) = a from fun _ => BitVec.and_allOnes, BitVec.toInt_eq_toNat_cond]
     repeat' first | (with_reducible rfl){close}{search} | split{rules}
-  all_goals fail \"could not verify the linked transition and its output fields\"",arithmetic(m), ctx.rules, close = ctx.close);
+  all_goals fail \"could not verify the linked transition and its output fields\"",arithmetic(m, !ctx.module), ctx.rules, close = ctx.close);
         for line in proof.lines() {
             writeln!(out, "  {line}").unwrap();
         }

@@ -404,12 +404,14 @@ pub(in super::super::super) fn emit(
                     if let Some(m) = spine::machine(program, *i).filter(|m| {
                         program.functions[m.worker].inputs.first() == Some(&Sort::Data(k))
                             && m.initial.len() + m.forwarded <= words(arm)
-                            // The proof text rewrites a disjoint bit insertion
-                            // or a shifted mask with lemmas written for the
-                            // Wasm32 reader's forms (a shift as a product by a
+                            // A shifted mask's rewrite is written for the
+                            // Wasm32 reader's form (a shift as a product by a
                             // power of two); the native reader writes shifts.
-                            && m.inserts.is_empty()
+                            // A disjoint bit insertion has a rewrite for the
+                            // ARM64 code's form (a shift, under a bit-field
+                            // insert's mask); x86-64 writes it as an addition.
                             && m.shifts.is_empty()
+                            && (arm || m.inserts.is_empty())
                             && carried(m)
                             && remainders(program, m)
                     }) {

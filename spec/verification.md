@@ -8920,10 +8920,18 @@ normalizes a phase's whole plan to connect the two.
   must be by 65521 or 31. No word may be one that every recursive call
   passes on unchanged, either as the member's literal or with nothing
   else reading it: the compiler folds or erases such a word, as on
-  Wasm32 (`carries_register`). And its steps may hold no disjoint bit
-  insertion or shifted mask, whose proof text is written for the Wasm32
-  reader's forms. Any other worker keeps its claim model-only, and no
-  proof of it is written.
+  Wasm32 (`carries_register`). And its steps may hold no shifted mask,
+  whose proof text is written for the Wasm32 reader's form of a shift.
+  Any other worker keeps its claim model-only, and no proof of it is
+  written.
+* On ARM64 a step may insert low bits below a shifted word,
+  `(x & k) ^ (y << n)` with `k` below `2^n`, as `literal_run.hl`'s `scan`
+  and `pair_bits.hl`'s `pack` do. The transition proofs rewrite it as the
+  code leaves it, a shift (`joinLowShl`), where Wasm32's `joinLow` writes
+  a product by a power of two, and drop the mask a bit-field insert keeps
+  under the shift when it covers every bit the shift keeps (`shlMasked`).
+  On x86-64 the compiler writes the insertion as an addition, which these
+  proofs do not rewrite, and such a worker keeps its claim model-only.
 * An emitted worker whose transitions still do not match the linked
   code makes the package fail to build, and ingestion refuses it. A
   changed linked file is refused the same way.

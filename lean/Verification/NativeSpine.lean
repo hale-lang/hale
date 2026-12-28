@@ -816,6 +816,32 @@ def advance (e : Entry) (r : Row) (args : List W) : Option Action := do
     let regs := args.take e.forwarded ++ args.drop (e.forwarded+1)
     act ((r.words.headD 0)::regs) (stage e r.tag phase regs.length)
 
+/-- A bit inserted below a left shift, as the native readers leave it: a
+    shift, where Wasm32's `joinLow` leaves a product by a power of two. -/
+theorem joinLowShl (x y low : W) (n : Nat) (hl : low.toNat < 2^n) :
+    (x &&& low) ^^^ (y <<< n) = (x &&& low) ||| (y <<< n) := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  by_cases h : n ≤ i
+  · have no : low.getLsbD i = false :=
+      Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le hl (Nat.pow_le_pow_right (by decide) h))
+    simp [no]
+  · simp [BitVec.getLsbD_shiftLeft, Nat.lt_of_not_ge h]
+
+/-- A mask of every bit a left shift keeps, which a bit-field insert
+    (ARM64 BFI) writes under the shift, changes nothing. -/
+theorem shlMasked (y m : W) (n : Nat) (hm : m = BitVec.allOnes 64 >>> n) :
+    (y &&& m) <<< n = y <<< n := by
+  subst hm
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp only [BitVec.getLsbD_shiftLeft, BitVec.getLsbD_and, BitVec.getLsbD_ushiftRight,
+    BitVec.getLsbD_allOnes]
+  by_cases h : i < n
+  · simp [h]
+  · have : n + (i - n) < 64 := by omega
+    simp [h, this]
+
 -- A frame equation for every entry at once. Stated for one entry, it
 -- holds by `rfl`, but the kernel can then normalize that entry's whole
 -- plan to check it: it may unfold `act` beside `advance`. Each side
