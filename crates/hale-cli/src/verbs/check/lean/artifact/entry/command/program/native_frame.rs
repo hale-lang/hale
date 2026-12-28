@@ -264,6 +264,165 @@ pub(crate) fn linked_lean(row: &serde_json::Value, arm: bool) -> (String, String
     )
 }
 
+/// A binding's words, as its audit rebuilds them: the member's forwarded
+/// parameters x1..x{forwarded}, with the initial literals spliced in at
+/// `initial_offset` (at the end when absent). A call has to pass exactly
+/// those, in order.
+fn words(b: &serde_json::Value) -> Option<Vec<Value>> {
+    let forwarded = b.get("forwarded_words").map_or(Some(0), |x| x.as_u64())? as usize;
+    let control = b
+        .get("initial_offset")
+        .map_or(Some(forwarded as u64), |x| x.as_u64())? as usize;
+    let mut words = (1..=forwarded).map(Value::Slot).collect::<Vec<_>>();
+    if control > words.len() {
+        return None;
+    }
+    words.splice(control..control, literals(&b["initial_words"])?);
+    Some(words)
+}
+
+fn literals(v: &serde_json::Value) -> Option<Vec<Value>> {
+    v.as_array()?
+        .iter()
+        .map(|x| x.as_i64().map(Value::Lit))
+        .collect()
+}
+
+/// `HaleNative.Frame.Val.subst`: a body with a call's arguments put for
+/// its parameters.
+fn subst(v: &Value, args: &[Value]) -> Option<Value> {
+    Some(match v {
+        Value::Slot(i) => args.get(*i).cloned().unwrap_or(Value::Slot(*i)),
+        Value::Lit(n) => Value::Lit(*n),
+        Value::Apply(f, xs) => Value::Apply(*f, substs(xs, args)?),
+        Value::Construct(k, t, xs) => Value::Construct(*k, *t, substs(xs, args)?),
+        Value::Binary(..) | Value::Branch(..) => return None,
+    })
+}
+
+fn substs(xs: &[Value], args: &[Value]) -> Option<Vec<Value>> {
+    xs.iter().map(|x| subst(x, args)).collect()
+}
+
+/// `HaleNative.Frame.Val.unfold`, with the same fuel: every call of a
+/// one-term definition replaced by its body, inside out.
+fn unfold(p: &Program, defs: &BTreeSet<usize>, fuel: usize, v: &Value) -> Option<Value> {
+    if fuel == 0 {
+        return Some(v.clone());
+    }
+    Some(match v {
+        Value::Apply(f, xs) => {
+            let ys = xs
+                .iter()
+                .map(|x| unfold(p, defs, fuel - 1, x))
+                .collect::<Option<Vec<_>>>()?;
+            if defs.contains(f) {
+                unfold(p, defs, fuel - 1, &subst(body(p, *f)?, &ys)?)?
+            } else {
+                Value::Apply(*f, ys)
+            }
+        }
+        Value::Construct(k, t, xs) => Value::Construct(
+            *k,
+            *t,
+            xs.iter()
+                .map(|x| unfold(p, defs, fuel - 1, x))
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        _ => v.clone(),
+    })
+}
+
+/// A Lean constant's name as a manifest gives it: dotted identifiers.
+fn constant(v: &serde_json::Value) -> Option<String> {
+    let s = v.as_str()?;
+    s.split('.')
+        .all(|part| {
+            part.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+        .then(|| s.to_owned())
+}
+
+/// The one call of `blocks`-like frame worker under a reader's input:
+/// constructors over words around exactly one application, whose input
+/// is the member's own and whose other arguments are words.
+fn frame_call(v: &Value, found: &mut Option<(usize, Vec<Value>)>) -> bool {
+    match v {
+        Value::Lit(_) => true,
+        Value::Construct(_, _, xs) => xs.iter().all(|x| frame_call(x, found)),
+        Value::Apply(f, xs) => {
+            found.is_none()
+                && xs.first() == Some(&Value::Slot(0))
+                && xs[1..].iter().all(|x| matches!(x, Value::Lit(_)))
+                && found.replace((*f, xs[1..].to_vec())).is_none()
+        }
+        _ => false,
+    }
+}
+
+/// What a member enters when, once its one-term definitions unfold, it is
+/// a reader worker applied to constructors over one call of a frame
+/// worker: both are proved by a native `composed-recursive-image`
+/// binding of its claim, from their initial words. Only the calls are
+/// this file's to decide; what the workers compute is the binding's.
+struct Piped {
+    reader: usize,
+    frame: usize,
+    ns: String,
+    map: String,
+    frame_entry: String,
+    term: Value,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn piped(
+    p: &Program,
+    n: u32,
+    i: usize,
+    v: &Value,
+    defs: &BTreeSet<usize>,
+    bindings: &[serde_json::Value],
+    entries: &[serde_json::Value],
+) -> Option<Piped> {
+    if p.functions[i].inputs.is_empty() {
+        return None;
+    }
+    let term = unfold(p, defs, 64, v)?;
+    let Value::Apply(reader, args) = &term else {
+        return None;
+    };
+    let mut found = None;
+    if args.is_empty() || !frame_call(&args[0], &mut found) {
+        return None;
+    }
+    let (frame, frame_words) = found?;
+    let b = bindings.iter().find(|b| {
+        b["observation"] == "composed-recursive-image"
+            && b["ordinal"] == n
+            && b["structural_member"] == i
+            && b["structural_worker"] == *reader
+            && b["prior"]["frame"]["worker"] == frame
+    })?;
+    if args[1..] != words(b)?[..] || frame_words != literals(&b["prior"]["frame"]["initial_words"])?
+    {
+        return None;
+    }
+    let frame_entry = constant(&b["prior"]["frame"]["entry"])?;
+    let f = b["function"].as_u64()?;
+    let map = format!("c_{n}_f{f}_map");
+    entries.iter().find(|e| e["invocation"] == map)?;
+    let ns = format!("NativeMap{n}_{f}");
+    Some(Piped {
+        reader: *reader,
+        frame,
+        map: format!("{ns}.{map}"),
+        ns,
+        frame_entry,
+        term,
+    })
+}
+
 /// The worker a member enters, when its body is one call of a function
 /// that a native `initialized-recursive-image` binding proves from its
 /// initial words: the worker's index, the binding's namespace and its
@@ -294,25 +453,7 @@ fn entered(
             && b["structural_member"] == i
             && b["structural_worker"] == *w
     })?;
-    // The binding's words, as its audit rebuilds them: the member's
-    // forwarded parameters x1..x{forwarded}, with the initial literals
-    // spliced in at `initial_offset` (at the end when absent). The call
-    // has to pass exactly those, in order.
-    let forwarded = b.get("forwarded_words").map_or(Some(0), |x| x.as_u64())? as usize;
-    let control = b
-        .get("initial_offset")
-        .map_or(Some(forwarded as u64), |x| x.as_u64())? as usize;
-    let initial = b["initial_words"]
-        .as_array()?
-        .iter()
-        .map(|x| x.as_i64().map(Value::Lit))
-        .collect::<Option<Vec<_>>>()?;
-    let mut words = (1..=forwarded).map(Value::Slot).collect::<Vec<_>>();
-    if control > words.len() {
-        return None;
-    }
-    words.splice(control..control, initial);
-    if args[1..] != words[..] {
+    if args[1..] != words(b)?[..] {
         return None;
     }
     let f = b["function"].as_u64()?;
@@ -583,6 +724,39 @@ theorem {callee} :
                 .unwrap();
                 json!({"theorem": callee, "function": w,
                     "entry": format!("{ns}.entry"), "map": map})
+            });
+            let worker = worker.or_else(|| {
+                let c = piped(program, n, i, v, &defs, bindings, entries)?;
+                let callee = format!("frame_{n}_{i}_worker");
+                let (r, f) = (c.reader, c.frame);
+                let (ns, fe) = (&c.ns, &c.frame_entry);
+                writeln!(
+                    text,
+                    "
+/-- The linked `{name}` enters `{}` on what it builds over one call of
+    `{}`, at the addresses `{ns}` reads, with exactly the words of its
+    source calls, and no other address is either function. -/
+theorem {callee} :
+    ((HaleNative.Frame.evaluate frame_{n}_linked ({routine}.read 0 {routine}.start)).map
+        (HaleNative.Frame.Val.unfold frame_{n}_defs 64) == some {}) = true ∧
+    frame_{n}_linked.routines.lookup ((({ns}.entry.worker : Nat)) : Int) = some ⟨{r}, {}⟩ ∧
+    (frame_{n}_linked.routines.filter (·.2.fn == {r})).length = 1 ∧
+    frame_{n}_linked.routines.lookup ((({fe}.worker : Nat)) : Int) = some ⟨{f}, {}⟩ ∧
+    (frame_{n}_linked.routines.filter (·.2.fn == {f})).length = 1 := by
+  first
+    | decide +kernel
+    | fail \"the linked `{name}` does not enter its workers with its source words\"",
+                    program.functions[r].name,
+                    program.functions[f].name,
+                    term(&c.term)?,
+                    program.functions[r].inputs.len(),
+                    program.functions[f].inputs.len(),
+                )
+                .unwrap();
+                Some(json!({"theorem": callee, "function": r,
+                    "entry": format!("{ns}.entry"), "map": c.map,
+                    "frame": {"function": f, "entry": fe},
+                    "term": as_data(&c.term)}))
             });
             rows.push(json!({
                 "ordinal": n,

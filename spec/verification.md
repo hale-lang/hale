@@ -9248,6 +9248,20 @@ parameters. The term holds for every value of the arguments.
   linked member makes. Ingestion finds the binding again, rebuilds the
   words, requires the row's body to be that call, and restates the theorem.
   The row stays `reduced`.
+* A member whose body, once its one-term definitions unfold, is a reader
+  worker applied to constructors over exactly one call of a frame worker,
+  each with a `composed-recursive-image` binding's words, also has
+  `worker` on its row, with `frame` naming the frame worker and the
+  binding's `prior.frame.entry`. Its `frame_n_i_worker` is decided: the
+  linked member's evaluated term, unfolded the same way, is exactly that
+  term; the reader's target is the binding's `entry.worker` and the frame
+  worker's is `prior.frame.entry`'s `worker`; and no other linked address
+  is either function. The reader's words are rebuilt as above; the frame
+  worker's are `prior.frame.initial_words` after the member's input. The
+  constructors are the source's, not the binding's. Ingestion unfolds the
+  row's checked body through its checked definitions, requires that term
+  and both word lists, and restates the theorem from it. The row stays
+  `reduced`.
 * Open, and not claimed: what the callees and the deep copies compute,
   that the routine at a callee's address is the source function the row
   maps it to, and the correspondence between the evaluated term and the
