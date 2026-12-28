@@ -211,3 +211,52 @@ fn a_concrete_value_too_deep_for_kernel_replay_stays_open() {
     assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_symbolic_producer_guard_must_preserve_the_measured_cursor() {
+    let base = repo().join("tests/lean/verification");
+    for (file, cell, tail, verdict) in [
+        (
+            "meter_page.hl",
+            "word(word(record(t), x), 1)",
+            "record(t)",
+            "uncertified",
+        ),
+        (
+            "journal_cursor.hl",
+            "write(write(publish(t), x), 1)",
+            "publish(t)",
+            "violated",
+        ),
+    ] {
+        let dir = scratch("m3-guarded-length");
+        let src = fs::read_to_string(base.join(file)).unwrap();
+        assert_eq!(src.matches(cell).count(), 1);
+        let guarded = |test: &str, other: &str| {
+            src.replace(cell, &format!("if {test} {{ {cell} }} else {{ {other} }}"))
+        };
+        check(&dir, &guarded("x == x", tail));
+        let proof = check(&dir, &guarded("x > 33", cell));
+        // Even after simplifying the guard, the original premise must
+        // justify the length. No inequality may be assumed for the tail.
+        let rank = "rank (cursor x2) + 2 ≤ rank fuel";
+        assert!(proof.contains(rank));
+        if let Some(lake) = lake() {
+            let changed = proof.replacen(rank, "rank (cursor x2) + 3 ≤ rank fuel", 1);
+            fs::write(dir.join("Longer.lean"), changed).unwrap();
+            let output = Command::new(lake)
+                .args(["env", "lean", "../Longer.lean"])
+                .current_dir(dir.join("pkg"))
+                .output()
+                .unwrap();
+            let log = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                !output.status.success() && log.contains("error:") && log.contains("rank fuel"),
+                "{log}"
+            );
+        }
+        let m = project(&dir, &guarded("x > 33", tail), true, 1, &[]);
+        assert_eq!(m["not_emitted"][0]["verdict"], verdict);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
