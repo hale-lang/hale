@@ -137,6 +137,24 @@ impl<'a> Roots<'a> {
                                         "parser",
                                         "output_stores"
                                     ]);
+                                    if let Some(exec) = run.get("execution") {
+                                        let linked = super::theorem(exec, "theorem")?;
+                                        if linked != format!("{name}_executed")
+                                            || !roots.insert(linked)
+                                        {
+                                            return Err(format!("invalid linked frame for {root}"));
+                                        }
+                                        self.0.insert(linked);
+                                        expected["continuation"]["execution"] = serde_json::json!({
+                                            "theorem":linked,"worker":exec["worker"],"domain":exec["domain"]
+                                        });
+                                        if exec["domain"] == "all" {
+                                            expected["open"] = serde_json::json!([
+                                                "input_mapping",
+                                                "output_stores"
+                                            ]);
+                                        }
+                                    }
                                 }
                                 if !frame["initialized"].is_boolean()
                                     || frame != &expected

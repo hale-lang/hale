@@ -347,6 +347,7 @@ example : ∀ h x, HaleWasm.Heap.Spine.Delivers artifactBytes {reader}.entry {ga
     } else {
         "none".into()
     };
+    let mut execution = "none".to_string();
     let continuation = if let Some(link) = frame.get("continuation") {
         let run = format!("{ns}.Return.run");
         let resume = format!("{ns}.Return.resume");
@@ -395,6 +396,41 @@ example : ∀ x, HaleWasm.Heap.Spine.Continuation.Copied artifactBytes {site}
             lean_list(copier.as_bytes())
         )
         .unwrap();
+        let found = m["artifact"]["parser_results"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|p| p["frame"] == root && p["ordinal"] == n && p["function"] == join);
+        if found.is_some() != link.get("execution").is_some() {
+            return Err(fail());
+        }
+        if let Some(parser) = found {
+            let e = &link["execution"];
+            let proof = theorem(e, "theorem")?;
+            let worker = theorem(e, "worker")?;
+            if parser["parser_execution"] != worker || parser["domain"] != e["domain"] {
+                return Err(fail());
+            }
+            if !dep(proof, worker) || !dep(proof, &run) {
+                return Err(fail());
+            }
+            let group = format!("Parser{n}_{join}");
+            let domain = match parser["domain"].as_str() {
+                Some("all") => "none".into(),
+                Some("empty_first_or_short_second") => format!("(some `{group}.Domain)"),
+                _ => return Err(fail()),
+            };
+            writeln!(
+                tests,
+                "
+example : {ns}.Return.parser = fun b e x y z =>
+    e = {group}.group.root.entry ∧
+      HaleWasm.Heap.Spine.ParserResult.Runs b {group}.group x y z := rfl
+example : {site}.parser = {group}.group.root.entry := rfl"
+            )
+            .unwrap();
+            execution = format!("(some (`{proof}, `{ns}.Return.parser, {domain}))");
+        }
         format!("(some (`{run}, `{site}, `{pair}.Input.image, `{pair}.Output.image, `{ns}.Input.image, `{ns}.Output.image))")
     } else {
         "none".to_string()
@@ -432,7 +468,7 @@ example : ∀ x {args}, HaleWasm.Heap.Spine.Streams artifactBytes {reader}.frame
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkFrame `{root} `{src}.source `{src}.stream `{src}.f{caller} `{src}.Request.r{caller}
     `{src}.f{reference} `{src}.f{member} `{src}.Request.r{member} {} `{src}.f{producer}
-    `{src}.f{expand} `{src}.f{join} `{run} `{read} {pass} {delivery} {first} {selection} {invocation} {initialized} {continuation}",
+    `{src}.f{expand} `{src}.f{join} `{run} `{read} {pass} {delivery} {first} {selection} {invocation} {initialized} {continuation} {execution}",
     lean_list(&children),lean_list(symbol.as_bytes()),lean_list(copier.as_bytes()),lean_list(&words),lean_list(&remaining)).unwrap();
     Ok(())
 }

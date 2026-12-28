@@ -898,6 +898,7 @@ theorem {root} (x : D{k}){bind} :
         if let [Evidence::Structural(p)] = evidence.as_slice() {
             frame::emit(text, bytes, n, p, bindings, &mut helpers.byte_transfers);
             parser::emit(text, bytes, n, p.program, &mut helpers);
+            frame::execute::emit(text, n, p.program, &mut helpers);
         }
     }
     helpers

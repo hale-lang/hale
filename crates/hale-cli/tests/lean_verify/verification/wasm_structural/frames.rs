@@ -214,7 +214,14 @@ fn retained_delivery_checks_error_tags_and_the_forwarded_record() {
     assert_eq!(frame["parser_call"], serde_json::json!([]));
     assert_eq!(
         frame["open"],
-        serde_json::json!(["input_mapping", "parser", "output_stores"])
+        serde_json::json!(["input_mapping", "output_stores"])
+    );
+    let exec = &frame["continuation"]["execution"];
+    assert_eq!(exec["domain"], "all");
+    assert_eq!(exec["worker"], a["parser_results"][0]["parser_execution"]);
+    assert_eq!(
+        exec["theorem"],
+        format!("{}_executed", frame["theorem"].as_str().unwrap())
     );
     assert_eq!(
         frame["continuation"]["copier"],
@@ -225,6 +232,24 @@ fn retained_delivery_checks_error_tags_and_the_forwarded_record() {
         serde_json::json!(["parser_correspondence"])
     );
     audit_results(&dir, "app.wasm", &m, "checked", None);
+    // Even a consistent downgrade to the conditional result must not
+    // hide the execution root when both checked stages are present.
+    let mut omitted = m.clone();
+    let claim =
+        &mut omitted["artifact"]["byte_transfers"][0]["source_calls"][0]["prepared"]["frames"][0];
+    claim["continuation"]
+        .as_object_mut()
+        .unwrap()
+        .remove("execution")
+        .unwrap();
+    claim["open"] = serde_json::json!(["input_mapping", "parser", "output_stores"]);
+    audit_results(
+        &dir,
+        "app.wasm",
+        &omitted,
+        "without_execution",
+        Some("invalid linked frame"),
+    );
     let mut denied = m.clone();
     let claim =
         &mut denied["artifact"]["byte_transfers"][0]["source_calls"][0]["prepared"]["frames"][0];
