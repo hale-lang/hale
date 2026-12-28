@@ -503,9 +503,16 @@ fn pipes(dir: &Path, caller: &str, flip: u64) {
     term["app"][1][5] = serde_json::json!({"word": 7});
     let mut flipped = row.clone();
     let blocks = w["frame"]["function"].clone();
+    // Every copy changes, so the row stays consistent; a member that is
+    // one term is among its own definitions, a copy its term never reaches.
+    // Exactly one reached copy holds the flip.
     let mut hits = reflip(&mut flipped["body"], &blocks, flip);
     for d in flipped["defs"].as_array_mut().unwrap() {
-        hits += reflip(&mut d["body"], &blocks, flip);
+        let own = d["function"] == row["function"];
+        let found = reflip(&mut d["body"], &blocks, flip);
+        if !own {
+            hits += found;
+        }
     }
     assert_eq!(hits, 1, "{row}");
     let cases: [(&str, &[&str], serde_json::Value, &str); 6] = [
