@@ -107,6 +107,19 @@ def ProcessBoth (b : Bytes) (first second : Entry) (args : List W) (x z : Image)
 def ProcessPair (b : Bytes) (first second : Entry) (left right : List W) (x z : Image) : Prop :=
   ∃ y, Processes b first left x y ∧ Processes b second right y z
 
+-- A Wasm stage table only needs the values proposed for the decoded
+-- module. Normalize its closed data without constructing a reduction
+-- proof. The emitted theorem must still prove the entire equation
+-- against the original terms by kernel decision.
+open Lean Meta Elab Term in
+scoped elab "wasmStageEq " t:term : term => do
+  let input ← elabTermEnsuringType t (mkApp (mkConst ``List [.zero]) (← mkFreshExprMVar (mkSort .one)))
+  synthesizeSyntheticMVarsNoPostponing
+  let input ← instantiateMVars input
+  let rhs ← withTransparency .all (Lean.Meta.reduce input)
+  if input == rhs then throwError "cannot reduce stages"
+  mkEq input rhs
+
 -- Move a low mask from the right of an equality to the low field
 -- without changing the high field. No value restriction on either word.
 theorem lowEq (k : W) (n : Nat) (hk : k.toNat < 2^n) (x y : W) :
