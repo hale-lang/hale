@@ -174,4 +174,57 @@ example :
       stepWindow 0x9000 testClearsCarry.length bytes [] [] pc2 st2).isNone = true := by
   decide +kernel
 
+-- Positive: `andl $3, %eax` (`83 e0 03`) followed by `leaq (%rax,%r15,4), %r13`
+-- (`4e 8d 2c b8`, `pair_bits.hl`'s `pack` insertion) decodes to the
+-- 32-bit-masked low bits plus the 2-level doubling tree, and normalizes
+-- identically to `(x &&& 3#64) ^^^ (acc <<< 2)` over all `BitVec 64` words.
+private def leaInsert2 : Option Term := do
+  let code := [0x83, 0xe0, 0x03, 0x4e, 0x8d, 0x2c, 0xb8]
+  let bytes := image code
+  let st0 := (entered.put 0 (.arg 1)).put 15 (.arg 2)
+  let .go pc1 st1 ← stepWindow 0xa000 code.length bytes [] [] 0 st0 | none
+  let .go _ st2 ← stepWindow 0xa000 code.length bytes [] [] pc1 st1 | none
+  return st2.get 13
+
+example :
+    leaInsert2 =
+      some (.add (.band (.band (.arg 1) (.lit 3)) (.lit 4294967295))
+        (.add (.add (.arg 2) (.arg 2)) (.add (.arg 2) (.arg 2)))) := by
+  decide +kernel
+
+example (x acc : BitVec 64) :
+    ((x &&& 3#64) &&& 4294967295#64) + ((acc + acc) + (acc + acc)) =
+      (x &&& 3#64) ^^^ (acc <<< 2) := by
+  simp only [HaleNative.Arith.X86.maskLow32 _ 3#64 (by decide),
+    HaleNative.Arith.X86.doubleShl1,
+    HaleNative.Arith.X86.doubleShl2,
+    joinLowShl _ _ 3#64 2 (by decide),
+    HaleNative.Arith.X86.orDisjointShlLeft _ _ 3#64 2 (by decide),
+    BitVec.add_comm]
+
+-- Positive: 3-level `leaq` scale-8 doubling tree normalizes via `simp`
+-- to `(y <<< 3) + (x &&& 7)`.
+example (x y : BitVec 64) :
+    (((y + y) + (y + y)) + ((y + y) + (y + y))) + ((x &&& 7#64) &&& 4294967295#64) =
+      (y <<< 3) ^^^ (x &&& 7#64) := by
+  simp only [HaleNative.Arith.X86.maskLow32 _ 7#64 (by decide),
+    HaleNative.Arith.X86.doubleShl1,
+    HaleNative.Arith.X86.doubleShl2,
+    HaleNative.Arith.X86.doubleShl3,
+    HaleNative.Arith.X86.xorDisjointShlRight _ _ 7#64 3 (by decide)]
+
+-- Counterexample 1: when `low.toNat ≥ 2^n` (`low = 7#64, n = 2`, matching
+-- the `andl $3 -> andl $7` binary mutation on `pack`), bit 2 carries in
+-- `+` so `(y <<< 2) ||| (x &&& 7)` disagrees with `(y <<< 2) + (x &&& 7)`.
+example :
+    ((1#64 <<< 2) ||| (4#64 &&& 7#64)) ≠ ((1#64 <<< 2) + (4#64 &&& 7#64)) := by
+  decide +kernel
+
+-- Counterexample 2: when `low` exceeds 32 bits (`0x1_0000_0001#64`), a
+-- 32-bit `andl` mask drops bit 32 rather than preserving `x &&& low`.
+example :
+    ((0x100000001#64 &&& 0x100000001#64) &&& 4294967295#64) ≠
+      (0x100000001#64 &&& 0x100000001#64) := by
+  decide +kernel
+
 end NativeSpineX86Tests

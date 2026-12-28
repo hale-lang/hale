@@ -473,25 +473,8 @@ fn an_unrelated_linked_caller_is_its_source_body_on_every_input() {
         &[(&[0x48, 0x89, 0xda], &[0x4c, 0x89, 0xf2])]
     };
     refused(&dir, &mutated(&dir, "run", count, "app_count"), "run");
-    if ARM {
-        // `scan` is a bound worker on ARM64, and `run` enters it with its
-        // words.
-        enters(&dir, "run", "scan");
-    } else {
-        // On x86-64 LLVM writes the bit insertion as a LEA the reader does
-        // not cover: `scan` has no binding there, and `run` no worker.
-        let m = manifest(&dir);
-        assert!(
-            m["artifact"]["bindings"].as_array().unwrap().is_empty(),
-            "{m}"
-        );
-        let run = m["artifact"]["callers"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|r| r["name"] == "run")
-            .unwrap();
-        assert!(run["worker"].is_null(), "{run}");
-    }
+    // `scan` is a bound worker on both supported targets, and `run`
+    // enters it with its words.
+    enters(&dir, "run", "scan");
     fs::remove_dir_all(dir).unwrap();
 }

@@ -533,31 +533,14 @@ fn native_workers_the_reading_does_not_cover_stay_model_only() {
     unbound(&dir, code, &out, &err);
 }
 
-/// A fixture whose worker the reading does not cover on this target: it
-/// gets no binding, and no proof of it is written.
-fn unlinked(source: &str, tag: &str) {
-    let dir = fixture(source, tag);
-    let mut build = vec!["build", "main.hl", "--lean-derive", "-o", "app"];
-    build.extend(tuning(true));
-    let (code, out, err) = run(&build, &dir);
-    assert_eq!(code, 0, "{out} {err}");
-    let (code, out, err) = verify_with(&dir, "app", "pkg");
-    unbound(&dir, code, &out, &err);
-}
-
 /// literal_run.hl's `scan`: each step inserts the input's low bit below
 /// the shifted code, `(x & 1) ^ (p << 1)`, which ARM64 writes as a
-/// bit-field insert. It carries the count, the bit count (its control
-/// word) and the code. On x86-64 the compiler writes the insertion as an
-/// addition, which the proofs do not rewrite, and the worker gets no
-/// binding.
+/// bit-field insert and x86-64 writes as a 32-bit `andl` and `leaq`
+/// doubling sum. It carries the count, the bit count (its control word)
+/// and the code, and links on both targets.
 #[test]
 fn a_native_worker_that_inserts_a_bit_links_on_arm64() {
     if lake().is_none() {
-        return;
-    }
-    if !ARM {
-        unlinked("literal_run.hl", "native-spine-literal-run");
         return;
     }
     let dir = linked_claim("literal_run.hl", "native-spine-literal-run", "initialized-recursive-image", 0, &[1, 2]);
@@ -566,10 +549,23 @@ fn a_native_worker_that_inserts_a_bit_links_on_arm64() {
     assert_eq!(b["capacity"], "c_0_capacity");
     assert_eq!(b["initial_words"], serde_json::json!([0, 0]));
     assert_eq!(b["forwarded_words"], 1);
-    // CMP X21,#23, the end of the six-bit codes, as #24; CMP X21,#191, the
-    // end of the literal codes, as #192; and the copier's tag.
-    let six: &[(&[u8], &[u8])] = &[(&[0xbf, 0x5e, 0x00, 0xf1], &[0xbf, 0x62, 0x00, 0xf1])];
-    let seven: &[(&[u8], &[u8])] = &[(&[0xbf, 0xfe, 0x02, 0xf1], &[0xbf, 0x02, 0x03, 0xf1])];
+    let (six, seven): (&[(&[u8], &[u8])], &[(&[u8], &[u8])]) = if ARM {
+        // CMP X21,#23, the end of the six-bit codes, as #24; CMP X21,#191,
+        // the end of the literal codes, as #192.
+        (
+            &[(&[0xbf, 0x5e, 0x00, 0xf1], &[0xbf, 0x62, 0x00, 0xf1])],
+            &[(&[0xbf, 0xfe, 0x02, 0xf1], &[0xbf, 0x02, 0x03, 0xf1])],
+        )
+    } else {
+        // CMP R13,23 as 24; CMP R13,191 as 192.
+        (
+            &[(&[0x49, 0x83, 0xfd, 0x17], &[0x49, 0x83, 0xfd, 0x18])],
+            &[(
+                &[0x49, 0x81, 0xfd, 0xbf, 0x00, 0x00, 0x00],
+                &[0x49, 0x81, 0xfd, 0xc0, 0x00, 0x00, 0x00],
+            )],
+        )
+    };
     for (key, patterns, name) in [
         ("worker", six, "app_six"),
         ("worker", seven, "app_seven"),
@@ -581,19 +577,18 @@ fn a_native_worker_that_inserts_a_bit_links_on_arm64() {
 
 /// An unrelated worker that inserts bits: pair_bits.hl packs two bits a
 /// step, `(x & 3) ^ (acc << 2)`, under a phase that counts four. ARM64
-/// writes the insertion as a bit-field insert of 62 bits at bit 2; with
-/// 61 bits it drops a bit of the accumulator, which every word is, and is
+/// writes the insertion as a bit-field insert of 62 bits at bit 2; x86-64
+/// writes it as `andl $3, %eax` and `leaq (%rax,%r15,4), %r13`. Perturbing
+/// the shift width/scale, widening the low mask so it overlaps the shifted
+/// accumulator, changing the last phase, or changing the copier's tag is
 /// refused.
 #[test]
 fn an_unrelated_native_worker_that_inserts_bits_links_on_arm64() {
     if lake().is_none() {
         return;
     }
-    if !ARM {
-        unlinked("pair_bits.hl", "native-spine-pair-bits");
-        return;
-    }
     let dir = linked_claim("pair_bits.hl", "native-spine-pair-bits", "initialized-recursive-image", 0, &[]);
+    check_examples(&dir, "native-spine-x86");
     let b = &manifest(&dir)["artifact"]["bindings"][0];
     assert_eq!(b["symbol"], "pack");
     // Its claim bounds nothing, so the binding carries no bound, and a row
@@ -603,16 +598,31 @@ fn an_unrelated_native_worker_that_inserts_bits_links_on_arm64() {
     altered["artifact"]["bindings"][0]["capacity"] = serde_json::json!("c_0_capacity");
     audit_results(&dir, "app", &altered, "added_bound", Some("native recursive image evidence mismatch"));
     assert_eq!(b["initial_words"], serde_json::json!([0, 0]));
-    // BFI X22,X24,#2,#62 as #61; CMP X21,#3, the last phase, as #2; and
-    // the copier's tag.
-    let width: &[(&[u8], &[u8])] = &[(&[0x16, 0xf7, 0x7e, 0xb3], &[0x16, 0xf3, 0x7e, 0xb3])];
-    let phase: &[(&[u8], &[u8])] = &[(&[0xbf, 0x0e, 0x00, 0xf1], &[0xbf, 0x0a, 0x00, 0xf1])];
+    let (width, phase): (&[(&[u8], &[u8])], &[(&[u8], &[u8])]) = if ARM {
+        // BFI X22,X24,#2,#62 as #61; CMP X21,#3, the last phase, as #2.
+        (
+            &[(&[0x16, 0xf7, 0x7e, 0xb3], &[0x16, 0xf3, 0x7e, 0xb3])],
+            &[(&[0xbf, 0x0e, 0x00, 0xf1], &[0xbf, 0x0a, 0x00, 0xf1])],
+        )
+    } else {
+        // LEA R13,[RAX+R15*4] as [RAX+R15*2]; CMP R12,3 as 2.
+        (
+            &[(&[0x4e, 0x8d, 0x2c, 0xb8], &[0x4e, 0x8d, 0x2c, 0x78])],
+            &[(&[0x49, 0x83, 0xfc, 0x03], &[0x49, 0x83, 0xfc, 0x02])],
+        )
+    };
     for (key, patterns, name) in [
         ("worker", width, "app_width"),
         ("worker", phase, "app_phase"),
         ("copier", COPIER_TAG, "app_copy"),
     ] {
         refused(&dir, &mutated(&dir, key, patterns, name));
+    }
+    if !ARM {
+        // AND EAX,3 as AND EAX,7: bit 2 overlaps `acc * 4` in `LEA`, so
+        // the sum can carry into the shifted accumulator and is refused.
+        let overlap: &[(&[u8], &[u8])] = &[(&[0x83, 0xe0, 0x03], &[0x83, 0xe0, 0x07])];
+        refused(&dir, &mutated(&dir, "worker", overlap, "app_overlap"));
     }
 }
 

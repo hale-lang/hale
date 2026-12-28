@@ -168,6 +168,22 @@ pub(super) fn tables(
 #[cfg(test)]
 mod tests {
     use super::super::machine;
+    use hale_types::proof::structural::spine::Machine;
+    use std::collections::BTreeSet;
+
+    fn sample_machine(inserts: &[(u64, u32)]) -> Machine {
+        Machine {
+            worker: 0,
+            control: 0,
+            choices: Vec::new(),
+            forwarded: 1,
+            inserts: inserts.iter().copied().collect(),
+            initial: vec![0, 0],
+            phases: Vec::new(),
+            helpers: BTreeSet::new(),
+            shifts: BTreeSet::new(),
+        }
+    }
 
     #[test]
     fn target_specific_native_transition_rules_exclude_x86_lemmas_on_arm64() {
@@ -184,5 +200,42 @@ mod tests {
         ] {
             assert!(x86.rules().contains(rule), "missing {rule}");
         }
+
+        let plain = sample_machine(&[]);
+        assert_eq!(machine::WASM.arithmetic(&plain), ", BitVec.shiftLeft_eq_mul_twoPow");
+        assert_eq!(arm.arithmetic(&plain), ", BitVec.shiftLeft_eq_mul_twoPow");
+        assert_eq!(x86.arithmetic(&plain), ", BitVec.shiftLeft_eq_mul_twoPow");
+
+        let narrow = sample_machine(&[(3, 2)]);
+        let wasm_narrow = machine::WASM.arithmetic(&narrow);
+        assert!(wasm_narrow.contains("joinLow _ _ (4#64) (3#64) 2"));
+        assert!(!wasm_narrow.contains("joinLowShl"));
+        assert!(!wasm_narrow.contains("HaleNative.Arith.X86."));
+
+        let arm_narrow = arm.arithmetic(&narrow);
+        assert!(arm_narrow.contains("joinLowShl _ _ (3#64) 2"));
+        assert!(arm_narrow.contains("shlMasked _"));
+        assert!(!arm_narrow.contains("HaleNative.Arith.X86."));
+
+        let x86_narrow = x86.arithmetic(&narrow);
+        for rule in [
+            "HaleNative.Arith.X86.doubleShl1",
+            "HaleNative.Arith.X86.doubleShl2",
+            "HaleNative.Arith.X86.doubleShl3",
+            "joinLowShl _ _ (3#64) 2",
+            "HaleNative.Arith.X86.maskLow32 _ (3#64)",
+            "HaleNative.Arith.X86.mask32BeforeLow _ (3#64)",
+            "HaleNative.Arith.X86.orDisjointShlLeft _ _ (3#64) 2",
+            "HaleNative.Arith.X86.orDisjointShlRight _ _ (3#64) 2",
+            "HaleNative.Arith.X86.xorDisjointShlRight _ _ (3#64) 2",
+        ] {
+            assert!(x86_narrow.contains(rule), "missing {rule} in {x86_narrow}");
+        }
+
+        let wide = sample_machine(&[(0x1_0000_0001, 33)]);
+        let x86_wide = x86.arithmetic(&wide);
+        assert!(!x86_wide.contains("maskLow32"));
+        assert!(!x86_wide.contains("mask32BeforeLow"));
+        assert!(x86_wide.contains("HaleNative.Arith.X86.orDisjointShlLeft _ _ (4294967297#64) 33"));
     }
 }

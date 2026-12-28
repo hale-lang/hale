@@ -407,11 +407,7 @@ pub(in super::super::super) fn emit(
                             // A shifted mask's rewrite is written for the
                             // Wasm32 reader's form (a shift as a product by a
                             // power of two); the native reader writes shifts.
-                            // A disjoint bit insertion has a rewrite for the
-                            // ARM64 code's form (a shift, under a bit-field
-                            // insert's mask); x86-64 writes it as an addition.
                             && m.shifts.is_empty()
-                            && (arm || m.inserts.is_empty())
                             && carried(m)
                             && remainders(program, m)
                     }) {

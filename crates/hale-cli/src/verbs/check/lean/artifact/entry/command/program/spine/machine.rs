@@ -18,23 +18,32 @@ pub(in super::super) struct Ctx {
     at: &'static str,
     /// Whether a transition proof abstracts the module.
     module: bool,
+    /// Whether the native reader targets System V x86-64.
+    x86: bool,
     /// More rewrites for a transition: the forms a native file's code
     /// takes for what the source computes, each proved equal.
     rules: &'static str,
     /// More ways to close a transition's goal once it is rewritten.
     close: &'static str,
 }
-pub(in super::super) const WASM: Ctx =
-    Ctx { at: "artifactBytes entry", module: true, rules: "", close: "" };
+pub(in super::super) const WASM: Ctx = Ctx {
+    at: "artifactBytes entry",
+    module: true,
+    x86: false,
+    rules: "",
+    close: "",
+};
 pub(in super::super) const NATIVE: Ctx = Ctx {
     at: "entry",
     module: false,
+    x86: false,
     rules: ", HaleNative.Arith.shr8Low, HaleNative.Arith.adler, HaleNative.Arith.header31",
     // LLVM may associate a sum of words differently from the source; the
     // rewrites order the terms but do not reassociate them.
     close: " | ac_rfl",
 };
 pub(in super::super) const NATIVE_X86: Ctx = Ctx {
+    x86: true,
     rules: ", HaleNative.Arith.shr8Low, HaleNative.Arith.adler, HaleNative.Arith.header31, HaleNative.Arith.X86.div31Right, HaleNative.Arith.X86.div31Left, HaleNative.Arith.X86.header31Shl",
     ..NATIVE
 };
@@ -51,6 +60,10 @@ pub(in super::super) const fn native(arm: bool) -> Ctx {
 impl Ctx {
     pub(in super::super) const fn rules(self) -> &'static str {
         self.rules
+    }
+
+    pub(in super::super) fn arithmetic(self, m: &Machine) -> String {
+        arithmetic(m, self)
     }
 }
 
@@ -123,7 +136,7 @@ fn moves(step: &Step) -> bool {
         .all(|v| matches!(v, Value::Slot(_) | Value::Lit(_)))
 }
 
-fn arithmetic(m: &Machine, native: bool) -> String {
+fn arithmetic(m: &Machine, ctx: Ctx) -> String {
     let mut rules = m
         .helpers
         .iter()
@@ -141,8 +154,13 @@ fn arithmetic(m: &Machine, native: bool) -> String {
         )
         .unwrap();
     }
+    if ctx.x86 && !m.inserts.is_empty() {
+        rules.push_str(
+            ", HaleNative.Arith.X86.doubleShl1, HaleNative.Arith.X86.doubleShl2, HaleNative.Arith.X86.doubleShl3",
+        );
+    }
     for &(mask, n) in &m.inserts {
-        if native {
+        if !ctx.module {
             // A native reader leaves the shift a shift, and a bit-field
             // insert keeps a mask under it of every bit the shift keeps.
             let kept = u64::MAX >> n;
@@ -151,6 +169,23 @@ fn arithmetic(m: &Machine, native: bool) -> String {
                 ", joinLowShl _ _ ({mask}#64) {n} (by decide), shlMasked _ ({kept}#64) {n} (by decide)"
             )
             .unwrap();
+            if ctx.x86 {
+                // On x86-64 a 32-bit `andl` wraps the low mask in a
+                // 32-bit zero-extension mask, and `leaq` writes the
+                // disjoint combination as a 64-bit sum over a doubling tree.
+                if mask <= u32::MAX as u64 {
+                    write!(
+                        rules,
+                        ", HaleNative.Arith.X86.maskLow32 _ ({mask}#64) (by decide), HaleNative.Arith.X86.mask32BeforeLow _ ({mask}#64) (by decide)"
+                    )
+                    .unwrap();
+                }
+                write!(
+                    rules,
+                    ", HaleNative.Arith.X86.orDisjointShlLeft _ _ ({mask}#64) {n} (by decide), HaleNative.Arith.X86.orDisjointShlRight _ _ ({mask}#64) {n} (by decide), HaleNative.Arith.X86.xorDisjointShlRight _ _ ({mask}#64) {n} (by decide)"
+                )
+                .unwrap();
+            }
         } else {
             let power = 1u64 << n;
             write!(
@@ -344,7 +379,7 @@ theorem step{tag}{bind}{guard} :
   all_goals
     try simp only [show ∀ a : BitVec 64, a &&& (18446744073709551615#64) = a from fun _ => BitVec.and_allOnes, BitVec.toInt_eq_toNat_cond]
     repeat' first | (with_reducible rfl){close}{search} | split{rules}
-  all_goals fail \"could not verify the linked transition and its output fields\"",arithmetic(m, !ctx.module), ctx.rules, close = ctx.close);
+  all_goals fail \"could not verify the linked transition and its output fields\"",arithmetic(m, ctx), ctx.rules, close = ctx.close);
         for line in proof.lines() {
             writeln!(out, "  {line}").unwrap();
         }
