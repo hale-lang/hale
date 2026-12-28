@@ -20,6 +20,7 @@ pub struct CursorProof {
 #[derive(Debug)]
 pub struct Case {
     pub prefix: usize,
+    pub steps: usize,
     pub child: Option<usize>,
     pub bits: Vec<BitLaw>,
 }
@@ -152,36 +153,51 @@ impl CursorProof {
         }
         let arity = ir.families[self.spine].variants[self.link].1.len();
         let start = fields.len() + 1;
-        let allowance = Construct(
-            self.spine,
-            self.link,
-            (start..start + arity).map(Slot).collect(),
-        );
-        spend(fuel, size(&input)).ok()?;
-        let call = Apply(self.reader, vec![allowance, input.clone()]);
-        let mut left =
-            reduce_with(Reduction::Phase(None, &known), ir, call, None, DEPTH, fuel).ok()?;
         let right = reduce(ir, Apply(spec, vec![arg]), None, DEPTH, fuel).ok()?;
-        // Generalizing the allowance leaves its payload unconstrained.
-        // The IH is valid only at the actual tail, for the exact cursor
-        // on the immediate child. Leave every other call untouched.
-        if let Some(t) = child {
-            let recur = Apply(self.reader, vec![Slot(start + self.tail), suffix]);
-            let hole = start + arity;
-            staged::replace(&mut left, &recur, hole);
-            let mut slots: Vec<_> = (0..hole).map(Slot).collect();
-            slots.push(Apply(spec, vec![Slot(t)]));
-            left = bind(&left, &slots, fuel).ok()?;
+        // Evaluate only the next reader step. Replaying an earlier
+        // boundary at each new allowance length duplicates work, and
+        // an IH at that earlier tail must not leak into a later step.
+        spend(fuel, size(&input)).ok()?;
+        let mut tail = start;
+        let mut left = Apply(self.reader, vec![Slot(tail), input.clone()]);
+        for steps in 1..=prefix.len() {
+            let first = start + (steps - 1) * arity;
+            let hole = first + arity;
+            spend(fuel, hole).ok()?;
+            let mut frame: Vec<_> = (0..=first).map(Slot).collect();
+            let fields = (first..hole).map(Slot).collect();
+            frame[tail] = Construct(self.spine, self.link, fields);
+            let call = bind(&left, &frame, fuel).ok()?;
+            left = reduce_with(Reduction::Phase(None, &known), ir, call, None, DEPTH, fuel).ok()?;
+            tail = first + self.tail;
+            let mut waiting = false;
+            visit_calls(&left, &mut |id, args| {
+                waiting |= id == self.reader
+                    && args.first() == Some(&Slot(tail))
+                    && (child.is_none() || args.get(1) != Some(&suffix));
+            });
+            if waiting {
+                continue;
+            }
+            // The IH applies only at the actual remaining allowance
+            // and the exact cursor on the immediate child.
+            if let Some(t) = child {
+                spend(fuel, size(&suffix)).ok()?;
+                let recur = Apply(self.reader, vec![Slot(tail), suffix.clone()]);
+                staged::replace(&mut left, &recur, hole);
+                let mut slots: Vec<_> = (0..hole).map(Slot).collect();
+                slots.push(Apply(spec, vec![Slot(t)]));
+                left = bind(&left, &slots, fuel).ok()?;
+            }
+            let mut bits = vec![];
+            return equal(&left, &right, &mut bits).then_some(Case {
+                prefix: prefix.len(),
+                steps,
+                child,
+                bits,
+            });
         }
-        let mut bits = vec![];
-        if !equal(&left, &right, &mut bits) {
-            return None;
-        }
-        Some(Case {
-            prefix: prefix.len(),
-            child,
-            bits,
-        })
+        None
     }
 }
 

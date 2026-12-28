@@ -9,6 +9,8 @@ use serde_json::{json, Value};
 mod cursor;
 #[path = "compression_m3/imports.rs"]
 mod imports;
+#[path = "compression_m3/interleaved.rs"]
+mod interleaved;
 #[path = "compression_m3/journal.rs"]
 mod journal;
 #[path = "compression_m3/octet_writer.rs"]

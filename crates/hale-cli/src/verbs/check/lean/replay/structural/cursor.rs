@@ -37,35 +37,60 @@ pub(super) fn emit(
     for (tag, case) in plan.cases.iter().enumerate() {
         let n = replay.program.families[k].variants[tag].1.len();
         let vars = names(1, n);
-        let allowance = names(n + 1, arity);
         let close = routes(out, &format!("cursor_{tag}"), &case.bits, replay.guards);
         let mut local = rules.clone();
-        let (hyp, rest, step) = match case.child {
-            None => ("", "0".to_string(), String::new()),
+        let (hyp, rest) = match case.child {
+            None => ("", "0".to_string()),
             Some(j) => {
                 write!(local, ", next").unwrap();
-                let tail = n + 1 + plan.tail;
-                (
-                    " ih",
-                    format!("rank (cursor x{j})"),
-                    format!("\n      have next := ih x{tail} (Nat.le_of_succ_le_succ enough)\n      unfold cursor at next"),
-                )
+                (" ih", format!("rank (cursor x{j})"))
             }
         };
         let count = case.prefix;
-        let finish = close.replace("\n  ", "\n      ");
-        writeln!(
+        let steps = case.steps;
+        let needed = if steps == 1 {
+            format!("Nat.succ ({rest})")
+        } else {
+            format!("{rest} + {steps}")
+        };
+        write!(
             arms,
             "  | c{tag}{vars}{hyp} =>
     have consumed : {rest} + {count} ≤ rank fuel := budget
-    have enough : Nat.succ ({rest}) ≤ rank fuel :=
-      Nat.le_trans (Nat.add_le_add_left (show 1 ≤ {count} by decide) _) consumed
-    cases fuel with
-    | c{empty} => exact False.elim (Nat.not_succ_le_zero _ enough)
-    | c{link}{allowance} =>{step}
-      simp (config := {{ decide := true }}) only [cursor, {local}] <;> try rfl{finish}"
+    have enough : {needed} ≤ rank fuel :=
+      Nat.le_trans (Nat.add_le_add_left (show {steps} ≤ {count} by decide) _) consumed"
         )
         .unwrap();
+        // Split the actual allowance. Each link spends one unit of
+        // the same inequality, without constraining the payload.
+        let mut indent = "    ".to_string();
+        let mut tail = "fuel".to_string();
+        for offset in 0..steps {
+            let first = n + 1 + offset * arity;
+            let allowance = names(first, arity);
+            if offset > 0 {
+                write!(
+                    arms,
+                    "\n{indent}have enough := Nat.le_of_succ_le_succ enough"
+                )
+                .unwrap();
+            }
+            write!(
+                arms,
+                "
+{indent}cases {tail} with
+{indent}| c{empty} => exact False.elim (Nat.not_succ_le_zero _ enough)
+{indent}| c{link}{allowance} =>"
+            )
+            .unwrap();
+            tail = format!("x{}", first + plan.tail);
+            indent.push_str("  ");
+        }
+        if case.child.is_some() {
+            write!(arms, "\n{indent}have next := ih {tail} (Nat.le_of_succ_le_succ enough)\n{indent}unfold cursor at next").unwrap();
+        }
+        let finish = close.replace("\n  ", &format!("\n{indent}"));
+        writeln!(arms, "\n{indent}simp (config := {{ decide := true }}) only [cursor, {local}] <;> try rfl{finish}").unwrap();
     }
     let args = names(0, arity);
     let tail = plan.tail;

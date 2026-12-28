@@ -4212,6 +4212,33 @@ wins even at exact capacity, independently of the supplied checksum.
 The reserved block type maps to `Header` in these readers. The
 distinct `Reserved` result is used for reserved symbols.
 
+A single producer arm can also require several reader iterations.
+Discovery resumes reduction at the remaining calls, expanding
+another allowance link only when a reader still needs it. The
+iteration count cannot exceed the length of the produced prefix.
+Lean checks the length inequality and eliminates the empty case
+at every step before using the induction hypothesis at the final
+tail. Intermediate allowance payloads remain arbitrary.
+
+In `interleaved_runs.hl` each input word represents four copies
+of its low byte. A stored block provides the first copy. A later
+fixed block reads that history at distance one and emits three
+more bytes, including two that depend on the overlap. The next
+stored header starts 22 bits into the pair of blocks, spanning
+two octets. The proof follows both iterations, the final flag,
+alignment and the exact literal or empty final block. It checks
+the bounded result against the repeated payload, including a
+limit reached within the copy.
+
+`interleaved_stream.hl` feeds this writer to the unaligned reader.
+It compares that reader directly with both earlier implementations
+on the written frame and separately with the expected result.
+The comparison with the scalar reader on arbitrary frames includes
+malformed input. `channel_batches.hl` exercises one and three
+reader iterations with a different tail position on a stream of
+measurements. The proofs count iterations in the application
+model. They give no bound on allocation or machine instructions.
+
 In opt-in composition, the search can inspect the result positions
 of one layer of constructor equations. A call there can suggest an
 auxiliary induction even when the original entry is recursive and
