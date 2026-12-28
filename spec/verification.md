@@ -5050,6 +5050,37 @@ same result type or specializing a helper used on one side. The compiler
 only retries a selection that fits in full. Definitions and operands
 stay unchanged.
 
+Narrowing can expose an intermediate comparison beyond the first
+32 pairs. If the selected set fits but fails, the compiler can follow
+one layer of those references whose result type differs from the goal.
+It retains the original input sorts and retries only when the new
+selection contains every prior pair, adds at least one pair and still
+fits. Discovery rechecks the equations from their definitions.
+
+In `supplied_trailer.hl`, one writer uses a fixed block for the copies
+and the other uses a dynamic block. Each reader must produce the same
+bytes and terminal status as the independent weighted checksum
+specification on the low 32 bits of the supplied trailer. The direct
+comparison uses both readers at the same input, trailer and capacity.
+A capacity failure before the last byte takes precedence over a bad
+checksum. This covers frames from these writers, with no assumption
+that the compressed bytes agree. It gives no additional linked claim.
+
+A comparison through a second implementation needs both the changed
+call sites and a proof that this implementation meets the requested
+specification. At the outermost comparison the compiler checks that
+last prerequisite first. If it fails, the compiler can skip spending
+lookups on the differing call sites. The proof still uses the original
+order. The final step applies to the entire input tuple, after all the
+call sites have been justified. An unsuccessful alternative contributes
+no facts or dependencies. The 64-lookup and 64-use limits still apply.
+
+`trailer_stream.hl` uses this search to compare the unaligned and
+single-pass readers of the dynamic frame with the scalar reader of
+the fixed frame. Each path also has its own comparison with the
+weighted checksum specification. These results concern the returned
+bytes and status, including truncation before a checksum failure.
+
 When imported claims compete for the same frontier, a focused retry
 can also select equations declared together. The compiler first
 finds every source unit in this claim table declaring the requested

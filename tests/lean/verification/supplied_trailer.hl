@@ -1,0 +1,51 @@
+import "./deflate" as wire {
+    Octets,
+    Output,
+    baseline,
+    inflate,
+    put,
+    wrap,
+    limit,
+    status,
+    totalBytes
+};
+import "./checksum" as sums { weightedTrailer, messageSpec };
+import "./distance_writer" as groups { Chunks, chunks, raw };
+import "./grouped_blocks" as plain { encode as fixedBits };
+import "./dynamic_groups" as mixed { encode as dynamicBits };
+
+fn fixed(xs: Chunks, w: Int, n: Int) -> Output {
+    return baseline(wrap(fixedBits(xs), w), n);
+}
+fn dynamic(xs: Chunks, w: Int, n: Int) -> Output {
+    return inflate(wrap(dynamicBits(xs), w), n);
+}
+fn copy(xs: Chunks, w: Int, n: Int) -> Output {
+    return limit(messageSpec(raw(xs), w & 4294967295), n);
+}
+fn receive(xs: Octets, w: Int, n: Int) -> Output {
+    return dynamic(chunks(xs), w, n);
+}
+fn expected(xs: Octets, w: Int, n: Int) -> Output {
+    return limit(messageSpec(xs, w & 4294967295), n);
+}
+
+group scalar = { fixed };
+group streamed = { dynamic };
+group requests = { receive };
+claims {
+    words: require refines(all scalar, copy);
+    agreement: require refines(all streamed, fixed);
+    decoded: require refines(all streamed, copy);
+    output: require refines(all requests, expected);
+}
+fn main() {
+    let xs = put(1, put(321, put(321, put(321, put(321, put(-1, Octets { }))))));
+    let w = weightedTrailer(xs);
+    std::test::assert(status(receive(xs, w, 6)) == 0, "exact");
+    std::test::assert(status(receive(xs, w + 4294967296, 6)) == 0, "low word");
+    std::test::assert(status(receive(xs, w ^ 1, 6)) == 6, "bad trailer");
+    std::test::assert(totalBytes(receive(xs, w ^ 1, 6)) == 516, "delivered before bad trailer");
+    std::test::assert(status(receive(xs, w ^ 1, 4)) == 5, "capacity before bad trailer");
+    std::test::assert(totalBytes(receive(xs, w ^ 1, 4)) == 196, "partial match");
+}

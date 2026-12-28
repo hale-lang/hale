@@ -337,6 +337,10 @@ What if another block follows the copy? Run `hale run --lean-derive tests/lean/v
 
 Run `hale run --lean-derive tests/lean/verification/groups_stream.hl` to compare the unaligned and single-pass readers on the same writer. In `receive`, try passing `n + 1` to `unaligned`. The extra slot changes where the reader stops. Hale leaves `output`, `online` and `batch` open. The independent `singlePass` and `everyFrame` claims still hold.
 
+Run `hale run --lean-derive tests/lean/verification/supplied_trailer.hl` to compare two ways to encode and read the same input with a caller-supplied checksum. Flip one checksum bit. With six slots, the reader delivers all six bytes and reports `Checksum`. With four slots, it delivers the first four and reports `Full`. The `agreement` claim compares every byte and the final status for any supplied word and capacity.
+
+In `trailer_stream.hl`, try giving only `direct` an extra output slot. The unaligned reader can now deliver an extra byte. Both `directResult` and `directAgreement` stay open. The single-pass reader still has its original capacity, and its two claims still hold.
+
 In `meter_stream.hl`, each raw sample comes with a calibration page and a copy of the sample. The reader must find the marker at the end of the page and return the rest of the input intact. The example sends −5 and 9. It expects −5, 119, 9 and 133 in that order. Changing `Mark::Offset(sum, t)` to `Mark::Offset(sum, tail(t))` loses a sample. The `corrected` claim stays open and the imported page comparison still holds.
 
 On `zlib.hl` the `envelope` and `carried` references return the original sequence itself, so `preserves_input` records the stronger field equality. These are source results. They give no physical layout or linked-entry guarantee.
