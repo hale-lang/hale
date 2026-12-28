@@ -708,26 +708,24 @@ fn a_native_stream_carries_its_capacity_bound() {
     assert!(format!("{out}{err}").contains("missing native recursive capacity"), "{out} {err}");
 }
 
-/// stored.hl's worker with its arithmetic changed: the reciprocal of the
-/// Adler remainder, the modulus multiplied back, and the dictionary bit.
+/// stored.hl's worker with its remainder changed: the reciprocal of the
+/// Adler remainder and the modulus multiplied back.
 #[test]
 fn a_native_stream_with_six_words_refuses_changed_arithmetic() {
     if lake().is_none() {
         return;
     }
     let dir = stored_stream("native-spine-stored-arithmetic");
-    let patterns: [(&[(&[u8], &[u8])], &str); 3] = if ARM {
+    let patterns: [(&[(&[u8], &[u8])], &str); 2] = if ARM {
         // MOV X8,#0xe2e7, the low half of the reciprocal, as #0xe2e8; MOV
-        // W11,#65521, the modulus multiplied back, as #65520; TBNZ W28,#5,
-        // the dictionary bit, as #4.
+        // W11,#65521, the modulus multiplied back, as #65520.
         [
             (&[(&[0xe8, 0x5c, 0x9c, 0xd2], &[0x08, 0x5d, 0x9c, 0xd2])], "app_reciprocal"),
             (&[(&[0x2b, 0xfe, 0x9f, 0x52], &[0x0b, 0xfe, 0x9f, 0x52])], "app_modulus"),
-            (&[(&[0xdc, 0x06, 0x28, 0x37], &[0xdc, 0x06, 0x20, 0x37])], "app_bit"),
         ]
     } else {
         // MOVABS RSI,0x800780708697e2e7 as 0x800780708697e2e8; IMUL RAX,RDX,65521
-        // before SUB R12,RAX as 65520; TEST R15B,0x20 as 0x10.
+        // before SUB R12,RAX as 65520.
         [
             (
                 &[(
@@ -743,12 +741,29 @@ fn a_native_stream_with_six_words_refuses_changed_arithmetic() {
                 )],
                 "app_modulus",
             ),
-            (&[(&[0x41, 0xf6, 0xc7, 0x20], &[0x41, 0xf6, 0xc7, 0x10])], "app_bit"),
         ]
     };
     for (patterns, name) in patterns {
         refused(&dir, &mutated(&dir, "worker", patterns, name));
     }
+}
+
+/// stored.hl's worker with the header's dictionary bit tested at another
+/// bit, in its own build so that no test carries three refusals.
+#[test]
+fn a_native_stream_with_six_words_refuses_a_changed_bit_test() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = stored_stream("native-spine-stored-bit");
+    let bit: &[(&[u8], &[u8])] = if ARM {
+        // TBNZ W28,#5 as #4.
+        &[(&[0xdc, 0x06, 0x28, 0x37], &[0xdc, 0x06, 0x20, 0x37])]
+    } else {
+        // TEST R15B,0x20 as 0x10.
+        &[(&[0x41, 0xf6, 0xc7, 0x20], &[0x41, 0xf6, 0xc7, 0x10])]
+    };
+    refused(&dir, &mutated(&dir, "worker", bit, "app_bit"));
 }
 
 /// stored.hl with its frame, copier or dispatch changed: on x86-64 the
