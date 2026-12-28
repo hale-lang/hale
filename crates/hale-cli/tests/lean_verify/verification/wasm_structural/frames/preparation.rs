@@ -94,7 +94,11 @@ fn initialized_worker_checks_its_returned_header() {
         .ends_with(".Initial.onEnd"));
     assert_eq!(
         f["open"],
-        serde_json::json!(["input_mapping", "outer_caller", "parser", "output_stores"])
+        serde_json::json!(["input_mapping", "parser", "output_stores"])
+    );
+    assert_eq!(
+        f["continuation"]["requires"],
+        serde_json::json!(["parser_correspondence"])
     );
     audit_results(&dir, "app.wasm", &m, "checked", None);
     let f = &mut m["artifact"]["byte_transfers"][0]["source_calls"][0]["prepared"]["frames"][0];
@@ -236,6 +240,39 @@ fn check_request(dir: &Path, ns: &str) {
         mutate_word(&probe, &bytes, &fields, 3, 4);
         fs::rename(probe.join("app.wasm"), probe.join(format!("{name}.wasm"))).unwrap();
     }
+    // All these variants still reach the original parser call. Change
+    // the return path only, preserving the Wasm types of its operands.
+    let reader = [0x20, 0, 0x20, 8, 0x20, 2, 0x20, 10, 0x20, 9, 0x10];
+    let pass = [0x20, 1, 0x20, 0, 0x20, 8, 0x20, 4, 0x42, 1, 0x42, 0, 0x10];
+    // Locate both releases and the final copy without assuming symbol
+    // indices. Returning local 1 would retain the penultimate copy.
+    let returned = bytes
+        .windows(33)
+        .find(|w| {
+            w[..5] == [0x21, 1, 0x20, 5, 0x10]
+                && w[10..15] == [0x20, 1, 0x20, 0, 0x10]
+                && w[20..25] == [0x21, 0, 0x20, 3, 0x10]
+                && w[30..] == [0x20, 0, 0x0b]
+        })
+        .expect("last caller copy");
+    for (name, pattern, index, value) in [
+        ("stale", returned, 31, 1),
+        ("reply", &reader[..], 3, 1),
+        ("room", &reader, 5, 9),
+        ("history", &reader, 7, 11),
+        ("inspection", &pass, 5, 1),
+        ("delivery", &pass, 1, 8),
+        (
+            "limit",
+            &[0x20, 6, 0x41, 20, 0x6a, 0x29, 0, 0, 0x21, 9],
+            3,
+            12,
+        ),
+        ("nested", &[0x20, 0, 0x28, 0, 4, 0x20, 1, 0x10], 4, 0),
+    ] {
+        mutate_word(&probe, &bytes, pattern, index, value);
+        fs::rename(probe.join("app.wasm"), probe.join(format!("{name}.wasm"))).unwrap();
+    }
     let check = probe.join("Request.lean");
     fs::write(
         &check,
@@ -280,6 +317,18 @@ def main (args : List String) : IO Unit := do
     (Preparation.innerCopy b Selector.entry Initial.symbol Initial.callee 1 1)
   unless reply caller == terminal && through artifactBytes == original &&
       (through caller).isNone do throw (IO.userError "stale caller field")
+  let route := fun b => Continuation.operands b Return.site 4 [true,false,false]
+  unless route artifactBytes == some ([.arg 2],[.arg 1,.lit 1,.lit 0]) &&
+      route (← load "limit") == some ([.arg 1],[.arg 1,.lit 1,.lit 0]) do
+    throw (IO.userError "wrong header word")
+  for file in ["reply","room","history","inspection","delivery","stale"] do
+    let changed ← load file
+    unless ParserCall.checked changed Pair.entry Invocation.site && (route changed).isNone do
+      throw (IO.userError file)
+  let nested := fun b => Continuation.checkCopy b Return.site 6 [true] true
+  let wrong ← load "nested"
+  unless nested artifactBytes && !nested wrong && route wrong == route artifactBytes do
+    throw (IO.userError "wrong child of the parser reply")
 "#
         ),
     )
@@ -349,7 +398,11 @@ fn header_namespace(m: &serde_json::Value, frame: usize) -> String {
     assert_eq!(f["ordinal"], frame);
     assert_eq!(
         f["open"],
-        serde_json::json!(["input_mapping", "outer_caller", "parser", "output_stores"])
+        serde_json::json!(["input_mapping", "parser", "output_stores"])
+    );
+    assert_eq!(
+        f["continuation"]["requires"],
+        serde_json::json!(["parser_correspondence"])
     );
     assert!(f["guarded_return"]["theorem"]
         .as_str()
@@ -364,6 +417,10 @@ fn header_namespace(m: &serde_json::Value, frame: usize) -> String {
     assert_eq!(
         f["guarded_return"]["complete"],
         format!("{namespace}.Initial.complete")
+    );
+    assert_eq!(
+        f["continuation"]["theorem"],
+        format!("{namespace}.Return.run")
     );
     namespace
 }
