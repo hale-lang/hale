@@ -1,0 +1,76 @@
+// The single-purpose stored writer and the mixed-block reader use
+// distinct list types. Preserve the entire word at both boundaries.
+import "./stored" as scalar { Cell };
+import "./deflate" as wire {
+    Octets, Item, put, annex, wrap, adler, Envelope, prefix, openFrame, contents,
+    inflate, status, totalBytes
+};
+
+fn toScalar(xs: Octets) -> scalar::Octets {
+    return match xs.node {
+        Item::End -> scalar::Octets { node: Cell::End },
+        Item::More(x, t) -> scalar::put(x, toScalar(t)),
+    };
+}
+fn fromScalar(xs: scalar::Octets) -> Octets {
+    return match xs.node {
+        Cell::End -> Octets { node: Item::End },
+        Cell::Next(x, t) -> put(x, fromScalar(t)),
+    };
+}
+fn copied(xs: Octets) -> Octets { return fromScalar(toScalar(xs)); }
+fn unchanged(xs: Octets) -> Octets { return xs; }
+
+// Each payload word contributes one nonfinal stored block of length
+// one. The final block has length zero and no trailing payload byte.
+fn body(xs: Octets) -> Octets {
+    return match xs.node {
+        Item::End -> put(1, put(0, put(0, put(255, put(255, Octets { node: Item::End }))))),
+        Item::More(x, t) -> put(0, put(1, put(0, put(254, put(255, put(x & 255, body(t))))))),
+    };
+}
+fn packed(xs: Octets, a: Int, b: Int) -> Octets {
+    return fromScalar(scalar::blocks(toScalar(xs), a, b, 0));
+}
+fn canonical(xs: Octets, a: Int, b: Int) -> Octets {
+    return annex(body(xs), adler(xs, a, b));
+}
+fn sent(xs: Octets) -> Octets { return fromScalar(scalar::encode(toScalar(xs))); }
+fn framed(xs: Octets) -> Octets { return wrap(body(xs), adler(xs, 1, 0)); }
+fn flipped(xs: Octets, a: Int, b: Int) -> Octets {
+    return fromScalar(scalar::blocks(toScalar(xs), a, b, 1));
+}
+fn altered(xs: Octets, a: Int, b: Int) -> Octets {
+    return annex(body(xs), adler(xs, a, b) ^ 1);
+}
+fn opened(xs: Octets) -> Envelope { return prefix(sent(xs), 0, 0); }
+fn envelope(xs: Octets) -> Envelope { return contents(body(xs), adler(xs, 1, 0)); }
+
+group frames = { openFrame };
+group copies = { copied };
+group streams = { packed };
+group writers = { sent };
+group damaged = { flipped };
+group receivers = { opened };
+claims {
+    wrapper: require refines(all frames, contents);
+    words: require refines(all copies, unchanged);
+    layout: require refines(all streams, canonical);
+    encoding: require refines(all writers, framed);
+    changed: require refines(all damaged, altered);
+    fields: require refines(all receivers, envelope);
+}
+
+fn main() {
+    let empty = Octets { };
+    let xs = put(321, put(-1, empty));
+    std::test::assert(status(inflate(sent(empty), 0)) == 0, "empty");
+    std::test::assert(status(inflate(sent(xs), 2)) == 0, "exact fit");
+    std::test::assert(totalBytes(inflate(sent(xs), 2)) == 320, "both low bytes");
+    std::test::assert(status(inflate(sent(xs), 1)) == 5, "second block full");
+    std::test::assert(totalBytes(inflate(sent(xs), 1)) == 65, "first byte");
+    let bad = put(120, put(1, flipped(xs, 1, 0)));
+    std::test::assert(status(inflate(bad, 2)) == 6, "bad checksum");
+    std::test::assert(totalBytes(inflate(bad, 2)) == 320, "valid prefix");
+    std::test::assert(status(inflate(bad, 1)) == 5, "capacity first");
+}

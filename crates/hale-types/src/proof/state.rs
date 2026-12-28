@@ -37,6 +37,29 @@ impl<'a> Sites<'a> {
         Self::resolve_with(self.renames, path)
     }
 
+    pub(super) fn imported<'p>(
+        renames: &'p [(Vec<String>, String)],
+        path: &QualifiedName,
+    ) -> Result<&'p str, &'static str> {
+        // The complete path includes the seed-scoped alias. A
+        // local function of the same spelling is never a fallback.
+        let mut symbols = renames.iter().filter_map(|(parts, symbol)| {
+            parts
+                .iter()
+                .eq(path.segments.iter().map(|s| &s.name))
+                .then_some(symbol.as_str())
+        });
+        let name = symbols.next().ok_or("no resolved imported function")?;
+        if symbols.any(|other| other != name) {
+            return Err("ambiguous import");
+        }
+        Ok(name)
+    }
+
+    pub(super) fn imported_function(&self, path: &QualifiedName) -> Result<&str, &'static str> {
+        Self::imported(self.renames, path)
+    }
+
     fn resolve_with<'p>(
         renames: &'p [(Vec<String>, String)],
         path: &'p QualifiedName,

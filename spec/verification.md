@@ -5388,15 +5388,27 @@ reply. This fragment covers acyclic call graphs and branches where
 both paths yield a result. General joins and loops may retain only
 their separate expression-level guarantees.
 
-For a qualified direct call, the word evaluator requires the complete
-import path, including the alias in its declaring seed. The import
-table must resolve to one canonical free declaration. Its numeric
+For a qualified direct call, both the word evaluator and structural
+equation reader require the complete import path, including the
+alias in its declaring seed. The import table must resolve to
+one canonical free declaration. Its numeric
 declaration id must agree with the typechecker's unique answer at
 the call site on the ordinary evaluation path. The sequenced program
 checks that same identity for all recorded calls. A receiver, function
 value, missing argument or ambiguous binding cannot select an
 imported free body by its leaf name. The proof table carries the
 resolved function index separately from any display spelling.
+
+Structural projection still checks the callee's parameter and result
+families, explicit arguments, admissible body and recursive descent.
+The two list types in `tests/lean/verification/stored_writer.hl` have
+distinct identities. The adapter preserves complete words. Only the
+stored writer selects the low byte. The checked comparisons cover
+the imported writer's exact frame, its body and trailer for arbitrary
+initial sums, a changed checksum bit, and the mixed reader's header,
+compressed bytes, checksum and advertised window. Reading the blocks
+inside that envelope and preserving the calls in linked code require
+separate evidence.
 
 A checked stack of effect prohibitions on an `Int` function is
 transparent to word evaluation and sequenced call projection.
