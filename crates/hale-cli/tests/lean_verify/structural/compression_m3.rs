@@ -5,6 +5,8 @@
 use super::{check, deflate_entry, deflate_library, fs, lake, repo, run, scratch, Command, Path};
 use serde_json::{json, Value};
 
+#[path = "compression_m3/continuation.rs"]
+mod continuation;
 #[path = "compression_m3/cursor.rs"]
 mod cursor;
 #[path = "compression_m3/imports.rs"]
@@ -4857,6 +4859,48 @@ fn symbol_lookup_composes_through_unaligned_blocks_and_both_decoder_comparisons(
             .any(|b| b["ordinal"] == ordinal && b["argument"] == 1));
     }
     fs::remove_dir_all(dir).unwrap();
+}
+
+fn check_streaming_readers(
+    dir: &Path,
+    writer: &[&str],
+    entry: &str,
+    law_count: usize,
+    bound_count: usize,
+    fitting: usize,
+) {
+    mixed_decoder(dir);
+    fs::write(dir.join("unaligned_widths.hl"), unaligned_widths(dir)).unwrap();
+    let base = repo().join("tests/lean/verification");
+    for file in writer
+        .iter()
+        .copied()
+        .chain(["unaligned_decoder.hl", entry])
+    {
+        fs::copy(base.join(file), dir.join(file)).unwrap();
+    }
+    let m = project_entry(
+        dir,
+        entry,
+        true,
+        law_count,
+        &(0..law_count).collect::<Vec<_>>(),
+    );
+    let bounds = m["sequence_bounds"].as_array().unwrap();
+    assert_eq!(bounds.len(), bound_count);
+    assert_eq!(
+        bounds.iter().filter(|r| r["word_fit"].is_object()).count(),
+        fitting
+    );
+    for (i, name) in ["everyFrame", "output", "online", "singlePass", "batch"]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(m["theorems"][i]["name"], *name);
+        assert!(bounds
+            .iter()
+            .any(|r| r["ordinal"] == i && r["argument"] == 1 && r["word_fit"].is_object()));
+    }
 }
 
 fn full_symbol_reader(dir: &Path) -> String {

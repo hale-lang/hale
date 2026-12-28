@@ -38,43 +38,14 @@ fn a_dynamic_final_match_uses_the_previous_blocks_history() {
 #[test]
 fn the_dynamic_writer_reaches_both_streaming_readers_with_the_original_limit() {
     let dir = scratch("m3-dynamic-stream");
-    super::mixed_decoder(&dir);
-    fs::write(
-        dir.join("unaligned_widths.hl"),
-        super::unaligned_widths(&dir),
-    )
-    .unwrap();
-    let base = repo().join("tests/lean/verification");
-    for file in [
-        "interleaved_runs.hl",
-        "dynamic_runs.hl",
-        "unaligned_decoder.hl",
-        "dynamic_stream.hl",
-    ] {
-        fs::copy(base.join(file), dir.join(file)).unwrap();
-    }
-    let m = super::project_entry(
+    super::check_streaming_readers(
         &dir,
+        &["interleaved_runs.hl", "dynamic_runs.hl"],
         "dynamic_stream.hl",
-        true,
         78,
-        &(0..78).collect::<Vec<_>>(),
+        40,
+        27,
     );
-    let bounds = m["sequence_bounds"].as_array().unwrap();
-    assert_eq!(bounds.len(), 40);
-    assert_eq!(
-        bounds.iter().filter(|r| r["word_fit"].is_object()).count(),
-        27
-    );
-    for (i, name) in ["everyFrame", "output", "online", "singlePass", "batch"]
-        .iter()
-        .enumerate()
-    {
-        assert_eq!(m["theorems"][i]["name"], *name);
-        assert!(bounds
-            .iter()
-            .any(|r| r["ordinal"] == i && r["argument"] == 1 && r["word_fit"].is_object()));
-    }
     fs::remove_dir_all(dir).unwrap();
 }
 

@@ -309,14 +309,15 @@ def check_interleaved(hale):
     # order. Decode the original low bytes regardless of the grouping.
     inputs = [[], [321] * 4, [1] + [321] * 4 + [-1], list(range(8))]
     inputs.extend([65] * n + [66] * (10 - n) for n in range(11))
-    for target, frames in writer_frames(hale, "grouped_blocks.hl", "send", inputs,
-                                        dependencies=("distance_writer.hl",)):
-        for frame, xs in zip(frames, inputs):
-            decoder = zlib.decompressobj()
-            if (decoder.decompress(frame) != bytes(x & 255 for x in xs) or not decoder.eof
-                    or decoder.unused_data or decoder.unconsumed_tail):
-                raise ValueError(f"{target} emitted an invalid grouped frame for {xs!r}")
-        print(target, len(inputs), "grouped frames decoded by host zlib")
+    for source in ("grouped_blocks.hl", "dynamic_groups.hl"):
+        for target, frames in writer_frames(hale, source, "send", inputs,
+                                            dependencies=("distance_writer.hl",)):
+            for frame, xs in zip(frames, inputs):
+                decoder = zlib.decompressobj()
+                if (decoder.decompress(frame) != bytes(x & 255 for x in xs) or not decoder.eof
+                        or decoder.unused_data or decoder.unconsumed_tail):
+                    raise ValueError(f"{target} emitted an invalid frame from {source} for {xs!r}")
+            print(target, len(inputs), source, "grouped frames decoded by host zlib")
 
 
 def check_overlap_and_single_pass(hale):

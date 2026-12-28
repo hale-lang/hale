@@ -333,6 +333,12 @@ Run `hale run --lean-derive tests/lean/verification/grouped_blocks.hl` to start 
 
 In `dynamic_runs.hl`, the final copy uses a dynamic dictionary. The `sequence` claim checks the parsed commands. The `outcome` claim compares both readers with the expected bytes and status for every capacity. Try changing the final octet from 25 to 17. That removes the distance code needed by the copy. The readers still agree with each other, but Hale can no longer prove the intended output. In `meter_page.hl` the same proof step checks two sums over a 128-word calibration page with different starting offsets.
 
+What if another block follows the copy? Run `hale run --lean-derive tests/lean/verification/dynamic_groups.hl`. The example starts with 1, four copies of 321 and a final −1. Four slots hold 1 and three copies of 65, followed by `Full`. Six slots hold the complete sequence, including the last byte, 255. The `output` claim checks the bytes and status for every input and capacity.
+
+Run `hale run --lean-derive tests/lean/verification/groups_stream.hl` to compare the unaligned and single-pass readers on the same writer. In `receive`, try passing `n + 1` to `unaligned`. The extra slot changes where the reader stops. Hale leaves `output`, `online` and `batch` open. The independent `singlePass` and `everyFrame` claims still hold.
+
+In `meter_stream.hl`, each raw sample comes with a calibration page and a copy of the sample. The reader must find the marker at the end of the page and return the rest of the input intact. The example sends −5 and 9. It expects −5, 119, 9 and 133 in that order. Changing `Mark::Offset(sum, t)` to `Mark::Offset(sum, tail(t))` loses a sample. The `corrected` claim stays open and the imported page comparison still holds.
+
 On `zlib.hl` the `envelope` and `carried` references return the original sequence itself, so `preserves_input` records the stronger field equality. These are source results. They give no physical layout or linked-entry guarantee.
 
 For `padding` in `zlib.hl`, the compiler follows the bit position from the initial call and proves the number of fill bits at every reachable position. The projection records `round_to: 8`. Packing and unpacking `n` bits returns exactly `((n + 7) / 8) * 8` bits using natural-number division. Empty input stays empty and a whole octet needs no fill. The same induction finds a group size of three for the five-bit readings in `triples.hl`. The length theorem accompanies the existing content proof, which still checks the value of every fill bit.

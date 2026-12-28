@@ -4204,8 +4204,11 @@ model facts. Physical buffer ownership, address bounds, allocation
 and correspondence with a linked reader need separate evidence.
 
 In `stored_faults.hl` any number of valid stored bytes can precede
-a truncated length, a bad one's complement, a reserved block type
-or a complete extra byte. Both readers are compared with a separate
+a truncated length, a bad one's complement, a reserved block type,
+a complete extra byte or a dynamic dictionary missing symbol 256.
+The dynamic block is nonfinal. The input can contain any further
+segments from this writer, including more errors. The header error
+must take precedence over them. Both readers are compared with a separate
 recursion over this input. It returns the exact payload prefix and
 `Full` if another byte needs a slot. Otherwise the format error
 wins even at exact capacity, independently of the supplied checksum.
@@ -4272,7 +4275,7 @@ preflight for a closed command. The evaluator processes expressions
 on an explicit stack and identifies constructor values by their
 family, tag and complete ordered fields. A terminal reduction can
 reuse a completed call of the same function on the same arguments
-within that case. Each visited expression and measured cursor link
+within the same induction. Each expression visit and cursor link
 spends the existing normalization budget. This reduction accepts
 at most 512 nested constructors and 1,024 active calls. Deeper
 values can exhaust Lean's recursion limit even when discovery can
@@ -4295,6 +4298,39 @@ copy in the middle. A separate
 regression checks a dictionary missing its end code after an arbitrary
 stored prefix. The caller keeps an earlier capacity failure or
 reports the header error after delivering that prefix.
+
+A reader can also reach a long literal sequence before the end of
+the input. In a recursive arm, discovery can propose an equation for
+a unary helper applied to the actual remaining cursor. It follows
+a sequence of known cells and puts a fresh variable at the first
+unknown cell or the end of that sequence. The helper can return
+that variable unchanged, including inside a constructor. Matching
+on it or using it in a word operation prevents this reduction. The
+proof quantifies over the entire suffix. Lean checks the helper on
+the original equations by `cbv` with the suffix still free.
+
+The same helper may compute both the result and the next cursor.
+The compiler can reuse its reduction only on a structurally equal
+argument. A later reader iteration must reach the exact suffix of
+the original producer before this rule applies. Lean unfolds each
+earlier reader step separately, rewrites the helper on the input
+reached there, and checks the remaining allowance and recursive
+argument as before. The evaluation table is local to the induction.
+Only completed calls with identical arguments can share a result.
+
+In `dynamic_groups.hl`, a group of four equal words uses 192 bits.
+The first block supplies one low byte. The dynamic block copies it
+three times, and an empty stored block aligns the next group. The
+`output` claim relates both readers to `observed` on every input
+and capacity. The writer fixes the dynamic dictionary. These source
+equations cover arbitrary sequences of groups and singletons.
+In `groups_stream.hl`, the unaligned and single-pass readers each
+refine `observed` on the original input and capacity. Comparisons
+with the streaming and batch readers also use the same capacity.
+These proofs do not establish general dictionary conformance or linked
+execution. In `meter_stream.hl`, the next reading follows a
+calibration page and a marker. The helper must preserve the sample
+that follows the marker and everything after it.
 
 In opt-in composition, the search can inspect the result positions
 of one layer of constructor equations. A call there can suggest an

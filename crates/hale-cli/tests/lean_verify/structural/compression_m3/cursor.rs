@@ -208,7 +208,14 @@ fn malformed_endings_keep_the_correct_prefix_and_the_first_observed_failure() {
     let (before, spec) = src.split_once("fn prefixSpec").unwrap();
     for (from, to) in [
         ("ResultCode::Full", "ResultCode::Short"),
-        ("ResultCode::Header", "ResultCode::Reserved"),
+        (
+            "Segment::IllegalType -> Output { node: ResultCode::Header }",
+            "Segment::IllegalType -> Output { node: ResultCode::Reserved }",
+        ),
+        (
+            "Segment::Broken(t) -> Output { node: ResultCode::Header }",
+            "Segment::Broken(t) -> prefixSpec(t, n)",
+        ),
     ] {
         assert_eq!(spec.matches(from).count(), 1);
         let altered = format!("{before}fn prefixSpec{}", spec.replace(from, to));

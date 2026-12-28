@@ -1,0 +1,83 @@
+import "./meter_page" as meter {
+    Survey, Entry, Page, Cell, Report, Item, word, half, head, tail
+};
+
+// Send the raw sample, a calibration row, its zero marker, then the sample again.
+// Return both raw and calibrated readings, preserving their order.
+type Stamp { tag: Mark = Mark::Absent; }
+type Mark = enum { Absent, Offset(Int, Page) };
+fn transmit(xs: Survey) -> Page {
+    return match xs.line {
+        Entry::End -> word(Page { data: Cell::End }, 0),
+        Entry::Reading(x, t) -> word(word(half(half(word(word(transmit(t), x), 0))), x), 1),
+    };
+}
+fn scan(xs: Page, sum: Int) -> Stamp {
+    return match xs.data {
+        Cell::End -> Stamp { tag: Mark::Absent },
+        Cell::Word(t, x) -> if x == 0 {
+            Stamp { tag: Mark::Offset(sum, t) }
+        } else { scan(t, sum + x) },
+    };
+}
+fn calibration(xs: Page) -> Stamp { return scan(xs, -4); }
+fn correction(s: Stamp) -> Int {
+    return match s.tag {
+        Mark::Absent -> 0,
+        Mark::Offset(n, t) -> n,
+    };
+}
+fn pending(s: Stamp) -> Page {
+    return match s.tag {
+        Mark::Absent -> Page { data: Cell::End },
+        Mark::Offset(n, t) -> t,
+    };
+}
+fn readNext(fuel: Page, xs: Page) -> Report {
+    return match fuel.data {
+        Cell::End -> Report { part: Item::Missing },
+        Cell::Word(left, spare) -> if head(xs) == 0 {
+            Report { part: Item::Scale(0, 0) }
+        } else { if head(xs) == 1 {
+            Report { part: Item::Sample(head(tail(xs)), readNext(left, tail(tail(xs)))) }
+        } else {
+            Report { part: Item::Sample(
+                head(pending(calibration(xs))) + correction(calibration(xs)),
+                readNext(left, tail(pending(calibration(xs)))),
+            ) }
+        } },
+    };
+}
+fn receive(xs: Survey) -> Report { return readNext(transmit(xs), transmit(xs)); }
+fn calibrated(xs: Survey) -> Report {
+    return match xs.line {
+        Entry::End -> Report { part: Item::Scale(0, 0) },
+        Entry::Reading(x, t) -> Report {
+            part: Item::Sample(x, Report { part: Item::Sample(x + 124, calibrated(t)) }),
+        },
+    };
+}
+group readers = { receive };
+claims { corrected: require refines(all readers, calibrated); }
+fn first(xs: Report) -> Int {
+    return match xs.part {
+        Item::Missing -> -1,
+        Item::Scale(x, y) -> 0,
+        Item::Sample(x, t) -> x,
+    };
+}
+fn rest(xs: Report) -> Report {
+    return match xs.part {
+        Item::Missing -> Report { },
+        Item::Scale(x, y) -> Report { },
+        Item::Sample(x, t) -> t,
+    };
+}
+fn main() {
+    let xs = Survey { line: Entry::Reading(-5, Survey { line: Entry::Reading(9, Survey { }) }) };
+    let result = receive(xs);
+    std::test::assert(first(result) == -5, "raw signed reading");
+    std::test::assert(first(rest(result)) == 119, "first calibrated reading");
+    std::test::assert(first(rest(rest(result))) == 9, "next raw reading");
+    std::test::assert(first(rest(rest(rest(result)))) == 133, "next calibrated reading");
+}
