@@ -134,7 +134,7 @@ fn select_claim(src: &str, claim: &str) -> String {
     format!("{single}\n")
 }
 
-fn emit_wasm_manifest(dir: &Path, pkg_dir: &str) -> serde_json::Value {
+pub(super) fn emit_wasm_manifest(dir: &Path, pkg_dir: &str) -> serde_json::Value {
     let (code, out, err) = run(
         &[
             "verify",

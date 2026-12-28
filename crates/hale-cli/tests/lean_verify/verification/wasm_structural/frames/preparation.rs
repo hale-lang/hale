@@ -306,12 +306,8 @@ def main (args : List String) : IO Unit := do
 // Keep the same zlib definitions and claims. A public caller retains
 // both workers. The closed invalid-header command reaches neither
 // second-word outcome and supplies no premise for this observation.
-#[test]
-fn header_return_checks_the_reached_payload_and_copies() {
-    if !available() {
-        return;
-    }
-    let dir = zlib_frame("wasm-header-remainder");
+fn retained_header(tag: &str) -> PathBuf {
+    let dir = zlib_frame(tag);
     let path = dir.join("main.hl");
     let src = fs::read_to_string(&path)
         .unwrap()
@@ -328,16 +324,29 @@ fn main()"#,
         );
     fs::write(path, src).unwrap();
     build_derived(&dir);
-    let (code, out, err) = verify(&dir);
-    assert_eq!(code, 0, "{out} {err}");
-    let m = manifest(&dir);
+    dir
+}
+
+fn header_namespace(m: &serde_json::Value, frame: usize) -> String {
+    assert_eq!(m["theorems"][frame]["name"], "boundedFrame");
     let a = &m["artifact"];
+    assert_eq!(a["command"]["ordinal"], frame);
+    let linked: Vec<_> = a["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| {
+            let i = b["ordinal"].as_u64().unwrap() as usize;
+            m["theorems"][i]["name"].as_str().unwrap()
+        })
+        .collect();
+    assert_eq!(linked, ["width", "checked", "expansion"]);
     assert!(a["coverage"]["model_only_ordinals"]
         .as_array()
         .unwrap()
-        .contains(&serde_json::json!(8)));
+        .contains(&serde_json::json!(frame)));
     let f = &a["byte_transfers"][1]["source_calls"][0]["prepared"]["frames"][0];
-    assert_eq!(f["ordinal"], 8);
+    assert_eq!(f["ordinal"], frame);
     assert_eq!(
         f["open"],
         serde_json::json!(["input_mapping", "outer_caller", "parser", "output_stores"])
@@ -356,6 +365,87 @@ fn main()"#,
         f["guarded_return"]["complete"],
         format!("{namespace}.Initial.complete")
     );
+    namespace
+}
+
+// Check the entire source proof inventory independently of the linked
+// reader. Its Lean files must be the ones the full Wasm package imports.
+#[test]
+fn header_return_checks_all_source_claims() {
+    if !available() {
+        return;
+    }
+    let dir = retained_header("wasm-header-source");
+    let full = crate::verification::wasm_output::emit_wasm_manifest(&dir, "full");
+    header_namespace(&full, 8);
+    let (code, out, err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "--lean-derive",
+            "--lean",
+            "pkg",
+            "--check-lean",
+            "pkg",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    assert_eq!(m["theorems"].as_array().unwrap().len(), 13);
+    assert_eq!(m["theorems"], full["theorems"]);
+    for file in ["Proofs.lean", "Derivation.lean"] {
+        let digest = m["files"][file].as_str().unwrap();
+        assert_eq!(full["files"][file], digest);
+    }
+    let (code, out, err) = run(
+        &[
+            "ingest-lean",
+            "--fold-imports",
+            "--package",
+            "pkg",
+            "-o",
+            "audited",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("audited/coverage.json")).unwrap()).unwrap();
+    assert_eq!(report["package"]["model_theorems"], 13);
+    assert_eq!(report["flagged"], serde_json::json!([]));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn header_return_checks_the_reached_payload_and_copies() {
+    if !available() {
+        return;
+    }
+    let dir = retained_header("wasm-header-remainder");
+    // The module was built with all thirteen claims. Keep every executable
+    // declaration, all three linked claims, the frame and its delivery premise.
+    let path = dir.join("main.hl");
+    let claims = ["checked", "failures", "expansion", "boundedFrame", "width"];
+    let src = fs::read_to_string(&path).unwrap();
+    let selected = src
+        .lines()
+        .filter(|line| {
+            let Some((prefix, _)) = line.split_once(": require refines(") else {
+                return true;
+            };
+            claims.contains(&prefix.split_whitespace().next_back().unwrap())
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(selected.matches("require refines(").count(), claims.len());
+    fs::write(path, format!("{selected}\n")).unwrap();
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let namespace = header_namespace(&m, 3);
     // The byte probes import the already checked Artifact module and
     // write only to scratch. Only the serial audits change MANIFEST.json.
     std::thread::scope(|scope| {
