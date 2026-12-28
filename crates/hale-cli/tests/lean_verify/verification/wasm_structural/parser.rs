@@ -47,6 +47,14 @@ pub(super) fn check(dir: &Path, m: &serde_json::Value, full: bool) {
         let recur = [0x20, 0, 0x20, 5, 0x20, 0, 0x20, 0, 0x20, 2, 0x10];
         change("tail", &recur, 3, 2);
         change("second", &recur, 9, 5);
+        // Both locals carry the same constructor image. Returning the
+        // original reply bypasses the copy into the caller's arena.
+        let at = bytes.windows(recur.len()).position(|w| w == recur).unwrap();
+        let end = bytes[at..]
+            .windows(3)
+            .position(|w| w == [0x20, 0, 0x0b])
+            .unwrap();
+        change("uncopied", &bytes[at..at + end + 3], end + 1, 1);
         change(
             "guard",
             &[

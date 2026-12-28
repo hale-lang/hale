@@ -161,6 +161,7 @@ struct Proofs<'a> {
     end: usize,
     push: usize,
     plans: Vec<String>,
+    paths: BTreeMap<(usize, String, String), String>,
     lemmas: String,
     copies: BTreeSet<(usize, usize)>,
     defs: String,
@@ -222,12 +223,19 @@ impl Proofs<'_> {
         if slot >= machine::STAGES_PER_PROOF {
             return None;
         }
-        let regs = lean_list(&[vec![a, b], words.to_vec()].concat());
-        let name = format!("path{}", self.lemmas.matches("theorem path").count());
+        let registers = [vec![a, b], words.to_vec()].concat();
+        let regs = lean_list(&registers);
+        // Reuse the equation, not the call result. Two evaluations still
+        // require two distinct slots and two execution derivations.
+        let key = (slot, regs.clone(), expected.to_owned());
+        if let Some(proof) = self.paths.get(&key) {
+            return Some((l, r, proof.clone()));
+        }
+        let name = format!("path{}", self.paths.len());
         let mut bind = String::new();
         let mut apply = name.clone();
         for v in ["x0", "x1"] {
-            if regs.contains(v) {
+            if registers.iter().any(|s| s == v) {
                 write!(bind, " ({v} : BitVec 64)").unwrap();
                 write!(apply, " {v}").unwrap();
             }
@@ -242,6 +250,7 @@ impl Proofs<'_> {
         )
         .unwrap();
         accumulator::simplify_action(&mut self.lemmas, ", ParserResult.eval", "parser transition");
+        self.paths.insert(key, apply.clone());
         Some((l, r, apply))
     }
 
@@ -419,20 +428,35 @@ impl Proofs<'_> {
             &self.ids,
             &mut 128,
         )?;
-        let (goal, proof) = if let Branch(Compare::Eq, ab, y, n) = v {
-            let cond = replay::structural_comparison(Compare::Eq, &term(&ab[0]), &term(&ab[1]));
-            let (yes, h) = self.result(&y, &inputs)?;
-            let (no, k) = self.result(&n, &inputs)?;
-            (format!("(if {cond} then {yes} else {no})"),format!(
-                "by_cases choice : {cond}\n· simp only [{}, if_pos choice] at step ⊢\n  exact RUN step {h}\n· simp only [{}, if_neg choice] at step ⊢\n  exact RUN step {k}",self.defs,self.defs))
-        } else {
-            let (goal, h) = self.result(&v, &inputs)?;
-            (goal, format!("exact RUN step {h}"))
+        let run = |this: &mut Self, goal: &str| {
+            let (x, y, h) = this.read(0, &inputs[0], &inputs[1], &[], goal)?;
+            Some((
+                h,
+                format!(
+                    "ParserResult.execute (g := group) (i := 0) (t := t0) {x} {y} rfl rfl rfl step"
+                ),
+            ))
         };
-        let (x, y, h) = self.read(0, &inputs[0], &inputs[1], &[], &goal)?;
-        let run =
-            format!("ParserResult.execute (g := group) (i := 0) (t := t0) {x} {y} rfl rfl rfl");
-        Some(format!("have step := {h}\n{}", proof.replace("RUN", &run)))
+        if let Branch(Compare::Eq, ab, y, n) = v {
+            let cond = replay::structural_comparison(Compare::Eq, &term(&ab[0]), &term(&ab[1]));
+            let (yes, positive) = self.result(&y, &inputs)?;
+            let (no, negative) = self.result(&n, &inputs)?;
+            let (step, exec) = run(self, &format!("(if {cond} then {yes} else {no})"))?;
+            let defs = &self.defs;
+            Some(format!(
+                "have step := {step}
+simp only [{defs}]
+by_cases choice : {cond}
+· rw [ite_eq_left choice] at step ⊢
+  exact {exec} {positive}
+· rw [ite_eq_right choice] at step ⊢
+  exact {exec} {negative}"
+            ))
+        } else {
+            let (goal, proof) = self.result(&v, &inputs)?;
+            let (step, exec) = run(self, &goal)?;
+            Some(format!("have step := {step}\nexact {exec} {proof}"))
+        }
     }
 
     fn induction(&mut self) -> Option<String> {
@@ -565,6 +589,7 @@ end Output\n"
         end,
         push,
         plans: vec![],
+        paths: BTreeMap::new(),
         lemmas: String::new(),
         copies: BTreeSet::new(),
         defs: defs

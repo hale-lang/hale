@@ -110,6 +110,8 @@ example : {ns}.Domain = fun (fuel tape : {eq}.D{k}) =>
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkImage `{frame}.Input.image `{ns}.entry `HaleWasm.Heap.Spine.Entry.output [`{frame}.Pair.Output.image]
 example : {ns}.Output.image = ({frame}.Input.image : {eq}.D{j} → HaleWasm.Heap.Image) := rfl
+example : {ns}.group.root.entry = {ns}.entry := rfl
+example : {ns}.entry.forwarded = 0 := rfl
 example : {ns}.entry.input[{cell}]? = some [false,true] := rfl
 example : {ns}.group.root.entry.name = {frame}.Invocation.site.parser := rfl
 example : {ns}.group.root.entry.input = {frame}.Pair.entry.output := rfl
