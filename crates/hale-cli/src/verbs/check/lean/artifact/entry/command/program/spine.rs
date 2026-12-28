@@ -10,7 +10,7 @@ mod frame;
 mod framed;
 mod lookup;
 pub(super) mod machine;
-mod output_buffer;
+pub(super) mod output_buffer;
 mod publication;
 mod retained;
 mod stream;

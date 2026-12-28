@@ -519,6 +519,7 @@ example : HaleIR.PrintsWord HaleWasm.stdout HaleWasm.status (fun _ : Unit => Tru
     }
     let mut references = super::origin::references(m, declarations)?;
     super::spine::check_output_theories(m, dir)?;
+    super::native_output::check_theories(m, dir)?;
     // Native recursive maps have checks of their own (`native_spine`).
     references.push_str(&if super::native_spine::native(m) {
         super::native_spine::checks(m, declarations)?
@@ -527,6 +528,7 @@ example : HaleIR.PrintsWord HaleWasm.stdout HaleWasm.status (fun _ : Unit => Tru
     });
     // The straight-line native callers of the same claims.
     references.push_str(&super::native_frame::checks(m, declarations)?);
+    references.push_str(&super::native_output::checks(m, declarations)?);
     if checks.is_empty() && references.is_empty() {
         return Ok(());
     }

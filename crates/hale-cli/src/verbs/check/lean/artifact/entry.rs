@@ -1611,6 +1611,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
         Default::default()
     };
     let mut callers = Vec::new();
+    let mut native_writers = Vec::new();
     if native_recursive {
         command::program::native_spine::emit(
             checks, table, theorems, target, &bytes, &mut text, &mut entries, &mut bindings,
@@ -1618,6 +1619,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
         // The straight-line callers among the claims' members.
         callers = command::program::native_frame::emit(
             checks, table, theorems, target, &bytes, &mut text, &bindings, &entries,
+        )?;
+        native_writers = command::program::native_output::emit(
+            programs, model, checks, table, theorems, target, &bytes, &mut text, &bindings,
         )?;
     }
     // Methods that are all open leave nothing to check on the linked
@@ -1799,6 +1803,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
     }
     if !callers.is_empty() {
         meta["callers"] = json!(callers);
+    }
+    if !native_writers.is_empty() {
+        meta["output_writers"] = json!(native_writers);
     }
     if !quantized_transfers.is_empty() {
         meta["quantized_transfers"] = json!(quantized_transfers);

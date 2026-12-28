@@ -10,6 +10,7 @@ mod wasm;
 pub(in super::super) mod spine;
 pub(in super::super) mod native_spine;
 pub(in super::super) mod native_frame;
+pub(in super::super) mod native_output;
 use super::{super::session, *};
 use crate::verbs::check::lean::{replay::structural_calls, structural_functions};
 use hale_model::proof::structural::{Function, Sort};

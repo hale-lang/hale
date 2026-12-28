@@ -1009,11 +1009,13 @@ private def matchTagEq (s : Frame) (t : Test) : Option Nat :=
 
 private def classifyTest (s : Frame) (t : Test) : Option BranchKind :=
   if let some k := matchTagEq s t then some (.tagEq k)
-  else if (flippedByteArg s t.b).isSome &&
-      t.bytes == 8 && t.rel == .lt && t.a == .lit (255 ^^^ 9223372036854775808) then
+  else if (flippedByteArg s t.b).isSome && t.bytes == 8 &&
+      ((t.rel == .lt && t.a == .lit (255 ^^^ 9223372036854775808)) ||
+       (t.rel == .le && t.a == .lit (256 ^^^ 9223372036854775808))) then
     some .byteGt255
-  else if (flippedByteArg s t.a).isSome &&
-      t.bytes == 8 && t.rel == .lt && t.b == .lit (256 ^^^ 9223372036854775808) then
+  else if (flippedByteArg s t.a).isSome && t.bytes == 8 &&
+      ((t.rel == .lt && t.b == .lit (256 ^^^ 9223372036854775808)) ||
+       (t.rel == .le && t.b == .lit (255 ^^^ 9223372036854775808))) then
     some .byteLt256
   else do
     return .scalar ⟨t.bytes, ← reifyScalar s t.a, ← reifyScalar s t.b, t.rel⟩
@@ -1717,6 +1719,19 @@ private theorem flipped_lt_iff (x y : W) :
   rw [BitVec.slt_eq_decide, flipNat x, flipNat y]
   by_cases h : x.toNat < y.toNat <;> simp [h] <;> omega
 
+private theorem flipped_le_iff (x y : W) :
+    ((x ^^^ BitVec.ofNat 64 (2^63)).sle (y ^^^ BitVec.ofNat 64 (2^63))) = decide (x.toNat ≤ y.toNat) := by
+  have h1 : ∀ a b : W, a.sle b = !(b.slt a) := by
+    intro a b
+    unfold BitVec.sle BitVec.slt
+    by_cases h : b.toInt < a.toInt
+    · rw [decide_eq_true h, decide_eq_false (by omega)]; rfl
+    · rw [decide_eq_false h, decide_eq_true (by omega)]; rfl
+  rw [h1, flipped_lt_iff]
+  by_cases h : y.toNat < x.toNat
+  · rw [decide_eq_true h, decide_eq_false (by omega)]; rfl
+  · rw [decide_eq_false h, decide_eq_true (by omega)]; rfl
+
 private theorem flippedByteArg_sound {s : Frame} {u x : Term}
     (h : flippedByteArg s u = some x) :
     u = .bxor x (.lit 9223372036854775808) ∧ isByteVal s x = true := by
@@ -1769,43 +1784,63 @@ private theorem classifyTest_sound {limit sp : Nat} {w : Nat → Nat} {e : Env}
     split at hc
     · rename_i hgt
       injection hc with hbk; subst hbk
-      obtain ⟨⟨⟨hfb, hb8⟩, hrel⟩, ha⟩ := by
-        simpa only [Bool.and_eq_true, beq_iff_eq] using hgt
+      obtain ⟨⟨hfb, hb8⟩, hcases⟩ := by
+        simpa only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] using hgt
       obtain ⟨x, hfx⟩ := Option.isSome_iff_exists.mp hfb
       obtain ⟨htb, hbyte⟩ := flippedByteArg_sound hfx
       obtain ⟨bw, hbw, _, hsmall⟩ := isByteVal_sound hf hbyte
       refine ⟨bw, hbw, ?_⟩
       intro hlt
-      unfold Test.holds Rel.test
-      rw [hrel, hb8, ha, htb]
-      simp only [Term.eval]
-      rw [hsmall hlt]
-      have hlit : BitVec.ofNat 64 (255 ^^^ 9223372036854775808) =
-          (255#64) ^^^ BitVec.ofNat 64 (2^63) := by decide
       have hpow : BitVec.ofNat 64 9223372036854775808 = BitVec.ofNat 64 (2^63) := rfl
-      rw [hlit, hpow, flipped_lt_iff]
-      simp only [BitVec.toNat_ofNat, show 255 % 2^64 = 255 by decide, decide_eq_false_iff_not]
-      omega
+      rcases hcases with ⟨hrel, ha⟩ | ⟨hrel, ha⟩
+      · unfold Test.holds Rel.test
+        rw [hrel, hb8, ha, htb]
+        simp only [Term.eval]
+        rw [hsmall hlt]
+        have hlit : BitVec.ofNat 64 (255 ^^^ 9223372036854775808) =
+            (255#64) ^^^ BitVec.ofNat 64 (2^63) := by decide
+        rw [hlit, hpow, flipped_lt_iff]
+        simp only [BitVec.toNat_ofNat, show 255 % 2^64 = 255 by decide, decide_eq_false_iff_not]
+        omega
+      · unfold Test.holds Rel.test
+        rw [hrel, hb8, ha, htb]
+        simp only [Term.eval]
+        rw [hsmall hlt]
+        have hlit : BitVec.ofNat 64 (256 ^^^ 9223372036854775808) =
+            (256#64) ^^^ BitVec.ofNat 64 (2^63) := by decide
+        rw [hlit, hpow, flipped_le_iff]
+        simp only [BitVec.toNat_ofNat, show 256 % 2^64 = 256 by decide, decide_eq_false_iff_not]
+        omega
     · split at hc
       · rename_i hlt_b
         injection hc with hbk; subst hbk
-        obtain ⟨⟨⟨hfa, hb8⟩, hrel⟩, hb⟩ := by
-          simpa only [Bool.and_eq_true, beq_iff_eq] using hlt_b
+        obtain ⟨⟨hfa, hb8⟩, hcases⟩ := by
+          simpa only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] using hlt_b
         obtain ⟨x, hfx⟩ := Option.isSome_iff_exists.mp hfa
         obtain ⟨hta, hbyte⟩ := flippedByteArg_sound hfx
         obtain ⟨bw, hbw, _, hsmall⟩ := isByteVal_sound hf hbyte
         refine ⟨bw, hbw, ?_⟩
         intro hlt
-        unfold Test.holds Rel.test
-        rw [hrel, hb8, hta, hb]
-        simp only [Term.eval]
-        rw [hsmall hlt]
-        have hlit : BitVec.ofNat 64 (256 ^^^ 9223372036854775808) =
-            (256#64) ^^^ BitVec.ofNat 64 (2^63) := by decide
         have hpow : BitVec.ofNat 64 9223372036854775808 = BitVec.ofNat 64 (2^63) := rfl
-        rw [hlit, hpow, flipped_lt_iff]
-        simp only [BitVec.toNat_ofNat, show 256 % 2^64 = 256 by decide, decide_eq_true_eq]
-        exact hlt
+        rcases hcases with ⟨hrel, hb⟩ | ⟨hrel, hb⟩
+        · unfold Test.holds Rel.test
+          rw [hrel, hb8, hta, hb]
+          simp only [Term.eval]
+          rw [hsmall hlt]
+          have hlit : BitVec.ofNat 64 (256 ^^^ 9223372036854775808) =
+              (256#64) ^^^ BitVec.ofNat 64 (2^63) := by decide
+          rw [hlit, hpow, flipped_lt_iff]
+          simp only [BitVec.toNat_ofNat, show 256 % 2^64 = 256 by decide, decide_eq_true_eq]
+          exact hlt
+        · unfold Test.holds Rel.test
+          rw [hrel, hb8, hta, hb]
+          simp only [Term.eval]
+          rw [hsmall hlt]
+          have hlit : BitVec.ofNat 64 (255 ^^^ 9223372036854775808) =
+              (255#64) ^^^ BitVec.ofNat 64 (2^63) := by decide
+          rw [hlit, hpow, flipped_le_iff]
+          simp only [BitVec.toNat_ofNat, show 255 % 2^64 = 255 by decide, decide_eq_true_eq]
+          omega
       · simp only [Option.bind_eq_bind] at hc
         cases hra : reifyScalar s t.a <;> simp [hra] at hc
         cases hrb : reifyScalar s t.b <;> simp [hrb] at hc
@@ -3567,6 +3602,37 @@ theorem bor_toInt_nonneg (x y : W) :
     (0 ≤ (x ||| y).toInt) ↔ (0 ≤ x.toInt ∧ 0 ≤ y.toInt) := by
   have : (0 ≤ (x ||| y).toInt) ↔ (-1 < (x ||| y).toInt) := by omega
   rw [this]; exact bor_toInt_gt_neg1 x y
+
+theorem toNat_and_msb64 (z : W) :
+    (z &&& BitVec.ofNat 64 9223372036854775808).toNat =
+      if z.toNat < 9223372036854775808 then 0 else 9223372036854775808 := by
+  have hz := z.isLt
+  have hq := Nat.and_div_two_pow (a := z.toNat) (b := 2^63) (n := 63)
+  have hm := Nat.and_mod_two_pow (a := z.toNat) (b := 2^63) (n := 63)
+  rw [show 2^63 / 2^63 = 1 from rfl] at hq
+  rw [show 2^63 % 2^63 = 0 from rfl, Nat.and_zero] at hm
+  have hdiv := (Nat.div_add_mod (z.toNat &&& 2^63) (2^63)).symm
+  have hdivz := (Nat.div_add_mod z.toNat (2^63)).symm
+  have hbit : z.toNat / 2^63 = 0 ∨ z.toNat / 2^63 = 1 := by omega
+  have htoNat : (z &&& BitVec.ofNat 64 9223372036854775808).toNat = z.toNat &&& 9223372036854775808 := by
+    simp [BitVec.toNat_and, BitVec.toNat_ofNat]
+  rw [show (2^63 : Nat) = 9223372036854775808 from rfl] at hq hm hdiv hdivz hbit
+  rw [htoNat]
+  rcases hbit with h0 | h1
+  · rw [h0, Nat.zero_and] at hq; split <;> omega
+  · rw [h1, Nat.and_self] at hq; split <;> omega
+
+theorem toNat_and_msb64_comm (z : W) :
+    (BitVec.ofNat 64 9223372036854775808 &&& z).toNat =
+      if z.toNat < 9223372036854775808 then 0 else 9223372036854775808 := by
+  rw [BitVec.and_comm]; exact toNat_and_msb64 z
+
+theorem toNat_bor_lt_msb64 (x y : W) :
+    ((x ||| y).toNat < 9223372036854775808) ↔
+      (x.toNat < 9223372036854775808 ∧ y.toNat < 9223372036854775808) := by
+  have h := bor_high_bit x y
+  have hx := x.isLt; have hy := y.isLt; have hxy := (x ||| y).isLt
+  constructor <;> intro h1 <;> omega
 
 end GuardLemmas
 
