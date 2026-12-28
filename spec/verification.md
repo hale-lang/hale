@@ -9171,8 +9171,9 @@ normalizes a phase's whole plan to connect the two.
   a single bit (TBZ, TBNZ). The native transition proofs rewrite with
   facts `NativeArith.lean` proves for every input: the remainder by
   65521 through the high multiply (`adler`), the header test of a
-  remainder by 31 through a multiplicative inverse (`header31`), and a
-  32-bit mask under a shift (`shr8Low`). They also close a goal whose
+  remainder by 31 through a multiplicative inverse (`header31`), a
+  32-bit mask under a shift (`shr8Low`), and, on ARM64, the byte a shift
+  keeps from a complement taken at 32 bits (`notShr8Low`). They also close a goal whose
   sides differ only in how a sum's terms are grouped (`ac_rfl`), as the
   compiler may group a sum of words otherwise than the source. The
   Wasm32 proofs do neither.
@@ -9200,6 +9201,48 @@ normalizes a phase's whole plan to connect the two.
 * An emitted worker whose transitions still do not match the linked
   code makes the package fail to build, and ingestion refuses it. A
   changed linked file is refused the same way.
+
+On ARM64 a `composed-recursive-image` binding proves a member that reads,
+with a worker that carries words, a header the member puts on a framed
+writer's result: `stored.hl`'s `corrupt` and `direct`, which read
+`blocks(xs, 1, 0, flag)` under the zlib header with `scan`. The writer is
+a recursive worker with words whose cases push words and copy, the empty
+case ending in a terminal helper. `NativeBuilder.lean` reads its seed and
+fold plans from the linked writer, following the call into the terminal
+and through the writer's copier, as `StructuralBuilder.lean` does for
+Wasm32. `HaleNative.Spine.Folds` is the interpretation. The proof text is
+Wasm32's, with the entry in place of the module. The root states two
+conjuncts: the writer from its initial words
+(`Folds Prior.entry Prior.terminal w₀ (Input.image x) (Output.image (writer x w₀))`),
+and the reader from its own over the header on the writer's result
+(`Processes entry r₀ (Input.image (Prior.assembled x)) (Output.image (f_ref x))`).
+The header and the two calls are the member's own code. The caller row's
+`frame_n_i_worker` reads them (below); the root does not.
+
+* The binding records `structural_worker` (the reader), `initial_words`,
+  and `prior`: the writer's `copier` and, where the file has it, the
+  function the writer's result comes from (`structural_worker`, `symbol`),
+  with `frame` naming the writer, its terminal, their symbols, the
+  writer's initial words, the reader's symbol, and `entry`, the writer's
+  entry (`NativeMap<n>_<f>.frame`). The entry row adds `prior`: the
+  windows of the writer, the terminal and the writer's copier, and the
+  writer's word count.
+* The native reading covers a member over its input alone, whose reader
+  forwards no word of its own and is covered as above, and whose writer
+  takes at most six words and only pushes words and copies, any remainder
+  by 65521 or 31. The member, the writer, the terminal, both copiers and
+  the reader must all be in the linked file. A member the compiler inlined
+  (`settled_journal.hl`'s `posted`, a call of `unseal` on `archive`)
+  leaves its claim model-only, as does every composition on x86-64.
+* Each of the writer's plans is decided on its own (`checkedStages`), and
+  its remainders by 65521 rewrite as the reader's do, with the sign flip's
+  operands in either order (`adlerXor`).
+* Ingestion finds the three windows again in the linked file. It checks
+  both entries' images, that the writer's output image is the reader's
+  input image, that `frame` is the writer's entry, `Folds` at the writer's
+  initial words, `Processes` at the reader's, that the member is the
+  reader over `Prior.assembled` (by `rfl`), and the root. It refuses a
+  composed row on x86-64.
 
 On the same targets, a member of a `refines` group that is a
 straight-line caller has an `artifact.callers` row. Such a caller opens
