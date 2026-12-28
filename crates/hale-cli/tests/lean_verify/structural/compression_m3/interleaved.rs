@@ -82,6 +82,58 @@ fn unaligned_decoder_and_original_readers_have_identical_bounded_observations() 
 }
 
 #[test]
+fn arbitrary_payloads_mix_single_blocks_and_groups_with_three_reader_steps() {
+    let dir = scratch("m3-grouped-blocks");
+    copy_deflate(&dir);
+    let base = repo().join("tests/lean/verification");
+    fs::copy(
+        base.join("distance_writer.hl"),
+        dir.join("distance_writer.hl"),
+    )
+    .unwrap();
+    let src = fs::read_to_string(base.join("grouped_blocks.hl")).unwrap();
+    let m = project(
+        &dir,
+        &reverse_laws(&src),
+        true,
+        23,
+        &(0..23).collect::<Vec<_>>(),
+    );
+    let proof = super::equation_sources(&dir, &m);
+    for part in [
+        "have consumed : rank (cursor x2) + 112 ≤ rank fuel",
+        "have enough : rank (cursor x2) + 3 ≤ rank fuel",
+        "have consumed : rank (cursor x2) + 48 ≤ rank fuel",
+    ] {
+        assert!(proof.contains(part), "missing {part}");
+    }
+    let row = m["theorems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "output")
+        .unwrap();
+    assert!(m["sequence_bounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| b["ordinal"] == row["ordinal"]
+            && b["argument"] == 1
+            && b["word_fit"].is_object()));
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+
+    // A final bit on the alignment block loses the unread suffix.
+    // The two readers still agree. The original grouper and all of
+    // its single-block comparisons are independent of this change.
+    let bad = src.replace("put(2, put(2, put(0,", "put(2, put(2, put(64,");
+    assert_ne!(bad, src);
+    let m = project(&dir, &bad, true, 23, &(3..23).collect::<Vec<_>>());
+    assert_eq!(m["theorems"][0]["name"], "agreement");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn successive_samples_use_three_distinct_remaining_allowances() {
     let dir = scratch("m3-channels");
     let src =
@@ -128,6 +180,42 @@ fn successive_samples_use_three_distinct_remaining_allowances() {
         let m = project(&dir, &src.replace(from, to), true, 1, &[]);
         assert_eq!(m["not_emitted"][0]["verdict"], "violated");
     }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn mapped_measurements_reuse_only_the_original_child_call() {
+    let dir = scratch("m3-grouped-mapping");
+    let src =
+        fs::read_to_string(repo().join("tests/lean/verification/channel_batches.hl")).unwrap();
+    // Move the increment from the reader to a separate traversal over
+    // the emitted stream. The end marker is incremented too.
+    let mapped = src
+        .replace(
+            "fn read(",
+            r#"fn countFromOne(xs: Trace) -> Trace {
+    return match xs.step {
+        Event::Push(t, v) -> push(countFromOne(t), v + 1),
+        Event::Empty -> Trace { step: Event::Empty },
+    };
+}
+fn read("#,
+        )
+        .replace("value(xs) == 0", "value(xs) == 1")
+        .replace("value(rest(xs)) + 1", "value(rest(xs))")
+        .replace(
+            "record(xs), record(xs)",
+            "countFromOne(record(xs)), countFromOne(record(xs))",
+        );
+    let proof = check(&dir, &mapped);
+    assert!(proof.contains("have enough : rank (cursor x4) + 3 ≤ rank fuel"));
+    audit_clean(&dir, "pkg", "audit", 1);
+    let bad = mapped.replace(
+        "push(countFromOne(t), v + 1)",
+        "push(countFromOne(t), v - 1)",
+    );
+    let m = project(&dir, &bad, true, 1, &[]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
     fs::remove_dir_all(dir).unwrap();
 }
 

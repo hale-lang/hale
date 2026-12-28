@@ -59,7 +59,110 @@ fn invariant(
         .then_some((k, law))
 }
 
-pub(super) type Known<'a> = (usize, &'a Value, i64);
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Known<'a> {
+    function: usize,
+    input: &'a Value,
+    nodes: usize,
+    result: Value,
+}
+
+// Prefixes can be long. Compare sizes once per call, then require
+// structural equality before using any previously reduced suffix.
+pub(super) fn lookup(
+    known: &[Known<'_>],
+    function: usize,
+    arg: &Value,
+    fuel: &mut usize,
+) -> Checked<Option<Value>> {
+    if known.is_empty() {
+        return Ok(None);
+    }
+    spend(fuel, known.len())?;
+    let mut nodes = None;
+    for item in known {
+        if item.function != function {
+            continue;
+        }
+        let count = match nodes {
+            Some(n) => n,
+            None => {
+                let n = size(arg);
+                spend(fuel, n)?;
+                nodes = Some(n);
+                n
+            }
+        };
+        if count == item.nodes {
+            spend(fuel, count)?;
+            if arg == item.input {
+                spend(fuel, size(&item.result))?;
+                return Ok(Some(item.result.clone()));
+            }
+        }
+    }
+    Ok(None)
+}
+
+// For a cursor built by a unary traversal over another producer,
+// compute the result from the inside out. Each reduction sees only
+// the exact call on its child as known. A transformed recursive
+// argument still needs its own reduction under the ordinary limits.
+fn produce(ir: &Program, term: Value, fuel: &mut usize) -> Checked<Value> {
+    let ordinary = |x: Value, fuel: &mut usize| {
+        reduce_with(Reduction::Phase(None, &[]), ir, x, None, DEPTH, fuel)
+    };
+    let Apply(id, mut args) = term else {
+        return ordinary(term, fuel);
+    };
+    let [Sort::Data(k)] = ir.functions[id].inputs[..] else {
+        return ordinary(Apply(id, args), fuel);
+    };
+    if !matches!(args.as_slice(), [Apply(..)]) {
+        return ordinary(Apply(id, args), fuel);
+    }
+    let input = ordinary(args.remove(0), fuel)?;
+    let mut path = vec![];
+    let mut rest = &input;
+    while let Construct(_, tag, fields) = rest {
+        let mut children = ir.families[k].variants[*tag]
+            .1
+            .iter()
+            .enumerate()
+            .filter(|(_, ty)| **ty == Sort::Data(k));
+        let Some((j, _)) = children.next() else { break };
+        if children.next().is_some() {
+            break;
+        }
+        spend(fuel, 1)?;
+        path.push(rest);
+        rest = &fields[j];
+    }
+    let call = |x: &Value, known: &[Known<'_>], fuel: &mut usize| {
+        reduce_with(
+            Reduction::Phase(Some(std::slice::from_ref(x)), known),
+            ir,
+            Apply(id, vec![Slot(0)]),
+            None,
+            DEPTH,
+            fuel,
+        )
+    };
+    let mut result = call(rest, &[], fuel)?;
+    for parent in path.into_iter().rev() {
+        let nodes = size(rest);
+        spend(fuel, nodes)?;
+        let known = Known {
+            function: id,
+            input: rest,
+            nodes,
+            result,
+        };
+        result = call(parent, &[known], fuel)?;
+        rest = parent;
+    }
+    Ok(result)
+}
 
 // Evaluate a unary fold from the suffix outwards. Slot zero is fresh in
 // a constructor arm. At each link it represents the entire unexamined
@@ -74,6 +177,11 @@ fn summarize<'a>(
     known: &mut Vec<Known<'a>>,
 ) -> Option<()> {
     let mut x = seed;
+    let Some(Construct(_, _, fields)) = prefix.last() else {
+        return None;
+    };
+    let mut nodes = size(&fields[tail]);
+    spend(fuel, nodes).ok()?;
     for &v in prefix.iter().rev() {
         let Construct(k, tag, fields) = v else {
             return None;
@@ -81,11 +189,14 @@ fn summarize<'a>(
         // Copy just the payload. Copying the entire suffix at every
         // position would make the summary quadratic in prefix length.
         let mut args = Vec::with_capacity(fields.len());
+        nodes += 1;
         for (j, field) in fields.iter().enumerate() {
             if j == tail {
                 args.push(Slot(0));
             } else {
-                spend(fuel, size(field)).ok()?;
+                let n = size(field);
+                spend(fuel, n).ok()?;
+                nodes += n;
                 args.push(field.clone());
             }
         }
@@ -102,7 +213,12 @@ fn summarize<'a>(
             return None;
         };
         x = result;
-        known.push((id, v, x));
+        known.push(Known {
+            function: id,
+            input: v,
+            nodes,
+            result: Lit(x),
+        });
     }
     Some(())
 }
@@ -119,7 +235,7 @@ impl CursorProof {
         }
         let arg = Construct(k, tag, (1..=fields.len()).map(Slot).collect());
         let input = bind(&self.cursor, std::slice::from_ref(&arg), fuel).ok()?;
-        let input = reduce_with(Reduction::Phase(None, &[]), ir, input, None, DEPTH, fuel).ok()?;
+        let input = produce(ir, input, fuel).ok()?;
         let mut prefix = vec![];
         let mut end = &input;
         while let Construct(_, c, xs) = end {
@@ -157,18 +273,31 @@ impl CursorProof {
         // Evaluate only the next reader step. Replaying an earlier
         // boundary at each new allowance length duplicates work, and
         // an IH at that earlier tail must not leak into a later step.
-        spend(fuel, size(&input)).ok()?;
         let mut tail = start;
-        let mut left = Apply(self.reader, vec![Slot(tail), input.clone()]);
+        // Slot zero is free inside a constructor case. Supply the
+        // already normalized input there on entry. The phase frame
+        // returns it verbatim, avoiding another walk of the prefix.
+        let mut left = Apply(self.reader, vec![Slot(tail), Slot(0)]);
         for steps in 1..=prefix.len() {
             let first = start + (steps - 1) * arity;
             let hole = first + arity;
             spend(fuel, hole).ok()?;
             let mut frame: Vec<_> = (0..=first).map(Slot).collect();
+            if steps == 1 {
+                spend(fuel, size(&input)).ok()?;
+                frame[0] = input.clone();
+            }
             let fields = (first..hole).map(Slot).collect();
             frame[tail] = Construct(self.spine, self.link, fields);
-            let call = bind(&left, &frame, fuel).ok()?;
-            left = reduce_with(Reduction::Phase(None, &known), ir, call, None, DEPTH, fuel).ok()?;
+            left = reduce_with(
+                Reduction::Phase(Some(&frame), &known),
+                ir,
+                left,
+                None,
+                DEPTH,
+                fuel,
+            )
+            .ok()?;
             tail = first + self.tail;
             let mut waiting = false;
             visit_calls(&left, &mut |id, args| {

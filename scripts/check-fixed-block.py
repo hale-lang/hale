@@ -245,7 +245,7 @@ def octets(data):
     return xs
 
 
-def writer_frames(hale, source, name, inputs):
+def writer_frames(hale, source, name, inputs, dependencies=()):
     # Execute the same source with every law present. Add only a byte
     # observer and calls to the public compressor to the existing entry.
     src = (LIBRARY.parent / source).read_text()
@@ -256,6 +256,8 @@ def writer_frames(hale, source, name, inputs):
     driver = src.replace("fn main() {", observer + "\nfn main() {\n" + calls)
     with tempfile.TemporaryDirectory() as path:
         shutil.copytree(LIBRARY, Path(path) / "deflate")
+        for file in dependencies:
+            shutil.copyfile(LIBRARY.parent / file, Path(path) / file)
         (Path(path) / "main.hl").write_text(driver)
         subprocess.run([hale, "build", "--lean-derive", "main.hl", "--target", "wasm32",
                         "-o", "main.wasm"], cwd=path, check=True)
@@ -299,6 +301,20 @@ def check_interleaved(hale):
                     or decoder.unused_data or decoder.unconsumed_tail):
                 raise ValueError(f"{target} emitted an invalid cross-block frame for {xs!r}")
         print(target, len(inputs), "cross-block frames decoded by host zlib")
+
+
+    # A mixed payload can switch between literals and copies in either
+    # order. Decode the original low bytes regardless of the grouping.
+    inputs = [[], [321] * 4, [1] + [321] * 4 + [-1], list(range(8))]
+    inputs.extend([65] * n + [66] * (10 - n) for n in range(11))
+    for target, frames in writer_frames(hale, "grouped_blocks.hl", "send", inputs,
+                                        dependencies=("distance_writer.hl",)):
+        for frame, xs in zip(frames, inputs):
+            decoder = zlib.decompressobj()
+            if (decoder.decompress(frame) != bytes(x & 255 for x in xs) or not decoder.eof
+                    or decoder.unused_data or decoder.unconsumed_tail):
+                raise ValueError(f"{target} emitted an invalid grouped frame for {xs!r}")
+        print(target, len(inputs), "grouped frames decoded by host zlib")
 
 
 def check_overlap_and_single_pass(hale):

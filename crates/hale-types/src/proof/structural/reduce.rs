@@ -383,17 +383,12 @@ fn reduce_with(
     // From here on, arguments and both arms of a distributed call are
     // in the outer induction scope. Never interpret their free variables
     // as slots in the frame that just produced them.
-    // Cursor induction establishes a word observation only for the
-    // exact unary call on the corresponding suffix.
+    // Cursor induction reuses only exact unary calls on the
+    // corresponding suffix in the same constructor case.
     let phase = if let Reduction::Phase(_, known) = mode {
         if let [arg] = args.as_slice() {
-            for &(id, value, word) in known {
-                if id == index {
-                    spend(fuel, size(value))?;
-                    if arg == value {
-                        return Ok(Lit(word));
-                    }
-                }
+            if let Some(value) = cursor::lookup(known, index, arg, fuel)? {
+                return Ok(value);
             }
         }
         Some(known)

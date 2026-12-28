@@ -4239,6 +4239,23 @@ reader iterations with a different tail position on a stream of
 measurements. The proofs count iterations in the application
 model. They give no bound on allocation or machine instructions.
 
+For a cursor obtained by applying a unary traversal to another
+producer, discovery can reduce the inner input first, then compute
+the outer call on each suffix, starting with the last. Only a call
+of the same function on the exact child in that case can reuse the
+previous result. A size comparison skips incompatible candidates.
+It cannot justify a substitution. The compiler still charges each
+reduction to the same budget, and Lean checks the original equations.
+
+In `grouped_blocks.hl` the existing grouper from `distance_writer.hl`
+operates on arbitrary input words. One word needs a single stored
+block. Four equal words use a stored literal, a fixed block with
+three overlapping copies and an empty stored block for alignment.
+The reader consumes three iterations across 112 bits in that arm.
+The `output` law compares the scalar and streaming readers with
+`observed` on the original input for every output capacity. Each
+implementation retains the exact low-byte prefix and terminal tag.
+
 In opt-in composition, the search can inspect the result positions
 of one layer of constructor equations. A call there can suggest an
 auxiliary induction even when the original entry is recursive and

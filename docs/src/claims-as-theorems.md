@@ -329,6 +329,8 @@ Can a copy use a byte from an earlier block? Run `hale run --lean-derive tests/l
 
 For the inputs `-1` and `257`, seven slots give four bytes of 255 and three of 1 followed by `Full`. Eight slots give the last 1 and `End`. The `output` claim compares the exact prefix and status for every finite sequence and capacity. In `interleaved_runs.hl`, `sequence` checks the commands and the unread suffix at each block boundary. Moving the final flag by one bit breaks that proof even if both readers still agree.
 
+Run `hale run --lean-derive tests/lean/verification/grouped_blocks.hl` to start with ordinary input words. The writer switches to a copy when it groups four equal words. In this example, one input group takes three block reads. The `output` claim compares both readers with `observed` on the original input, including when space runs out during the copy.
+
 On `zlib.hl` the `envelope` and `carried` references return the original sequence itself, so `preserves_input` records the stronger field equality. These are source results. They give no physical layout or linked-entry guarantee.
 
 For `padding` in `zlib.hl`, the compiler follows the bit position from the initial call and proves the number of fill bits at every reachable position. The projection records `round_to: 8`. Packing and unpacking `n` bits returns exactly `((n + 7) / 8) * 8` bits using natural-number division. Empty input stays empty and a whole octet needs no fill. The same induction finds a group size of three for the five-bit readings in `triples.hl`. The length theorem accompanies the existing content proof, which still checks the value of every fill bit.
