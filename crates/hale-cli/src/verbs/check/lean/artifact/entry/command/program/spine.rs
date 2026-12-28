@@ -11,6 +11,7 @@ mod framed;
 mod lookup;
 pub(super) mod machine;
 mod output_buffer;
+mod parser;
 mod publication;
 mod retained;
 mod stream;
@@ -308,6 +309,7 @@ fn images(text: &mut String, p: &Program, k: usize, j: usize, prior: bool) {
 pub(in super::super::super) struct Components {
     pub byte_transfers: Vec<serde_json::Value>,
     pub partial_groups: Vec<serde_json::Value>,
+    pub parsers: Vec<serde_json::Value>,
     pub words: Vec<serde_json::Value>,
     pub updates: Vec<serde_json::Value>,
 }
@@ -315,6 +317,7 @@ pub(in super::super::super) struct Components {
 impl Components {
     pub fn is_empty(&self) -> bool {
         self.words.is_empty()
+            && self.parsers.is_empty()
             && self.updates.is_empty()
             && self.partial_groups.is_empty()
             && self.byte_transfers.is_empty()
@@ -894,6 +897,7 @@ theorem {root} (x : D{k}){bind} :
     for (n, evidence) in callers {
         if let [Evidence::Structural(p)] = evidence.as_slice() {
             frame::emit(text, bytes, n, p, bindings, &mut helpers.byte_transfers);
+            parser::emit(text, bytes, n, p.program, &mut helpers);
         }
     }
     helpers
