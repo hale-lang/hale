@@ -25,6 +25,7 @@ mod staged;
 mod reachable;
 mod transport;
 mod supply;
+mod cursor;
 
 const ARITHMETIC: &str = "BitVec.add_assoc, BitVec.add_zero, BitVec.zero_add, BitVec.mul_assoc, BitVec.mul_one, BitVec.one_mul";
 
@@ -662,6 +663,13 @@ fn collect_derivation_seeds(derivation: &Derivation, seeds: &mut BTreeSet<usize>
                 seeds.insert(*actual);
             }
         }
+        Derivation::Cursor(plan) => {
+            seeds.insert(plan.reader);
+            collect_value_fns(&plan.cursor, seeds);
+            for (_, law) in &plan.observers {
+                collect_lemma_fns(law, seeds);
+            }
+        }
         Derivation::Supply(plan) => {
             seeds.extend([plan.fold, plan.extension]);
             seeds.extend(plan.summaries.iter().map(|(k, _)| *k));
@@ -1046,6 +1054,7 @@ end {ns}"
         };
         match derivation {
             Derivation::Modular(m) => modular::emit(out, family, i, m),
+            Derivation::Cursor(plan) => cursor::emit(out, self, i, reference, defs, plan),
             Derivation::Supply(plan) => supply::emit(out, self, i, plan),
             Derivation::Transport(plan) => transport::emit(out, self, i, family, plan),
             Derivation::Guard(law) => {

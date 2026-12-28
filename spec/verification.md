@@ -4169,6 +4169,40 @@ the strict decrease, both allowances and the original call arguments.
 and a word result. This is a bound on iterations in the application
 model. Stack space, allocation and machine costs need other evidence.
 
+A second opt-in induction compares a reader with a structural
+specification when a producer supplies both the initial cursor and
+the iteration allowance. The compiler generalizes the allowance to
+any list whose length covers the cursor. It checks that each input
+constructor produces a nonempty prefix followed by exactly the
+cursor on the recursive child, or by the empty cursor in a terminal
+case. The two sequences may have different payloads. The induction
+hypothesis applies at the tail of the allowance and the exact
+remaining cursor, with a new length inequality proved in Lean.
+
+A unary word observation needed by the reader may be constant on
+the producer's image. Evaluating an empty input suggests a value.
+An independent induction must establish it on all inputs before
+the compiler can calculate observations of the intermediate
+suffixes. The search reuses structural normalization and its limits.
+It currently handles unary entries returning recursive data, at
+most one recursive child per input constructor, and a linear cursor
+with one empty and one nonempty variant. The tail field can occur
+in any position among the word fields. `journal_cursor.hl` exercises
+a tail in the first position and two kinds of ledger entry.
+
+In `stored_sequence.hl` the mixed-block decoder uses the same tape
+twice. The generated proof of `sequence` establishes the complete
+literal stream and its end marker. The compiler derives byte
+alignment of the packed suffix and checks the 48 bits for each
+one-byte stored block and 40 bits for the empty final block.
+Composing with `stored_writer.hl` connects the original stored
+encoder to both readers at every output capacity. A separate claim
+supplies an arbitrary 32-bit trailer (the low bits of an `Int`)
+and checks the visible prefix and terminal result against an
+independent weighted checksum. Output length and byte fit are
+model facts. Physical buffer ownership, address bounds, allocation
+and correspondence with a linked reader need separate evidence.
+
 In opt-in composition, the search can inspect the result positions
 of one layer of constructor equations. A call there can suggest an
 auxiliary induction even when the original entry is recursive and
@@ -5406,9 +5440,9 @@ distinct identities. The adapter preserves complete words. Only the
 stored writer selects the low byte. The checked comparisons cover
 the imported writer's exact frame, its body and trailer for arbitrary
 initial sums, a changed checksum bit, and the mixed reader's header,
-compressed bytes, checksum and advertised window. Reading the blocks
-inside that envelope and preserving the calls in linked code require
-separate evidence.
+compressed bytes, checksum and advertised window. The separate
+`stored_sequence.hl` proof above checks consumption of those blocks.
+The imported call identity here is a source-level check.
 
 A checked stack of effect prohibitions on an `Int` function is
 transparent to word evaluation and sequenced call projection.

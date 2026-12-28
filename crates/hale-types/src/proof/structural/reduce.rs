@@ -17,6 +17,7 @@ mod pack;
 mod split;
 mod transport;
 pub mod supply;
+pub mod cursor;
 
 use super::failure::Failure;
 type Checked<T> = Result<T, Failure>;
@@ -62,7 +63,7 @@ enum Reduction<'a> {
     Induction,
     // Phase induction reduces call arguments before entering the body.
     // Keep those results in the current equation's local slot space.
-    Phase(Option<&'a [Value]>),
+    Phase(Option<&'a [Value]>, &'a [cursor::Known<'a>]),
     DefaultWord,
     Conversion,
     KeepBuilders(Sort),
@@ -112,7 +113,7 @@ fn bind_with(mode: Reduction<'_>, term: &Value, args: &[Value], fuel: &mut usize
     Ok(match term {
         Slot(i) => {
             let x = args.get(*i).ok_or("missing equation argument")?;
-            if matches!(mode, Reduction::Phase(_)) && !matches!(x, Lit(_)) {
+            if matches!(mode, Reduction::Phase(..)) && !matches!(x, Lit(_)) {
                 // Substitute literals now to select the control branch.
                 // The reducer will read every other slot from this frame.
                 Slot(*i)
@@ -265,7 +266,7 @@ fn reduce_with(
             return Ok(term);
         }
     }
-    if let (Reduction::Phase(Some(frame)), Slot(i)) = (mode, &term) {
+    if let (Reduction::Phase(Some(frame), _), Slot(i)) = (mode, &term) {
         let value = frame.get(*i).ok_or("missing phase argument")?;
         spend(fuel, size(value))?;
         return Ok(value.clone());
@@ -382,8 +383,28 @@ fn reduce_with(
     // From here on, arguments and both arms of a distributed call are
     // in the outer induction scope. Never interpret their free variables
     // as slots in the frame that just produced them.
-    let phase = matches!(mode, Reduction::Phase(_));
-    let mode = if phase { Reduction::Phase(None) } else { mode };
+    // Cursor induction establishes a word observation only for the
+    // exact unary call on the corresponding suffix.
+    let phase = if let Reduction::Phase(_, known) = mode {
+        if let [arg] = args.as_slice() {
+            for &(id, value, word) in known {
+                if id == index {
+                    spend(fuel, size(value))?;
+                    if arg == value {
+                        return Ok(Lit(word));
+                    }
+                }
+            }
+        }
+        Some(known)
+    } else {
+        None
+    };
+    let mode = if let Some(known) = phase {
+        Reduction::Phase(None, known)
+    } else {
+        mode
+    };
     let (body, slots) = match f.equations.as_ref().map_err(Clone::clone)? {
         Equations::Return(body) => (body, args),
         Equations::Cases(cases) => {
@@ -450,8 +471,15 @@ fn reduce_with(
         }
     };
     let body = bind_with(mode, body, &slots, fuel)?;
-    if phase {
-        reduce_with(Reduction::Phase(Some(&slots)), ir, body, hyp, d, fuel)
+    if let Some(known) = phase {
+        reduce_with(
+            Reduction::Phase(Some(&slots), known),
+            ir,
+            body,
+            hyp,
+            d,
+            fuel,
+        )
     } else {
         drop(slots);
         reduce_with(mode, ir, body, hyp, d, fuel)
@@ -922,6 +950,7 @@ pub(super) fn discover_with_search(
                             .map(|p| Derivation::FoldResults(Box::new(p)))
                             .or_else(|| fallback::discover(ir, target, spec))
                             .or_else(|| phases::discover(ir, target, spec, &mut why))
+                            .or_else(|| cursor::discover(ir, target, spec))
                     })
                     .or_else(|| {
                         if exhausted && matches!(ir.functions[target].result, Sort::Data(_)) {

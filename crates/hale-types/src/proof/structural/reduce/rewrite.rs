@@ -624,7 +624,15 @@ fn attempt(
                     fold::multi(ir, rule.entry, rule.spec, &mut next, candidates())
                 })
             } else {
-                discover(ir, rule.entry, rule.spec, &mut next).ok()
+                discover(ir, rule.entry, rule.spec, &mut next)
+                    .ok()
+                    .or_else(|| {
+                        if pass == Pass::ThroughCases {
+                            cursor::discover(ir, rule.entry, rule.spec)
+                        } else {
+                            None
+                        }
+                    })
             };
             let proof = proof.map(RewriteProof::Universal).or_else(|| {
                 if !preserve || allow_fold {

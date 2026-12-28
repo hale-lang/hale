@@ -19,6 +19,7 @@ mod reduce;
 pub use reduce::supply;
 pub use reduce::spine;
 pub use reduce::modular::{Modular, ModularCase};
+pub use reduce::cursor;
 mod closure;
 use super::{Evidence, Refusal};
 use hale_model::{
@@ -203,6 +204,7 @@ pub enum Derivation {
     Guard(Box<Guarded>),
     Transport(Box<Transport>),
     Supply(Box<supply::Supply>),
+    Cursor(Box<cursor::CursorProof>),
     Direct(Lemma),
     /// Equality of a single field proves equality of the enclosing
     /// constructors. The slot after the public inputs denotes the field.
@@ -293,6 +295,7 @@ impl Derivation {
             // The step summaries, extension and empty-cursor equation
             // precede the induction comparing the two allowances.
             Self::Supply(plan) => plan.summaries.len() + 2,
+            Self::Cursor(plan) => plan.observers.len(),
             Self::Phases(lemmas) => lemmas.len(),
             Self::Staged(plan) => plan.lemmas.len(),
             Self::FoldResults(plan) => plan.states.len(),
@@ -339,6 +342,7 @@ impl Derivation {
                         .iter()
                         .any(|c| c.guard.as_ref().is_some_and(|g| !g.offsets.is_empty()))
             }
+            Self::Cursor(p) => p.observers.iter().any(|(_, l)| uses(l)),
             Self::Guard(g) => !g.offsets.is_empty(),
             Self::FoldResults(p) => p
                 .states
@@ -374,6 +378,10 @@ impl Derivation {
         };
         match self {
             Self::Modular(m) => m.terminal.is_some(),
+            Self::Cursor(p) => {
+                p.observers.iter().any(|(_, l)| uses(l))
+                    || p.cases.iter().any(|c| !c.bits.is_empty())
+            }
             Self::Transport(_) | Self::Supply(_) => false,
             Self::Inspect { cases, reader } => {
                 reader.as_ref().is_some_and(|r| r.proof.uses_bits())
