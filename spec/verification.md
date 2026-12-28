@@ -3255,10 +3255,25 @@ the consumers. Discovery substitutes the producer inputs into the
 test and requires the same comparison and operands in the reference.
 Replay distributes the consumer over that conditional with Lean's
 `apply_ite`, holding every other argument fixed. Each result must
-agree by conversion or by at most two independently proved equations
-at the same arguments. Neither branch can assume a verdict for a
-declared claim. The search shares the existing expansion and replay
-limits. Unsupported shapes leave the dependent comparison open.
+agree by conversion or by independently proved equations. Discovery
+first tries one or two comparisons at the reference call's arguments.
+If a declared implementation forwards to another call, discovery can
+instantiate that body once. It compares the consumer result with the
+inner call, either directly or through a common result. Both inner
+equations use the exact substituted arguments. Only the last equation
+uses the outer arguments. Replay checks each equality, including any
+use of symmetry, inside the original conditional. Neither branch can
+assume a verdict for a declared claim. The search shares the existing
+selection, expansion, normalization and replay limits. Unsupported
+shapes leave the dependent comparison open.
+
+In `published_groups.hl`, publication depends on the encoded length
+of the chosen implementation. Both the fixed and dynamic writers
+include the supplied trailer. If the frame fits, the observable
+result consists of the decoded bytes and status at the original
+reader quota. If it does not fit, the result is `Full` with no
+bytes. This compares each path to its own fit test. It establishes
+no equality of frame lengths or guarantee about physical storage.
 
 A recursive word observation can also expose the effect of a builder
 on an arbitrary existing sequence. For a comparison of

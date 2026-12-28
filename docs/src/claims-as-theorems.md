@@ -341,6 +341,8 @@ Run `hale run --lean-derive tests/lean/verification/supplied_trailer.hl` to comp
 
 In `trailer_stream.hl`, try giving only `direct` an extra output slot. The unaligned reader can now deliver an extra byte. Both `directResult` and `directAgreement` stay open. The single-pass reader still has its original capacity, and its two claims still hold.
 
+Run `hale run --lean-derive tests/lean/verification/published_groups.hl` with four copies of 65. The fixed writer needs 25 bytes and the dynamic writer needs 35. Give each writer 25 bytes and each reader three output slots. Both paths return `Full`. The fixed path delivers three copies of 65 before running out of room. The dynamic writer cannot publish its frame, so its reader delivers nothing. In `dynamicResult`, try checking the size of `compact(xs, w)` instead of `dictionary(xs, w)`. Only `dynamicCapacity` stays open.
+
 In `meter_stream.hl`, each raw sample comes with a calibration page and a copy of the sample. The reader must find the marker at the end of the page and return the rest of the input intact. The example sends −5 and 9. It expects −5, 119, 9 and 133 in that order. Changing `Mark::Offset(sum, t)` to `Mark::Offset(sum, tail(t))` loses a sample. The `corrected` claim stays open and the imported page comparison still holds.
 
 On `zlib.hl` the `envelope` and `carried` references return the original sequence itself, so `preserves_input` records the stronger field equality. These are source results. They give no physical layout or linked-entry guarantee.

@@ -1013,3 +1013,121 @@ claims {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+// The caller has five inputs. On approval it invokes a three-argument
+// worker on a new pending entry and an incremented line number. The two
+// workers meet only through their common result, in opposite directions.
+fn reviewed_entries() -> String {
+    fs::read_to_string(super::repo().join("tests/lean/verification/reviewed_entries.hl")).unwrap()
+}
+
+#[test]
+fn approval_preserves_every_operand_when_reusing_a_nested_comparison() {
+    let dir = scratch("m3-approval");
+    let source = reviewed_entries();
+    project(&dir, &source, false, 4, &[1]);
+    for src in [&source, &reverse_laws(&source)] {
+        let proof = check(&dir, src);
+        let (_, chain) = proof.split_once("apply_ite ").unwrap();
+        assert!(chain.lines().next().unwrap().contains("Eq.symm"));
+        audit_clean(&dir, "pkg", "audit", 4);
+    }
+    // Change the operands of just one equality in the checked proof.
+    // The two endpoints still have the right types, but no longer meet.
+    if let Some(lake) = super::lake() {
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        let (prefix, rest) = proof.split_once("apply_ite ").unwrap();
+        let (before, step) = rest.split_once("Eq.symm ").unwrap();
+        let changed = step.replacen("x3 - x4", "x4 - x3", 1);
+        assert_ne!(step, changed);
+        fs::write(
+            dir.join("Altered.lean"),
+            format!("{prefix}apply_ite {before}Eq.symm {changed}"),
+        )
+        .unwrap();
+        let result = super::Command::new(lake)
+            .current_dir(dir.join("pkg"))
+            .args(["env", "lean", "../Altered.lean"])
+            .output()
+            .unwrap();
+        assert!(!result.status.success(), "swapped charges replayed");
+        assert!(
+            String::from_utf8_lossy(&result.stdout).contains("type mismatch"),
+            "{result:?}"
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn approval_refuses_a_changed_argument_or_missing_support() {
+    let dir = scratch("m3-approval-controls");
+    let source = reviewed_entries();
+    for (from, to) in [
+        ("rolled(xs, last, line)", "rolled(last, xs, line)"),
+        ("n, a, b) };", "n, b, a) };"),
+        ("rolled(xs, last, line)", "rolled(xs, last, line + 1)"),
+        ("return if n < 0 { old }", "return if n <= 0 { old }"),
+        ("return if n < 0 { old }", "return if n < 0 { xs }"),
+    ] {
+        assert_eq!(source.matches(from).count(), 1);
+        let m = project(&dir, &source.replace(from, to), true, 4, &[1, 2, 3]);
+        assert_eq!(m["not_emitted"][0]["name"], "settlement");
+    }
+    let broken = source.replace("prior - x", "prior + x");
+    project(&dir, &broken, true, 4, &[1, 2]);
+    let latest = "latest: require refines(all statements, received);";
+    let m = project(&dir, &source.replace(latest, ""), true, 3, &[1, 2]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    let cycle = source
+        .replace("claims {", "group totals = { total };\nclaims {")
+        .replace(latest, "backward: require refines(all totals, applyBatch);");
+    let m = project(&dir, &cycle, true, 4, &[1, 3]);
+    assert!(m["not_emitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row["verdict"] == "uncertified"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn approval_counts_inner_and_outer_equations_against_one_pair_limit() {
+    let dir = scratch("m3-approval-limit");
+    // posted = received, ledger = books and rolled = books take three
+    // slots. Every other implementation is also a real peer of books.
+    for count in [29, 30] {
+        let mut definitions = String::new();
+        let mut members = String::from("ledger, rolled");
+        for i in 0..count {
+            definitions.push_str(&format!(
+                "fn extra{i}(xs: Feed, old: Feed, n: Int) -> Feed {{ return books(xs, old, n); }}\n"
+            ));
+            members.push_str(&format!(", extra{i}"));
+        }
+        let source = reviewed_entries()
+            .replace(
+                "group statements",
+                &format!("{definitions}group statements"),
+            )
+            .replace("ledger, rolled", &members);
+        for (src, keep) in [(&source, [1, 2, 3]), (&reverse_laws(&source), [0, 1, 2])] {
+            if count == 29 {
+                project(&dir, src, true, 4, &[0, 1, 2, 3]);
+                continue;
+            }
+            let m = project(&dir, src, true, 4, &keep);
+            let open = &m["not_emitted"][0];
+            assert_eq!(open["name"], "settlement");
+            assert_eq!(open["verdict"], "uncertified");
+            let proof = &open["proof"];
+            assert_eq!(proof["kind"], "exhausted");
+            let budget = &proof["budgets"][0];
+            assert_eq!(budget["name"], "closure_pairs");
+            assert_eq!(budget["configured"], 32);
+            assert_eq!(budget["consumed"], 32);
+            assert_eq!(budget["requested"], 33);
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
