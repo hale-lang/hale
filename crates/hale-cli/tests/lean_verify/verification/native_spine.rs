@@ -40,6 +40,12 @@ fn linked(source: &str, tag: &str) -> PathBuf {
 }
 
 fn linked_as(source: &str, tag: &str, observation: &str) -> PathBuf {
+    linked_claim(source, tag, observation, 0, &[])
+}
+
+/// As `linked_as`, for the claim `ordinal`, with the claims `model_only`
+/// left to the model.
+fn linked_claim(source: &str, tag: &str, observation: &str, ordinal: u64, model_only: &[u64]) -> PathBuf {
     let dir = fixture(source, tag);
     let mut build = vec!["build", "main.hl", "--lean-derive", "-o", "app"];
     build.extend(tuning(true));
@@ -49,11 +55,12 @@ fn linked_as(source: &str, tag: &str, observation: &str) -> PathBuf {
     assert_eq!(code, 0, "{out} {err}");
     let m = manifest(&dir);
     let a = &m["artifact"];
-    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!(model_only));
     let b = &a["bindings"][0];
     assert_eq!(b["observation"], observation);
+    assert_eq!(b["ordinal"], ordinal);
     let root = b["theorem"].as_str().unwrap().to_owned();
-    assert!(root.starts_with("c_0_f") && root.ends_with("_bytes"), "{root}");
+    assert!(root.starts_with(&format!("c_{ordinal}_f")) && root.ends_with("_bytes"), "{root}");
     let e = &a["entries"][0];
     assert_eq!(e["requires"], REQUIRES);
     assert_eq!(e["evidence"], "instruction-semantics");
@@ -409,15 +416,18 @@ fn roster_words(extra: usize, grow: bool) -> String {
     edited
 }
 
-/// The reader reads four words after the input, in the argument registers
-/// after the arena and the wrapper. A worker with four links; with five the
-/// claim stays model-only, and no proof of the worker is written.
+/// The reader reads the words after the input in the argument registers
+/// after the arena and the wrapper: four on x86-64 (RDX, RCX, R8, R9), six
+/// on ARM64 (X2 to X7). A worker with that many words links; with one more,
+/// passed on the stack, the claim stays model-only, and no proof of the
+/// worker is written.
 #[test]
-fn a_native_worker_links_with_four_words_and_stays_model_only_with_five() {
+fn a_native_worker_links_with_its_register_words_and_stays_model_only_with_one_more() {
     if lake().is_none() {
         return;
     }
-    for (extra, linked) in [(2, true), (3, false)] {
+    let words = if ARM { 6 } else { 4 };
+    for (extra, linked) in [(words - 2, true), (words - 1, false)] {
         let dir = scratch(&format!("native-spine-words-{}", 2 + extra));
         fs::write(dir.join("main.hl"), roster_with(extra)).unwrap();
         let mut build = vec!["build", "main.hl", "--lean-derive", "-o", "app"];
@@ -430,7 +440,7 @@ fn a_native_worker_links_with_four_words_and_stays_model_only_with_five() {
             let m = manifest(&dir);
             assert_eq!(m["artifact"]["coverage"]["model_only_ordinals"], serde_json::json!([]));
             assert_eq!(m["artifact"]["bindings"][0]["observation"], "initialized-recursive-image");
-            assert_eq!(m["artifact"]["entries"][0]["arity"], 5);
+            assert_eq!(m["artifact"]["entries"][0]["arity"], words + 1);
         } else {
             // The closed command in `main` may still link; the claim does not.
             assert_eq!(code, 0, "{out} {err}");
@@ -441,11 +451,39 @@ fn a_native_worker_links_with_four_words_and_stays_model_only_with_five() {
     }
 }
 
+/// No worker of the program gets a recursive binding. Whether the verify
+/// succeeds depends on what else in the program links, so it is not what
+/// is held here: with nothing else, it ends with no artifact proof
+/// profile. Every claim is then bound otherwise or model-only.
+fn unbound(dir: &Path, code: i32, out: &str, err: &str) {
+    if code != 0 {
+        assert!(
+            format!("{out}{err}").contains("no artifact proof profile for the selected native claims"),
+            "{out} {err}"
+        );
+        return;
+    }
+    let m = manifest(dir);
+    assert!(
+        m["artifact"]["bindings"].as_array().unwrap().iter().all(|b| {
+            b["observation"] != "recursive-image" && b["observation"] != "initialized-recursive-image"
+        }),
+        "{m}"
+    );
+    let unlinked = m["artifact"]["coverage"]["model_only_ordinals"].as_array().unwrap().clone();
+    for t in m["theorems"].as_array().unwrap() {
+        let claimed = m["artifact"]["bindings"].as_array().unwrap().iter().any(|b| b["ordinal"] == t["ordinal"]);
+        assert!(claimed || unlinked.contains(&t["ordinal"]), "{m}");
+    }
+}
+
 /// Workers the native reading does not cover keep their claims model-only,
 /// as on main, with no proof of the worker written: one whose added words
 /// every call passes on unchanged (the compiler folds them into the
-/// worker), and literal_run.hl's `scan`, whose step inserts a bit into a
-/// shifted word.
+/// worker), literal_run.hl's `scan`, whose step inserts a bit into a
+/// shifted word, framed_sums.hl with its sums taken modulo 65519, a
+/// modulus no checked fact covers, and score_adjustment.hl's map taking
+/// a remainder by 7, which no map plan names.
 #[test]
 fn native_workers_the_reading_does_not_cover_stay_model_only() {
     if lake().is_none() {
@@ -468,26 +506,172 @@ fn native_workers_the_reading_does_not_cover_stay_model_only() {
     let (code, out, err) = run(&build, &dir);
     assert_eq!(code, 0, "{out} {err}");
     let (code, out, err) = verify_with(&dir, "app", "pkg");
-    // `scan` gets no recursive binding. Whether the verify succeeds depends
-    // on what else in the program links, so it is not what is held here:
-    // with nothing else, it ends with no artifact proof profile.
-    if code != 0 {
-        assert!(
-            format!("{out}{err}").contains("no artifact proof profile for the selected native claims"),
-            "{out} {err}"
-        );
-    } else {
-        let m = manifest(&dir);
-        assert!(
-            m["artifact"]["bindings"].as_array().unwrap().iter().all(|b| {
-                b["observation"] != "recursive-image" && b["observation"] != "initialized-recursive-image"
-            }),
-            "{m}"
-        );
-        let unlinked = m["artifact"]["coverage"]["model_only_ordinals"].as_array().unwrap().clone();
-        for t in m["theorems"].as_array().unwrap() {
-            let claimed = m["artifact"]["bindings"].as_array().unwrap().iter().any(|b| b["ordinal"] == t["ordinal"]);
-            assert!(claimed || unlinked.contains(&t["ordinal"]), "{m}");
-        }
+    unbound(&dir, code, &out, &err);
+
+    let dir = scratch("native-spine-other-modulus");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/framed_sums.hl")).unwrap();
+    assert_eq!(source.matches("% 65521").count(), 2);
+    fs::write(dir.join("main.hl"), source.replace("% 65521", "% 65519")).unwrap();
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = verify_with(&dir, "app", "pkg");
+    unbound(&dir, code, &out, &err);
+
+    let dir = scratch("native-spine-map-remainder");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/score_adjustment.hl")).unwrap();
+    let edited = source
+        .replace("(x & 255) + 7", "(x & 255) % 7")
+        .replace("7 + (x & 255)", "(x & 255) % 7");
+    assert_eq!(edited.matches("% 7").count(), 2);
+    fs::write(dir.join("main.hl"), edited).unwrap();
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = verify_with(&dir, "app", "pkg");
+    unbound(&dir, code, &out, &err);
+}
+
+/// A worker the reader reads on ARM64 and not on x86-64: with six words,
+/// x86-64 passes two of them on the stack. There the worker gets no
+/// binding and no proof of it is written, as for literal_run.hl.
+fn stays_model_only_on_x86(source: &str, tag: &str) {
+    let dir = fixture(source, tag);
+    let mut build = vec!["build", "main.hl", "--lean-derive", "-o", "app"];
+    build.extend(tuning(true));
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = verify_with(&dir, "app", "pkg");
+    unbound(&dir, code, &out, &err);
+}
+
+/// The bounded reader of stored.hl: six words, two signed remainders by a
+/// constant (each a high multiply, shifts and a multiply back), byte
+/// compares after a 32-bit exclusive or, the header's remainder tested
+/// through a multiply by the inverse, and a bit test. ARM64 passes the six
+/// words in X2 to X7, and the claim links; its other claims stay with the
+/// model.
+#[test]
+fn a_native_stream_with_six_words_links_on_arm64() {
+    if lake().is_none() {
+        return;
     }
+    if !ARM {
+        stays_model_only_on_x86("stored.hl", "native-spine-stored");
+        return;
+    }
+    let dir = linked_claim("stored.hl", "native-spine-stored", "initialized-recursive-image", 2, &[0, 1, 3]);
+    let b = &manifest(&dir)["artifact"]["bindings"][0];
+    assert_eq!(b["symbol"], "stream");
+    assert_eq!(b["initial_words"], serde_json::json!([0, 0, 0, 1, 0]));
+    assert_eq!(b["forwarded_words"], 1);
+    // MOV X8,#0xe2e7, the low half of the reciprocal, as #0xe2e8; MOV
+    // W11,#65521, the modulus multiplied back, as #65520; TBNZ W28,#5,
+    // the dictionary bit, as #4; and the copier's tag.
+    let reciprocal: &[(&[u8], &[u8])] = &[(&[0xe8, 0x5c, 0x9c, 0xd2], &[0x08, 0x5d, 0x9c, 0xd2])];
+    let modulus: &[(&[u8], &[u8])] = &[(&[0x2b, 0xfe, 0x9f, 0x52], &[0x0b, 0xfe, 0x9f, 0x52])];
+    let bit: &[(&[u8], &[u8])] = &[(&[0xdc, 0x06, 0x28, 0x37], &[0xdc, 0x06, 0x20, 0x37])];
+    for (key, patterns, name) in [
+        ("worker", reciprocal, "app_reciprocal"),
+        ("worker", modulus, "app_modulus"),
+        ("worker", bit, "app_bit"),
+        ("copier", COPIER_TAG, "app_copy"),
+    ] {
+        refused(&dir, &mutated(&dir, key, patterns, name));
+    }
+}
+
+/// An unrelated reader with six words: frames, each a flags byte, a
+/// length and a payload under two running sums, then the sums' low bytes,
+/// bounded by `room`. The sums are remainders by 65521, the flags' bit 4 a
+/// bit test, and ARM64 passes `room` in X7.
+#[test]
+fn an_unrelated_native_stream_with_six_words_links_on_arm64() {
+    if lake().is_none() {
+        return;
+    }
+    if !ARM {
+        stays_model_only_on_x86("framed_sums.hl", "native-spine-frames");
+        return;
+    }
+    let dir = linked_claim("framed_sums.hl", "native-spine-frames", "initialized-recursive-image", 0, &[]);
+    let b = &manifest(&dir)["artifact"]["bindings"][0];
+    assert_eq!(b["symbol"], "frames");
+    assert_eq!(b["initial_words"], serde_json::json!([0, 0, 0, 1, 0]));
+    // MOV X8,#0xe2e7, the low half of the reciprocal, as #0xe2e8; TBNZ
+    // W28,#4, the flags' test, as #3; SUB X7,X21,#1, the room passed on,
+    // as #2; and the copier's tag.
+    let reciprocal: &[(&[u8], &[u8])] = &[(&[0xe8, 0x5c, 0x9c, 0xd2], &[0x08, 0x5d, 0x9c, 0xd2])];
+    let bit: &[(&[u8], &[u8])] = &[(&[0x5c, 0x02, 0x20, 0x37], &[0x5c, 0x02, 0x18, 0x37])];
+    let room: &[(&[u8], &[u8])] = &[(&[0xa7, 0x06, 0x00, 0xd1], &[0xa7, 0x0a, 0x00, 0xd1])];
+    for (key, patterns, name) in [
+        ("worker", reciprocal, "app_reciprocal"),
+        ("worker", bit, "app_bit"),
+        ("worker", room, "app_room"),
+        ("copier", COPIER_TAG, "app_copy"),
+    ] {
+        refused(&dir, &mutated(&dir, key, patterns, name));
+    }
+}
+
+/// Checks of the shared native readers on single instructions, run after
+/// `Events.lean` and `NativeEvents.lean`.
+const ORDER_CHECKS: &str = r#"
+namespace OrderChecks
+open HaleTrace
+
+def stuckAt : Tree → Option Nat
+  | .step _ r => stuckAt r
+  | .stuck pc => some pc
+  | _ => none
+
+def forks : Tree → Bool
+  | .step _ r => forks r
+  | .branch .. => true
+  | _ => false
+
+-- x86-64, a compare of one byte then JL (rel8 and rel32): the sign of
+-- that compare is bit 7, and the jump is not read.
+#guard stuckAt (readSysV 0 [] [0x80, 0x3f, 0x80, 0x7c, 0x01, 0xc3, 0xc3]) == some 3
+#guard stuckAt (readSysV 0 [] [0x80, 0x3f, 0x80, 0x0f, 0x8c, 0x01, 0, 0, 0, 0xc3, 0xc3]) == some 3
+#guard stuckAt (readSysV 0 [] [0x24, 0x80, 0x7c, 0x01, 0xc3, 0xc3]) == some 2
+#guard stuckAt (readSysV 0 [] [0x40, 0x80, 0xe7, 0x80, 0x7c, 0x01, 0xc3, 0xc3]) == some 4
+-- x86-64, a compare of four bytes then JL: read.
+#guard forks (readSysV 0 [] [0x3d, 0, 0, 0, 0x80, 0x7c, 0x01, 0xc3, 0xc3])
+#guard forks (readSysV 0 [] [0x85, 0xc0, 0x7c, 0x01, 0xc3, 0xc3])
+-- ARM64, LDRB W8,[X0]; CMP W8,#16; B.LT: a 32-bit compare of a byte
+-- loaded zero-extended is read.
+#guard forks (readARM 0 [] [0x08, 0x00, 0x40, 0x39, 0x1f, 0x41, 0x00, 0x71,
+  0x4b, 0x00, 0x00, 0x54, 0xc0, 0x03, 0x5f, 0xd6, 0xc0, 0x03, 0x5f, 0xd6])
+end OrderChecks
+"#;
+
+/// A signed branch is read at the width of the compare before it. On
+/// x86-64 a compare of one byte takes its sign from bit 7, which the
+/// reader's signed order (sign extension from bit 31) does not read, so
+/// the branch is not read; after a compare of four bytes it is. On ARM64
+/// a compare of a byte loaded zero-extended is a 32-bit compare, and the
+/// branch is read.
+#[test]
+fn a_signed_branch_is_read_at_the_width_of_its_compare() {
+    let Some(lake) = lake() else {
+        return;
+    };
+    let dir = scratch("native-reader-orders");
+    fs::copy(repo().join("lean/HaleCore/lean-toolchain"), dir.join("lean-toolchain")).unwrap();
+    let mut text = String::from("import Lean\n");
+    for file in ["Events.lean", "NativeEvents.lean"] {
+        text.push_str(&fs::read_to_string(repo().join("lean/Verification").join(file)).unwrap());
+    }
+    text.push_str(ORDER_CHECKS);
+    fs::write(dir.join("Orders.lean"), text).unwrap();
+    let out = Command::new(lake.with_file_name("lean"))
+        .current_dir(&dir)
+        .args(["-M", "4000", "Orders.lean"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
 }

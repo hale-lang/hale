@@ -22,6 +22,7 @@ mod methods;
 #[path = "../check/lean/native_window.rs"]
 #[allow(dead_code)]
 mod native_window;
+mod native_frame;
 mod native_spine;
 mod origin;
 mod structural;
@@ -783,6 +784,33 @@ fn inventory_with_origins<'a>(
                     }
                 }
                 claim["partial_group"] = group.clone();
+            }
+        }
+        // A native caller reduces a member to its callees. The claim's
+        // linked verdict does not follow from it; its theorems are replayed.
+        if a.get("callers").is_some() {
+            for caller in rows(a, "callers")? {
+                let id = ordinal(caller)?;
+                let claim = claims
+                    .get_mut(&id)
+                    .filter(|r| r["model"].is_string())
+                    .ok_or_else(|| format!("native caller without a model theorem for {id}"))?;
+                for key in ["theorem", "source"] {
+                    if !roots.insert(origins.read(caller, key)?) {
+                        return Err(format!("duplicate native caller theorem for {id}"));
+                    }
+                }
+                for d in rows(caller, "defs")? {
+                    roots.insert(origins.read(d, "theorem")?);
+                }
+                claim
+                    .as_object_mut()
+                    .unwrap()
+                    .entry("native_callers")
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut()
+                    .unwrap()
+                    .push(caller.clone());
             }
         }
         if let Some(command) = a.get("command") {
@@ -1893,7 +1921,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     // of a Wasm32 module, the image, data and reader of a native linked
     // sampling theorem, and the resolved windows and rodata of native
     // linked buffer entries.
-    let (input, native_buffers, native_spines) = if let Some(file) = artifact {
+    let (input, native_buffers, native_spines, native_callers) = if let Some(file) = artifact {
         let data = fs::read(file).map_err(io)?;
         if summary["artifact_sha256"] != sha(&data) || manifest["artifact"]["size"] != data.len() {
             return Err("linked file does not match the manifest".into());
@@ -1920,6 +1948,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
             primary,
             native_buffer_input(&manifest["artifact"], &data)?,
             native_spine::input(&manifest["artifact"], &data)?,
+            native_frame::input(&manifest, &data)?,
         )
     } else if summary["target"]
         .as_str()
@@ -1936,9 +1965,9 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
                 "could not match the Wasm crew's definitions to its row",
             )
         });
-        (crew, None, None)
+        (crew, None, None, None)
     } else {
-        (None, None, None)
+        (None, None, None, None)
     };
     summary["manifest_sha256"] = json!(sha(&bytes));
     summary["artifact_digest_checked"] = json!(artifact.is_some());
@@ -2000,6 +2029,20 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
             .success()
         {
             return Err("could not match the supplied native file to imported recursive windows".into());
+        }
+    }
+    if let Some(input) = native_callers {
+        let check = path.join("NativeFrameInput.lean");
+        fs::write(&check, input).map_err(io)?;
+        if !Command::new(&lake)
+            .current_dir(dir)
+            .args(["env", "lean"])
+            .arg(&check)
+            .status()
+            .map_err(io)?
+            .success()
+        {
+            return Err("could not match the supplied native file to imported caller code".into());
         }
     }
     check_files(dir, &manifest)?;

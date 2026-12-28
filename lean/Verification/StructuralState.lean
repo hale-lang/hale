@@ -22,6 +22,16 @@ def act (xs : List W) : Plan → Option Action
       let value := Term.eval 128 (fun _ => 8) (environment xs) v
       act (xs ++ [value.srem (BitVec.ofNat 64 k)]) next
     else none
+  | .urem i v k next =>
+    if xs.length = i ∧ 0 < k ∧ k < 2^64 then
+      let value := Term.eval 128 (fun _ => 8) (environment xs) v
+      act (xs ++ [value.umod (BitVec.ofNat 64 k)]) next
+    else none
+  | .shl i v n next =>
+    if xs.length = i then
+      let eval := Term.eval 128 (fun _ => 8) (environment xs)
+      act (xs ++ [eval v <<< ((eval n).toNat % 64)]) next
+    else none
   | .resume args emit =>
     let eval := Term.eval 128 (fun _ => 8) (environment xs)
     some (.resume (args.map eval) (emit.map fun (j,fs) => ⟨j,fs.map (Option.map eval)⟩))
@@ -96,6 +106,19 @@ def ProcessBoth (b : Bytes) (first second : Entry) (args : List W) (x z : Image)
 -- Disjoint input vectors, with the same intermediate image on both sides.
 def ProcessPair (b : Bytes) (first second : Entry) (left right : List W) (x z : Image) : Prop :=
   ∃ y, Processes b first left x y ∧ Processes b second right y z
+
+-- A Wasm stage table only needs the values proposed for the decoded
+-- module. Normalize its closed data without constructing a reduction
+-- proof. The emitted theorem must still prove the entire equation
+-- against the original terms by kernel decision.
+open Lean Meta Elab Term in
+scoped elab "wasmStageEq " t:term : term => do
+  let input ← elabTermEnsuringType t (mkApp (mkConst ``List [.zero]) (← mkFreshExprMVar (mkSort .one)))
+  synthesizeSyntheticMVarsNoPostponing
+  let input ← instantiateMVars input
+  let rhs ← withTransparency .all (Lean.Meta.reduce input)
+  if input == rhs then throwError "cannot reduce stages"
+  mkEq input rhs
 
 -- Move a low mask from the right of an equality to the low field
 -- without changing the high field. No value restriction on either word.

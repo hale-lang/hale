@@ -44,7 +44,7 @@ fn ns_of(invocation: &str) -> Result<(u64, u64), String> {
 
 pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, String> {
     let a = &m["artifact"];
-    let mut groups: BTreeMap<u64, (u64, BTreeMap<u64, String>)> = BTreeMap::new();
+    let mut groups: BTreeMap<u64, (u64, usize, BTreeMap<u64, String>)> = BTreeMap::new();
     let mut tests = String::new();
     for row in a["bindings"].as_array().into_iter().flatten() {
         let initialized = row["observation"] == "initialized-recursive-image";
@@ -133,8 +133,16 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         {
             return Err(format!("native recursive image evidence mismatch for {root}"));
         }
-        let (reference, members) = groups.entry(id).or_insert_with(|| (r, BTreeMap::new()));
-        if *reference != r || members.insert(f, format!("f{i}")).is_some() {
+        // A law over more than the input names its functions through
+        // their uncurried entries, as on Wasm32.
+        let law = if forwarded == 0 { "f" } else { "entry" };
+        let (reference, width, members) = groups
+            .entry(id)
+            .or_insert_with(|| (r, forwarded, BTreeMap::new()));
+        if *reference != r
+            || *width != forwarded
+            || members.insert(f, format!("{law}{i}")).is_some()
+        {
             return Err(format!("inconsistent recursive group for {claim}"));
         }
         let copy = format!("HaleNative.Spine.Runs {ns}.entry .copy");
@@ -172,7 +180,8 @@ example : ∀ x{extra}, {run} ({ns}.Input.image x) ({ns}.Output.image ({source}.
     out.push_str(include_str!(
         "../../../../../../lean/Verification/CheckNativeSpine.lean"
     ));
-    for (id, (reference, members)) in groups {
+    for (id, (reference, width, members)) in groups {
+        let law = if width == 0 { "f" } else { "entry" };
         let pairs = members
             .iter()
             .map(|(f, i)| format!("({f}, `HaleIR.Equations{id}.{i})"))
@@ -180,7 +189,7 @@ example : ∀ x{extra}, {run} ({ns}.Input.image x) ({ns}.Output.image ({source}.
         writeln!(
             out,
             "run_cmd Lean.Elab.Command.liftTermElabM do
-  checkMap `c_{id} `HaleIR.Equations{id}.f{reference} {}",
+  checkMap `c_{id} `HaleIR.Equations{id}.{law}{reference} {}",
             lean_list(&pairs)
         )
         .unwrap();

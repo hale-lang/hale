@@ -52,6 +52,7 @@ fn row(tag: usize, fields: &[Option<Value>]) -> String {
 // child. Checking the decoded plan avoids unfolding a module under
 // free variables, and covers arbitrary words even outside a mask.
 fn copy(label: &str, out: &mut String, p: &Program, k: usize) {
+    let mut layouts = Vec::new();
     let mut cases = String::new();
     for (tag, (_, fs)) in p.families[k].variants.iter().enumerate() {
         let cells = fs
@@ -65,12 +66,37 @@ fn copy(label: &str, out: &mut String, p: &Program, k: usize) {
                 }
             })
             .collect::<Vec<_>>();
-        writeln!(out,"theorem layout{tag} : plan artifactBytes entry .copy {tag} = .done {tag} {} := by decide +kernel",lean_list(&cells)).unwrap();
+        layouts.push(format!(
+            "plan artifactBytes entry .copy {tag} = .done {tag} {}",
+            lean_list(&cells)
+        ));
         let (args, r, recursive) = inputs(tag, fs);
         writeln!(cases, "  | c{tag}{args} =>").unwrap();
         writeln!(cases,"    refine .{} (r := {r}) (s := {r}) rfl ?_ rfl rfl{} (fun _ => rfl) (by intro h; cases h)",
             if recursive {"next"} else {"leaf"},if recursive {" ih"} else {""}).unwrap();
         writeln!(cases, "    rw [layout{tag}]\n    rfl").unwrap();
+    }
+    // A separate decision for every tag repeatedly decodes the module.
+    // Share the decision within bounded groups, then project the exact
+    // equation for each branch of the induction above.
+    for (group, checks) in layouts.chunks(machine::STAGES_PER_PROOF).enumerate() {
+        let start = group * machine::STAGES_PER_PROOF;
+        if let [check] = checks {
+            writeln!(out, "theorem layout{start} : {check} := by decide +kernel").unwrap();
+            continue;
+        }
+        let mut proof = format!("copyLayouts{group}");
+        writeln!(
+            out,
+            "private theorem {proof} :\n  {} := by decide +kernel",
+            checks.join(" ∧\n  ")
+        )
+        .unwrap();
+        for (i, check) in checks.iter().enumerate() {
+            let field = if i + 1 == checks.len() { "" } else { ".1" };
+            writeln!(out, "theorem layout{} : {check} := {proof}{field}", start + i).unwrap();
+            proof.push_str(".2");
+        }
     }
     writeln!(out,"theorem _root_.{label}_copy (x : D{k}) : Runs artifactBytes entry .copy (Output.image x) (Output.image x) := by\n  induction x with\n{cases}").unwrap();
 }

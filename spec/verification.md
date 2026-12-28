@@ -8855,7 +8855,8 @@ allocators (`lotus_arena_alloc`, `lotus_arena_alloc_reusable`),
   second mask, so the finite table above applies.
 * The rows covered are the table case: one node over the child's
   result. A row that builds several nodes, a closed suffix or a routed
-  word expression keeps the member model-only on these targets.
+  word expression keeps the member model-only on these targets, and so
+  does one that takes a remainder, which a map's plan does not name.
 * The entry row adds `worker` and `copier` (symbol, address, file
   offset and window length) and `runtime` (each routine's symbol and
   address). The assumptions are a linked native file, faithful private
@@ -8872,7 +8873,7 @@ allocators (`lotus_arena_alloc`, `lotus_arena_alloc_reusable`),
 On the same targets an `initialized-recursive-image` binding proves a
 worker that carries words: a control word, and forwarded words, entered
 by the member with its initial words. The worker takes them in the
-argument registers after the wrapper (X2 onward, or RDX, RCX, R8 and
+argument registers after the wrapper (X2 to X7, or RDX, RCX, R8 and
 R9). `NativeSpine.lean` reads each phase of the linked worker as on
 Wasm32. The self call records the words it passes. A node built over the
 child's result resumes with them, and a worker that hands the child's
@@ -8882,7 +8883,10 @@ result straight to its copier resumes with no row of its own.
 Wasm32 text with the entry in place of the module. The word lemmas
 come from the target-neutral part of `StructuralState.lean`. The
 worker's and the copier's windows are opaque definitions, which the
-kernel reads byte by byte.
+kernel reads byte by byte. Each transition is checked with the entry
+abstract, and the induction states each frame equation through
+`advance_stage`, proved once for every entry, so that no checker
+normalizes a phase's whole plan to connect the two.
 
 * The binding records `structural_worker`, `initial_words`, and, as on
   Wasm32, `forwarded_words` and `initial_offset` where they apply. The
@@ -8891,18 +8895,96 @@ kernel reads byte by byte.
 * Ingestion checks `Processes` at the initial words for the member and
   for the reference, the copy, and that the member is the worker entered
   with exactly those words (`f_member x = f_worker x w₀ …`, by `rfl`).
+  A law over the input and forwarded words names its functions through
+  their uncurried entries, as on Wasm32.
+* A step may take a signed remainder by a constant, which the compiler
+  writes on ARM64 as the high word of a signed product (SMULH), shifts
+  and a multiply back. The reader names the high word as a reserved call
+  and writes it into the plan as `Plan.mulh`, which `act` evaluates with
+  `HaleNative.Arith.smulh`. A test may compare one, two or four bytes in
+  the signed order, the operands sign-extended (`Test.signedOrder`), or
+  a single bit (TBZ, TBNZ). The native transition proofs rewrite with
+  facts `NativeArith.lean` proves for every input: the remainder by
+  65521 through the high multiply (`adler`), the header test of a
+  remainder by 31 through a multiplicative inverse (`header31`), and a
+  32-bit mask under a shift (`shr8Low`). They also close a goal whose
+  sides differ only in how a sum's terms are grouped (`ac_rfl`), as the
+  compiler may group a sum of words otherwise than the source. The
+  Wasm32 proofs do neither.
 * The native reading covers a worker whose words all reach the linked
-  worker, and whose steps it can write. It takes at most four words, the
-  argument registers after the arena and the wrapper. No word may be one
-  that every recursive call passes on unchanged, either as the member's
-  literal or with nothing else reading it: the compiler folds or erases
-  such a word, as on Wasm32 (`carries_register`). And its steps may hold
-  no disjoint bit insertion or shifted mask, whose proof text is written
-  for the Wasm32 reader's forms. Any other worker keeps its claim
-  model-only, and no proof of it is written.
+  worker, and whose steps it can write. It takes as many words as there
+  are argument registers after the arena and the wrapper: four on
+  x86-64 and six on ARM64. A word passed on the stack is not read, so
+  `stored.hl`'s six-word `stream` links on ARM64 and its claim stays
+  model-only on x86-64. A remainder, in a step or in a helper it calls,
+  must be by 65521 or 31. No word may be one that every recursive call
+  passes on unchanged, either as the member's literal or with nothing
+  else reading it: the compiler folds or erases such a word, as on
+  Wasm32 (`carries_register`). And its steps may hold no disjoint bit
+  insertion or shifted mask, whose proof text is written for the Wasm32
+  reader's forms. Any other worker keeps its claim model-only, and no
+  proof of it is written.
 * An emitted worker whose transitions still do not match the linked
   code makes the package fail to build, and ingestion refuses it. A
   changed linked file is refused the same way.
+
+On the same targets, a member of a `refines` group that is a
+straight-line caller has an `artifact.callers` row. Such a caller opens
+a subregion, calls source functions, builds constructors in place and
+copies its result into the caller's arena. `NativeFrame.lean` evaluates
+the caller's event tree, as the native routine readers build it
+(`HaleProgram.readArm`, `readSys`), into a source term over its own
+parameters. The term holds for every value of the arguments.
+
+* The convention is the hale arena ABI. The caller's arena comes first
+  (X0, or RDI), then the source parameters in the target's order, the
+  stack's words after the registers. The result returns in the return
+  register.
+* A call of a linked source function is that function applied to the
+  first words it takes after the arena. A deep copy into the caller's
+  arena (`__hale_deep_copy.<type>.shared`) is the image it copies. An
+  eight-byte cell holding a block with a four-byte tag and every field
+  written is a constructor. The subregion services must open and close in
+  order. A load, a branch, a word computed by arithmetic and any other
+  call leave the tree unevaluated.
+* The theorem `frame_n_i` states `HaleNative.Frame.agrees`. The term the
+  tree evaluates to and the member's body agree once every source
+  function of the claim's equations that is one term (parameters, words,
+  constructors and calls) is unfolded, on both sides. So the comparison
+  does not depend on what the compiler inlined. `frame_n_source_i` and
+  `frame_n_def_f` state, by `rfl`, that the member and each unfolded
+  function are those bodies in `HaleIR.Equations{n}`.
+* A row is `reduced`: its `open` list names the recursive functions the
+  member still applies, and what they compute is their own theorem. A
+  row never links its claim. It is emitted only when every function it
+  leaves open is on a cycle of calls, since the compiler may inline any
+  other function, and when no parameter receives the same literal at
+  every known source call, since the compiler may specialize for it. A
+  function specialized for a call from a `main` that is not a source
+  command fails its theorem, and the build reports which caller.
+* The assumptions are the hale arena ABI and arena services that succeed
+  as contracted.
+* Open, and not claimed: what the callees and the deep copies compute,
+  that the routine at a callee's address is the source function the row
+  maps it to, and the correspondence between the evaluated term and the
+  caller's memory. The term is about the event tree. No theorem here says
+  the returned word is stored as that term's image, and no row covers the
+  heap or the whole claim.
+* Ingestion renders each row's body and definitions again, as
+  `Frame.Val` terms and as terms of the claim's equations, and requires
+  the package's body, its definitions and their `rfl` theorems to be
+  those. Each source theorem applies its function to every parameter,
+  ascribed the function's result type, so a shorter parameter list does
+  not elaborate. The row's function must be a member of the claim's
+  group: one of the `returns_i` the imported claim theorem `c_n` rests on.
+  Its `open` callees are derived from the checked body and definitions,
+  and its name, symbol and linked routine names must be the projection's.
+  Every linked routine's function takes exactly its stated arity (checked
+  in the claim's equations), and no two linked names share an address.
+  It also requires the linked names, the quiet targets and the routine to
+  be the ones the row states. Given the linked file, it finds
+  each caller's window, the read-only data the reader was given and every
+  linked name's address again, and requires the package to equal them.
 
 If a projected word sequence has an unconditional
 `structural_projections[].word_fit` proof, a recursive image binding
