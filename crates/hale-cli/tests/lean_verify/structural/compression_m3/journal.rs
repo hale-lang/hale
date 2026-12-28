@@ -1018,59 +1018,7 @@ claims {
 // worker on a new pending entry and an incremented line number. The two
 // workers meet only through their common result, in opposite directions.
 fn reviewed_entries() -> String {
-    let (workers, rest) = super::GROUPED_JOURNAL.split_once("group batches").unwrap();
-    let (_, rest) = rest.split_once("fn posted").unwrap();
-    let (statements, _) = rest.split_once("group statements").unwrap();
-    let callers = r#"fn audit(xs: Feed, old: Feed, n: Int, index: Int, prior: Int) -> Feed {
-    return match xs.row {
-        Entry::End -> post(n, old),
-        Entry::Suspend -> old,
-        Entry::Post(x, t) -> if index == 5 {
-            audit(t, old, n, 9, x)
-        } else { audit(t, post(prior - x, old), n + 1, 5, 0) },
-    };
-}
-fn rolled(xs: Feed, old: Feed, n: Int) -> Feed { return audit(xs, old, n, 5, 0); }
-
-type Review { state: Ruling = Ruling::Empty; }
-type Ruling = enum { Empty, Hold(Feed), Ready(Feed, Feed, Int) };
-fn cleared(xs: Feed, last: Feed, line: Int) -> Review {
-    return Review { state: Ruling::Ready(xs, last, line) };
-}
-fn prepare(xs: Feed, old: Feed, n: Int, a: Int, b: Int) -> Review {
-    return if n < 0 { Review { state: Ruling::Hold(old) } }
-    else { cleared(xs, post(a - b, old), n + 1) };
-}
-fn assigned(xs: Feed, old: Feed, n: Int, a: Int, b: Int) -> Review {
-    return if n < 0 { Review { state: Ruling::Hold(old) } }
-    else { Review { state: Ruling::Ready(xs, post(a - b, old), n + 1) } };
-}
-fn settle(r: Review) -> Feed {
-    return match r.state {
-        Ruling::Empty -> Feed { row: Entry::Suspend },
-        Ruling::Hold(prior) -> prior,
-        Ruling::Ready(xs, last, line) -> rolled(xs, last, line),
-    };
-}
-fn applyBatch(xs: Feed, old: Feed, n: Int, a: Int, b: Int) -> Feed {
-    return settle(prepare(xs, old, n, a, b));
-}
-fn total(xs: Feed, old: Feed, n: Int, a: Int, b: Int) -> Feed {
-    return if n < 0 { old } else { received(xs, old, n, a, b) };
-}
-group statements = { posted };
-group batches = { ledger, rolled };
-group decisions = { prepare };
-group approved = { applyBatch };
-claims {
-    settlement: require refines(all approved, total);
-    authorized: require refines(all decisions, assigned);
-    latest: require refines(all statements, received);
-    allEntries: require refines(all batches, books);
-}
-fn main() { }
-"#;
-    format!("{workers}\nfn posted{statements}{callers}")
+    fs::read_to_string(super::repo().join("tests/lean/verification/reviewed_entries.hl")).unwrap()
 }
 
 #[test]
