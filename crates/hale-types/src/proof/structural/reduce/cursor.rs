@@ -3,6 +3,7 @@
 //! the cursor fixed. Every recursive result must refer to the exact
 //! residual cursor and have enough allowance for that cursor.
 use super::*;
+use std::collections::BTreeMap;
 
 #[derive(Debug)]
 pub struct CursorProof {
@@ -24,6 +25,7 @@ pub struct Case {
     pub child: Option<usize>,
     pub bits: Vec<BitLaw>,
     pub closed: bool,
+    pub prefix_rule: Option<(usize, Lemma)>,
 }
 
 // A unary observer can be constant on a producer's image even if it
@@ -105,11 +107,18 @@ pub(super) fn lookup(
     Ok(None)
 }
 
+pub(super) fn literal_fields(fields: &[Value], tail: usize) -> bool {
+    fields
+        .iter()
+        .enumerate()
+        .all(|(i, x)| i == tail || matches!(x, Lit(_)))
+}
+
 // For a cursor built by a unary traversal over another producer,
 // compute the result from the inside out. Each reduction sees only
 // the exact call on its child as known. A transformed recursive
 // argument still needs its own reduction under the ordinary limits.
-fn produce(ir: &Program, term: Value, fuel: &mut usize) -> Checked<Value> {
+fn produce(plan: &CursorProof, ir: &Program, term: Value, fuel: &mut usize) -> Checked<Value> {
     let ordinary = |x: Value, fuel: &mut usize| {
         reduce_with(Reduction::Phase(None, &[]), ir, x, None, DEPTH, fuel)
     };
@@ -153,13 +162,39 @@ fn produce(ir: &Program, term: Value, fuel: &mut usize) -> Checked<Value> {
     for parent in path.into_iter().rev() {
         let nodes = size(rest);
         spend(fuel, nodes)?;
-        let known = Known {
+        let mut known = [Known {
             function: id,
             input: rest,
             nodes,
-            result,
+            result: Slot(0),
+        }];
+        // Slot zero is fresh in this arm. Carry the child opaquely
+        // through a literal prefix and attach it once, without copying
+        // the growing suffix through every intermediate constructor.
+        let mut view = call(parent, &known, fuel)?;
+        let mut end = &mut view;
+        result = loop {
+            match end {
+                Slot(0) => {
+                    *end = result;
+                    break view;
+                }
+                Construct(family, link, fields)
+                    if *family == plan.spine
+                        && *link == plan.link
+                        && literal_fields(fields, plan.tail) =>
+                {
+                    spend(fuel, 1 + fields.len())?;
+                    end = &mut fields[plan.tail];
+                }
+                _ => {
+                    // An observation of the child or a computed payload
+                    // needs the actual result and ordinary reduction.
+                    known[0].result = result;
+                    break call(parent, &known, fuel)?;
+                }
+            }
         };
-        result = call(parent, &[known], fuel)?;
         rest = parent;
     }
     Ok(result)
@@ -224,8 +259,100 @@ fn summarize<'a>(
     Some(())
 }
 
+// Look for a subcall on the actual input cursor of the reader.
+// It can be summarized on the literal prefix only if a fresh,
+// uninspected suffix suffices, independent of the induction step.
+fn direct(ir: &Program, plan: &CursorProof) -> BTreeMap<usize, usize> {
+    let mut ids = BTreeMap::new();
+    let reader = &ir.functions[plan.reader];
+    if let Ok(Equations::Cases(rows)) = &reader.equations {
+        visit_calls(&rows[plan.link], &mut |id, args| {
+            if args == [Slot(1)] && matches!(ir.functions[id].result, Sort::Data(_)) {
+                *ids.entry(id).or_insert(0) += 1;
+            }
+        });
+    }
+    ids
+}
+
 impl CursorProof {
-    fn step(&self, ir: &Program, tag: usize, spec: usize, fuel: &mut usize) -> Option<Case> {
+    // A reader can cross several records before the recursive call
+    // matches the induction hypothesis. Length locates a candidate.
+    // Only the exact original suffix can be carried in slot zero.
+    fn remaining(&self, prefix: &[&Value], cursor: &Value) -> Option<usize> {
+        let mut xs = cursor;
+        let mut len = 0;
+        while let Construct(family, tag, fields) = xs {
+            if *family != self.spine || *tag != self.link {
+                break;
+            }
+            xs = fields.get(self.tail)?;
+            len += 1;
+        }
+        let pos = prefix.len().checked_sub(len)?;
+        (len > usize::from(DEPTH) && prefix[pos] == cursor).then_some(pos)
+    }
+
+    // A long literal prefix may require deeper evaluation than an
+    // ordinary symbolic step. If a helper leaves its suffix unexamined,
+    // propose a separate equation quantified over that suffix.
+    fn observe<'a>(
+        &self,
+        ir: &Program,
+        cells: &[&'a Value],
+        nodes: usize,
+        known: &mut Vec<Known<'a>>,
+        table: &mut concrete::Table,
+        fuel: &mut usize,
+    ) -> Option<Lemma> {
+        let input = cells[0];
+        let literal = cells.iter().take(usize::from(DEPTH)).all(
+            |cell| matches!(cell, Construct(_, _, fields) if literal_fields(fields, self.tail)),
+        );
+        for (function, uses) in direct(ir, self) {
+            if literal {
+                if let Some((rule, result)) =
+                    concrete::prefix(table, ir, self, function, cells, fuel)
+                {
+                    known.push(Known {
+                        function,
+                        input,
+                        nodes,
+                        result,
+                    });
+                    return Some(rule);
+                }
+            } else if uses > 1 {
+                // The result and its continuation often consume the
+                // same observation. Preserve all symbolic fields.
+                if let Ok(result) = reduce_with(
+                    Reduction::Phase(Some(std::slice::from_ref(input)), known),
+                    ir,
+                    Apply(function, vec![Slot(0)]),
+                    None,
+                    DEPTH,
+                    fuel,
+                ) {
+                    known.push(Known {
+                        function,
+                        input,
+                        nodes,
+                        result,
+                    });
+                }
+            }
+        }
+        None
+    }
+
+    fn step(
+        &self,
+        ir: &Program,
+        tag: usize,
+        spec: usize,
+        fuel: &mut usize,
+        concrete: &mut concrete::Table,
+    ) -> Option<Case> {
         let k = self.family;
         let fields = &ir.families[k].variants[tag].1;
         let mut child = None;
@@ -241,17 +368,18 @@ impl CursorProof {
             // step which ignores every allowance field can be checked
             // directly, even when it builds deep intermediate data.
             let expected = Apply(spec, vec![arg.clone()]);
-            if let Some(prefix) = concrete::terminal(ir, self, &input, &expected, fuel) {
+            if let Some(prefix) = concrete::terminal(concrete, ir, self, &input, &expected, fuel) {
                 return Some(Case {
                     prefix,
                     steps: 1,
                     child: None,
                     bits: vec![],
                     closed: true,
+                    prefix_rule: None,
                 });
             }
         }
-        let input = produce(ir, input, fuel).ok()?;
+        let input = produce(self, ir, input, fuel).ok()?;
         let mut prefix = vec![];
         let mut end = &input;
         while let Construct(_, c, xs) = end {
@@ -289,6 +417,11 @@ impl CursorProof {
         // Evaluate only the next reader step. Replaying an earlier
         // boundary at each new allowance length duplicates work, and
         // an IH at that earlier tail must not leak into a later step.
+        // A long literal segment can follow an earlier symbolic payload.
+        // Only summarize a helper on an actual reader argument. Its
+        // input must be an exact suffix of this producer arm.
+        let mut prefix_rule = None;
+        let mut resume = Some(0);
         let mut tail = start;
         // Slot zero is free inside a constructor case. Supply the
         // already normalized input there on entry. The phase frame
@@ -299,9 +432,22 @@ impl CursorProof {
             let hole = first + arity;
             spend(fuel, hole).ok()?;
             let mut frame: Vec<_> = (0..=first).map(Slot).collect();
-            if steps == 1 {
-                spend(fuel, size(&input)).ok()?;
-                frame[0] = input.clone();
+            if let Some(offset) = resume.take() {
+                let cursor = prefix[offset];
+                let nodes = size(cursor);
+                spend(fuel, nodes).ok()?;
+                if steps > 1 {
+                    // Slot zero is fresh. Keep the normalized suffix
+                    // opaque until the exact call is reached.
+                    spend(fuel, size(&left)).ok()?;
+                    staged::replace(&mut left, cursor, 0);
+                }
+                frame[0] = cursor.clone();
+                if child.is_some() && prefix.len() - offset > usize::from(DEPTH) {
+                    prefix_rule = self
+                        .observe(ir, &prefix[offset..], nodes, &mut known, concrete, fuel)
+                        .map(|rule| (steps, rule));
+                }
             }
             let fields = (first..hole).map(Slot).collect();
             frame[tail] = Construct(self.spine, self.link, fields);
@@ -317,11 +463,23 @@ impl CursorProof {
             tail = first + self.tail;
             let mut waiting = false;
             visit_calls(&left, &mut |id, args| {
-                waiting |= id == self.reader
-                    && args.first() == Some(&Slot(tail))
-                    && (child.is_none() || args.get(1) != Some(&suffix));
+                if id != self.reader || args.first() != Some(&Slot(tail)) {
+                    return;
+                }
+                let Some(xs) = args.get(1) else { return };
+                waiting |= child.is_none() || xs != &suffix;
+                if child.is_some()
+                    && prefix_rule.is_none()
+                    && resume.is_none()
+                    && prefix.len() > usize::from(DEPTH)
+                {
+                    resume = self.remaining(&prefix, xs);
+                }
             });
             if waiting {
+                if resume.is_some() {
+                    spend(fuel, size(&left)).ok()?;
+                }
                 continue;
             }
             // The IH applies only at the actual remaining allowance
@@ -341,6 +499,7 @@ impl CursorProof {
                 child,
                 bits,
                 closed: false,
+                prefix_rule,
             });
         }
         None
@@ -424,8 +583,12 @@ pub(super) fn discover(ir: &Program, target: usize, spec: usize) -> Option<Deriv
             }
         }
     }
+    // Closed subcalls with exactly the same arguments can recur in
+    // several arms. The cache is scoped to this induction, on this IR.
+    let mut concrete = concrete::Table::default();
     for tag in 0..ir.families[family].variants.len() {
-        plan.cases.push(plan.step(ir, tag, spec, &mut fuel)?);
+        plan.cases
+            .push(plan.step(ir, tag, spec, &mut fuel, &mut concrete)?);
     }
     Some(Derivation::Cursor(Box::new(plan)))
 }

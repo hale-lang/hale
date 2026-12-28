@@ -75,6 +75,15 @@ pub(super) fn emit(
         let vars = names(1, n);
         let close = routes(out, &format!("cursor_{tag}"), &case.bits, replay.guards);
         let mut local = rules.clone();
+        if let Some((_, rule)) = &case.prefix_rule {
+            writeln!(
+                out,
+                "private theorem prefix_{tag} (x0 : D{s}) : {} = {} := by cbv",
+                term(&rule.left),
+                term(&rule.right)
+            )
+            .unwrap();
+        }
         let (hyp, rest) = match case.child {
             None => ("", "0".to_string()),
             Some(j) => {
@@ -128,6 +137,36 @@ pub(super) fn emit(
         if case.closed {
             writeln!(arms, "\n{indent}cbv").unwrap();
             continue;
+        }
+        if let Some((step, _)) = &case.prefix_rule {
+            // Expose the producer alone, then a single reader step.
+            // Match the entire prefix on the actual remaining input
+            // before simplification can expand the helper body.
+            write!(
+                arms,
+                "
+{indent}conv => lhs; arg 2; simp (config := {{ decide := true }}) only [cursor, {rules}]"
+            )
+            .unwrap();
+            if *step > 1 {
+                // Between iterations simplify the call arguments, keeping
+                // the next reader at its original head until the subcall
+                // can be rewritten on the exact remaining suffix.
+                let blocked = def_rule(replay.program, reader);
+                let before = rules
+                    .split(", ")
+                    .filter(|item| !blocked.split(", ").any(|rule| rule == *item))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                for _ in 1..*step {
+                    write!(arms, "\n{indent}rw [f{reader}]\n{indent}simp (config := {{ decide := true }}) only [cursor, {before}]").unwrap();
+                }
+            }
+            write!(
+                arms,
+                "\n{indent}rw [f{reader}]\n{indent}simp only [prefix_{tag}]"
+            )
+            .unwrap();
         }
         let finish = close.replace("\n  ", &format!("\n{indent}"));
         writeln!(arms, "\n{indent}simp (config := {{ decide := true }}) only [cursor, {local}] <;> try rfl{finish}").unwrap();

@@ -34,6 +34,7 @@ pub fn command_succeeds(program: &Program, c: &Command) -> Result<(), String> {
 // the cursor is known. The payload and tail of the first allowance
 // cell remain arbitrary, so do not bind either of them.
 pub(super) fn terminal(
+    table: &mut Table,
     program: &Program,
     plan: &super::cursor::CursorProof,
     input: &Value,
@@ -49,7 +50,6 @@ pub(super) fn terminal(
     else {
         return None;
     };
-    let mut table = Table::default();
     let mut budget = Budget::Reduction(fuel);
     let cursor = table.run(program, input, &mut budget).ok()?;
     // The allowance inequality must use the length of the actual
@@ -90,6 +90,73 @@ pub(super) fn terminal(
     (actual == reference).then_some(prefix)
 }
 
+// If a unary call can read a literal prefix without inspecting the
+// rest, record the open equation. Treat the unread input as opaque:
+// matching, comparing or computing with it fails. The only way to
+// use it in a result is to carry it unchanged.
+pub(super) fn prefix(
+    table: &mut Table,
+    program: &Program,
+    plan: &super::cursor::CursorProof,
+    function: usize,
+    cells: &[&Value],
+    fuel: &mut usize,
+) -> Option<(super::Lemma, Value)> {
+    use Value::*;
+    let mut heads = Vec::new();
+    let mut suffix = None;
+    for &cell in cells {
+        let Construct(k, tag, fields) = cell else {
+            return None;
+        };
+        if *k != plan.spine || *tag != plan.link {
+            return None;
+        }
+        spend(fuel, 1 + fields.len()).ok()?;
+        if !super::cursor::literal_fields(fields, plan.tail) {
+            break;
+        }
+        if heads.len() >= MAX_VALUE_DEPTH {
+            return None;
+        }
+        suffix = fields.get(plan.tail);
+        heads.push(fields);
+    }
+    let suffix = suffix?;
+    let mut input = Slot(0);
+    for fields in heads.into_iter().rev() {
+        let (before, rest) = fields.split_at(plan.tail);
+        let args = before
+            .iter()
+            .cloned()
+            .chain([input])
+            .chain(rest[1..].iter().cloned())
+            .collect();
+        input = Construct(plan.spine, plan.link, args);
+    }
+    let left = Apply(function, vec![input]);
+    let v = table
+        .eval(
+            program,
+            &left,
+            &[Datum::Unread],
+            &mut Budget::Reduction(fuel),
+        )
+        .ok()?;
+    let right = table.reify(v, fuel)?;
+    let replacement = super::bind(&right, std::slice::from_ref(suffix), fuel).ok()?;
+    Some((
+        super::Lemma {
+            left,
+            right,
+            params: vec![],
+            bits: vec![],
+            guarded: vec![],
+        },
+        replacement,
+    ))
+}
+
 enum Budget<'a> {
     Command(usize),
     Reduction(&'a mut usize),
@@ -127,6 +194,7 @@ fn equations(program: &Program, index: usize) -> Result<&Equations, String> {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Datum {
     Missing,
+    Unread,
     Word(i64),
     Node {
         family: usize,
@@ -137,7 +205,7 @@ enum Datum {
 }
 
 #[derive(Default)]
-struct Table {
+pub(super) struct Table {
     fields: Vec<Rc<[Datum]>>,
     cache: BTreeMap<(usize, Vec<Datum>), Datum>,
     ids: BTreeMap<Rc<[Datum]>, usize>,
@@ -153,6 +221,28 @@ enum Task<'a> {
 }
 
 impl Table {
+    fn reify(&self, d: Datum, fuel: &mut usize) -> Option<Value> {
+        spend(fuel, 1).ok()?;
+        match d {
+            Datum::Missing => None,
+            Datum::Unread => Some(Value::Slot(0)),
+            Datum::Word(x) => Some(Value::Lit(x)),
+            Datum::Node {
+                family,
+                tag,
+                fields,
+                depth,
+            } if depth <= usize::from(super::DEPTH) => {
+                let fields = self.fields[fields]
+                    .iter()
+                    .map(|&x| self.reify(x, fuel))
+                    .collect::<Option<_>>()?;
+                Some(Value::Construct(family, tag, fields))
+            }
+            _ => None,
+        }
+    }
+
     fn run(
         &mut self,
         program: &Program,

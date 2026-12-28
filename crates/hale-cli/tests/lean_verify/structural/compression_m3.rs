@@ -5,6 +5,8 @@
 use super::{check, deflate_entry, deflate_library, fs, lake, repo, run, scratch, Command, Path};
 use serde_json::{json, Value};
 
+#[path = "compression_m3/continuation.rs"]
+mod continuation;
 #[path = "compression_m3/cursor.rs"]
 mod cursor;
 #[path = "compression_m3/imports.rs"]
