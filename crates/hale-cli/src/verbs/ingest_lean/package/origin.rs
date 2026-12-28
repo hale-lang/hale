@@ -127,6 +127,17 @@ impl<'a> Roots<'a> {
                                         "output_stores"
                                     ]);
                                 }
+                                if let Some(run) = frame.get("continuation") {
+                                    expected["continuation"] = serde_json::json!({
+                                        "theorem":run["theorem"],"copier":run["copier"],
+                                        "requires":["parser_correspondence"]
+                                    });
+                                    expected["open"] = serde_json::json!([
+                                        "input_mapping",
+                                        "parser",
+                                        "output_stores"
+                                    ]);
+                                }
                                 if !frame["initialized"].is_boolean()
                                     || frame != &expected
                                     || !roots.insert(name)

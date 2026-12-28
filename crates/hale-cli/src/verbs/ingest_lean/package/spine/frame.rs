@@ -347,6 +347,58 @@ example : ∀ h x, HaleWasm.Heap.Spine.Delivers artifactBytes {reader}.entry {ga
     } else {
         "none".into()
     };
+    let continuation = if let Some(link) = frame.get("continuation") {
+        let run = format!("{ns}.Return.run");
+        let resume = format!("{ns}.Return.resume");
+        let copy = format!("{ns}.Return.copyInput");
+        let site = format!("{ns}.Return.site");
+        let copier = link["copier"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(fail)?;
+        if frame.get("delivery_worker").is_none()
+            || link["theorem"] != run
+            || !dep(root, &run)
+            || !dep(&run, &resume)
+            || !dep(&run, &format!("{ns}.Invocation.run"))
+            || !dep(&run, &format!("{ns}.Pair.run"))
+            || !dep(&run, &format!("{src}.returns_{caller}"))
+            || !dep(&resume, &copy)
+            || !dep(&resume, &read)
+            || !dep(&resume, &format!("{ns}.Delivery.run"))
+            || !dep(&resume, "HaleWasm.Heap.Spine.Continuation.resume")
+        {
+            return Err(fail());
+        }
+        if !rows(frame, "parser_call")?.is_empty()
+            && (!dep(&run, &format!("{ns}.Initial.complete"))
+                || !dep(&run, &format!("{ns}.Selector.run")))
+        {
+            return Err(fail());
+        }
+        let post = if let Some(step) = prepared.get("stage") {
+            let i = index(&step["worker"])?;
+            if !dep(&resume, &format!("{ns}.inspect")) {
+                return Err(fail());
+            }
+            format!("(some {reader}.After{i}.entry)")
+        } else {
+            "none".to_string()
+        };
+        writeln!(
+            tests,
+            "
+example : {site} = ⟨{pair}.entry, {ns}.Invocation.site, {}, {reader}.frame,
+    {empty}, {post}, {ns}.Delivery.symbol⟩ := rfl
+example : ∀ x, HaleWasm.Heap.Spine.Continuation.Copied artifactBytes {site}
+    ({ns}.Input.image x) := @{copy}",
+            lean_list(copier.as_bytes())
+        )
+        .unwrap();
+        format!("(some (`{run}, `{site}, `{pair}.Input.image, `{pair}.Output.image, `{ns}.Input.image, `{ns}.Output.image))")
+    } else {
+        "none".to_string()
+    };
     let reached = format!("{src}.Initialized_{caller}.reached");
     if frame["initialized"] != ds.contains_key(&reached) {
         return Err(fail());
@@ -380,7 +432,7 @@ example : ∀ x {args}, HaleWasm.Heap.Spine.Streams artifactBytes {reader}.frame
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkFrame `{root} `{src}.source `{src}.stream `{src}.f{caller} `{src}.Request.r{caller}
     `{src}.f{reference} `{src}.f{member} `{src}.Request.r{member} {} `{src}.f{producer}
-    `{src}.f{expand} `{src}.f{join} `{run} `{read} {pass} {delivery} {first} {selection} {invocation} {initialized}",
+    `{src}.f{expand} `{src}.f{join} `{run} `{read} {pass} {delivery} {first} {selection} {invocation} {initialized} {continuation}",
     lean_list(&children),lean_list(symbol.as_bytes()),lean_list(copier.as_bytes()),lean_list(&words),lean_list(&remaining)).unwrap();
     Ok(())
 }
