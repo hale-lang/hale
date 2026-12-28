@@ -9400,6 +9400,26 @@ All words use the existing 64-bit semantics. The entry assumptions for
 live immutable values and successful allocation still apply. Selection
 and argument setup by a caller are separate obligations.
 
+A checked paired call may have a separate worker proof in
+`artifact.parser_results`. Each `parser_execution` root relates the
+two argument images, in order, to the image of the projected function's
+return. A worker can inspect both tags and head words. The Wasm reader
+keeps separate result slots for repeated calls, checks the actual child
+pointer on recursive descent and follows the returned reference through
+construction and copying. Every reached call needs its own execution
+derivation, including a call whose answer is ignored by the next worker.
+The existing immutable input, private symbol and arena assumptions apply.
+
+The `all` domain covers two independent finite input spines. In
+`empty_first_or_short_second` the first input is empty or the second
+has at most one cell. This includes the recursive path through a short
+block with arbitrary fuel and arbitrary head words. A nonempty expansion
+of a whole octet already exceeds the short tape bound. The result
+therefore gives no general parser guarantee for such packets. Ingestion
+checks the frame's parser, projected symbols, ordered targets, domain,
+images and result type. These worker roots leave the enclosing frame's
+open obligations and claim count unchanged.
+
 A structural worker with a proved call invariant can have a retained
 word helper even when its whole frame cannot yet be read. The optional
 `artifact.word_helpers` array inventories these proofs separately.

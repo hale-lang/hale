@@ -456,6 +456,7 @@ fn header_return_checks_the_reached_payload_and_copies() {
 }
 
 fn audit_header(dir: &Path, mut m: serde_json::Value) {
+    super::super::parser::check(dir, &m, false);
     audit_results(dir, "app.wasm", &m, "audited", None);
 
     let mut missing = m.clone();

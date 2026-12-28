@@ -206,6 +206,7 @@ fn retained_delivery_checks_error_tags_and_the_forwarded_record() {
     let (code, out, err) = verify(&dir);
     assert_eq!(code, 0, "{out} {err}");
     let m = manifest(&dir);
+    super::parser::check(&dir, &m, true);
     let a = &m["artifact"];
     assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([1]));
     let frame = &a["byte_transfers"][0]["source_calls"][0]["prepared"]["frames"][0];
