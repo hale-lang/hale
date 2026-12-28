@@ -9189,14 +9189,18 @@ normalizes a phase's whole plan to connect the two.
   whose proof text is written for the Wasm32 reader's form of a shift.
   Any other worker keeps its claim model-only, and no proof of it is
   written.
-* On ARM64 a step may insert low bits below a shifted word,
-  `(x & k) ^ (y << n)` with `k` below `2^n`, as `literal_run.hl`'s `scan`
-  and `pair_bits.hl`'s `pack` do. The transition proofs rewrite it as the
-  code leaves it, a shift (`joinLowShl`), where Wasm32's `joinLow` writes
-  a product by a power of two, and drop the mask a bit-field insert keeps
-  under the shift when it covers every bit the shift keeps (`shlMasked`).
-  On x86-64 the compiler writes the insertion as an addition, which these
-  proofs do not rewrite, and such a worker keeps its claim model-only.
+* On ARM64 and Linux x86-64 a step may insert low bits below a shifted
+  word, `(x & k) ^ (y << n)` with `k` below `2^n`, as `literal_run.hl`'s
+  `scan` and `pair_bits.hl`'s `pack` do. The transition proofs rewrite it
+  as a shift (`joinLowShl`), where Wasm32's `joinLow` writes a product by
+  a power of two, and drop the mask an ARM64 bit-field insert keeps under
+  the shift when it covers every bit the shift keeps (`shlMasked`). On
+  x86-64 the compiler writes the insertion as a 32-bit `andl` and a 64-bit
+  `leaq` doubling sum; `NativeArithX86.lean` folds the outer 32-bit mask
+  (`maskLow32`, `mask32BeforeLow`), collapses `leaq` doubling trees to
+  shifts (`doubleShl1`, `doubleShl2`, `doubleShl3`), and equates the
+  disjoint bitwise combination with the 64-bit sum (`orDisjointShlLeft`,
+  `orDisjointShlRight`, `xorDisjointShlRight`).
 * An emitted worker whose transitions still do not match the linked
   code makes the package fail to build, and ingestion refuses it. A
   changed linked file is refused the same way.
