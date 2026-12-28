@@ -40,6 +40,7 @@ def Plan.eval (xs : List W) : Plan → Option Row
 
 private inductive Cell where
   | arena | scratch | wrapper | payload | child | result | copied | held
+  | cursor (depth : Nat) (payload : Bool)
   | block (site bytes : Nat)
   | scalar (expr : Term)
 
