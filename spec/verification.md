@@ -4321,7 +4321,10 @@ three times, and an empty stored block aligns the next group. The
 `output` claim relates both readers to `observed` on every input
 and capacity. The writer fixes the dynamic dictionary. These source
 equations cover arbitrary sequences of groups and singletons.
-They do not establish general dictionary conformance or linked
+In `groups_stream.hl`, the unaligned and single-pass readers each
+refine `observed` on the original input and capacity. Comparisons
+with the streaming and batch readers also use the same capacity.
+These proofs do not establish general dictionary conformance or linked
 execution. In `meter_stream.hl`, the next reading follows a
 calibration page and a marker. The helper must preserve the sample
 that follows the marker and everything after it.

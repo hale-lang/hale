@@ -90,6 +90,38 @@ fn reader_agreement_survives_a_wrong_dynamic_continuation() {
 }
 
 #[test]
+fn streaming_readers_keep_the_limit_after_a_dynamic_copy() {
+    let dir = scratch("m3-groups-stream");
+    let file = "groups_stream.hl";
+    super::check_streaming_readers(
+        &dir,
+        &["distance_writer.hl", "dynamic_groups.hl"],
+        file,
+        85,
+        43,
+        29,
+    );
+
+    // Only receive gets extra room. Preserve the unaligned reader law,
+    // the single-pass result and all imported proofs.
+    let src = fs::read_to_string(dir.join(file)).unwrap();
+    let call = "unaligned(send(xs), n)";
+    assert_eq!(src.matches(call).count(), 1);
+    fs::write(
+        dir.join(file),
+        src.replace(call, "unaligned(send(xs), n + 1)"),
+    )
+    .unwrap();
+    let keep = [0, 3].into_iter().chain(5..85).collect::<Vec<_>>();
+    let changed = super::project_entry(&dir, file, true, 85, &keep);
+    for (i, name) in ["output", "online", "batch"].iter().enumerate() {
+        assert_eq!(changed["not_emitted"][i]["name"], *name);
+        assert_eq!(changed["not_emitted"][i]["verdict"], "uncertified");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_calibration_row_cannot_discard_or_inspect_the_unread_sample() {
     let dir = scratch("m3-calibration-stream");
     let base = repo().join("tests/lean/verification");

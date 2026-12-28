@@ -1,0 +1,27 @@
+import "./deflate" as wire { Octets, put, Output, baseline, observed, status, totalBytes };
+import "./dynamic_groups" as writer { slow, fast, send };
+import "./sliding_window" as onlineReader { inflateSinglePass };
+import "./unaligned_decoder" as decoder { unaligned };
+
+fn receive(xs: Octets, n: Int) -> Output { return unaligned(send(xs), n); }
+fn single(xs: Octets, n: Int) -> Output { return inflateSinglePass(send(xs), n); }
+group direct = { single };
+group readers = { unaligned };
+group calls = { receive };
+claims {
+    everyFrame: require refines(all readers, baseline);
+    output: require refines(all calls, observed);
+    online: require refines(all calls, fast);
+    singlePass: require refines(all direct, observed);
+    batch: require refines(all calls, slow);
+}
+
+fn main() {
+    let xs = put(257, put(321, put(321, put(321, put(321, put(-1, Octets { }))))));
+    std::test::assert(status(receive(xs, 4)) == 5, "clipped overlapping match");
+    std::test::assert(totalBytes(receive(xs, 4)) == 196, "prefix through the match");
+    std::test::assert(status(single(xs, 5)) == 5, "room ends before final literal");
+    std::test::assert(totalBytes(single(xs, 5)) == 261, "literal still pending");
+    std::test::assert(status(receive(xs, 6)) == 0, "next stored block");
+    std::test::assert(totalBytes(single(xs, 6)) == 516, "full output");
+}
