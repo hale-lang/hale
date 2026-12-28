@@ -3215,6 +3215,51 @@ other arm applies the callee's bound at the exact arguments. A
 changed budget expression or a nonterminal exit rules out this
 inference without invalidating an independent equality.
 
+A match can return a bounded call in one arm and terminal
+constructors in all others. The compiler follows whole results
+through forwarding functions to that match. It traces the consumer's
+budget back through the match parameters and the wrappers to a
+single public word. A constructor field, a computed expression, or
+a second arm returning data blocks this inference. Replay proves a
+bound for every scrutinee before applying it to the caller's actual
+arguments. On the active arm it also checks any prefix operations
+between the limiting traversal and the returned value. The empty
+arms require no assumption about the input that reaches the match.
+
+In `bounded_trailer.hl` the sender can supply any trailer word.
+The writer emits its low 32 bits. A partial frame still yields
+`Full` without decoded bytes. On a complete frame the specification
+computes the checksum independently over the original low octets.
+If the output capacity runs out first, the caller returns the decoded
+prefix followed by `Full`. Otherwise it returns all the octets followed
+by `End` or `Checksum` according to the trailer. The comparison covers
+every finite input, both capacity words and every trailer, including
+words differing only above bit 31. These observations concern the
+source model. Physical buffer safety and linked execution require
+separate evidence.
+
+In `receive_external.hl`, the sender can supply any finite sequence
+of words, including malformed or truncated frames. Both readers must
+wait until the entire input fits. Otherwise they return `Full` with
+no decoded bytes, even for an invalid first octet. On a successful
+publication, the observed bytes and terminal result must equal
+`frameSpec` on the original input at the independent output capacity.
+A published empty frame is therefore distinguishable from a failed
+publication. Input fit counts cells and each cell supplies its low
+eight bits. Output length and byte range have separate proofs.
+
+For callers that pass a conditional producer to a match,
+`--lean-derive` can reprove a declared producer comparison at the
+actual arguments. The caller may also use a proved comparison of
+the consumers. Discovery substitutes the producer inputs into the
+test and requires the same comparison and operands in the reference.
+Replay distributes the consumer over that conditional with Lean's
+`apply_ite`, holding every other argument fixed. Each result must
+agree by conversion or by at most two independently proved equations
+at the same arguments. Neither branch can assume a verdict for a
+declared claim. The search shares the existing expansion and replay
+limits. Unsupported shapes leave the dependent comparison open.
+
 A recursive word observation can also expose the effect of a builder
 on an arbitrary existing sequence. For a comparison of
 `observe(build(xs, args))` with `observe(xs) + cost(args)`, discovery
@@ -4124,6 +4169,93 @@ the strict decrease, both allowances and the original call arguments.
 and a word result. This is a bound on iterations in the application
 model. Stack space, allocation and machine costs need other evidence.
 
+A second opt-in induction compares a reader with a structural
+specification when a producer supplies both the initial cursor and
+the iteration allowance. The compiler generalizes the allowance to
+any list whose length covers the cursor. It checks that each input
+constructor produces a nonempty prefix followed by exactly the
+cursor on the recursive child, or by the empty cursor in a terminal
+case. The two sequences may have different payloads. The induction
+hypothesis applies at the tail of the allowance and the exact
+remaining cursor, with a new length inequality proved in Lean.
+
+A unary word observation needed by the reader may be constant on
+the producer's image. Evaluating an empty input suggests a value.
+An independent induction must establish it on all inputs before
+the compiler can calculate observations of the intermediate
+suffixes. The search reuses structural normalization and its limits.
+It currently handles unary entries returning recursive data, at
+most one recursive child per input constructor, and a linear cursor
+with one empty and one nonempty variant. The tail field can occur
+in any position among the word fields. `journal_cursor.hl` exercises
+a tail in the first position and two kinds of ledger entry.
+
+In `stored_sequence.hl` the mixed-block decoder uses the same tape
+twice. The generated proof of `sequence` establishes the complete
+literal stream and its end marker. The compiler derives byte
+alignment of the packed suffix and checks the 48 bits for each
+one-byte stored block and 40 bits for the empty final block.
+Composing with `stored_writer.hl` connects the original stored
+encoder to both readers at every output capacity. A separate claim
+supplies an arbitrary 32-bit trailer (the low bits of an `Int`)
+and checks the visible prefix and terminal result against an
+independent weighted checksum. Output length and byte fit are
+model facts. Physical buffer ownership, address bounds, allocation
+and correspondence with a linked reader need separate evidence.
+
+In `stored_faults.hl` any number of valid stored bytes can precede
+a truncated length, a bad one's complement, a reserved block type
+or a complete extra byte. Both readers are compared with a separate
+recursion over this input. It returns the exact payload prefix and
+`Full` if another byte needs a slot. Otherwise the format error
+wins even at exact capacity, independently of the supplied checksum.
+The reserved block type maps to `Header` in these readers. The
+distinct `Reserved` result is used for reserved symbols.
+
+A single producer arm can also require several reader iterations.
+Discovery resumes reduction at the remaining calls, expanding
+another allowance link only when a reader still needs it. The
+iteration count cannot exceed the length of the produced prefix.
+Lean checks the length inequality and eliminates the empty case
+at every step before using the induction hypothesis at the final
+tail. Intermediate allowance payloads remain arbitrary.
+
+In `interleaved_runs.hl` each input word represents four copies
+of its low byte. A stored block provides the first copy. A later
+fixed block reads that history at distance one and emits three
+more bytes, including two that depend on the overlap. The next
+stored header starts 22 bits into the pair of blocks, spanning
+two octets. The proof follows both iterations, the final flag,
+alignment and the exact literal or empty final block. It checks
+the bounded result against the repeated payload, including a
+limit reached within the copy.
+
+`interleaved_stream.hl` feeds this writer to the unaligned reader.
+It compares that reader directly with both earlier implementations
+on the written frame and separately with the expected result.
+The comparison with the scalar reader on arbitrary frames includes
+malformed input. `channel_batches.hl` exercises one and three
+reader iterations with a different tail position on a stream of
+measurements. The proofs count iterations in the application
+model. They give no bound on allocation or machine instructions.
+
+For a cursor obtained by applying a unary traversal to another
+producer, discovery can reduce the inner input first, then compute
+the outer call on each suffix, starting with the last. Only a call
+of the same function on the exact child in that case can reuse the
+previous result. A size comparison skips incompatible candidates.
+It cannot justify a substitution. The compiler still charges each
+reduction to the same budget, and Lean checks the original equations.
+
+In `grouped_blocks.hl` the existing grouper from `distance_writer.hl`
+operates on arbitrary input words. One word needs a single stored
+block. Four equal words use a stored literal, a fixed block with
+three overlapping copies and an empty stored block for alignment.
+The reader consumes three iterations across 112 bits in that arm.
+The `output` law compares the scalar and streaming readers with
+`observed` on the original input for every output capacity. Each
+implementation retains the exact low-byte prefix and terminal tag.
+
 In opt-in composition, the search can inspect the result positions
 of one layer of constructor equations. A call there can suggest an
 auxiliary induction even when the original entry is recursive and
@@ -4995,6 +5127,26 @@ must retain their roles. Lean applies the lemma to the actual fields,
 the two suffixes and their continuation proof at each site. The
 compiler recounts the resulting proof under the original limit.
 
+For a declared comparison, the final opt-in pass can follow different
+numbers of forwarding definitions on the two sides. It substitutes
+each actual tuple in the next application and stops at a repeated
+head or a body other than a returned call. A declared equation may
+connect two such calls only if all their arguments agree by
+definitional conversion. The proof uses the actual arguments and
+the declared orientation, with symmetry when needed. At a strict
+callee the pass can also connect the two ends of a chain through
+one additional unambiguous declared comparison. Every link needs
+a proof in the current scope. The existing limits on candidates,
+expansion, normalization and depth apply.
+
+If the resulting proof still exceeds 64 uses, the compiler can
+remove adjacent applications of one universal equation in opposite
+directions. The functions, complete argument tuple and enclosing
+expression with its result slot must agree up to definitional
+conversion. Restricted applications stay in place. Lean checks
+the remaining chain at the original endpoints and the compiler
+counts all remaining uses against the same limit.
+
 Two induction cases arise in `frame_readback.hl`. A recursive test
 can expose a conditional inside an equality. The compiler distributes
 the test across both results and checks each constructor case. Lean
@@ -5323,15 +5475,27 @@ reply. This fragment covers acyclic call graphs and branches where
 both paths yield a result. General joins and loops may retain only
 their separate expression-level guarantees.
 
-For a qualified direct call, the word evaluator requires the complete
-import path, including the alias in its declaring seed. The import
-table must resolve to one canonical free declaration. Its numeric
+For a qualified direct call, both the word evaluator and structural
+equation reader require the complete import path, including the
+alias in its declaring seed. The import table must resolve to
+one canonical free declaration. Its numeric
 declaration id must agree with the typechecker's unique answer at
 the call site on the ordinary evaluation path. The sequenced program
 checks that same identity for all recorded calls. A receiver, function
 value, missing argument or ambiguous binding cannot select an
 imported free body by its leaf name. The proof table carries the
 resolved function index separately from any display spelling.
+
+Structural projection still checks the callee's parameter and result
+families, explicit arguments, admissible body and recursive descent.
+The two list types in `tests/lean/verification/stored_writer.hl` have
+distinct identities. The adapter preserves complete words. Only the
+stored writer selects the low byte. The checked comparisons cover
+the imported writer's exact frame, its body and trailer for arbitrary
+initial sums, a changed checksum bit, and the mixed reader's header,
+compressed bytes, checksum and advertised window. The separate
+`stored_sequence.hl` proof above checks consumption of those blocks.
+The imported call identity here is a source-level check.
 
 A checked stack of effect prohibitions on an `Int` function is
 transparent to word evaluation and sequenced call projection.
@@ -7051,12 +7215,25 @@ evaluating `check` on the stated rows.
   Claims.lean               def claim_<ordinal> : Claim, one per certified law row,
                             and def claims : List Claim in law ordinal order
   Certs.lean                def cert_<ordinal> : Cert, and def certs : List Cert
+                            Closure certificates over 256 functions append lists of at most
+                            256 indices in the original order. The kernel checks the full list.
+  HaleEquations<N>.lean     optional support modules for large structural proofs
   Proofs.lean               theorem c_<ordinal> : claim_<ordinal>.holds model :=
                               check_sound claim_<ordinal> model cert_<ordinal> (by decide +kernel)
                             and, when the model has any `groupDefs`,
                             theorem groups_defined : groupDefsOk model = true
   Main.lean                 imports the evidence and exposes source names
 ```
+
+For large structural packages, equation definitions, local induction
+helpers and individual call proofs move to numbered modules. A new
+module starts at the next comparison after at least 6 MiB of this
+support code. One comparison stays together regardless of size.
+Each module imports its predecessor. Closed finite table checks can
+be reused by qualified name across these imports. Local phase
+proofs stay within their module. The claim, projection, capacity and
+byte-output roots stay in `Proofs.lean`, with the same dependency and
+origin checks. The manifest includes every generated module digest.
 
 After `import Main`, use `#check HaleClaims.Demo.once` for the claim
 named `once` in `main locus Demo`. A library alias or constitution
@@ -8069,10 +8246,14 @@ checks the destination exclusion or effect predicate and applies
 also applies without `--lean-derive`. Globally absent effects retain
 their separate proof from the label rows.
 
-For slices spanning more than one edge table chunk, the kernel checks
+Lifting a short slice can also be expensive. Each retained edge may
+occur near the end of the full table. When the slice exceeds 256 edges
+or the product of the two edge counts exceeds 65,536, the kernel checks
 each of the three `sliceOk` conditions in blocks of at most 64 edges.
-Each block has its own proof so that elaborating a whole table does
-not charge every membership decision to the same heartbeat limit.
+For a membership check against a table of `n` edges, each block contains
+at most `floor(65536 / max(1, n))` edges, with a minimum of one. A single
+lookup can still scan the entire table. Each block has its own proof
+and its own elaboration heartbeat budget.
 `lean/Verification/Slice.lean` joins each prefix to its entire remainder
 and joins the chunks in table order. The result has the original
 `sliceOk` type, including the same roots, avoidance set and closure.

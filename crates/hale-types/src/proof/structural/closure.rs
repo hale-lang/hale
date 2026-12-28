@@ -1462,6 +1462,13 @@ impl<'a> Plan<'a> {
                         None
                     })
             })
+            .or_else(|| {
+                self.dispatch(batch, target, spec, order, &mut work)
+                    .unwrap_or_else(|budget| {
+                        exhausted.get_or_insert(budget);
+                        None
+                    })
+            })
     }
 
     fn in_scope(

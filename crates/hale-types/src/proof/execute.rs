@@ -14,6 +14,7 @@ use hale_syntax::ast::{
 use std::collections::BTreeMap;
 
 mod program;
+pub(super) use program::check_target;
 
 type Scope = BTreeMap<String, Term>;
 type Guard = Condition<usize>;
@@ -98,18 +99,7 @@ impl<'a> Evaluator<'a> {
             Expr::Ident(c) => c.name.as_str(),
             Expr::Path(path) if path.segments.len() > 1 => {
                 let imports = self.imports.as_ref().ok_or("no checked import context")?;
-                // The complete path includes the seed-scoped alias. A
-                // local function of the same spelling is never a fallback.
-                let mut symbols = imports.renames.iter().filter_map(|(parts, symbol)| {
-                    parts
-                        .iter()
-                        .eq(path.segments.iter().map(|s| &s.name))
-                        .then_some(symbol.as_str())
-                });
-                let name = symbols.next().ok_or("no resolved imported function")?;
-                if symbols.any(|other| other != name) {
-                    return Err("ambiguous import");
-                }
+                let name = super::state::Sites::imported(imports.renames, path)?;
                 let decl = *self
                     .functions
                     .get(name)

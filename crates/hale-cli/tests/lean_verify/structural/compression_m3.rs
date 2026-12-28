@@ -5,6 +5,12 @@
 use super::{check, deflate_entry, deflate_library, fs, lake, repo, run, scratch, Command, Path};
 use serde_json::{json, Value};
 
+#[path = "compression_m3/cursor.rs"]
+mod cursor;
+#[path = "compression_m3/imports.rs"]
+mod imports;
+#[path = "compression_m3/interleaved.rs"]
+mod interleaved;
 #[path = "compression_m3/journal.rs"]
 mod journal;
 #[path = "compression_m3/octet_writer.rs"]
@@ -35,6 +41,33 @@ fn project_entry(dir: &Path, entry: &str, derive: bool, count: usize, proved: &[
         count - proved.len()
     );
     m
+}
+
+// Inspect the same equation namespaces in both package layouts. Only
+// collect parts named by the manifest, and check the unbroken import path.
+fn equation_sources(dir: &Path, manifest: &Value) -> String {
+    let pkg = dir.join("pkg");
+    let files = manifest["files"].as_object().unwrap();
+    let count = files
+        .keys()
+        .filter(|k| k.starts_with("HaleEquations"))
+        .count();
+    let mut text = String::new();
+    for i in 0..=count {
+        let name = if i == count {
+            "Proofs.lean".to_string()
+        } else {
+            format!("HaleEquations{i}.lean")
+        };
+        assert!(files.contains_key(&name));
+        let module = fs::read_to_string(pkg.join(name)).unwrap();
+        if i > 0 {
+            let import = format!("import HaleEquations{}", i - 1);
+            assert!(module.lines().any(|line| line == import));
+        }
+        text.push_str(&module);
+    }
+    text
 }
 
 fn copy_deflate(dir: &Path) {
@@ -4748,7 +4781,7 @@ fn unaligned_widths_use_the_composed_reader_at_the_initialized_operands() {
     let m = project(&dir, &src, true, 22, &(0..22).collect::<Vec<_>>());
     assert_eq!(m["theorems"][0]["name"], "lengths");
     assert_eq!(m["theorems"][7]["name"], "result");
-    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    let proof = equation_sources(&dir, &m);
     assert!(proof.contains("namespace Reader_"));
     let kept = (8..22).collect::<Vec<_>>();
     for (from, to, verdict) in [
@@ -4969,7 +5002,7 @@ fn direct_frame_and_unaligned_reader_preserve_every_imported_comparison() {
     // Each comparison fits the traversal limit. Their union crosses
     // Lean's tag bound. Compile the actual data and request declarations
     // here so an oversized inductive fails even before the full replay.
-    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    let proof = equation_sources(&dir, &m);
     let (_, result) = proof.split_once("namespace HaleIR.Equations2\n").unwrap();
     let (types, _) = result.split_once("\ndef f").unwrap();
     let (_, requests) = result.split_once("inductive RequestPart0").unwrap();

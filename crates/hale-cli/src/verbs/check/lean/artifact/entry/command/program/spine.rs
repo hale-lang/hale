@@ -10,6 +10,7 @@ mod frame;
 mod framed;
 mod lookup;
 pub(super) mod machine;
+mod output_buffer;
 mod publication;
 mod retained;
 mod stream;
@@ -321,6 +322,8 @@ impl Components {
 }
 
 pub(in super::super::super) fn emit(
+    programs: &BTreeMap<std::path::PathBuf, hale_syntax::ast::Program>,
+    model: &ApplicationModel,
     checks: &hale_types::proof::Evaluation<'_, '_>,
     table: &ClaimIrTable,
     theorems: &[Theorem],
@@ -365,7 +368,17 @@ pub(in super::super::super) fn emit(
             lookup::emit(n, proof, bytes, text, entries, bindings);
             continue;
         };
-        if stream::emit(n, proof, bytes, text, &mut helpers, entries, bindings) {
+        if stream::emit(
+            programs,
+            model,
+            n,
+            proof,
+            bytes,
+            text,
+            &mut helpers,
+            entries,
+            bindings,
+        ) {
             continue;
         }
         let copier = copier(program, j);
@@ -856,6 +869,8 @@ theorem {root} (x : D{k}){bind} :
             entries.push(entry);
             if unbound.is_empty() {
                 publication::emit(
+                    programs,
+                    model,
                     text,
                     bytes,
                     &mut helpers.byte_transfers,

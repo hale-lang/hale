@@ -12,7 +12,11 @@ pub(super) struct Calls {
 
 // NodeId equality deliberately ignores the numeric identity. Compare the
 // recorded u32 declaration slots and reject absent or competing answers.
-pub(super) fn check_target(site: NodeId, target: NodeId, typed: &TypedBodies) -> Result<()> {
+pub(in crate::proof) fn check_target(
+    site: NodeId,
+    target: NodeId,
+    typed: &TypedBodies,
+) -> Result<()> {
     if site.is_none() || target.is_none() {
         return Err("missing call or declaration identity");
     }

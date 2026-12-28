@@ -564,7 +564,7 @@ fn packed_writers_keep_both_reader_comparisons_with_a_second_symbol_lookup() {
     let src = packed_stream(&dir);
     fs::write(dir.join("unaligned_widths.hl"), super::symbol_widths(&dir)).unwrap();
     let m = project(&dir, &src, true, 139, &(0..139).collect::<Vec<_>>());
-    let proofs = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    let proofs = super::equation_sources(&dir, &m);
     for (i, name) in [
         (10, "streaming"),
         (11, "result"),
@@ -861,8 +861,36 @@ fn the_unaligned_reader_checks_published_frames_and_both_caller_capacities() {
     }
     let src = fs::read_to_string(base.join("bounded_codec.hl")).unwrap();
     let m = project(&dir, &src, true, 150, &(0..150).collect::<Vec<_>>());
-    for (i, name, capacity) in [(0, "envelope", 1), (3, "outcome", 2), (6, "receipt", 2)] {
-        assert_eq!(m["theorems"][i]["name"], name);
+    let pkg = dir.join("pkg");
+    assert!(m["files"]["HaleEquations1.lean"].is_string());
+    let declarations = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
+    let lines = declarations.lines().collect::<Vec<_>>();
+    for t in m["theorems"].as_array().unwrap() {
+        let index = t["line"].as_u64().unwrap() as usize - 1;
+        let name = t["theorem"].as_str().unwrap();
+        assert!(lines[index].starts_with(&format!("theorem {name} ")));
+    }
+    for (i, name, capacity) in [
+        (0, "envelope", 1),
+        (1, "complete", 1),
+        (2, "online", 2),
+        (3, "outcome", 2),
+        (4, "packed", 2),
+        (5, "arranged", 2),
+        (6, "receipt", 2),
+        (82, "progress", 2),
+    ] {
+        let row = &m["theorems"][i];
+        if i == 82 {
+            // The import disambiguator depends on the package root.
+            assert_eq!(row["source"], "bounded_transfer.hl");
+            assert_eq!(
+                row["name"].as_str().unwrap().rsplit("::").next(),
+                Some(name)
+            );
+        } else {
+            assert_eq!(row["name"], name);
+        }
         assert!(m["sequence_bounds"].as_array().unwrap().iter().any(|b| {
             b["ordinal"] == i && b["argument"] == capacity && b["word_fit"].is_object()
         }));
@@ -888,6 +916,212 @@ fn the_unaligned_reader_checks_published_frames_and_both_caller_capacities() {
                 .any(|f| f["name"].as_str().unwrap().rsplit("__").next() == Some(name)),
             "{name}"
         );
+    }
+    // Re-emitting a small package removes only previously generated
+    // parts that still match their digest.
+    let modified = pkg.join("HaleEquations1.lean");
+    fs::write(&modified, "-- keep this edit").unwrap();
+    let unrelated = pkg.join("HaleEquations01.lean");
+    fs::write(&unrelated, "-- user file").unwrap();
+    let small = "fn a() {} fn b() {} group aa = { a }; group bb = { b }; claims { ok: forbid reaches(aa, bb); } fn main() {}";
+    fs::write(dir.join("small.hl"), small).unwrap();
+    let (code, out, err) = run(&["verify", "small.hl", "--lean", "pkg"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(!pkg.join("HaleEquations0.lean").exists());
+    assert_eq!(fs::read_to_string(modified).unwrap(), "-- keep this edit");
+    assert_eq!(fs::read_to_string(unrelated).unwrap(), "-- user file");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn copy_codec(dir: &Path) {
+    packed_stream(dir);
+    let base = repo().join("tests/lean/verification");
+    for module in [
+        "bounded_writer.hl",
+        "frame_readback.hl",
+        "bounded_transfer.hl",
+        "bounded_codec.hl",
+    ] {
+        fs::copy(base.join(module), dir.join(module)).unwrap();
+    }
+}
+
+// Keep the complete set of imported comparisons available to search.
+// Request only the callers under test and their independent controls.
+fn caller_claims(
+    dir: &Path,
+    text: &str,
+    count: usize,
+) -> (hale_frontend::snapshot::Snapshot, hale_model::ClaimIrTable) {
+    use hale_frontend::{
+        frontend::LoadMode,
+        snapshot::{Config, Snapshot},
+        source::Disk,
+    };
+
+    let main = dir.join("main.hl");
+    fs::write(&main, text).unwrap();
+    let Ok(snap) = Snapshot::load(
+        &main,
+        LoadMode::WholeSeed,
+        &Disk,
+        Config::check(true, false),
+    ) else {
+        panic!("codec caller should load")
+    };
+    let table = hale_types::claim_lowering::lower_claims_over(
+        &snap.bundle(),
+        snap.demand_model().unwrap(),
+        snap.demand_law_selection().unwrap(),
+    );
+    assert_eq!(table.rows.len(), count);
+    (snap, table)
+}
+
+#[test]
+fn a_bounded_delivery_preserves_both_capacities_and_the_actual_trailer() {
+    use hale_model::ClaimIr;
+    use hale_types::proof::{Evaluation, Evidence, Refusal};
+
+    let dir = scratch("m3-supplied-delivery");
+    copy_codec(&dir);
+    let base = repo().join("tests/lean/verification");
+    for module in ["supplied_runs.hl", "checksum.hl"] {
+        fs::copy(base.join(module), dir.join(module)).unwrap();
+    }
+    let src = fs::read_to_string(base.join("bounded_trailer.hl")).unwrap();
+    let verify = |text: &str, original: bool| {
+        let (snap, table) = caller_claims(&dir, text, 177);
+        let batch = Evaluation::new(true, &table, snap.demand_model().unwrap());
+        let goal = |i: usize| {
+            let ClaimIr::Proof(q) = &table.rows[i].law else {
+                panic!("expected comparison {i}")
+            };
+            q
+        };
+        let prove = |i| {
+            let proof = batch.evaluate(goal(i)).unwrap();
+            let [Evidence::Structural(p)] = proof.as_slice() else {
+                panic!("expected structural comparison {i}")
+            };
+            if i == 0 {
+                let names = p
+                    .order
+                    .iter()
+                    .map(|&i| snap.demangler().demangle(&p.program.functions[i].name))
+                    .collect::<Vec<_>>();
+                for name in ["write", "publish", "fits", "unaligned", "messageSpec"] {
+                    assert!(
+                        names.iter().any(|f| f.rsplit("::").next() == Some(name)),
+                        "missing dependency {name} in {names:?}"
+                    );
+                }
+            }
+        };
+        if original {
+            for i in [0, 1, 2, 6, 7] {
+                prove(i);
+            }
+        } else {
+            for i in [0, 3] {
+                assert!(matches!(
+                    batch.evaluate(goal(i)),
+                    Err(Refusal::Violated(_) | Refusal::Open(_))
+                ));
+            }
+        }
+        // Both the reader and writer comparisons are independent of
+        // the arguments passed at this particular delivery site.
+        prove(9);
+        prove(16);
+    };
+    verify(&src, true);
+    for call in [
+        "decode(store(xs, w, space), n + 1)",
+        "decode(store(xs, w, n), space)",
+        "decode(store(xs, w ^ 1, space), n)",
+    ] {
+        let changed = src.replace("decode(store(xs, w, space), n)", call);
+        assert_ne!(changed, src);
+        verify(&changed, false);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn external_frames_preserve_publication_and_reader_capacity_independently() {
+    use hale_model::ClaimIr;
+    use hale_types::proof::{structural::Derivation, Evaluation, Evidence, Refusal};
+    let dir = scratch("m3-external-frame");
+    copy_codec(&dir);
+    let base = repo().join("tests/lean/verification");
+    let src = fs::read_to_string(base.join("receive_external.hl")).unwrap();
+    enum Expected {
+        Proved,
+        Refuted,
+        Open,
+    }
+    let verify = |text: &str, order: [usize; 3], expected: Expected| {
+        let (snap, table) = caller_claims(&dir, text, 153);
+        let batch = Evaluation::new(true, &table, snap.demand_model().unwrap());
+        for (role, i) in order.into_iter().enumerate() {
+            let ClaimIr::Proof(q) = &table.rows[i].law else {
+                panic!("expected comparison {i}")
+            };
+            let result = batch.evaluate(q);
+            // Only the streaming caller changes. The scalar law and
+            // its output bounds must survive every mutation.
+            if role != 1 {
+                match expected {
+                    Expected::Proved => {}
+                    Expected::Refuted => {
+                        assert!(matches!(result, Err(Refusal::Violated(_))));
+                        continue;
+                    }
+                    Expected::Open => {
+                        assert!(matches!(result, Err(Refusal::Open(_))));
+                        continue;
+                    }
+                }
+            }
+            let evidence = result.unwrap();
+            let [Evidence::Structural(p)] = evidence.as_slice() else {
+                panic!("expected structural comparison {i}")
+            };
+            assert_eq!(p.capacity.as_ref().unwrap().budget, 2);
+            assert!(p.bytes.as_ref().unwrap().unconditional());
+            if role != 2 {
+                assert!(matches!(
+                    p.entries.as_slice(),
+                    [(_, _, Derivation::Dispatch { .. })]
+                ));
+            }
+            if role == 0 {
+                let names = p
+                    .order
+                    .iter()
+                    .map(|&id| snap.demangler().demangle(&p.program.functions[id].name))
+                    .collect::<Vec<_>>();
+                for name in ["staged", "fits", "publish", "unaligned", "frameSpec"] {
+                    assert!(
+                        names.iter().any(|f| f.rsplit("::").next() == Some(name)),
+                        "missing dependency {name} in {names:?}"
+                    );
+                }
+            }
+        }
+    };
+    verify(&src, [0, 1, 2], Expected::Proved);
+    verify(&reverse_laws(&src), [2, 1, 0], Expected::Proved);
+    for (call, verdict) in [
+        // A single zero byte and zero space gives Header instead of Full.
+        ("decode(staged(xs, space + 1), room)", Expected::Refuted),
+        ("decode(staged(xs, space), room + 1)", Expected::Open),
+        ("decode(staged(xs, room), space)", Expected::Open),
+    ] {
+        let changed = src.replace("decode(staged(xs, space), room)", call);
+        assert_ne!(src, changed);
+        verify(&changed, [0, 1, 2], verdict);
     }
     fs::remove_dir_all(dir).unwrap();
 }

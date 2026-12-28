@@ -46,6 +46,7 @@ pub(super) fn emit<'a>(
         .demand_target()
         .map_err(|_| "could not resolve artifact target")?;
     if let Some(package) = entry::emit(
+        snap.programs(),
         target.effective,
         path,
         model,

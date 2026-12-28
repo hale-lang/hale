@@ -6,22 +6,42 @@ use std::fmt::Write;
 
 const BLOCK: usize = 64;
 
+// Even a short slice can scan a long prefix of the full table for every
+// retained edge. Keep the worst-case membership work of a single decision
+// comparable to checking one unsplit chunk against another.
+const PAIRS: usize = CHUNK * CHUNK;
+
+pub(super) fn split(edges: usize, full: usize) -> bool {
+    edges > CHUNK || edges.saturating_mul(full) > PAIRS
+}
+
+fn membership_block(other: usize) -> usize {
+    (PAIRS / other.max(1)).clamp(1, BLOCK)
+}
+
 /// A single declaration can exhaust elaboration heartbeats even when
 /// each individual kernel decision fits. Check the exact head and tail
 /// of each split separately, leaving the final remainder untruncated.
-fn decisions(out: &mut String, part: &str, table: &str, predicate: &str, len: usize) -> String {
-    if len <= BLOCK {
+fn decisions(
+    out: &mut String,
+    part: &str,
+    table: &str,
+    predicate: &str,
+    len: usize,
+    block: usize,
+) -> String {
+    if len <= block {
         return "(by decide +kernel)".to_string();
     }
     let mut rest = table.to_string();
     let mut proof = String::new();
-    let count = len.div_ceil(BLOCK);
+    let count = len.div_ceil(block);
     for i in 0..count {
         let last = i + 1 == count;
         let rows = if last {
             rest.clone()
         } else {
-            format!("({rest}.take {BLOCK})")
+            format!("({rest}.take {block})")
         };
         let name = format!("{part}_block_{i}");
         writeln!(
@@ -32,19 +52,33 @@ fn decisions(out: &mut String, part: &str, table: &str, predicate: &str, len: us
         if last {
             proof.push_str(&name);
         } else {
-            write!(proof, "(HaleSlice.split {BLOCK} {name} ").unwrap();
-            rest = format!("({rest}.drop {BLOCK})");
+            write!(proof, "(HaleSlice.split {block} {name} ").unwrap();
+            rest = format!("({rest}.drop {block})");
         }
     }
     proof + &")".repeat(count - 1)
 }
 
-fn all(out: &mut String, table: &str, len: usize, name: &str, predicate: &str) -> String {
+fn all(
+    out: &mut String,
+    table: &str,
+    len: usize,
+    name: &str,
+    predicate: &str,
+    block: usize,
+) -> String {
     let mut proof = String::new();
     for (i, start) in (0..len).step_by(CHUNK).enumerate() {
         let part = format!("{name}_{i}");
         let rows = format!("{table}_{i}");
-        let check = decisions(out, &part, &rows, predicate, (len - start).min(CHUNK));
+        let check = decisions(
+            out,
+            &part,
+            &rows,
+            predicate,
+            (len - start).min(CHUNK),
+            block,
+        );
         writeln!(
             out,
             "private theorem {part} : {rows}.all ({predicate}) = true :=\n  {check}"
@@ -103,6 +137,7 @@ private def members : List Fn := match cert_{n} with | .closure S => S | _ => []
         edges,
         "included",
         &format!("HaleClosure.included {via} {avoid} roots members"),
+        BLOCK,
     );
     let (lemma, dest) = match &ro.d {
         Destination::Group(d) => ("group", d.to_string()),
@@ -153,6 +188,7 @@ private def members : List Fn := match cert_{n} with | .closure S => S | _ => []
         edges,
         "sub",
         "HaleSlice.subset full",
+        membership_block(full),
     );
     let kept = all(
         out,
@@ -160,6 +196,7 @@ private def members : List Fn := match cert_{n} with | .closure S => S | _ => []
         full,
         "kept",
         &format!("HaleSlice.kept model_{n} roots members"),
+        membership_block(edges),
     );
     let closed = all(
         out,
@@ -167,6 +204,7 @@ private def members : List Fn := match cert_{n} with | .closure S => S | _ => []
         full,
         "closed",
         &format!("HaleSlice.closed {via} {avoid} roots members"),
+        BLOCK,
     );
     writeln!(
         out,

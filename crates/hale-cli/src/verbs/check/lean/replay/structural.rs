@@ -25,6 +25,7 @@ mod staged;
 mod reachable;
 mod transport;
 mod supply;
+mod cursor;
 
 const ARITHMETIC: &str = "BitVec.add_assoc, BitVec.add_zero, BitVec.zero_add, BitVec.mul_assoc, BitVec.mul_one, BitVec.one_mul";
 
@@ -163,6 +164,7 @@ fn capacity(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
     writeln!(transfer, "  unfold entry{subject}").unwrap();
     // The consumer may change the terminal or discard a suffix. Reuse
     // the payload relation without asserting equality of the two results.
+    let mut prefix = String::new();
     if !p.delivery.is_empty() {
         writeln!(out, "end {ns}").unwrap();
         let cell = c.byte_output(p.program).expect("prefix proof requires a stream");
@@ -178,12 +180,50 @@ fn capacity(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
   change stream.span (f{i}{args}) ≤ stream.span x{a}
   rw [← stream.length, ← stream.length]
   exact ({name}{args}).length_le").unwrap();
-            writeln!(transfer, "  refine Nat.le_trans (shorter{j}{}) ?_", " _".repeat(step.args.len())).unwrap();
+            let holes = " _".repeat(step.args.len());
+            if p.quota_case.is_some() {
+                write!(prefix, "refine Nat.le_trans (shorter{j}{holes}) ?_\n    ").unwrap();
+            } else {
+                writeln!(transfer, "  refine Nat.le_trans (shorter{j}{holes}) ?_").unwrap();
+            }
         }
     }
     let consume = format!("exact consumes _ x{n}{inferred}");
-    let conclusion = match &p.program.functions[subject].equations {
-        Ok(Equations::Return(Value::Branch(op, test, yes, _))) => {
+    let mut matched = String::new();
+    let conclusion = match (&p.quota_case, &p.program.functions[subject].equations) {
+        (Some(case), _) => {
+            let i = case.function;
+            let decl = &p.program.functions[i];
+            let (parameters, values) = measure::binders(&decl.inputs);
+            let a = case.argument;
+            writeln!(
+                matched,
+                "private theorem matchedBound{parameters} :
+    span (f{i}{values}) ≤ x{a}.toNat := by
+  cases x0 <;> simp only [f{i}]"
+            )
+            .unwrap();
+            let Ok(Equations::Cases(rows)) = &decl.equations else {
+                unreachable!()
+            };
+            for tag in 0..rows.len() {
+                if tag == case.arm {
+                    writeln!(matched, "  · {prefix}exact consumes _ x{a}{inferred}").unwrap();
+                } else {
+                    writeln!(matched, "  · exact Nat.zero_le _").unwrap();
+                }
+            }
+            let mut actual = String::from("exact matchedBound");
+            for j in 0..decl.inputs.len() {
+                if j == a {
+                    write!(actual, " x{n}").unwrap();
+                } else {
+                    actual.push_str(" _");
+                }
+            }
+            actual
+        }
+        (_, Ok(Equations::Return(Value::Branch(op, test, yes, _)))) => {
             // The other arm is a checked terminal. Split on the actual
             // condition, with no premise from the branch in either proof.
             let stop = "exact Nat.zero_le _";
@@ -215,7 +255,7 @@ fn capacity(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
   all_goals repeat' split
   all_goals try simp only [span]
   all_goals solve_by_elim [HaleIR.boundStep, Nat.zero_le, Ne.symm]
-theorem referenceBound {binders} :
+{matched}theorem referenceBound {binders} :
     span (entry{reference} ({tuple})) ≤ x{n}.toNat := by
 {transfer}  {conclusion}
 end {ns}"
@@ -623,6 +663,13 @@ fn collect_derivation_seeds(derivation: &Derivation, seeds: &mut BTreeSet<usize>
                 seeds.insert(*actual);
             }
         }
+        Derivation::Cursor(plan) => {
+            seeds.insert(plan.reader);
+            collect_value_fns(&plan.cursor, seeds);
+            for (_, law) in &plan.observers {
+                collect_lemma_fns(law, seeds);
+            }
+        }
         Derivation::Supply(plan) => {
             seeds.extend([plan.fold, plan.extension]);
             seeds.extend(plan.summaries.iter().map(|(k, _)| *k));
@@ -661,7 +708,12 @@ fn collect_derivation_seeds(derivation: &Derivation, seeds: &mut BTreeSet<usize>
                 }
             }
         }
-        Derivation::Rewrite { steps, .. } | Derivation::Closure { steps, .. } => {
+        Derivation::Rewrite { steps, .. }
+        | Derivation::Closure { steps, .. }
+        | Derivation::Dispatch { steps, .. } => {
+            if let Derivation::Dispatch { call, .. } = derivation {
+                collect_value_fns(call, seeds);
+            }
             for step in steps {
                 seeds.extend([step.entry, step.reference]);
                 collect_value_fns(&step.context, seeds);
@@ -1002,6 +1054,7 @@ end {ns}"
         };
         match derivation {
             Derivation::Modular(m) => modular::emit(out, family, i, m),
+            Derivation::Cursor(plan) => cursor::emit(out, self, i, reference, defs, plan),
             Derivation::Supply(plan) => supply::emit(out, self, i, plan),
             Derivation::Transport(plan) => transport::emit(out, self, i, family, plan),
             Derivation::Guard(law) => {
@@ -1034,7 +1087,9 @@ end {ns}"
             Derivation::Measure(m) => {
                 measure::emit(out, self.program, i, reference, m, extra, guards)
             }
-            Derivation::Rewrite { steps, .. } | Derivation::Closure { steps, .. } => {
+            Derivation::Rewrite { steps, .. }
+            | Derivation::Closure { steps, .. }
+            | Derivation::Dispatch { steps, .. } => {
                 let mut terms = vec![];
                 for (j, step) in steps.iter().enumerate() {
                     // Fresh names for auxiliary inductions. All steps use
@@ -1101,6 +1156,26 @@ end {ns}"
                     terms.push(format!(
                         "(congrArg (fun x{arity} : {ty} => {context}) {equality})"
                     ));
+                }
+                if let Derivation::Dispatch { at, call, .. } = derivation {
+                    let Value::Apply(f, xs) = call.as_ref() else {
+                        unreachable!()
+                    };
+                    let [Value::Branch(op, test, yes, no), rest @ ..] = xs.as_slice() else {
+                        unreachable!("checked conditional argument")
+                    };
+                    let ty = sort(self.program.functions[*f].inputs[0]);
+                    let tail = rest
+                        .iter()
+                        .map(|v| format!(" {}", term(v)))
+                        .collect::<String>();
+                    let guard = comparison(*op, &term(&test[0]), &term(&test[1]));
+                    let lifted = format!(
+                        "(apply_ite (fun x{arity} : {ty} => f{f} x{arity}{tail}) {guard} {} {})",
+                        term(yes),
+                        term(no)
+                    );
+                    terms.insert(*at, lifted);
                 }
                 if matches!(derivation, Derivation::Rewrite { through_cases: true, .. }) {
                     // Leave each gap as an explicit equality. Replay must
@@ -1412,8 +1487,10 @@ pub(super) fn statement(
     out: &mut String,
     n: u32,
     p: &Proof<'_>,
-    phase_routes: &PhaseRoutes,
+    modules: &mut super::equations::Modules,
 ) -> (String, String) {
+    let phase_routes = modules.start();
+    let start = out.len();
     let ns = format!("HaleIR.Equations{n}");
     // Keep this local to the emitted equations. A single constructor
     // can expose several layers of recursive conditionals.
@@ -1621,8 +1698,11 @@ private theorem atLeastSelf (x : Int) : x ≥ x := Int.le_refl x"
         }
     }
     writeln!(out, "end {ns}\n").unwrap();
+    let equations = start..out.len();
     capacity(out, n, p, &ns);
-    execution::emit(out, p, n, &ns);
+    let start = out.len();
+    let end = execution::emit(out, p, n, &ns);
+    modules.record(equations, start..end);
     output::emit(out, n, p, &ns);
     let entries = p
         .entries
