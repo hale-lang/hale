@@ -77,3 +77,61 @@ fn qualified_ledger_binds_nested_aliases_without_local_fallback() {
     assert_eq!(m["not_emitted"][0]["verdict"], "violated");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn reader_agreement_includes_the_supplied_trailer_and_capacity() {
+    let dir = scratch("m3-supplied-trailer");
+    let base = repo().join("tests/lean/verification");
+    copy_deflate(&dir);
+    for file in [
+        "checksum.hl",
+        "distance_writer.hl",
+        "grouped_blocks.hl",
+        "dynamic_groups.hl",
+    ] {
+        fs::copy(base.join(file), dir.join(file)).unwrap();
+    }
+    let src = fs::read_to_string(base.join("supplied_trailer.hl")).unwrap();
+    let all = (0..38).collect::<Vec<_>>();
+    let m = project(&dir, &src, true, 38, &all);
+    let bounds = m["sequence_bounds"].as_array().unwrap();
+    for (i, claim) in ["words", "agreement", "decoded", "output"]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(m["theorems"][i]["name"], *claim);
+        assert!(bounds
+            .iter()
+            .any(|b| b["ordinal"] == i && b["argument"] == 2 && b["word_fit"].is_object()));
+    }
+    project(&dir, &super::reverse_laws(&src), true, 38, &all);
+
+    // Change just one implementation. The independent comparisons
+    // on the other implementation and every import must survive.
+    for (from, to, lost) in [
+        (
+            "baseline(wrap(fixedBits(xs), w), n)",
+            "baseline(wrap(fixedBits(xs), w ^ 1), n)",
+            &[0, 1][..],
+        ),
+        (
+            "inflate(wrap(dynamicBits(xs), w), n)",
+            "inflate(wrap(dynamicBits(xs), w), n + 1)",
+            &[1, 2, 3][..],
+        ),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        let keep = all
+            .iter()
+            .copied()
+            .filter(|i| !lost.contains(i))
+            .collect::<Vec<_>>();
+        let m = project(&dir, &src.replace(from, to), true, 38, &keep);
+        assert!(m["not_emitted"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["verdict"] == "uncertified"));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
