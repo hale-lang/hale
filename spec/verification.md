@@ -4203,6 +4203,15 @@ independent weighted checksum. Output length and byte fit are
 model facts. Physical buffer ownership, address bounds, allocation
 and correspondence with a linked reader need separate evidence.
 
+In `stored_faults.hl` any number of valid stored bytes can precede
+a truncated length, a bad one's complement, a reserved block type
+or a complete extra byte. Both readers are compared with a separate
+recursion over this input. It returns the exact payload prefix and
+`Full` if another byte needs a slot. Otherwise the format error
+wins even at exact capacity, independently of the supplied checksum.
+The reserved block type maps to `Header` in these readers. The
+distinct `Reserved` result is used for reserved symbols.
+
 In opt-in composition, the search can inspect the result positions
 of one layer of constructor equations. A call there can suggest an
 auxiliary induction even when the original entry is recursive and

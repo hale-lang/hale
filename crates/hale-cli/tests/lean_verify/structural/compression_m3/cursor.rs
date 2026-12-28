@@ -162,3 +162,60 @@ fn ledger_cursor_uses_the_actual_tail_and_cannot_read_its_allowance_as_data() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn malformed_endings_keep_the_correct_prefix_and_the_first_observed_failure() {
+    let dir = scratch("m3-stored-faults");
+    copy_deflate(&dir);
+    let src = fs::read_to_string(repo().join("tests/lean/verification/stored_faults.hl")).unwrap();
+    let m = project(&dir, &src, true, 11, &(0..11).collect::<Vec<_>>());
+    let bounds = m["sequence_bounds"].as_array().unwrap();
+    for i in [0, 1] {
+        assert!(bounds
+            .iter()
+            .any(|b| b["ordinal"] == i && b["argument"] == 2 && b["word_fit"].is_object()));
+    }
+    check(&dir, &reverse_laws(&src));
+    audit_clean(&dir, "pkg", "audit", 11);
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+
+    // Each repair changes one malformed terminal into a valid empty
+    // final block. Both readers still agree with each other.
+    for (from, to) in [
+        ("put(254, put(255, Octets", "put(255, put(255, Octets"),
+        (
+            "put(255, put(x, Octets { node: Item::End }))",
+            "put(255, Octets { node: Item::End })",
+        ),
+    ] {
+        assert_eq!(src.matches(from).count(), 1);
+        let m = project(
+            &dir,
+            &src.replace(from, to),
+            true,
+            11,
+            &[1, 3, 4, 5, 6, 7, 8, 9, 10],
+        );
+        let missing = m["not_emitted"].as_array().unwrap();
+        assert!(missing.iter().all(|row| row["verdict"] == "uncertified"));
+        assert_eq!(missing[0]["name"], "outcomes");
+        assert_eq!(missing[1]["name"], "sequence");
+    }
+
+    // Change the independent specification only. In particular a
+    // reserved block type and a reserved symbol are distinct statuses.
+    let (before, spec) = src.split_once("fn prefixSpec").unwrap();
+    for (from, to) in [
+        ("ResultCode::Full", "ResultCode::Short"),
+        ("ResultCode::Header", "ResultCode::Reserved"),
+    ] {
+        assert_eq!(spec.matches(from).count(), 1);
+        let altered = format!("{before}fn prefixSpec{}", spec.replace(from, to));
+        let m = project(&dir, &altered, true, 11, &[1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+        assert_eq!(m["not_emitted"][1]["name"], "bound");
+        assert_eq!(m["not_emitted"][1]["verdict"], "violated");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
