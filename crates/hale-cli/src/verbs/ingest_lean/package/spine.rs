@@ -4,6 +4,7 @@ mod comparison;
 mod frame;
 mod framed;
 mod output_buffer;
+mod parser;
 mod publication;
 pub(super) use output_buffer::check_theories as check_output_theories;
 mod retained;
@@ -35,6 +36,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         }
     }
     let mut tests = word::checks(m, ds)?;
+    tests.push_str(&parser::checks(m, ds)?);
     let partial = a["partial_groups"].as_array().into_iter().flatten();
     let members = partial
         .clone()

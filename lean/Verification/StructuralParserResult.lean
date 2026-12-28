@@ -1,0 +1,285 @@
+/- A parser invocation owns a fresh frame. The input pointers need not
+   coincide, even when their images agree. Each non-runtime call appends
+   one new result slot. The callee, its operands, and its return through
+   the checked copier are obligations of the same execution derivation. -/
+namespace HaleWasm.Heap.Spine.ParserResult
+open HaleTrace hiding W
+open HaleWord (W)
+
+structure Target where
+  entry : Entry
+  second : Option Layout
+
+structure Group where
+  root : Target
+  helpers : List Target
+
+def Group.targets (g : Group) := g.root :: g.helpers
+
+-- The first three reference slots are the first argument, the second
+-- argument and the child of the first. An absent slot cannot be read.
+structure Request (α : Type) where
+  target : Nat
+  refs : List Nat
+  words : List α
+  deriving DecidableEq, Repr
+
+inductive Result (α : Type) where
+  | pass (ref : Nat)
+  | make (tag : Nat) (fields : List (Option α)) (link : Option Nat)
+  deriving DecidableEq, Repr
+
+inductive Path where
+  | reject
+  | branch (c : Test) (yes no : Path)
+  | done (requests : List (Request Term)) (result : Result Term)
+  deriving DecidableEq, Repr
+
+def eval (ws : List W) : Path → Option (List (Request W) × Result W)
+  | .reject => none
+  | .branch c y n =>
+    if c.holds 128 (fun _ => 8) (environment ws) then eval ws y else eval ws n
+  | .done requests r =>
+    let val := Term.eval 128 (fun _ => 8) (environment ws)
+    some (requests.map fun q => ⟨q.target,q.refs,q.words.map val⟩, match r with
+      | .pass i => .pass i
+      | .make t fs child => .make t (fs.map (Option.map val)) child)
+
+private structure Reader where
+  code : Code
+  targets : List (Int × Target)
+  first : Nat × List Bool
+  second : Option (Nat × List Bool)
+  unary : Bool
+
+private structure State where
+  frame : Frame
+  requests : List (Request Term) := []
+  replies : List (Nat × Nat) := []
+  link : Option Nat := none
+  copied : Option (Nat × Result Term) := none
+
+private def State.reference (s : State) (v : Term) : Option Nat := do
+  match ← s.frame.get v with
+  | .wrapper => return 0
+  | .held => return 1
+  | .child => return 2
+  | .result =>
+    let .result i := v | none
+    s.replies.lookup i
+  | _ => none
+
+private def load (r : Reader) (s : Frame) (a : Term) (width : Nat) : Option Cell := do
+  let (p,d) ← address s a
+  match p with
+  | .held | .copied =>
+    let (tag,fs) ← r.second
+    let v ← readSlot tag fs width (match p with | .held => .wrapper | _ => .payload,d)
+    match v with
+    | .payload => return .copied
+    | .scalar (.arg 0) => return .scalar (.arg 1)
+    | .scalar (.lit n) => return .scalar (.lit n)
+    | _ => none
+  | _ =>
+    let v ← readSlot r.first.1 r.first.2 width (p,d)
+    match v with
+    | .child => return if r.unary then .held else .child
+    | _ => return v
+
+private def source (r : Reader) (s : State) (v : Term) : Option (Result Term) := do
+  if let some (site,y) := s.copied then
+    guard (v == .result site)
+    return y
+  if let some i := s.reference v then
+    guard (s.frame.writes.isEmpty && i ≥ 3)
+    return .pass i
+  let built ← inspect r.code.output s.frame (← s.frame.get v)
+  guard (s.frame.writes.length == built.fields.length+2)
+  match built.link,s.link with
+  | some .result,some _ | none,none => return .make built.tag built.fields s.link
+  | _,_ => none
+
+private def event (r : Reader) (s : State) (e : Event) : Option State := do
+  let f := s.frame
+  let site := f.sites.length
+  let add := fun (u : State) (v : Option Cell) =>
+    {u with frame := {u.frame with sites := f.sites ++ [v]}}
+  if s.copied.isSome then
+    -- After committing the image only a copy chain or scratch release is legal.
+    let .call id _ [] := e | none
+    guard (some id == r.code.copy.map Int.ofNat ||
+      match r.code.roles.lookup id with | some .release => true | _ => false)
+  match e with
+  | .load a width => return add s (some (← load r f a width))
+  | .store a width v =>
+    let t ← put f a width v
+    if let some .result := f.get v then
+      guard (width == 4 && s.link.isNone)
+      return add {s with frame := t, link := some (← s.reference v)} none
+    return add {s with frame := t} none
+  | .call id args [] =>
+    if some id == r.code.copy.map Int.ofNat then
+      let [x,a] := args | none
+      let some .arena := f.get a | none
+      let y ← source r s x
+      return add {s with copied := some (site,y)} none
+    if let some j := r.targets.findIdx? (·.1 == id) then
+      let (_,target) ← r.targets[j]?
+      let a::xs := args | none
+      let some .arena := f.get a | none
+      let n := if target.second.isSome then 2 else 1
+      guard (xs.length == n + target.entry.forwarded)
+      let refs ← (xs.take n).mapM s.reference
+      let words ← (xs.drop n).mapM (scalar f)
+      return add {s with
+        requests := s.requests ++ [⟨j,refs,words⟩],
+        replies := (site,3+s.requests.length) :: s.replies} (some .result)
+    -- An inlined observation can own a scratch handle across immutable
+    -- input loads only. It is never installed, used or passed on.
+    let role ← r.code.roles.lookup id
+    if let .release := role then
+      if let (j,false)::outer := f.scopes then
+        guard (args == [.result j] && outer.head?.any Prod.snd &&
+          (f.sites.drop (j+1)).all fun slot => match slot with
+          | some .payload | some .copied | some .child | some .held | some (.scalar _) => true
+          | _ => false)
+        return add {s with frame := {f with scopes := outer}} none
+    let (v,t) ← call r.code f id args
+    return add {s with frame := t} v
+  | _ => none
+
+private def walk (r : Reader) : Tree → State → Path
+  | .step e rest,s =>
+    match event r s e with
+    | some u => walk r rest u
+    | none => .reject
+  | .branch c y n,s =>
+    match test s.frame c with
+    | none => .reject
+    | some t =>
+      if fixed t.a && fixed t.b then
+        if t.holds 128 (fun _ => 8) (environment []) then walk r y s else walk r n s
+      else .branch t (walk r y s) (walk r n s)
+  | .ret v,s =>
+    match s.copied with
+    | some (i,y) => if !s.frame.live && v == .result i then .done s.requests y else .reject
+    | none => .reject
+  | _,_ => .reject
+
+-- A focus is either an opened constructor, or an opaque reference
+-- (usable as an operand but never a source of fields).
+inductive Focus where
+  | opaqueRef (x : Image)
+  | stop (tag : Nat)
+  | more (tag : Nat) (w : W) (tail : Image)
+
+def Focus.image : Focus → Image
+  | .opaqueRef x => x
+  | .stop k => .node k []
+  | .more k w t => .node k [.word w,.ref t]
+
+def Focus.shape : Focus → Option (Nat × Bool)
+  | .opaqueRef _ => none
+  | .stop k => some (k,false)
+  | .more k .. => some (k,true)
+
+def Focus.word : Focus → W
+  | .more _ w _ => w
+  | _ => 0
+
+def Focus.child : Focus → Option Image
+  | .more _ _ t => some t
+  | _ => none
+
+private def opened (layout : Layout) (shape : Nat × Bool) : Option (Nat × List Bool) := do
+  let fs ← layout[shape.1]?
+  guard (fs == if shape.2 then [false,true] else [])
+  return (shape.1,fs)
+
+private def resolve (b : Bytes) (g : Group) (index : Nat)
+    (left right : Option (Nat × Bool)) : Option Path := do
+  let m ← openModule b
+  let roles ← Trace.roles b
+  let targets ← g.targets.mapM fun t => do
+    let f ← privateIndex b t.entry.name
+    guard (t.entry.forwarded ≤ 30 && (roles.lookup (f : Int)).isNone)
+    let ptr := if t.second.isSome then 3 else 2
+    let _ ← entryBody m f ([96,ptr+t.entry.forwarded] ++ List.replicate ptr 127 ++
+      List.replicate t.entry.forwarded 126 ++ [1,127])
+    pure ((f : Int),t)
+  let (id,t) ← targets[index]?
+  let e := t.entry
+  let copier ← privateIndex b e.copier
+  guard ((roles.lookup (copier : Int)).isNone && ((copier : Int) :: targets.map Prod.fst).Nodup)
+  let _ ← entryBody m copier [96,2,127,127,1,127]
+  let first ← opened e.input (← left)
+  let second ← match right with
+    | some shape => some <$> opened (t.second.getD e.input) shape
+    | none => pure none
+  let create := roles.findSome? fun (i,r) => match r with
+    | .create => some i.toNat
+    | _ => none
+  let tree ← Trace.structuralBody b id.toNat [0] create
+  let r : Reader := ⟨⟨id.toNat,some copier,roles,e.output⟩,targets,first,second,t.second.isNone⟩
+  let args := [Cell.arena,.wrapper] ++ (if t.second.isSome then [.held] else []) ++
+    (List.range e.forwarded).map fun i => Cell.scalar (.arg (2+i))
+  return walk r tree {frame := {args}}
+
+def read (b : Bytes) (g : Group) (index : Nat) (left right : Option (Nat × Bool)) :=
+  (resolve b g index left right).getD .reject
+
+-- In a unary worker, only a checked load from the first argument
+-- can expose the next constructor. In a binary worker it stays opaque.
+def Inputs (t : Target) (x y : Focus) (xs : List Image) : Prop :=
+  if t.second.isSome then xs = [x.image,y.image]
+  else xs = [x.image] ∧ (x.child = none ∨ x.child = some y.image)
+
+def finish (env : List (Option Image)) : Result W → Option Image
+  | .pass k => env[k]?.join
+  | .make k fields link => do
+    let child ← match link with
+      | some i => env[i]?.join
+      | none => pure (.word 0)
+    return Row.image ⟨k,fields⟩ child
+
+mutual
+inductive Executes (b : Bytes) (g : Group) : Nat → List Image → List W → Image → Prop where
+  | run {i t xs ws out requests result value} (x y : Focus) :
+      g.targets[i]? = some t → Inputs t x y xs → ws.length = t.entry.forwarded →
+      eval (x.word :: y.word :: ws) (read b g i x.shape y.shape) = some (requests,result) →
+      Returns b g [some x.image,some y.image,x.child] requests result value →
+      Spine.Runs b t.entry .copy value out →
+      Executes b g i xs ws out
+
+inductive Returns (b : Bytes) (g : Group) :
+    List (Option Image) → List (Request W) → Result W → Image → Prop where
+  | done {env r v} : finish env r = some v → Returns b g env [] r v
+  | call {env i refs ws rest r args x v} :
+      refs.mapM (fun j => env[j]?.join) = some args →
+      Executes b g i args ws x →
+      Returns b g (env ++ [some x]) rest r v →
+      Returns b g env (⟨i,refs,ws⟩ :: rest) r v
+end
+
+def Runs (b : Bytes) (g : Group) (fuel tape result : Image) :=
+  Executes b g 0 [fuel,tape] [] result
+
+-- Use only copy proofs for the returned family and actual returned tag.
+theorem terminal {b} {e : Entry} {k : Nat}
+    (fit : e.output[k]? = some [])
+    (h : plan b e .copy k = .done k []) :
+    Spine.Runs b e .copy (.node k []) (.node k []) := by
+  refine .leaf (r := ⟨k,[]⟩) (s := ⟨k,[]⟩) fit ?_ rfl rfl (fun _ => rfl) (by intro h; cases h)
+  rw [h]
+  rfl
+
+theorem execute {b} {g : Group} {i : Nat} {t : Target} {xs} {ws : List W} {out requests result} (x y : Focus)
+    (target : g.targets[i]? = some t) (input : Inputs t x y xs)
+    (arity : ws.length = t.entry.forwarded)
+    (path : eval (x.word :: y.word :: ws) (read b g i x.shape y.shape) = some (requests,result))
+    (returns : Returns b g [some x.image,some y.image,x.child] requests result out)
+    (copy : Spine.Runs b t.entry .copy out out) :
+    Executes b g i xs ws out :=
+  .run x y target input arity path returns copy
+
+end HaleWasm.Heap.Spine.ParserResult
