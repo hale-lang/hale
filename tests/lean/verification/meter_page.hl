@@ -1,0 +1,70 @@
+// Meter records are followed by a zero tag and a full calibration page.
+// Read that page with two different initial offsets.
+type Survey { line: Entry = Entry::End; }
+type Entry = enum { End, Reading(Int, Survey) };
+type Page { data: Cell = Cell::End; }
+type Cell = enum { End, Word(Page, Int) };
+type Report { part: Item = Item::Missing; }
+type Item = enum { Missing, Scale(Int, Int), Sample(Int, Report) };
+
+fn word(t: Page, x: Int) -> Page { return Page { data: Cell::Word(t, x) }; }
+fn pair(t: Page) -> Page { return word(word(t, 5), -3); }
+fn four(t: Page) -> Page { return pair(pair(t)); }
+fn eight(t: Page) -> Page { return four(four(t)); }
+fn row(t: Page) -> Page { return eight(eight(t)); }
+fn quarter(t: Page) -> Page { return row(row(t)); }
+fn half(t: Page) -> Page { return quarter(quarter(t)); }
+fn record(xs: Survey) -> Page {
+    return match xs.line {
+        Entry::End -> word(half(half(Page { data: Cell::End })), 0),
+        Entry::Reading(x, t) -> word(word(record(t), x), 1),
+    };
+}
+fn head(xs: Page) -> Int {
+    return match xs.data {
+        Cell::End -> 0,
+        Cell::Word(t, x) -> x,
+    };
+}
+fn tail(xs: Page) -> Page {
+    return match xs.data {
+        Cell::End -> Page { data: Cell::End },
+        Cell::Word(t, x) -> t,
+    };
+}
+fn accumulate(xs: Page, n: Int) -> Int {
+    return match xs.data {
+        Cell::End -> n,
+        Cell::Word(t, x) -> accumulate(t, n + x),
+    };
+}
+fn read(fuel: Page, xs: Page) -> Report {
+    return match fuel.data {
+        Cell::End -> Report { part: Item::Scale(0, 0) },
+        Cell::Word(left, spare) -> if head(xs) == 0 {
+            Report { part: Item::Scale(accumulate(tail(xs), -4), accumulate(tail(xs), 3)) }
+        } else {
+            Report { part: Item::Sample(head(tail(xs)), read(left, tail(tail(xs)))) }
+        },
+    };
+}
+fn consume(xs: Survey) -> Report { return read(record(xs), record(xs)); }
+fn summary(xs: Survey) -> Report {
+    return match xs.line {
+        Entry::End -> Report { part: Item::Scale(124, 131) },
+        Entry::Reading(x, t) -> Report { part: Item::Sample(x, summary(t)) },
+    };
+}
+group readers = { consume };
+claims { calibration: require refines(all readers, summary); }
+fn difference(xs: Report) -> Int {
+    return match xs.part {
+        Item::Missing -> 0,
+        Item::Scale(x, y) -> y - x,
+        Item::Sample(x, t) -> difference(t),
+    };
+}
+fn main() {
+    let xs = Survey { line: Entry::Reading(8, Survey { }) };
+    std::test::assert(difference(consume(xs)) == 7, "both calibration offsets");
+}

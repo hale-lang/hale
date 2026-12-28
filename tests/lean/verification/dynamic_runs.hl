@@ -1,0 +1,49 @@
+import "./deflate" as wire {
+    Octets, Item, put, Plan, framedBlock, Output, baseline, inflate, wrap, adler,
+    status, totalBytes
+};
+import "./interleaved_runs" as fixed {
+    Blocks, Block, runs, payload, stored, afterCopy, commands, expected, scalar, fused
+};
+
+// End the last run with a dynamic block. Its literal/length alphabet
+// contains end and length three. Its one-bit distance code reads the
+// most recent byte, which is in the preceding stored block.
+fn encoded(xs: Blocks) -> Octets {
+    return match xs.tag {
+        Block::Empty -> put(1, put(0, put(0, put(255, put(255, Octets { node: Item::End }))))),
+        Block::First(x, t) -> put(0, stored(x, encoded(t))),
+        Block::Continue(x, t) -> afterCopy(0, stored(x, encoded(t))),
+        Block::Finish -> put(13, put(192, put(183, put(13, put(0, put(0, put(12,
+            put(
+                195,
+                put(176, put(255, put(191, put(38, put(25, Octets { node: Item::End }))))),
+            )))))))),
+    };
+}
+fn parsed(xs: Blocks) -> Plan { return framedBlock(encoded(xs)); }
+fn send(xs: Octets) -> Octets { return wrap(encoded(runs(xs)), adler(payload(xs), 1, 0)); }
+fn slow(xs: Octets, n: Int) -> Output { return baseline(send(xs), n); }
+fn fast(xs: Octets, n: Int) -> Output { return inflate(send(xs), n); }
+group parsers = { parsed };
+group readers = { fast, slow };
+group live = { fast };
+claims {
+    sequence: require refines(all parsers, commands);
+    outcome: require refines(all readers, expected);
+    agreement: require refines(all live, slow);
+    reference: require refines(all live, scalar);
+    streaming: require refines(all live, fused);
+}
+
+fn main() {
+    let empty = Octets { };
+    let one = put(81, empty);
+    let more = put(321, put(66, empty));
+    std::test::assert(status(slow(empty, 0)) == 0, "empty");
+    std::test::assert(status(fast(one, 4)) == 0, "exact");
+    std::test::assert(totalBytes(fast(one, 4)) == 324, "cross-block history");
+    std::test::assert(totalBytes(slow(more, 8)) == 524, "mixed");
+    std::test::assert(status(fast(more, 6)) == 5, "partial");
+    std::test::assert(totalBytes(fast(more, 6)) == 392, "last run clipped");
+}

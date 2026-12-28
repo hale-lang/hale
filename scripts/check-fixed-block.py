@@ -293,15 +293,17 @@ def check_interleaved(hale):
     # able to copy it three times, including two reads of its own output.
     inputs = [[], [-1], [256], [321, 66], [0, 143, 144, 255], list(range(12))]
     inputs.extend([b] * n for b in [0, 255] for n in range(1, 6))
-    for target, frames in writer_frames(hale, "interleaved_runs.hl", "send", inputs):
-        for frame, xs in zip(frames, inputs):
-            expected = bytes(x & 255 for x in xs for _ in range(4))
-            decoder = zlib.decompressobj()
-            if (decoder.decompress(frame) != expected or not decoder.eof
-                    or decoder.unused_data or decoder.unconsumed_tail):
-                raise ValueError(f"{target} emitted an invalid cross-block frame for {xs!r}")
-        print(target, len(inputs), "cross-block frames decoded by host zlib")
-
+    # The second writer switches to a dynamic code for the final match.
+    writers = [("interleaved_runs.hl", ()), ("dynamic_runs.hl", ("interleaved_runs.hl",))]
+    for source, imports in writers:
+        for target, frames in writer_frames(hale, source, "send", inputs, imports):
+            for frame, xs in zip(frames, inputs):
+                expected = bytes(x & 255 for x in xs for _ in range(4))
+                decoder = zlib.decompressobj()
+                if (decoder.decompress(frame) != expected or not decoder.eof
+                        or decoder.unused_data or decoder.unconsumed_tail):
+                    raise ValueError(f"{target} emitted an invalid frame from {source} for {xs!r}")
+            print(target, len(inputs), source, "cross-block frames decoded by host zlib")
 
     # A mixed payload can switch between literals and copies in either
     # order. Decode the original low bytes regardless of the grouping.

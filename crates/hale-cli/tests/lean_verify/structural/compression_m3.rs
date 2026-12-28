@@ -15,6 +15,8 @@ mod interleaved;
 mod journal;
 #[path = "compression_m3/octet_writer.rs"]
 mod octet_writer;
+#[path = "compression_m3/terminal.rs"]
+mod terminal;
 #[path = "compression_m3/traversal.rs"]
 mod traversal;
 

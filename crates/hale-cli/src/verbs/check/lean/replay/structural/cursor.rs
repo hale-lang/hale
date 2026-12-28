@@ -89,6 +89,10 @@ pub(super) fn emit(
         if case.child.is_some() {
             write!(arms, "\n{indent}have next := ih {tail} (Nat.le_of_succ_le_succ enough)\n{indent}unfold cursor at next").unwrap();
         }
+        if case.closed {
+            writeln!(arms, "\n{indent}cbv").unwrap();
+            continue;
+        }
         let finish = close.replace("\n  ", &format!("\n{indent}"));
         writeln!(arms, "\n{indent}simp (config := {{ decide := true }}) only [cursor, {local}] <;> try rfl{finish}").unwrap();
     }

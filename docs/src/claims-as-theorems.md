@@ -331,6 +331,8 @@ For the inputs `-1` and `257`, seven slots give four bytes of 255 and three of 1
 
 Run `hale run --lean-derive tests/lean/verification/grouped_blocks.hl` to start with ordinary input words. The writer switches to a copy when it groups four equal words. In this example, one input group takes three block reads. The `output` claim compares both readers with `observed` on the original input, including when space runs out during the copy.
 
+In `dynamic_runs.hl`, the final copy uses a dynamic dictionary. The `sequence` claim checks the parsed commands. The `outcome` claim compares both readers with the expected bytes and status for every capacity. Try changing the final octet from 25 to 17. That removes the distance code needed by the copy. The readers still agree with each other, but Hale can no longer prove the intended output. In `meter_page.hl` the same proof step checks two sums over a 128-word calibration page with different starting offsets.
+
 On `zlib.hl` the `envelope` and `carried` references return the original sequence itself, so `preserves_input` records the stronger field equality. These are source results. They give no physical layout or linked-entry guarantee.
 
 For `padding` in `zlib.hl`, the compiler follows the bit position from the initial call and proves the number of fill bits at every reachable position. The projection records `round_to: 8`. Packing and unpacking `n` bits returns exactly `((n + 7) / 8) * 8` bits using natural-number division. Empty input stays empty and a whole octet needs no fill. The same induction finds a group size of three for the five-bit readings in `triples.hl`. The length theorem accompanies the existing content proof, which still checks the value of every fill bit.
