@@ -163,5 +163,21 @@ example : ∀ x{extra}, {run} ∧
         Written {ns}.stream {result} m after 32 b off x{budget}.toNat) := @{root}"
     )
     .unwrap();
+    super::output_buffer::check(
+        tests,
+        ds,
+        id,
+        &ns,
+        output,
+        ready,
+        i,
+        budget,
+        transfer,
+        row,
+        &assumptions,
+        &result,
+        extra,
+        run,
+    )?;
     Ok(())
 }

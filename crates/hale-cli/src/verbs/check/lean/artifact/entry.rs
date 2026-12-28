@@ -638,6 +638,7 @@ fn ranked_source(
 }
 
 pub(super) fn emit<'a>(
+    programs: &BTreeMap<std::path::PathBuf, hale_syntax::ast::Program>,
     target: TargetSpec,
     path: &Path,
     model: &'a ApplicationModel,
@@ -693,7 +694,8 @@ pub(super) fn emit<'a>(
     }
     let limit = if !wasm {
         NATIVE_LIMIT
-    } else if program.as_ref().is_some_and(command::program::returns_data)
+    } else if recursive
+        || program.as_ref().is_some_and(command::program::returns_data)
         || table.rows.iter().any(|row| {
             matches!(&row.law, ClaimIr::Proof(q) if matches!(q.predicate, Predicate::SessionOnce(_)))
         })
@@ -1603,7 +1605,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
     };
     let components = if recursive {
         command::program::spine::emit(
-            checks, table, theorems, &bytes, &mut text, &mut entries, &mut bindings,
+            programs, model, checks, table, theorems, &bytes, &mut text, &mut entries, &mut bindings,
         )
     } else {
         Default::default()

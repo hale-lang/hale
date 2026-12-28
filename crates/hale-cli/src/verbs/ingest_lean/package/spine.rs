@@ -3,7 +3,9 @@
 mod comparison;
 mod frame;
 mod framed;
+mod output_buffer;
 mod publication;
+pub(super) use output_buffer::check_theories as check_output_theories;
 mod retained;
 mod stream;
 mod update;

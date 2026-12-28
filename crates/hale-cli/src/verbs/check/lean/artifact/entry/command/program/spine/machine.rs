@@ -37,7 +37,9 @@ pub(in super::super) const NATIVE: Ctx = Ctx {
 
 pub(super) fn library(text: &mut String) {
     if !text.contains(STATE) {
-        text.insert_str(0, "import Lean\n");
+        if !text.starts_with("import Lean\n") {
+            text.insert_str(0, "import Lean\n");
+        }
         text.push_str(STATE);
     }
 }
