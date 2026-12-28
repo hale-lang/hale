@@ -20,6 +20,7 @@ pub use reduce::supply;
 pub use reduce::spine;
 pub use reduce::modular::{Modular, ModularCase};
 pub use reduce::cursor;
+pub use reduce::concrete::command_succeeds;
 mod closure;
 use super::{Evidence, Refusal};
 use hale_model::{

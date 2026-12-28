@@ -18,6 +18,7 @@ mod split;
 mod transport;
 pub mod supply;
 pub mod cursor;
+pub(super) mod concrete;
 
 use super::failure::Failure;
 type Checked<T> = Result<T, Failure>;

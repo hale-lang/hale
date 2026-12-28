@@ -23,6 +23,7 @@ pub struct Case {
     pub steps: usize,
     pub child: Option<usize>,
     pub bits: Vec<BitLaw>,
+    pub closed: bool,
 }
 
 // A unary observer can be constant on a producer's image even if it
@@ -235,6 +236,21 @@ impl CursorProof {
         }
         let arg = Construct(k, tag, (1..=fields.len()).map(Slot).collect());
         let input = bind(&self.cursor, std::slice::from_ref(&arg), fuel).ok()?;
+        if fields.is_empty() {
+            // A terminal case has no induction hypothesis. A first
+            // step which ignores every allowance field can be checked
+            // directly, even when it builds deep intermediate data.
+            let expected = Apply(spec, vec![arg.clone()]);
+            if let Some(prefix) = concrete::terminal(ir, self, &input, &expected, fuel) {
+                return Some(Case {
+                    prefix,
+                    steps: 1,
+                    child: None,
+                    bits: vec![],
+                    closed: true,
+                });
+            }
+        }
         let input = produce(ir, input, fuel).ok()?;
         let mut prefix = vec![];
         let mut end = &input;
@@ -324,6 +340,7 @@ impl CursorProof {
                 steps,
                 child,
                 bits,
+                closed: false,
             });
         }
         None

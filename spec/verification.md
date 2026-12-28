@@ -4256,6 +4256,46 @@ The `output` law compares the scalar and streaming readers with
 `observed` on the original input for every output capacity. Each
 implementation retains the exact low-byte prefix and terminal tag.
 
+A terminal constructor with no fields has no recursive hypothesis.
+For such a case the compiler can evaluate the cursor on that
+constructor, count its links and require at least one. It evaluates
+the reader's first nonempty arm with the cursor bound to its second
+argument. The first argument and every field of its matched cell
+remain unbound. Reading any of them prevents this reduction. The
+ordinary symbolic proof can still split additional allowance cells.
+The generated proof checks the actual length against the original
+budget, excludes the empty allowance and uses Lean's `cbv` on the
+source equations under the arbitrary fields.
+
+Discovery uses the same projected equations and evaluator as the
+preflight for a closed command. The evaluator processes expressions
+on an explicit stack and identifies constructor values by their
+family, tag and complete ordered fields. A terminal reduction can
+reuse a completed call of the same function on the same arguments
+within that case. Each visited expression and measured cursor link
+spends the existing normalization budget. This reduction accepts
+at most 512 nested constructors and 1,024 active calls. Deeper
+values can exhaust Lean's recursion limit even when discovery can
+evaluate them on its explicit stack. Command preflight charges
+every call, even on repeated arguments, and retains its separate
+2,048-call and 256-level limits. Neither form of evaluation supplies
+an assumption to Lean.
+
+In `dynamic_runs.hl`, the last block has 104 bits and consumes one
+unit of the allowance. Its dynamic dictionary describes a match of
+length three and distance one. The preceding stored block supplies
+the first byte. The next two copies read bytes of the same match.
+Both decoders must return the entire visible prefix and terminal
+status for every capacity. This example fixes the last dictionary
+and quantifies over the run values and number of runs.
+`dynamic_stream.hl` feeds those same frames to the unaligned
+decoder and the bounded single-pass reader. Their comparisons
+with `expected` keep the original capacity, even when it cuts a
+copy in the middle. A separate
+regression checks a dictionary missing its end code after an arbitrary
+stored prefix. The caller keeps an earlier capacity failure or
+reports the header error after delivering that prefix.
+
 In opt-in composition, the search can inspect the result positions
 of one layer of constructor equations. A call there can suggest an
 auxiliary induction even when the original entry is recursive and

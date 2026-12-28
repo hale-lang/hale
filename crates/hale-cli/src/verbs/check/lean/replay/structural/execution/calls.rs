@@ -2,17 +2,9 @@
 //! equations, with a proof that the source execution makes each one.
 //! Linked evidence compares a program's own calls with this list.
 use super::{super::super::super::structural_command, super::sort, super::term, Evaluation};
-use hale_model::proof::{
-    structural::{Command, Equations, Op, Program, Sort, Value},
-    Compare, ProjectionIssue,
-};
-use hale_types::proof::structural::Proof;
-use std::{fmt::Write, rc::Rc};
-
-/// Calls a certified command may make. Each is compared with the calls
-/// of the linked program, in the kernel.
-const CALLS: usize = 2048;
-const DEPTH: usize = 256;
+use hale_model::proof::structural::{Equations, Op, Sort, Value};
+use hale_types::proof::structural::{command_succeeds, Proof};
+use std::fmt::Write;
 
 pub(in crate::verbs::check::lean) struct Calls {
     /// The namespace of the claim's equations.
@@ -138,7 +130,7 @@ pub(in crate::verbs::check::lean) fn calls(
     ordinal: u32,
 ) -> Option<Result<Calls, String>> {
     let c = structural_command(p)?;
-    if let Err(reason) = succeeds(p.program, c) {
+    if let Err(reason) = command_succeeds(p.program, c) {
         return Some(Err(reason));
     }
     let owner = p.program.functions.len();
@@ -175,102 +167,4 @@ theorem command_calls : Command.Traced source command sourcePrinted commandCalls
         reference: p.observation(c).map(|o| (term(&o.printed), o.checks.len())),
         checks: c.equalities.len(),
     }))
-}
-
-#[derive(Clone, PartialEq)]
-enum Datum {
-    Word(i64),
-    Node(usize, Rc<[Datum]>),
-}
-
-/// Whether the source passes its checks and prints. This decides only
-/// what to emit. The package proves the same outcome in the kernel.
-fn succeeds(program: &Program, c: &Command) -> Result<(), String> {
-    let mut left = CALLS;
-    for (a, b) in &c.equalities {
-        if run(program, a, &[], &mut left, 0)? != run(program, b, &[], &mut left, 0)? {
-            return Err("a source assertion fails, so the command prints no result".into());
-        }
-    }
-    run(program, &c.printed, &[], &mut left, 0).map(drop)
-}
-
-fn run(
-    program: &Program,
-    v: &Value,
-    slots: &[Datum],
-    left: &mut usize,
-    depth: usize,
-) -> Result<Datum, String> {
-    let mut go = |x: &Value| run(program, x, slots, left, depth);
-    let word = |x: Datum| match x {
-        Datum::Word(n) => Ok(n),
-        Datum::Node(..) => Err("the command computes with a constructor".to_owned()),
-    };
-    Ok(match v {
-        Value::Slot(i) => slots
-            .get(*i)
-            .cloned()
-            .ok_or("the command has an open input")?,
-        Value::Lit(n) => Datum::Word(*n),
-        Value::Binary(op, a, b) => {
-            let (a, b) = (word(go(a)?)?, word(go(b)?)?);
-            Datum::Word(match op {
-                Op::Add => a.wrapping_add(b),
-                Op::Sub => a.wrapping_sub(b),
-                Op::Mul => a.wrapping_mul(b),
-                Op::Rem if b == 0 => return Err("the command divides by zero".into()),
-                Op::Rem => a.wrapping_rem(b),
-                Op::BitAnd => a & b,
-                Op::BitOr => a | b,
-                Op::BitXor => a ^ b,
-                Op::Shl => a.wrapping_shl(b as u32),
-                Op::Shr => ((a as u64).wrapping_shr(b as u32)) as i64,
-            })
-        }
-        Value::Branch(op, test, yes, no) => {
-            let (a, b) = (word(go(&test[0])?)?, word(go(&test[1])?)?);
-            let taken = match op {
-                Compare::Eq => a == b,
-                Compare::Ne => a != b,
-                Compare::Lt => a < b,
-                Compare::Le => a <= b,
-                Compare::Gt => a > b,
-                Compare::Ge => a >= b,
-            };
-            go(if taken { yes } else { no })?
-        }
-        Value::Construct(_, k, xs) => Datum::Node(*k, xs.iter().map(go).collect::<Result<_, _>>()?),
-        Value::Apply(i, xs) => {
-            let mut inner = xs.iter().map(go).collect::<Result<Vec<_>, _>>()?;
-            if *left == 0 || depth == DEPTH {
-                return Err(format!(
-                    "the command makes more than {CALLS} calls, or nests them past {DEPTH}"
-                ));
-            }
-            *left -= 1;
-            let body =
-                match program.functions[*i]
-                    .equations
-                    .as_ref()
-                    .map_err(|issue| match issue {
-                        ProjectionIssue::Unsupported(what) => {
-                            format!("a called function has no equations: {what} is unsupported")
-                        }
-                        ProjectionIssue::Limit(what, limit, ..) => {
-                            format!("a called function has no equations: {what} passes {limit}")
-                        }
-                    })? {
-                    Equations::Return(v) => v,
-                    Equations::Cases(rows) => {
-                        let Datum::Node(k, fields) = inner[0].clone() else {
-                            return Err("the command matches on a word".into());
-                        };
-                        inner.extend(fields.iter().cloned());
-                        &rows[k]
-                    }
-                };
-            run(program, body, &inner, left, depth + 1)?
-        }
-    })
 }

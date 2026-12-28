@@ -7,6 +7,28 @@ fn names(start: usize, n: usize) -> String {
     (start..start + n).map(|i| format!(" x{i}")).collect()
 }
 
+// Only producer conditionals can require a propositional reduction of
+// the cursor length. Follow helper calls too, visiting each body once.
+fn conditional(replay: &Replay<'_>, v: &Value, seen: &mut BTreeSet<usize>) -> bool {
+    match v {
+        Value::Branch(..) => true,
+        Value::Apply(i, args) => {
+            args.iter().any(|x| conditional(replay, x, seen))
+                || (seen.insert(*i)
+                    && match &replay.program.functions[*i].equations {
+                        Ok(Equations::Return(x)) => conditional(replay, x, seen),
+                        Ok(Equations::Cases(rows)) => {
+                            rows.iter().any(|x| conditional(replay, x, seen))
+                        }
+                        Err(_) => false,
+                    })
+        }
+        Value::Construct(_, _, xs) => xs.iter().any(|x| conditional(replay, x, seen)),
+        Value::Binary(_, a, b) => conditional(replay, a, seen) || conditional(replay, b, seen),
+        Value::Lit(_) | Value::Slot(_) => false,
+    }
+}
+
 pub(super) fn emit(
     out: &mut String,
     replay: &Replay<'_>,
@@ -33,6 +55,20 @@ pub(super) fn emit(
         );
         write!(rules, ", induction_invariant{j}").unwrap();
     }
+    // An if with identical arms need not reduce definitionally on a
+    // symbolic field. Simplify the actual producer in the premise and
+    // still require the resulting rank inequality to match exactly.
+    let budget = if conditional(replay, &plan.cursor, &mut BTreeSet::new()) {
+        format!(
+            "by
+      first
+      | exact budget
+      | simp (config := {{ decide := true }}) only [cursor, {rules}] at budget
+        exact budget"
+        )
+    } else {
+        "budget".to_owned()
+    };
     let mut arms = String::new();
     for (tag, case) in plan.cases.iter().enumerate() {
         let n = replay.program.families[k].variants[tag].1.len();
@@ -56,7 +92,7 @@ pub(super) fn emit(
         write!(
             arms,
             "  | c{tag}{vars}{hyp} =>
-    have consumed : {rest} + {count} ≤ rank fuel := budget
+    have consumed : {rest} + {count} ≤ rank fuel := {budget}
     have enough : {needed} ≤ rank fuel :=
       Nat.le_trans (Nat.add_le_add_left (show {steps} ≤ {count} by decide) _) consumed"
         )
@@ -88,6 +124,10 @@ pub(super) fn emit(
         }
         if case.child.is_some() {
             write!(arms, "\n{indent}have next := ih {tail} (Nat.le_of_succ_le_succ enough)\n{indent}unfold cursor at next").unwrap();
+        }
+        if case.closed {
+            writeln!(arms, "\n{indent}cbv").unwrap();
+            continue;
         }
         let finish = close.replace("\n  ", &format!("\n{indent}"));
         writeln!(arms, "\n{indent}simp (config := {{ decide := true }}) only [cursor, {local}] <;> try rfl{finish}").unwrap();
