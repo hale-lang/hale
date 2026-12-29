@@ -4,6 +4,7 @@
 //! This adds evidence to a strict use, never an artifact binding.
 mod continuation;
 mod dispatch;
+pub(super) mod execute;
 mod invocation;
 mod preparation;
 mod selector;

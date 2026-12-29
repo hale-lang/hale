@@ -402,6 +402,13 @@ fn header_namespace(m: &serde_json::Value, frame: usize) -> String {
         f["continuation"]["requires"],
         serde_json::json!(["parser_correspondence"])
     );
+    let exec = &f["continuation"]["execution"];
+    assert_eq!(exec["domain"], "empty_first_or_short_second");
+    assert_eq!(exec["worker"], a["parser_results"][0]["parser_execution"]);
+    assert_eq!(
+        exec["theorem"],
+        format!("{}_executed", f["theorem"].as_str().unwrap())
+    );
     assert!(f["guarded_return"]["theorem"]
         .as_str()
         .unwrap()
@@ -514,6 +521,18 @@ fn audit_header(dir: &Path, mut m: serde_json::Value) {
     super::super::parser::check(dir, &m, false);
     audit_results(dir, "app.wasm", &m, "audited", None);
 
+    let mut overclaimed = m.clone();
+    let claim = &mut overclaimed["artifact"]["byte_transfers"][1]["source_calls"][0]["prepared"]
+        ["frames"][0];
+    claim["continuation"]["execution"]["domain"] = serde_json::json!("all");
+    claim["open"] = serde_json::json!(["input_mapping", "output_stores"]);
+    audit_results(
+        dir,
+        "app.wasm",
+        &overclaimed,
+        "no_domain",
+        Some("invalid linked frame"),
+    );
     let mut missing = m.clone();
     missing["artifact"]["byte_transfers"][1]["source_calls"][0]["prepared"]["frames"][0]
         ["guarded_return"]

@@ -10,7 +10,7 @@ mod frame;
 pub(super) mod framed;
 mod lookup;
 pub(super) mod machine;
-mod output_buffer;
+pub(super) mod output_buffer;
 mod parser;
 mod publication;
 mod retained;
@@ -898,6 +898,7 @@ theorem {root} (x : D{k}){bind} :
         if let [Evidence::Structural(p)] = evidence.as_slice() {
             frame::emit(text, bytes, n, p, bindings, &mut helpers.byte_transfers);
             parser::emit(text, bytes, n, p.program, &mut helpers);
+            frame::execute::emit(text, n, p.program, &mut helpers);
         }
     }
     helpers
