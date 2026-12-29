@@ -311,6 +311,11 @@ pub(super) fn prove(
     let unit = reader["unit"]["parser_execution"].as_str()?;
     let final_worker = reader["unit"]["final"]["parser_execution"].as_str()?;
     let pred = format!("{ns}Accepts t {count} {seed} x1");
+    write!(
+        cases,
+        "    | last {args} selected ok => exact {final_worker} _ {args} selected ok"
+    )
+    .unwrap();
     writeln!(
         text,
         "
@@ -329,7 +334,7 @@ theorem _root_.{name} (fuel xs : D{k}) (ok : Blocks xs) :
   | c{m} x0 fuel ih =>
     cases ok with
     | base xs h => exact {root} _ _ (h _)
-{cases}    | last {args} selected ok => exact {final_worker} _ {args} selected ok
+{cases}
     | step {args} more ok rest =>
       have path := {path}
       rw [ite_eq_right more] at path
