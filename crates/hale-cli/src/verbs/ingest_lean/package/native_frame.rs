@@ -99,7 +99,9 @@ fn params(inputs: &Value) -> Result<(String, String), String> {
 
 /// That `f` is `body` in the claim's equations, applied to every one of
 /// its parameters: the application is ascribed the function's result
-/// type, which is no function type, so a shorter list does not elaborate.
+/// type, which is no function type, so a shorter list does not elaborate,
+/// and the imported theorem's statement is compared without unfolding.
+#[allow(clippy::too_many_arguments)]
 fn source(
     out: &mut String,
     n: u64,
@@ -108,6 +110,7 @@ fn source(
     result: &Value,
     body: &str,
     theorem: &str,
+    role: &str,
 ) -> Result<(), String> {
     let (binders, args) = params(inputs)?;
     let forall = if binders.is_empty() {
@@ -115,10 +118,15 @@ fn source(
     } else {
         format!(" ∀{binders},")
     };
+    let res = sort(result)?;
     writeln!(
         out,
-        "open HaleIR.Equations{n} in\nexample :{forall} (f{f}{args} : {}) = {body} := {theorem}",
-        sort(result)?
+        "open HaleIR.Equations{n} in
+example :{forall} (f{f}{args} : {res}) = f{f}{args} := by intros; rfl
+open HaleIR.Equations{n} in
+private def _expected_{theorem} : Prop :={forall} f{f}{args} = {body}
+run_cmd Lean.Elab.Command.liftTermElabM do
+  sameCallerTheorem ``{theorem} ``_expected_{theorem} \"{role}\""
     )
     .unwrap();
     Ok(())
@@ -325,10 +333,13 @@ fn worker(
     let (val, _) = render(body)?;
     writeln!(
         out,
-        "example : (HaleNative.Frame.evaluate frame_{n}_linked ({routine}.read 0 {routine}.start)
-    == some {val}) = true ∧
-    frame_{n}_linked.routines.lookup ((({entry}.worker : Nat)) : Int) = some ⟨{wf}, {arity}⟩ ∧
-    (frame_{n}_linked.routines.filter (·.2.fn == {wf})).length = 1 := {theorem}"
+        "private def _expected_{theorem} : Prop :=
+  (HaleNative.Frame.evaluate frame_{n}_linked ({routine}.read 0 {routine}.start)
+      == some {val}) = true ∧
+  frame_{n}_linked.routines.lookup ((({entry}.worker : Nat)) : Int) = some ⟨{wf}, {arity}⟩ ∧
+  (frame_{n}_linked.routines.filter (·.2.fn == {wf})).length = 1
+run_cmd Lean.Elab.Command.liftTermElabM do
+  sameCallerTheorem ``{theorem} ``_expected_{theorem} \"native caller worker\""
     )
     .unwrap();
     Ok(())
@@ -551,12 +562,15 @@ fn piped(
     let (val, _) = render(&term)?;
     writeln!(
         out,
-        "example : (HaleNative.Frame.evaluate frame_{n}_linked ({routine}.read 0 {routine}.start)
-        == some {val}) = true ∧
-    frame_{n}_linked.routines.lookup ((({entry}.worker : Nat)) : Int) = some ⟨{wf}, {ra}⟩ ∧
-    (frame_{n}_linked.routines.filter (·.2.fn == {wf})).length = 1 ∧
-    frame_{n}_linked.routines.lookup ((({frame_entry}.worker : Nat)) : Int) = some ⟨{ff}, {fa}⟩ ∧
-    (frame_{n}_linked.routines.filter (·.2.fn == {ff})).length = 1 := {theorem}"
+        "private def _expected_{theorem} : Prop :=
+  (HaleNative.Frame.evaluate frame_{n}_linked ({routine}.read 0 {routine}.start)
+      == some {val}) = true ∧
+  frame_{n}_linked.routines.lookup ((({entry}.worker : Nat)) : Int) = some ⟨{wf}, {ra}⟩ ∧
+  (frame_{n}_linked.routines.filter (·.2.fn == {wf})).length = 1 ∧
+  frame_{n}_linked.routines.lookup ((({frame_entry}.worker : Nat)) : Int) = some ⟨{ff}, {fa}⟩ ∧
+  (frame_{n}_linked.routines.filter (·.2.fn == {ff})).length = 1
+run_cmd Lean.Elab.Command.liftTermElabM do
+  sameCallerTheorem ``{theorem} ``_expected_{theorem} \"native caller worker\""
     )
     .unwrap();
     Ok(())
@@ -707,7 +721,13 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             worker(&mut out, m, ds, row, &def_bodies, n, i, &routine)?;
         }
         let (val, typed) = render(field(row, "body")?)?;
-        writeln!(out, "example : frame_{n}_body_{i} = {val} := rfl").unwrap();
+        writeln!(
+            out,
+            "private def _expected_frame_{n}_body_{i} : HaleNative.Frame.Val := {val}
+run_cmd Lean.Elab.Command.liftTermElabM do
+  sameCallerDefinition ``frame_{n}_body_{i} ``_expected_frame_{n}_body_{i} \"native caller body\""
+        )
+        .unwrap();
         source(
             &mut out,
             n,
@@ -716,12 +736,17 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             field(row, "result")?,
             &typed,
             &source_name,
+            "native caller source",
         )?;
         writeln!(
             out,
-            "example : frame_{n}_routine_{address} = HaleProgram.{reader} frame_{n}_quiet {code} := rfl
-example : HaleNative.Frame.agrees frame_{n}_linked frame_{n}_defs
-    ({routine}.read 0 {routine}.start) frame_{n}_body_{i} = true := {theorem}"
+            "private def _expected_{routine}_{i} : HaleProgram.Routine := HaleProgram.{reader} frame_{n}_quiet {code}
+private def _expected_{theorem} : Prop :=
+  HaleNative.Frame.agrees frame_{n}_linked frame_{n}_defs
+    ({routine}.read 0 {routine}.start) frame_{n}_body_{i} = true
+run_cmd Lean.Elab.Command.liftTermElabM do
+  sameCallerDefinition ``{routine} ``_expected_{routine}_{i} \"native caller routine\"
+  sameCallerTheorem ``{theorem} ``_expected_{theorem} \"native caller agreement\""
         )
         .unwrap();
         // The claim's definitions and linked names, once per claim and
@@ -755,6 +780,7 @@ example : HaleNative.Frame.agrees frame_{n}_linked frame_{n}_defs
                 field(d, "result")?,
                 &typed,
                 &name,
+                "native caller definition",
             )?;
         }
         for r in names["routines"].as_array().ok_or("missing caller names")? {
@@ -763,9 +789,13 @@ example : HaleNative.Frame.agrees frame_{n}_linked frame_{n}_defs
         let (l, quiet) = linked(names, arm)?;
         writeln!(
             out,
-            "example : frame_{n}_defs = {} := rfl
-example : frame_{n}_linked = {l} := rfl
-example : frame_{n}_quiet = {quiet} := rfl",
+            "private def _expected_frame_{n}_defs : List (Nat × HaleNative.Frame.Val) := {}
+private def _expected_frame_{n}_linked : HaleNative.Frame.Linked := {l}
+private def _expected_frame_{n}_quiet : List Int := {quiet}
+run_cmd Lean.Elab.Command.liftTermElabM do
+  sameCallerDefinition ``frame_{n}_defs ``_expected_frame_{n}_defs \"native caller definitions\"
+  sameCallerDefinition ``frame_{n}_linked ``_expected_frame_{n}_linked \"native caller linked table\"
+  sameCallerDefinition ``frame_{n}_quiet ``_expected_frame_{n}_quiet \"native caller quiet targets\"",
             lean_list(&pairs)
         )
         .unwrap();

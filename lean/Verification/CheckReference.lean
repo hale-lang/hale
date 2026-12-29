@@ -30,3 +30,28 @@ private def checkReference (claim : Name) (reference : Nat)
         actual.appFn!.appArg! == run &&
         Kernel.isDefEqGuarded env {} actual expected do
       throwError "linked reference mismatch for {root}, expected {entry} against {claim}"
+
+/- Compare imported caller definitions and theorem statements as
+   unreduced kernel expressions before any unfolding: distinct terms
+   can evaluate to the same Boolean (`true = true`), and a mismatch
+   must never fall back to reducing a machine-code reader in `whnf`. -/
+private def stripCallerMData : Expr → Expr
+  | .mdata _ e => stripCallerMData e
+  | .app f a => .app (stripCallerMData f) (stripCallerMData a)
+  | .lam n t b bi => .lam n (stripCallerMData t) (stripCallerMData b) bi
+  | .forallE n t b bi => .forallE n (stripCallerMData t) (stripCallerMData b) bi
+  | .letE n t v b nd => .letE n (stripCallerMData t) (stripCallerMData v) (stripCallerMData b) nd
+  | .proj t i s => .proj t i (stripCallerMData s)
+  | e => e
+
+private def sameCallerDefinition (actual expected : Name) (role : String) : MetaM Unit := do
+  let .defnInfo a ← getConstInfo actual | throwError "expected a definition for {actual}"
+  let .defnInfo b ← getConstInfo expected | throwError "expected a definition for {expected}"
+  unless stripCallerMData a.value == stripCallerMData b.value do
+    throwError "exact definition mismatch for {actual} ({role})"
+
+private def sameCallerTheorem (actual expected : Name) (role : String) : MetaM Unit := do
+  let .thmInfo a ← getConstInfo actual | throwError "expected a theorem for {actual}"
+  let .defnInfo b ← getConstInfo expected | throwError "expected a definition for {expected}"
+  unless stripCallerMData a.type == stripCallerMData b.value do
+    throwError "exact statement mismatch for {actual} ({role})"
