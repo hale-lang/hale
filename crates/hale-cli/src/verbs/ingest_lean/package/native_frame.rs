@@ -259,17 +259,22 @@ fn open_set(
 /// for this member and worker, the call passes exactly the binding's
 /// words (rebuilt as its audit does), and the decided theorem says so of
 /// the linked caller and the binding's own entry address.
+#[allow(clippy::too_many_arguments)]
 fn worker(
     out: &mut String,
     m: &Value,
     ds: &BTreeMap<String, Decl>,
     row: &Value,
+    defs: &BTreeMap<u64, Value>,
     n: u64,
     i: u64,
     routine: &str,
 ) -> Result<(), String> {
     let w = &row["worker"];
     let theorem = format!("frame_{n}_{i}_worker");
+    if w.get("frame").is_some() {
+        return piped(out, m, ds, row, defs, n, i, routine);
+    }
     let wf = nat(w, "function")?;
     let b = m["artifact"]["bindings"]
         .as_array()
@@ -285,33 +290,8 @@ fn worker(
     let f = nat(b, "function")?;
     let ns = format!("NativeMap{n}_{f}");
     let entry = format!("{ns}.entry");
-    // The words: x1..x{forwarded} with the initial literals at the offset.
-    let forwarded = b
-        .get("forwarded_words")
-        .map_or(Ok(0), |x| x.as_u64().ok_or("invalid forwarded words"))?;
-    let control = b.get("initial_offset").map_or(Ok(forwarded), |x| {
-        x.as_u64().ok_or("invalid initial offset")
-    })?;
-    let mut words: Vec<Value> = (1..=forwarded)
-        .map(|j| serde_json::json!({"param": j}))
-        .collect();
-    let initial = b["initial_words"]
-        .as_array()
-        .ok_or("missing initial words")?;
-    if control as usize > words.len() {
-        return Err(format!("invalid initial offset for {theorem}"));
-    }
-    let lits: Vec<Value> = initial
-        .iter()
-        .map(|x| {
-            x.as_i64()
-                .map(|v| serde_json::json!({"word": v as u64}))
-                .ok_or("invalid initial word")
-        })
-        .collect::<Result<_, _>>()?;
-    words.splice(control as usize..control as usize, lits);
     let mut expected = vec![serde_json::json!({"param": 0})];
-    expected.extend(words);
+    expected.extend(words(b, &theorem)?);
     let body = field(row, "body")?;
     if w["theorem"] != theorem
         || w["entry"] != entry
@@ -354,11 +334,261 @@ fn worker(
     Ok(())
 }
 
+/// A binding's words, as its own audit rebuilds them: x1..x{forwarded}
+/// with the initial literals at `initial_offset` (at the end when absent).
+fn words(b: &Value, theorem: &str) -> Result<Vec<Value>, String> {
+    let forwarded = b
+        .get("forwarded_words")
+        .map_or(Ok(0), |x| x.as_u64().ok_or("invalid forwarded words"))?;
+    let control = b.get("initial_offset").map_or(Ok(forwarded), |x| {
+        x.as_u64().ok_or("invalid initial offset")
+    })?;
+    let mut words: Vec<Value> = (1..=forwarded)
+        .map(|j| serde_json::json!({"param": j}))
+        .collect();
+    if control as usize > words.len() {
+        return Err(format!("invalid initial offset for {theorem}"));
+    }
+    words.splice(
+        control as usize..control as usize,
+        literals(&b["initial_words"])?,
+    );
+    Ok(words)
+}
+
+fn literals(v: &Value) -> Result<Vec<Value>, String> {
+    v.as_array()
+        .ok_or("missing initial words")?
+        .iter()
+        .map(|x| {
+            x.as_i64()
+                .map(|v| serde_json::json!({"word": v as u64}))
+                .ok_or_else(|| "invalid initial word".to_owned())
+        })
+        .collect()
+}
+
+/// `HaleNative.Frame.Val.subst` over a row's terms.
+fn subst(v: &Value, args: &[Value]) -> Result<Value, String> {
+    if let Some(i) = v.get("param").and_then(Value::as_u64) {
+        return Ok(args.get(i as usize).cloned().unwrap_or_else(|| v.clone()));
+    }
+    if let Some([f, xs]) = v.get("app").and_then(Value::as_array).map(Vec::as_slice) {
+        let xs = xs.as_array().ok_or("invalid caller term")?;
+        let ys = xs
+            .iter()
+            .map(|x| subst(x, args))
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok(serde_json::json!({"app": [f, ys]}));
+    }
+    if let Some([k, t, xs]) = v.get("ctor").and_then(Value::as_array).map(Vec::as_slice) {
+        let xs = xs.as_array().ok_or("invalid caller term")?;
+        let ys = xs
+            .iter()
+            .map(|x| subst(x, args))
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok(serde_json::json!({"ctor": [k, t, ys]}));
+    }
+    if v.get("word").is_some() {
+        return Ok(v.clone());
+    }
+    Err("invalid caller term".into())
+}
+
+/// `HaleNative.Frame.Val.unfold`, with the same fuel, over the row's own
+/// (checked) body and definitions.
+fn unfold(v: &Value, defs: &BTreeMap<u64, Value>, fuel: usize) -> Result<Value, String> {
+    if fuel == 0 {
+        return Ok(v.clone());
+    }
+    if let Some([f, xs]) = v.get("app").and_then(Value::as_array).map(Vec::as_slice) {
+        let ys = xs
+            .as_array()
+            .ok_or("invalid caller term")?
+            .iter()
+            .map(|x| unfold(x, defs, fuel - 1))
+            .collect::<Result<Vec<_>, _>>()?;
+        let g = f.as_u64().ok_or("invalid caller term")?;
+        return match defs.get(&g) {
+            Some(body) => unfold(&subst(body, &ys)?, defs, fuel - 1),
+            None => Ok(serde_json::json!({"app": [f, ys]})),
+        };
+    }
+    if let Some([k, t, xs]) = v.get("ctor").and_then(Value::as_array).map(Vec::as_slice) {
+        let ys = xs
+            .as_array()
+            .ok_or("invalid caller term")?
+            .iter()
+            .map(|x| unfold(x, defs, fuel - 1))
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok(serde_json::json!({"ctor": [k, t, ys]}));
+    }
+    Ok(v.clone())
+}
+
+/// The one frame call under a reader's input: constructors over words
+/// around exactly one application, of the member's own input and words.
+fn frame_call<'a>(v: &'a Value, found: &mut Option<&'a Value>) -> bool {
+    if v.get("word").is_some() {
+        return true;
+    }
+    if let Some([_, _, xs]) = v.get("ctor").and_then(Value::as_array).map(Vec::as_slice) {
+        return xs
+            .as_array()
+            .is_some_and(|xs| xs.iter().all(|x| frame_call(x, found)));
+    }
+    if v.get("app").is_some() && found.is_none() {
+        *found = Some(v);
+        return true;
+    }
+    false
+}
+
+/// A Lean constant a manifest names: dotted identifiers only.
+fn constant(v: &Value) -> Option<&str> {
+    let s = v.as_str()?;
+    s.split('.')
+        .all(|part| {
+            part.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+        .then_some(s)
+}
+
+/// A caller that enters a reader worker on what it builds over one call
+/// of a frame worker, both proved by a native `composed-recursive-image`
+/// binding: the binding is in the package for this member, reader and
+/// frame; once the row's checked definitions unfold, its checked body is
+/// the reader applied to constructors over the frame call, each with
+/// exactly the binding's words; and the decided theorem says so of the
+/// linked caller and the binding's own two entry addresses.
+#[allow(clippy::too_many_arguments)]
+fn piped(
+    out: &mut String,
+    m: &Value,
+    ds: &BTreeMap<String, Decl>,
+    row: &Value,
+    defs: &BTreeMap<u64, Value>,
+    n: u64,
+    i: u64,
+    routine: &str,
+) -> Result<(), String> {
+    let w = &row["worker"];
+    let theorem = format!("frame_{n}_{i}_worker");
+    let mismatch = || format!("native caller worker mismatch for {theorem}");
+    let (wf, ff) = (nat(w, "function")?, nat(field(w, "frame")?, "function")?);
+    let b = m["artifact"]["bindings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|b| {
+            b["observation"] == "composed-recursive-image"
+                && b["ordinal"] == n
+                && b["structural_member"] == i
+                && b["structural_worker"] == wf
+                && b["prior"]["frame"]["worker"] == ff
+        })
+        .ok_or_else(|| format!("native caller {theorem} enters no bound worker"))?;
+    let f = nat(b, "function")?;
+    let ns = format!("NativeMap{n}_{f}");
+    let entry = format!("{ns}.entry");
+    let frame_entry = constant(&b["prior"]["frame"]["entry"])
+        .ok_or_else(|| format!("invalid native frame entry for {theorem}"))?;
+    // What the checked body is once its checked definitions unfold, and
+    // what the binding says it must be: its reader with its words, on
+    // constructors over its frame worker with the frame's words.
+    let term = unfold(field(row, "body")?, defs, 64)?;
+    let Some([reader, args]) = term.get("app").and_then(Value::as_array).map(Vec::as_slice) else {
+        return Err(mismatch());
+    };
+    let args = args.as_array().ok_or("invalid caller term")?;
+    let mut call = None;
+    if *reader != wf || args.is_empty() || !frame_call(&args[0], &mut call) {
+        return Err(mismatch());
+    }
+    let mut frame = vec![serde_json::json!({"param": 0})];
+    frame.extend(literals(&b["prior"]["frame"]["initial_words"])?);
+    if call != Some(&serde_json::json!({"app": [ff, frame]}))
+        || args[1..] != words(b, &theorem)?[..]
+        || w["theorem"] != theorem
+        || w["entry"] != entry
+        || w["map"] != format!("{ns}.c_{n}_f{f}_map")
+        || w["frame"]["entry"] != frame_entry
+        || w["term"] != term
+    {
+        return Err(mismatch());
+    }
+    let d = ds
+        .get(&theorem)
+        .filter(|d| d.module == "Artifact" && d.body_present == Some(true) && d.theorem())
+        .ok_or_else(|| format!("missing caller declaration `{theorem}`"))?;
+    let defs_name = format!("frame_{n}_defs");
+    if ![
+        "HaleNative.Frame.evaluate",
+        "HaleNative.Frame.Val.unfold",
+        &format!("frame_{n}_linked"),
+        &defs_name,
+        routine,
+        entry.as_str(),
+        frame_entry,
+    ]
+    .iter()
+    .all(|x| d.type_uses.contains(*x))
+    {
+        return Err(mismatch());
+    }
+    let arity = |g: u64| {
+        row["linked"]["routines"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|r| r["function"] == g)
+            .and_then(|r| r["arity"].as_u64())
+            .ok_or_else(|| format!("native caller {theorem} does not link its workers"))
+    };
+    let (ra, fa) = (arity(wf)?, arity(ff)?);
+    let (val, _) = render(&term)?;
+    writeln!(
+        out,
+        "example : ((HaleNative.Frame.evaluate frame_{n}_linked ({routine}.read 0 {routine}.start)).map
+        (HaleNative.Frame.Val.unfold {defs_name} 64) == some {val}) = true ∧
+    frame_{n}_linked.routines.lookup ((({entry}.worker : Nat)) : Int) = some ⟨{wf}, {ra}⟩ ∧
+    (frame_{n}_linked.routines.filter (·.2.fn == {wf})).length = 1 ∧
+    frame_{n}_linked.routines.lookup ((({frame_entry}.worker : Nat)) : Int) = some ⟨{ff}, {fa}⟩ ∧
+    (frame_{n}_linked.routines.filter (·.2.fn == {ff})).length = 1 := {theorem}"
+    )
+    .unwrap();
+    Ok(())
+}
+
 pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, String> {
     let rows = m["artifact"]["callers"]
         .as_array()
         .cloned()
         .unwrap_or_default();
+    // A native composed binding links its claim only with its member's
+    // caller row and that row's composed worker theorem: the loop below
+    // holds the row to the binding, and `input` its window to the file.
+    // A Wasm32 composed binding reads its member in its own proof.
+    let native = !m["artifact"]["target"]
+        .as_str()
+        .is_some_and(|t| t.starts_with("wasm32"));
+    for b in m["artifact"]["bindings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|b| native && b["observation"] == "composed-recursive-image")
+    {
+        let (n, i) = (nat(b, "ordinal")?, nat(b, "structural_member")?);
+        if !rows
+            .iter()
+            .any(|r| r["ordinal"] == n && r["function"] == i && r["worker"].get("frame").is_some())
+        {
+            return Err(format!(
+                "native composed binding for claim {n} has no caller worker"
+            ));
+        }
+    }
     if rows.is_empty() {
         return Ok(String::new());
     }
@@ -473,7 +703,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             }
         }
         if !row["worker"].is_null() {
-            worker(&mut out, m, ds, row, n, i, &routine)?;
+            worker(&mut out, m, ds, row, &def_bodies, n, i, &routine)?;
         }
         let (val, typed) = render(field(row, "body")?)?;
         writeln!(out, "example : frame_{n}_body_{i} = {val} := rfl").unwrap();

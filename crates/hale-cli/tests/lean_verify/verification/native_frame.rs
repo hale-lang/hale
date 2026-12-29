@@ -332,7 +332,17 @@ fn tampered(dir: &Path) {
     ];
     for (name, pointer, value, with_file, refusal) in cases {
         let mut bad = m.clone();
-        *bad.pointer_mut(pointer).unwrap() = value;
+        *bad.pointer_mut(pointer).unwrap() = value.clone();
+        // Where `corrupt` reads what it builds over `blocks`, its composed
+        // term holds the same header word: change it there too, so that
+        // only Lean can tell.
+        let term = "/artifact/callers/0/worker/term/app/1/0/ctor/2/0/word";
+        if name == "wrong_body" {
+            if let Some(word) = bad.pointer_mut(term) {
+                assert_eq!(*word, serde_json::json!(120));
+                *word = value;
+            }
+        }
         fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
         let (code, out, err) = audit(dir, name, with_file);
         let text = format!("{out}{err}");
@@ -392,7 +402,316 @@ fn a_linked_framing_caller_is_its_source_body_on_every_input() {
     );
     tampered(&dir);
     enters(&dir, "streaming", "stream");
+    // `corrupt` and `direct` read what they build over one call of
+    // `blocks`; they differ only in the flip that call passes.
+    if ARM {
+        pipes(&dir, "corrupt", 1);
+        pipes(&dir, "direct", 0);
+    } else {
+        // On x86-64 the composed binding is not written yet: neither
+        // caller has a worker, and neither claim has a composed binding.
+        let m = manifest(&dir);
+        let bindings = m["artifact"]["bindings"].as_array().unwrap();
+        assert!(
+            bindings
+                .iter()
+                .all(|b| b["observation"] != "composed-recursive-image"),
+            "{m}"
+        );
+        for r in m["artifact"]["callers"].as_array().unwrap() {
+            if r["name"] == "corrupt" || r["name"] == "direct" {
+                assert!(r["worker"].is_null(), "{r}");
+            }
+        }
+    }
     fs::remove_dir_all(dir).unwrap();
+}
+
+/// `caller` enters `scan` on what it builds over one call of `blocks`,
+/// both bound by a `composed-recursive-image` binding of its claim, with
+/// `blocks` passed `[1, 0, flip]` and `scan` `[0, 0, 0, 1, 0]`. Both
+/// addresses and both word lists are held: a row naming another entry,
+/// another frame entry or another frame worker is refused, and so is a
+/// body that differs only in the flip, wherever its definitions put it.
+fn pipes(dir: &Path, caller: &str, flip: u64) {
+    let m = manifest(dir);
+    let callers = m["artifact"]["callers"].as_array().unwrap();
+    let k = callers.iter().position(|r| r["name"] == caller).unwrap();
+    let row = &callers[k];
+    let w = &row["worker"];
+    assert!(w.is_object(), "{caller}'s row has no worker: {row}");
+    assert_eq!(
+        w["theorem"],
+        format!("frame_{}_{}_worker", row["ordinal"], row["function"]),
+        "{row}"
+    );
+    let binding = m["artifact"]["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| {
+            b["observation"] == "composed-recursive-image"
+                && b["ordinal"] == row["ordinal"]
+                && b["structural_member"] == row["function"]
+        })
+        .unwrap_or_else(|| panic!("no composed binding for {caller}'s claim: {m}"));
+    let frame = &binding["prior"]["frame"];
+    assert_eq!(binding["initial_words"], serde_json::json!([0, 0, 0, 1, 0]));
+    assert_eq!(frame["initial_words"], serde_json::json!([1, 0, flip]));
+    assert_eq!(frame["symbol"], "blocks", "{binding}");
+    assert_eq!(w["frame"]["entry"], frame["entry"], "{row}");
+    let symbol = |f: &serde_json::Value| {
+        row["linked"]["routines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["function"] == *f)
+            .map(|r| r["symbol"].clone())
+    };
+    assert_eq!(
+        symbol(&w["function"]),
+        Some(serde_json::json!("scan")),
+        "{row}"
+    );
+    assert_eq!(
+        symbol(&w["frame"]["function"]),
+        Some(serde_json::json!("blocks")),
+        "{row}"
+    );
+    // The composed term: `scan` with its words, over the `blocks` call.
+    let term = &w["term"]["app"];
+    assert_eq!(term[0], w["function"], "{row}");
+    let words: Vec<_> = [0, 0, 0, 1, 0]
+        .iter()
+        .map(|x| serde_json::json!({"word": x}))
+        .collect();
+    assert_eq!(term[1].as_array().unwrap()[1..], words[..], "{row}");
+    let call = serde_json::json!({"app": [w["frame"]["function"], [
+        {"param": 0}, {"word": 1}, {"word": 0}, {"word": flip}]]});
+    assert!(
+        serde_json::to_string(&term[1][0])
+            .unwrap()
+            .contains(&serde_json::to_string(&call).unwrap()),
+        "{row}"
+    );
+    let path = dir.join("pkg/MANIFEST.json");
+    let original = fs::read(&path).unwrap();
+    let mismatch = "native caller worker mismatch";
+    // The same row with a reader word changed, and with the one flip
+    // changed: in the body for `corrupt`, in a definition for `direct`.
+    let mut term = w["term"].clone();
+    term["app"][1][5] = serde_json::json!({"word": 7});
+    let mut flipped = row.clone();
+    let blocks = w["frame"]["function"].clone();
+    // Every copy changes, so the row stays consistent; a member that is
+    // one term is among its own definitions, a copy its term never reaches.
+    // Exactly one reached copy holds the flip.
+    let mut hits = reflip(&mut flipped["body"], &blocks, flip);
+    for d in flipped["defs"].as_array_mut().unwrap() {
+        let own = d["function"] == row["function"];
+        let found = reflip(&mut d["body"], &blocks, flip);
+        if !own {
+            hits += found;
+        }
+    }
+    assert_eq!(hits, 1, "{row}");
+    let cases: [(&str, &[&str], serde_json::Value, &str); 6] = [
+        (
+            "other_entry",
+            &["worker", "entry"],
+            serde_json::json!("NativeMap9_9.entry"),
+            mismatch,
+        ),
+        (
+            "other_map",
+            &["worker", "map"],
+            serde_json::json!("NativeMap9_9.c_9_f9_map"),
+            mismatch,
+        ),
+        (
+            "frame_at_reader",
+            &["worker", "frame", "entry"],
+            w["entry"].clone(),
+            mismatch,
+        ),
+        ("other_term", &["worker", "term"], term, mismatch),
+        (
+            "other_frame",
+            &["worker", "frame", "function"],
+            w["function"].clone(),
+            "enters no bound worker",
+        ),
+        ("other_flip", &[], flipped, mismatch),
+    ];
+    for (name, key, value, expected) in cases {
+        let mut bad = m.clone();
+        let mut at = &mut bad["artifact"]["callers"][k];
+        for part in key {
+            at = &mut at[*part];
+        }
+        *at = value;
+        fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
+        let (code, out, err) = audit(dir, &format!("{caller}_{name}"), false);
+        let text = format!("{out}{err}");
+        assert_ne!(code, 0, "{caller} {name}: {text}");
+        assert!(text.contains(expected), "{caller} {name}: {text}");
+    }
+    // The binding links its claim only through this row's composed worker
+    // theorem: without the row, or with the row but no worker, the package
+    // is refused, not a linked claim.
+    let refusal = format!(
+        "native composed binding for claim {} has no caller worker",
+        row["ordinal"]
+    );
+    let mut dropped = m.clone();
+    dropped["artifact"]["callers"]
+        .as_array_mut()
+        .unwrap()
+        .remove(k);
+    let mut unworked = m.clone();
+    unworked["artifact"]["callers"][k]["worker"] = serde_json::Value::Null;
+    for (name, bad) in [("no_caller", dropped), ("no_worker", unworked)] {
+        fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
+        let (code, out, err) = audit(dir, &format!("{caller}_{name}"), false);
+        let text = format!("{out}{err}");
+        assert_ne!(code, 0, "{caller} {name}: {text}");
+        assert!(text.contains(&refusal), "{caller} {name}: {text}");
+    }
+    fs::write(&path, original).unwrap();
+}
+
+/// `corrupt`'s own code is what tells its claim from `direct`'s: the
+/// header it builds and the flip it passes `blocks`. A linked `corrupt`
+/// with either instruction changed is refused, though both workers and
+/// their windows are the same.
+#[test]
+fn a_composed_caller_with_a_changed_header_or_writer_word_is_refused() {
+    if lake().is_none() || !ARM {
+        return;
+    }
+    let dir = fixture("stored.hl", "native-frame-composed-mutations");
+    let (code, out, err) = run(&["build", "main.hl", "--lean-derive", "-o", "app"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    // The package's rows, without checking it: where `corrupt` is.
+    let (code, out, err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--lean-derive",
+            "--lean",
+            "pkg",
+            "--lean-artifact",
+            "app",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let changes: [(&str, &[(&[u8], &[u8])]); 2] = [
+        // MOV W8,#120 as #121: the zlib header's first byte.
+        (
+            "app_header",
+            &[(&[0x08, 0x0f, 0x80, 0x52], &[0x28, 0x0f, 0x80, 0x52])],
+        ),
+        // MOV W4,#1 as #0: the flip `corrupt` passes `blocks`.
+        (
+            "app_writer_word",
+            &[(&[0x24, 0x00, 0x80, 0x52], &[0x04, 0x00, 0x80, 0x52])],
+        ),
+    ];
+    for (name, change) in changes {
+        refused(&dir, &mutated(&dir, "corrupt", change, name), "corrupt");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A member whose header the caller reading cannot follow leaves its
+/// claim model-only: `corrupt` with its first header byte written as
+/// `low(376)`, which the compiler folds to the same 120. Its claim has
+/// no binding, and `direct`'s claim stays composed through its own row.
+#[test]
+fn a_composed_member_without_a_caller_worker_stays_model_only() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = fixture("stored.hl", "native-frame-composed-unread");
+    let path = dir.join("main.hl");
+    let original = fs::read_to_string(&path).unwrap();
+    let header = "return read(put(120, put(1, blocks(xs, 1, 0, 1))));";
+    assert_eq!(original.matches(header).count(), 1);
+    fs::write(
+        &path,
+        original.replace(
+            header,
+            "return read(put(low(376), put(1, blocks(xs, 1, 0, 1))));",
+        ),
+    )
+    .unwrap();
+    let mut build = vec!["build", "main.hl", "--lean-derive", "-o", "app"];
+    build.extend(tuning(true));
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--lean-derive",
+            "--lean",
+            "pkg",
+            "--lean-artifact",
+            "app",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    let bound = |n: u64| {
+        a["bindings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["ordinal"] == n)
+            .cloned()
+    };
+    assert!(bound(0).is_none(), "{m}");
+    assert!(
+        a["coverage"]["model_only_ordinals"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!(0)),
+        "{m}"
+    );
+    let callers = a["callers"].as_array().unwrap();
+    assert!(callers.iter().all(|r| r["name"] != "corrupt"), "{m}");
+    if ARM {
+        let direct = bound(1).unwrap_or_else(|| panic!("{m}"));
+        assert_eq!(direct["observation"], "composed-recursive-image", "{m}");
+        let row = callers.iter().find(|r| r["name"] == "direct").unwrap();
+        assert!(row["worker"]["frame"].is_object(), "{row}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// Change the last word of every call of `blocks` with four arguments
+/// from `flip` to the other value; the number of calls changed.
+fn reflip(v: &mut serde_json::Value, blocks: &serde_json::Value, flip: u64) -> usize {
+    let mut hits = 0;
+    if let Some(app) = v.get_mut("app").and_then(|a| a.as_array_mut()) {
+        if app[0] == *blocks && app[1].as_array().is_some_and(|xs| xs.len() == 4) {
+            if app[1][3] == serde_json::json!({"word": flip}) {
+                app[1][3] = serde_json::json!({"word": 1 - flip});
+                hits += 1;
+            }
+        }
+        for x in app[1].as_array_mut().unwrap() {
+            hits += reflip(x, blocks, flip);
+        }
+    } else if let Some(ctor) = v.get_mut("ctor").and_then(|a| a.as_array_mut()) {
+        for x in ctor[2].as_array_mut().unwrap() {
+            hits += reflip(x, blocks, flip);
+        }
+    }
+    hits
 }
 
 /// On both supported targets `worker` is a bound worker: an

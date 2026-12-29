@@ -10,11 +10,15 @@ mod x86;
 use super::*;
 use hale_model::proof::structural::{Equations, Op, Program, Value};
 use hale_types::proof::structural::spine::{self, Machine, Row, Step};
-use super::spine::machine;
+use super::spine::{framed, machine};
 use hale_types::target::TargetArch;
 
 const NATIVE: &str =
     include_str!("../../../../../../../../../../lean/Verification/NativeSpine.lean");
+/// The writer a reader is composed with: a recursive worker with words
+/// that prepends to its suffix, as on Wasm32.
+const BUILDER: &str =
+    include_str!("../../../../../../../../../../lean/Verification/NativeBuilder.lean");
 /// The high multiply the native reader names, and the remainders LLVM
 /// compiles through it, each proved equal to the source's operation.
 const ARITH: &str =
@@ -31,6 +35,95 @@ const NEUTRAL: &str = "-- Move a low mask from the right of an equality";
 enum Plan {
     Map(Vec<Row>),
     Machine(Machine),
+    /// A writer feeding a reader: the member builds a header over a framed
+    /// writer's result and reads it with a worker that carries words.
+    Composed(spine::Composition),
+}
+
+/// The arguments of every call of `f` in `v`.
+fn sites<'a>(v: &'a Value, f: usize, out: &mut Vec<&'a [Value]>) {
+    match v {
+        Value::Apply(g, args) => {
+            if *g == f {
+                out.push(args);
+            }
+            args.iter().for_each(|a| sites(a, f, out));
+        }
+        Value::Construct(_, _, args) => args.iter().for_each(|a| sites(a, f, out)),
+        Value::Binary(_, a, b) => {
+            sites(a, f, out);
+            sites(b, f, out);
+        }
+        Value::Branch(_, test, a, b) => {
+            test.iter().for_each(|t| sites(t, f, out));
+            sites(a, f, out);
+            sites(b, f, out);
+        }
+        Value::Slot(_) | Value::Lit(_) => {}
+    }
+}
+
+/// Whether the compiler may have folded one of a writer's words away: a
+/// word every recursive call passes on unchanged (`fixed`) that every
+/// call of the writer outside it passes as the same literal. The linked
+/// writer then takes one word fewer than its source. A call from a `main`
+/// that is no source command is not seen here, so a word the calls seen
+/// all pass alike is refused even if `main` passes another.
+fn folded(p: &Program, w: &spine::Framed) -> bool {
+    let mut found = Vec::new();
+    for g in (0..p.functions.len()).filter(|&g| g != w.worker) {
+        let bodies: Vec<&Value> = match &p.functions[g].equations {
+            Ok(Equations::Return(v)) => vec![v],
+            Ok(Equations::Cases(arms)) => arms.iter().collect(),
+            Err(_) => Vec::new(),
+        };
+        bodies.into_iter().for_each(|v| sites(v, w.worker, &mut found));
+    }
+    if let Some(c) = &p.command {
+        for (a, b) in &c.equalities {
+            sites(a, w.worker, &mut found);
+            sites(b, w.worker, &mut found);
+        }
+        sites(&c.printed, w.worker, &mut found);
+    }
+    w.fixed.iter().enumerate().any(|(j, &fixed)| {
+        fixed && found.iter().all(|args| args.get(j + 1) == Some(&Value::Lit(w.initial[j])))
+    })
+}
+
+/// Whether a composition is one the native reading covers: a framed writer
+/// whose steps only push and copy, from the member's input, read by a
+/// worker with words over the writer's family, with the same guards as a
+/// worker with words on each. ARM64 only, until the writer is read on
+/// x86-64.
+fn framed(p: &Program, c: &spine::Composition, arm: bool, k: usize) -> bool {
+    let (spine::Producer::Framed(w), spine::Reader::Initialized(m)) = (&c.first, &c.second) else {
+        return false;
+    };
+    let pieces = w
+        .prefix
+        .iter()
+        .chain(w.arms.iter().flat_map(|a| a.pieces.iter()))
+        .chain(w.arms.iter().flat_map(|a| a.terminal.iter().flat_map(|t| t.pieces.iter())))
+        .collect::<Vec<_>>();
+    let mut seen = BTreeSet::new();
+    arm && p.functions[w.worker].inputs.first() == Some(&Sort::Data(k))
+        && p.functions[m.worker].inputs.first() == Some(&Sort::Data(c.middle))
+        && w.initial.len() <= 6
+        && w.fixed.len() == w.initial.len()
+        && !folded(p, w)
+        && m.forwarded == 0
+        && m.initial.len() <= words(arm)
+        && m.shifts.is_empty()
+        && m.inserts.is_empty()
+        && carried(m)
+        && remainders(p, m)
+        && pieces.iter().all(|x| match x {
+            spine::Piece::Push(_, v) => remainders_by(p, v, MODULI, &mut seen),
+            spine::Piece::Copy => true,
+            spine::Piece::Invoke(..) => false,
+        })
+        && w.arms.iter().all(|a| a.arguments.iter().all(|v| remainders_by(p, v, MODULI, &mut seen)))
 }
 
 /// Whether `v` reads the word in `slot`.
@@ -370,6 +463,11 @@ pub(in super::super::super) fn emit(
         TargetArch::X86_64 => false,
         _ => return Ok(()),
     };
+    // The members whose own code the caller rows read: a header over one
+    // call of the writer, read by the reader, each with these words. A
+    // composition links only for those; the root does not read the
+    // member's code.
+    let pipings = super::native_frame::pipings(checks, table, theorems, target, bytes)?;
     for t in theorems {
         let n = t.ordinal;
         let Some(ClaimIr::Proof(q)) = table.rows.iter().find(|r| r.ordinal == n).map(|r| &r.law)
@@ -412,6 +510,26 @@ pub(in super::super::super) fn emit(
                             && remainders(program, m)
                     }) {
                         plans.push((position, id, i, Plan::Machine(m)));
+                    } else if let Some(c) = spine::composition(program, *i, |name| {
+                        function(target, bytes, name, false).is_ok()
+                    })
+                    // The root is written for a member over its input alone,
+                    // whose reader forwards nothing of its own.
+                    .filter(|c| arity == 1 && framed(program, c, arm, k))
+                    .filter(|c| {
+                        let (spine::Producer::Framed(w), spine::Reader::Initialized(m)) = (&c.first, &c.second) else {
+                            return false;
+                        };
+                        pipings.get(&(n, *i))
+                            == Some(&super::native_frame::Piping {
+                                reader: m.worker,
+                                reader_words: m.initial.clone(),
+                                frame: w.worker,
+                                frame_words: w.initial.clone(),
+                            })
+                    })
+                    {
+                        plans.push((position, id, i, Plan::Composed(c)));
                     }
                 }
             }
@@ -441,6 +559,19 @@ pub(in super::super::super) fn emit(
                 let body = match plan {
                     Plan::Map(_) => **i,
                     Plan::Machine(m) => m.worker,
+                    Plan::Composed(c) => {
+                        let (spine::Producer::Framed(w), spine::Reader::Initialized(m)) = (&c.first, &c.second) else {
+                            unreachable!("checked composition")
+                        };
+                        // The member itself, whose code enters both stages, the
+                        // writer, its terminal and the writer's copier, before
+                        // anything is written. A member the file lacks binds
+                        // nothing.
+                        for name in [&program.functions[**i].name, &program.functions[w.worker].name, &program.functions[w.terminal].name, &self::copier(program, c.middle)] {
+                            function(target, bytes, name, false)?;
+                        }
+                        m.worker
+                    }
                 };
                 function(target, bytes, &program.functions[body].name, false)
             })
@@ -456,6 +587,7 @@ pub(in super::super::super) fn emit(
                 text.push_str(x86::ARITH);
                 text.push_str(x86::SPINE);
                 text.push_str(NATIVE);
+                text.push_str(BUILDER);
             }
             let f = id.index();
             let ns = format!("NativeMap{n}_{f}");
@@ -478,6 +610,10 @@ pub(in super::super::super) fn emit(
             let (body, arity, forwarded) = match &plan {
                 Plan::Map(_) => (*i, 1, 0),
                 Plan::Machine(m) => (m.worker, 1 + m.initial.len() + m.forwarded, m.control),
+                Plan::Composed(c) => {
+                    let spine::Reader::Initialized(m) = &c.second else { unreachable!("checked composition") };
+                    (m.worker, 1 + m.initial.len() + m.forwarded, m.control)
+                }
             };
             let name = &program.functions[body].name;
             let mut entry = json!({"function":f,"symbol":name,"abi":"hale-arena","arity":arity,
@@ -498,6 +634,105 @@ pub(in super::super::super) fn emit(
                     binding["initial_offset"] = json!(m.control);
                 }
                 entry["forwarded"] = json!(m.control);
+            }
+            if let Plan::Composed(c) = &plan {
+                let (spine::Producer::Framed(w), spine::Reader::Initialized(m)) = (&c.first, &c.second) else {
+                    unreachable!("checked composition")
+                };
+                let middle = c.middle;
+                let names = [&program.functions[w.worker].name, &program.functions[w.terminal].name];
+                let (writer_at, _, writer_code, writer_row) = function(target, bytes, names[0], false)?;
+                let (terminal_at, _, terminal_code, terminal_row) = function(target, bytes, names[1], false)?;
+                let middle_copier = self::copier(program, middle);
+                let (mcopy_at, _, mcopy_code, mcopy_row) = function(target, bytes, &middle_copier, false)?;
+                binding["observation"] = json!("composed-recursive-image");
+                binding["structural_worker"] = json!(m.worker);
+                binding["initial_words"] = json!(m.initial);
+                if m.forwarded > 0 {
+                    binding["forwarded_words"] = json!(m.forwarded);
+                }
+                if m.control != m.forwarded {
+                    binding["initial_offset"] = json!(m.control);
+                }
+                let mut prior = json!({"copier":middle_copier,"frame":{
+                    "worker":w.worker,"symbol":names[0],"terminal":w.terminal,"terminal_symbol":names[1],
+                    "initial_words":w.initial,"reader_symbol":program.functions[m.worker].name,
+                    "entry":format!("{ns}.frame")}});
+                // The producer's caller is named only where the file has it.
+                if function(target, bytes, &program.functions[c.inner].name, false).is_ok() {
+                    prior["structural_worker"] = json!(c.inner);
+                    prior["symbol"] = json!(program.functions[c.inner].name);
+                }
+                binding["prior"] = prior;
+                entry["forwarded"] = json!(m.control);
+                entry["prior"] = json!({"worker":writer_row,"terminal":terminal_row,"copier":mcopy_row,
+                    "forwarded":w.initial.len()});
+                state(text);
+                let before = format!("{label}_prior");
+                writeln!(text, "\nnamespace {ns}\nopen HaleIR.Equations{n}\nopen HaleNative.Spine\nnamespace Prior").unwrap();
+                let mut prior_images = String::new();
+                for (role, family) in [("Input", k), ("Output", middle)] {
+                    writeln!(prior_images, "namespace {role}").unwrap();
+                    family_image(&mut prior_images, program, family);
+                    writeln!(prior_images, "end {role}").unwrap();
+                }
+                text.push_str(&prior_images);
+                let prior_evidence = crate::verbs::lean_evidence::label("native_spine_frame", &json!([binding["prior"], entry["prior"]]));
+                writeln!(
+                    text,
+                    "@[irreducible] def workerCode : List Nat := {writer_code}\n@[irreducible] def copierCode : List Nat := {mcopy_code}\n@[irreducible] def terminalCode : List Nat := {terminal_code}\ndef {prior_evidence} : HaleNative.Spine.Entry :=\n  {{ arm := {arm}, worker := {writer_at},  code := workerCode,\n    copier := {mcopy_at}, copyCode := copierCode,\n    roles := {roles},\n    input := {}, output := {}, forwarded := {} }}\ndef entry := {prior_evidence}",
+                    layout(program, k),
+                    layout(program, middle),
+                    w.initial.len()
+                )
+                .unwrap();
+                copy(&before, text, program, middle);
+                let terminal_def = format!("def terminal : HaleNative.Spine.Helper := ⟨{terminal_at}, terminalCode⟩");
+                // The writer's rewrites order a sign flip's operands, so its
+                // remainders need `adler` in that order too.
+                let rules = format!("{}, HaleNative.Arith.adlerXor", machine::native(arm).rules());
+                let framing = framed::Framing { at: "entry", terminal: Some(&terminal_def), rules: &rules, steps: 16_000_000, per: 1 };
+                framed::emit(framing, &before, text, program, k, c.inner, w);
+                writeln!(text, "end Prior\nabbrev frame := Prior.entry").unwrap();
+                // The reader reads the writer's own image, as on Wasm32: one
+                // definition, so that the two are equal by `rfl`.
+                let mut reader_images = String::from("namespace Input\nabbrev image := Prior.Output.image\nend Input\n");
+                writeln!(reader_images, "namespace Output").unwrap();
+                family_image(&mut reader_images, program, j);
+                writeln!(reader_images, "end Output").unwrap();
+                text.push_str(&reader_images);
+                let evidence = crate::verbs::lean_evidence::label("native_spine", &json!([binding, entry]));
+                writeln!(
+                    text,
+                    "@[irreducible] def workerCode : List Nat := {code}\n@[irreducible] def copierCode : List Nat := {copy_code}\ndef {evidence} : HaleNative.Spine.Entry :=\n  {{ arm := {arm}, worker := {at}, code := workerCode,\n    copier := {copy_at}, copyCode := copierCode,\n    roles := {roles},\n    input := {}, output := {}, forwarded := {forwarded} }}\ndef entry := {evidence}",
+                    layout(program, middle),
+                    layout(program, j)
+                )
+                .unwrap();
+                copy(&label, text, program, j);
+                let mut stages = machine::Stages::default();
+                machine::worker(machine::native(arm), (&mut stages, &label, &ns), &label, &label, text, program, middle, c.outer, m);
+                let member = ".2".repeat(position);
+                let start: Vec<String> = w.initial.iter().map(|v| format!("({}#64)", *v as u64)).collect();
+                writeln!(
+                    text,
+                    "end {ns}\nopen HaleIR.Equations{n} {ns} in
+theorem {root} (x : D{k}) :
+    HaleNative.Spine.Folds {ns}.Prior.entry {ns}.Prior.terminal {} ({ns}.Prior.Input.image x) ({ns}.Prior.Output.image (f{} x {})) ∧
+    HaleNative.Spine.Processes {ns}.entry {} ({ns}.Input.image ({ns}.Prior.assembled x)) ({ns}.Output.image (f{reference} x)) := by
+  refine ⟨{before}_start x, ?_⟩
+  have same : f{i} x = f{reference} x := c_{n}.2.2{member}.1 {input} trivial
+  rw [← same]
+  exact {label}_map ({ns}.Prior.assembled x)",
+                    lean_list(&start),
+                    w.worker,
+                    start.join(" "),
+                    machine::words(m)
+                )
+                .unwrap();
+                entries.push(entry);
+                bindings.push(binding);
+                continue;
             }
             // Carry the claim's proved unsigned sequence bound onto the same
             // linked image, as on Wasm32: the output's nonterminal count is at
@@ -558,6 +793,7 @@ pub(in super::super::super) fn emit(
                     machine::worker(machine::native(arm), (&mut stages, &label, &ns), &label, &label, text, program, k, *i, m);
                     format!("HaleNative.Spine.Processes {ns}.entry {}", machine::words(m))
                 }
+                Plan::Composed(_) => unreachable!("written above"),
             };
             writeln!(
                 text,

@@ -125,27 +125,39 @@ fn sites<'a>(v: &'a Value, f: usize, out: &mut Vec<&'a [Value]>) {
 /// Whether the compiler may have specialized `f` for a constant: a
 /// parameter that every known source call passes the same literal. Such
 /// a linked function computes the source function for that constant
-/// only. A call from a `main` that is no source command is not known
-/// here; a function specialized for one fails its check in Lean instead.
+/// only. A call of `f` from its own body that passes the parameter on
+/// unchanged says nothing of its value, so it is not counted: a
+/// recursive function whose every other call passes one literal may be
+/// specialized for it. A call from a `main` that is no source command is
+/// not known here; a function specialized for one fails its check in
+/// Lean instead.
 fn specialized(p: &Program, f: usize) -> bool {
-    let mut found = Vec::new();
+    // Each call's arguments, and whether the call is in `f`'s own body.
+    let mut found: Vec<(&[Value], bool)> = Vec::new();
     for g in 0..p.functions.len() {
+        let mut here = Vec::new();
         bodies(p, g)
             .into_iter()
-            .for_each(|v| sites(v, f, &mut found));
+            .for_each(|v| sites(v, f, &mut here));
+        found.extend(here.into_iter().map(|args| (args, g == f)));
     }
     if let Some(c) = &p.command {
+        let mut here = Vec::new();
         for (a, b) in &c.equalities {
-            sites(a, f, &mut found);
-            sites(b, f, &mut found);
+            sites(a, f, &mut here);
+            sites(b, f, &mut here);
         }
-        sites(&c.printed, f, &mut found);
+        sites(&c.printed, f, &mut here);
+        found.extend(here.into_iter().map(|args| (args, false)));
     }
     (0..p.functions[f].inputs.len()).any(|j| {
-        let mut literals = found.iter().map(|args| match args.get(j) {
-            Some(Value::Lit(n)) => Some(*n),
-            _ => None,
-        });
+        let mut literals = found
+            .iter()
+            .filter(|(args, own)| !(*own && args.get(j) == Some(&Value::Slot(j))))
+            .map(|(args, _)| match args.get(j) {
+                Some(Value::Lit(n)) => Some(*n),
+                _ => None,
+            });
         match literals.next() {
             None => false,
             Some(None) => false,
@@ -264,6 +276,160 @@ pub(crate) fn linked_lean(row: &serde_json::Value, arm: bool) -> (String, String
     )
 }
 
+/// A binding's words, as its audit rebuilds them: the member's forwarded
+/// parameters x1..x{forwarded}, with the initial literals spliced in at
+/// `initial_offset` (at the end when absent). A call has to pass exactly
+/// those, in order.
+fn words(b: &serde_json::Value) -> Option<Vec<Value>> {
+    let forwarded = b.get("forwarded_words").map_or(Some(0), |x| x.as_u64())? as usize;
+    let control = b
+        .get("initial_offset")
+        .map_or(Some(forwarded as u64), |x| x.as_u64())? as usize;
+    let mut words = (1..=forwarded).map(Value::Slot).collect::<Vec<_>>();
+    if control > words.len() {
+        return None;
+    }
+    words.splice(control..control, literals(&b["initial_words"])?);
+    Some(words)
+}
+
+fn literals(v: &serde_json::Value) -> Option<Vec<Value>> {
+    v.as_array()?
+        .iter()
+        .map(|x| x.as_i64().map(Value::Lit))
+        .collect()
+}
+
+/// `HaleNative.Frame.Val.subst`: a body with a call's arguments put for
+/// its parameters.
+fn subst(v: &Value, args: &[Value]) -> Option<Value> {
+    Some(match v {
+        Value::Slot(i) => args.get(*i).cloned().unwrap_or(Value::Slot(*i)),
+        Value::Lit(n) => Value::Lit(*n),
+        Value::Apply(f, xs) => Value::Apply(*f, substs(xs, args)?),
+        Value::Construct(k, t, xs) => Value::Construct(*k, *t, substs(xs, args)?),
+        Value::Binary(..) | Value::Branch(..) => return None,
+    })
+}
+
+fn substs(xs: &[Value], args: &[Value]) -> Option<Vec<Value>> {
+    xs.iter().map(|x| subst(x, args)).collect()
+}
+
+/// `HaleNative.Frame.Val.unfold`, with the same fuel: every call of a
+/// one-term definition replaced by its body, inside out.
+fn unfold(p: &Program, defs: &BTreeSet<usize>, fuel: usize, v: &Value) -> Option<Value> {
+    if fuel == 0 {
+        return Some(v.clone());
+    }
+    Some(match v {
+        Value::Apply(f, xs) => {
+            let ys = xs
+                .iter()
+                .map(|x| unfold(p, defs, fuel - 1, x))
+                .collect::<Option<Vec<_>>>()?;
+            if defs.contains(f) {
+                unfold(p, defs, fuel - 1, &subst(body(p, *f)?, &ys)?)?
+            } else {
+                Value::Apply(*f, ys)
+            }
+        }
+        Value::Construct(k, t, xs) => Value::Construct(
+            *k,
+            *t,
+            xs.iter()
+                .map(|x| unfold(p, defs, fuel - 1, x))
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        _ => v.clone(),
+    })
+}
+
+/// A Lean constant's name as a manifest gives it: dotted identifiers.
+fn constant(v: &serde_json::Value) -> Option<String> {
+    let s = v.as_str()?;
+    s.split('.')
+        .all(|part| {
+            part.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+        .then(|| s.to_owned())
+}
+
+/// The one call of `blocks`-like frame worker under a reader's input:
+/// constructors over words around exactly one application, whose input
+/// is the member's own and whose other arguments are words.
+fn frame_call(v: &Value, found: &mut Option<(usize, Vec<Value>)>) -> bool {
+    match v {
+        Value::Lit(_) => true,
+        Value::Construct(_, _, xs) => xs.iter().all(|x| frame_call(x, found)),
+        Value::Apply(f, xs) => {
+            found.is_none()
+                && xs.first() == Some(&Value::Slot(0))
+                && xs[1..].iter().all(|x| matches!(x, Value::Lit(_)))
+                && found.replace((*f, xs[1..].to_vec())).is_none()
+        }
+        _ => false,
+    }
+}
+
+/// What a member enters when, once its one-term definitions unfold, it is
+/// a reader worker applied to constructors over one call of a frame
+/// worker: both are proved by a native `composed-recursive-image`
+/// binding of its claim, from their initial words. Only the calls are
+/// this file's to decide; what the workers compute is the binding's.
+struct Piped {
+    reader: usize,
+    frame: usize,
+    ns: String,
+    map: String,
+    frame_entry: String,
+    term: Value,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn piped(
+    p: &Program,
+    n: u32,
+    i: usize,
+    v: &Value,
+    defs: &BTreeSet<usize>,
+    bindings: &[serde_json::Value],
+    entries: &[serde_json::Value],
+) -> Option<Piped> {
+    let Shape {
+        reader,
+        reader_words,
+        frame,
+        frame_words,
+        term,
+    } = shape(p, defs, i, v)?;
+    let b = bindings.iter().find(|b| {
+        b["observation"] == "composed-recursive-image"
+            && b["ordinal"] == n
+            && b["structural_member"] == i
+            && b["structural_worker"] == reader
+            && b["prior"]["frame"]["worker"] == frame
+    })?;
+    if reader_words != words(b)? || frame_words != literals(&b["prior"]["frame"]["initial_words"])?
+    {
+        return None;
+    }
+    let frame_entry = constant(&b["prior"]["frame"]["entry"])?;
+    let f = b["function"].as_u64()?;
+    let map = format!("c_{n}_f{f}_map");
+    entries.iter().find(|e| e["invocation"] == map)?;
+    let ns = format!("NativeMap{n}_{f}");
+    Some(Piped {
+        reader,
+        frame,
+        map: format!("{ns}.{map}"),
+        ns,
+        frame_entry,
+        term,
+    })
+}
+
 /// The worker a member enters, when its body is one call of a function
 /// that a native `initialized-recursive-image` binding proves from its
 /// initial words: the worker's index, the binding's namespace and its
@@ -294,25 +460,7 @@ fn entered(
             && b["structural_member"] == i
             && b["structural_worker"] == *w
     })?;
-    // The binding's words, as its audit rebuilds them: the member's
-    // forwarded parameters x1..x{forwarded}, with the initial literals
-    // spliced in at `initial_offset` (at the end when absent). The call
-    // has to pass exactly those, in order.
-    let forwarded = b.get("forwarded_words").map_or(Some(0), |x| x.as_u64())? as usize;
-    let control = b
-        .get("initial_offset")
-        .map_or(Some(forwarded as u64), |x| x.as_u64())? as usize;
-    let initial = b["initial_words"]
-        .as_array()?
-        .iter()
-        .map(|x| x.as_i64().map(Value::Lit))
-        .collect::<Option<Vec<_>>>()?;
-    let mut words = (1..=forwarded).map(Value::Slot).collect::<Vec<_>>();
-    if control > words.len() {
-        return None;
-    }
-    words.splice(control..control, initial);
-    if args[1..] != words[..] {
+    if args[1..] != words(b)?[..] {
         return None;
     }
     let f = b["function"].as_u64()?;
@@ -384,6 +532,156 @@ fn remaining(p: &Program, defs: &BTreeSet<usize>, v: &Value, out: &mut BTreeSet<
     }
 }
 
+/// The members of a claim this file writes caller rows for, each with
+/// its linked routine and source body: a function of the claim's
+/// equations that the file links, whose body calls only the equations'
+/// functions and is a term this file can write, every callee it keeps
+/// once the definitions unfold is recursive, and the compiler had no
+/// constant to specialize it, or any callee it keeps, for: a callee
+/// specialized for a word the member passes takes fewer words than the
+/// source call.
+fn followed<'p, 'r, 'a>(
+    proof: &Proof<'p>,
+    routines: &'r [Routine<'a>],
+    equations: &BTreeSet<usize>,
+    defs: &BTreeSet<usize>,
+) -> Vec<(usize, &'r Routine<'a>, &'p Value)> {
+    let program = proof.program;
+    let cycles = recursive(program);
+    proof
+        .entries
+        .iter()
+        .filter(|(_, i, _)| equations.contains(i))
+        .filter_map(|(_, i, _)| {
+            let r = routines.iter().find(|r| r.function == Some(*i))?;
+            Some((*i, r, body(program, *i)?))
+        })
+        .filter(|(i, _, v)| {
+            let mut open = BTreeSet::new();
+            remaining(program, defs, v, &mut open);
+            within(v, equations)
+                && term(v).is_some()
+                && open.is_subset(&cycles)
+                && !specialized(program, *i)
+                && open.iter().all(|g| !specialized(program, *g))
+        })
+        .collect()
+}
+
+/// A member's call of a reader on constructors over one call of a frame
+/// worker, once its one-term definitions unfold: the term, the reader and
+/// its words, and the frame worker and its words. No binding is needed
+/// to see it.
+fn shape(p: &Program, defs: &BTreeSet<usize>, i: usize, v: &Value) -> Option<Shape> {
+    if p.functions[i].inputs.is_empty() {
+        return None;
+    }
+    let term = unfold(p, defs, 64, v)?;
+    let Value::Apply(reader, args) = &term else {
+        return None;
+    };
+    let mut found = None;
+    if args.is_empty() || !frame_call(&args[0], &mut found) {
+        return None;
+    }
+    let (frame, frame_words) = found?;
+    Some(Shape {
+        reader: *reader,
+        reader_words: args[1..].to_vec(),
+        frame,
+        frame_words,
+        term: term.clone(),
+    })
+}
+
+struct Shape {
+    reader: usize,
+    reader_words: Vec<Value>,
+    frame: usize,
+    frame_words: Vec<Value>,
+    term: Value,
+}
+
+/// What a member that this file writes a caller row for passes, when it
+/// reads what it builds over one call of a frame worker: the reader and
+/// its words, the frame worker and its words, every word a literal.
+#[derive(Debug, PartialEq, Eq)]
+pub(in super::super::super) struct Piping {
+    pub reader: usize,
+    pub reader_words: Vec<i64>,
+    pub frame: usize,
+    pub frame_words: Vec<i64>,
+}
+
+/// The members, by claim ordinal and function, whose caller rows
+/// `emit` writes with a composed worker theorem once a
+/// `composed-recursive-image` binding names these workers and words. A
+/// composed binding links its claim only through that row: a member not
+/// in this map leaves its claim model-only.
+pub(in super::super::super) fn pipings(
+    checks: &hale_types::proof::Evaluation<'_, '_>,
+    table: &ClaimIrTable,
+    theorems: &[Theorem],
+    target: TargetSpec,
+    bytes: &[u8],
+) -> Result<BTreeMap<(u32, usize), Piping>, String> {
+    let mut out = BTreeMap::new();
+    if target.arch == TargetArch::Wasm32 {
+        return Ok(out);
+    }
+    let arm = target.arch == TargetArch::Aarch64;
+    let file = object::File::parse(bytes).map_err(|e| e.to_string())?;
+    let main = window_size(target, bytes, "main", true, WINDOW)?;
+    let literal = |xs: &[Value]| {
+        xs.iter()
+            .map(|x| match x {
+                Value::Lit(n) => Some(*n),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+    };
+    for t in theorems {
+        let n = t.ordinal;
+        let Some(ClaimIr::Proof(q)) = table.rows.iter().find(|r| r.ordinal == n).map(|r| &r.law)
+        else {
+            continue;
+        };
+        if !matches!(q.predicate, Predicate::Refines(_)) {
+            continue;
+        }
+        let Ok(evidence) = checks.evaluate(q) else {
+            continue;
+        };
+        let [Evidence::Structural(proof)] = evidence.as_slice() else {
+            continue;
+        };
+        let program = proof.program;
+        let routines = routines(proof, target, bytes, &file, &main, arm)?;
+        let equations = proof.order.iter().copied().collect::<BTreeSet<_>>();
+        let defs = unfolding(program, &equations);
+        for (i, _, v) in followed(proof, &routines, &equations, &defs) {
+            let Some(s) = shape(program, &defs, i, v) else {
+                continue;
+            };
+            let (Some(reader_words), Some(frame_words)) =
+                (literal(&s.reader_words), literal(&s.frame_words))
+            else {
+                continue;
+            };
+            out.insert(
+                (n, i),
+                Piping {
+                    reader: s.reader,
+                    reader_words,
+                    frame: s.frame,
+                    frame_words,
+                },
+            );
+        }
+    }
+    Ok(out)
+}
+
 /// Every linked member of every recursive claim that is a straight-line
 /// caller, checked against its source body. Rows for `artifact.callers`.
 pub(in super::super::super) fn emit(
@@ -421,28 +719,10 @@ pub(in super::super::super) fn emit(
         };
         let program = proof.program;
         let routines = routines(proof, target, bytes, &file, &main, arm)?;
-        let linked = |i: usize| routines.iter().find(|r| r.function == Some(i));
         // The functions the claim's equations define.
         let equations = proof.order.iter().copied().collect::<BTreeSet<_>>();
-        let members = proof
-            .entries
-            .iter()
-            .filter(|(_, i, _)| equations.contains(i))
-            .filter_map(|(_, i, _)| Some((*i, linked(*i)?, body(program, *i)?)))
-            .filter(|(_, _, v)| within(v, &equations))
-            .collect::<Vec<_>>();
-        // Only a member the reading can follow: every callee it keeps is
-        // recursive, and the compiler had no constant to specialize it for.
-        let cycles = recursive(program);
         let defs = unfolding(program, &equations);
-        let members = members
-            .into_iter()
-            .filter(|(i, _, v)| {
-                let mut open = BTreeSet::new();
-                remaining(program, &defs, v, &mut open);
-                open.is_subset(&cycles) && !specialized(program, *i)
-            })
-            .collect::<Vec<_>>();
+        let members = followed(proof, &routines, &equations, &defs);
         if members.is_empty() {
             continue;
         }
@@ -584,6 +864,39 @@ theorem {callee} :
                 json!({"theorem": callee, "function": w,
                     "entry": format!("{ns}.entry"), "map": map})
             });
+            let worker = worker.or_else(|| {
+                let c = piped(program, n, i, v, &defs, bindings, entries)?;
+                let callee = format!("frame_{n}_{i}_worker");
+                let (r, f) = (c.reader, c.frame);
+                let (ns, fe) = (&c.ns, &c.frame_entry);
+                writeln!(
+                    text,
+                    "
+/-- The linked `{name}` enters `{}` on what it builds over one call of
+    `{}`, at the addresses `{ns}` reads, with exactly the words of its
+    source calls, and no other address is either function. -/
+theorem {callee} :
+    ((HaleNative.Frame.evaluate frame_{n}_linked ({routine}.read 0 {routine}.start)).map
+        (HaleNative.Frame.Val.unfold frame_{n}_defs 64) == some {}) = true ∧
+    frame_{n}_linked.routines.lookup ((({ns}.entry.worker : Nat)) : Int) = some ⟨{r}, {}⟩ ∧
+    (frame_{n}_linked.routines.filter (·.2.fn == {r})).length = 1 ∧
+    frame_{n}_linked.routines.lookup ((({fe}.worker : Nat)) : Int) = some ⟨{f}, {}⟩ ∧
+    (frame_{n}_linked.routines.filter (·.2.fn == {f})).length = 1 := by
+  first
+    | decide +kernel
+    | fail \"the linked `{name}` does not enter its workers with its source words\"",
+                    program.functions[r].name,
+                    program.functions[f].name,
+                    term(&c.term)?,
+                    program.functions[r].inputs.len(),
+                    program.functions[f].inputs.len(),
+                )
+                .unwrap();
+                Some(json!({"theorem": callee, "function": r,
+                    "entry": format!("{ns}.entry"), "map": c.map,
+                    "frame": {"function": f, "entry": fe},
+                    "term": as_data(&c.term)}))
+            });
             rows.push(json!({
                 "ordinal": n,
                 "function": i,
@@ -613,5 +926,77 @@ theorem {callee} :
             }));
         }
     }
+    // A composed binding links its claim only through its member's caller
+    // row with a composed worker theorem: one without it is an error, not
+    // a linked claim.
+    for b in bindings
+        .iter()
+        .filter(|b| b["observation"] == "composed-recursive-image")
+    {
+        if !rows.iter().any(|r| {
+            r["ordinal"] == b["ordinal"]
+                && r["function"] == b["structural_member"]
+                && r["worker"].get("frame").is_some()
+        }) {
+            return Err(format!(
+                "native composed binding for claim {} has no caller worker",
+                b["ordinal"]
+            ));
+        }
+    }
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hale_model::proof::structural::{Function, Op, Sort};
+
+    fn function(name: &str, inputs: Vec<Sort>, body: Value) -> Function {
+        Function {
+            name: name.to_owned(),
+            inputs,
+            result: Sort::Data(0),
+            equations: Ok(Equations::Return(body)),
+        }
+    }
+
+    /// `walk(xs, f, k)` passes `f` on unchanged and `k` changed; a member
+    /// calls it with `f` given as `first`.
+    fn program(first: Value, swapped: bool) -> Program {
+        let (f, k) = if swapped {
+            (Value::Slot(2), Value::Slot(1))
+        } else {
+            (
+                Value::Slot(1),
+                Value::Binary(Op::Add, Box::new(Value::Slot(2)), Box::new(Value::Lit(1))),
+            )
+        };
+        let walk = function(
+            "walk",
+            vec![Sort::Data(0), Sort::Word, Sort::Word],
+            Value::Apply(0, vec![Value::Slot(0), f, k]),
+        );
+        let member = function(
+            "member",
+            vec![Sort::Data(0), Sort::Word],
+            Value::Apply(0, vec![Value::Slot(0), first, Value::Lit(0)]),
+        );
+        Program {
+            functions: vec![walk, member],
+            ..Default::default()
+        }
+    }
+
+    /// A recursive function whose own calls pass a parameter on unchanged
+    /// may be specialized for the one literal every other call passes.
+    #[test]
+    fn a_parameter_passed_on_unchanged_counts_only_its_other_calls() {
+        assert!(specialized(&program(Value::Lit(5), false), 0));
+        // The member passes its own parameter: nothing to specialize for.
+        assert!(!specialized(&program(Value::Slot(1), false), 0));
+        // A self-call that moves a parameter to another position is a
+        // call like any other.
+        assert!(!specialized(&program(Value::Lit(5), true), 0));
+    }
 }

@@ -6,6 +6,7 @@
 #[path = "native_spine_x86.rs"]
 mod x86;
 use super::{native_window, ordinal, rows, theorem, BTreeMap, Decl, Value};
+use std::collections::BTreeSet;
 use hale_types::proof::structural::Capacity;
 use crate::verbs::lean_evidence::{label, lean_list};
 use std::fmt::Write;
@@ -51,9 +52,15 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
     let mut groups: BTreeMap<u64, (u64, usize, BTreeMap<u64, String>)> = BTreeMap::new();
     let mut tests = String::new();
     for row in a["bindings"].as_array().into_iter().flatten() {
-        let initialized = row["observation"] == "initialized-recursive-image";
+        // A writer read by a worker with words: the reader is checked as
+        // an initialized worker, and its prior stage below.
+        let composed = row["observation"] == "composed-recursive-image";
+        let initialized = composed || row["observation"] == "initialized-recursive-image";
         if row["observation"] != "recursive-image" && !initialized {
             continue;
+        }
+        if composed && !arm {
+            return Err("native composed image on x86-64 is not read".into());
         }
         let id = ordinal(row)?;
         let claim = format!("c_{id}");
@@ -96,7 +103,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             };
             let mut values = (1..=forwarded).map(|j| format!("x{j}")).collect::<Vec<_>>();
             values.splice(control..control, initial);
-            let keys = 10 + usize::from(row.get("forwarded_words").is_some())
+            let keys = 10 + usize::from(composed) + usize::from(row.get("forwarded_words").is_some())
                 + usize::from(row.get("initial_offset").is_some())
                 + usize::from(row.get("capacity").is_some());
             (worker, values, control, keys)
@@ -115,6 +122,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             || entry["abi"] != "hale-arena"
             || entry["arity"] != 1 + values.len()
             || entry.get("forwarded").is_some() != initialized
+            || entry.get("prior").is_some() != composed
             || (initialized && entry["forwarded"] != control)
             || entry["evidence"] != "instruction-semantics"
             || entry["requires"] != REQUIRES
@@ -178,6 +186,11 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             return Err(format!("unexpected native recursive capacity for {root}"));
         }
         let copy = format!("HaleNative.Spine.Runs {ns}.entry .copy");
+        if composed {
+            prior(&mut tests, ds, m, row, entry, &ns, &values, control)?;
+            x86::check_entry(arm, entry, &ns, &mut tests)?;
+            continue;
+        }
         let run = if initialized {
             format!("HaleNative.Spine.Processes {ns}.entry {}", lean_list(&values))
         } else {
@@ -229,6 +242,129 @@ example : ∀ x{extra}, {run} ({ns}.Input.image x) ({ns}.Output.image ({source}.
     }
     out.push_str(&tests);
     Ok(out)
+}
+
+/// The prior stage of a composed binding: a framed writer over the
+/// member's input, whose result, under the source's header, the reader
+/// consumes. Its entry, terminal and copier, the writer's induction from
+/// its initial words, the reader's from its own, and the root that states
+/// both are checked against the rows; the header between them is the
+/// member's own code, which the root does not read.
+#[allow(clippy::too_many_arguments)]
+fn prior<'a>(
+    tests: &mut String,
+    ds: &BTreeMap<String, Decl>,
+    m: &Value,
+    row: &'a Value,
+    entry: &Value,
+    ns: &str,
+    values: &[String],
+    control: usize,
+) -> Result<(), String> {
+    let id = ordinal(row)?;
+    let root = theorem(row, "theorem")?;
+    let bad = || format!("invalid native composed stage for {root}");
+    let index = |v: &Value| v.as_u64().ok_or_else(bad);
+    let (f, i, r) = (index(&row["function"])?, index(&row["structural_member"])?, index(&row["structural_reference"])?);
+    let reader = index(&row["structural_worker"])?;
+    let prior = &row["prior"];
+    let frame = &prior["frame"];
+    let (worker, terminal) = (index(&frame["worker"])?, index(&frame["terminal"])?);
+    let projection = rows(m, "structural_projections")?
+        .iter()
+        .find(|p| p["ordinal"] == id)
+        .ok_or("missing recursive projection")?;
+    let projected = rows(projection, "functions")?;
+    let named = |j: u64, v: &'a Value| -> Result<&'a str, String> {
+        v.as_str()
+            .filter(|s| !s.is_empty() && projected.iter().any(|x| x["index"] == j && x["name"] == *s))
+            .ok_or_else(bad)
+    };
+    let head = named(worker, &frame["symbol"])?;
+    let last = named(terminal, &frame["terminal_symbol"])?;
+    let sink = named(reader, &frame["reader_symbol"])?;
+    let copier = prior["copier"].as_str().filter(|s| !s.is_empty()).ok_or_else(bad)?;
+    let seeds = frame["initial_words"]
+        .as_array()
+        .filter(|w| !w.is_empty() && w.len() <= 6)
+        .ok_or_else(bad)?
+        .iter()
+        .map(|x| x.as_i64().map(|v| format!("({}#64)", v as u64)).ok_or_else(bad))
+        .collect::<Result<Vec<_>, _>>()?;
+    // The producer's caller, when the file has it, is a projected
+    // function other than the writer and its terminal.
+    let caller = match (prior.get("structural_worker"), prior.get("symbol")) {
+        (None, None) => None,
+        (Some(j), Some(s)) => {
+            let j = index(j)?;
+            named(j, s)?;
+            Some(j)
+        }
+        _ => return Err(bad()),
+    };
+    let side = &entry["prior"];
+    if prior.as_object().is_some_and(|o| o.len() != 2 + 2 * usize::from(caller.is_some()))
+        || frame.as_object().is_some_and(|o| o.len() != 7)
+        || frame["entry"] != format!("{ns}.frame")
+        || row["symbol"] != sink
+        || [worker, terminal, reader].into_iter().collect::<BTreeSet<_>>().len() != 3
+        || caller.is_some_and(|j| j == worker || j == terminal)
+        || side.as_object().is_some_and(|o| o.len() != 4)
+        || side["worker"]["symbol"] != head
+        || side["terminal"]["symbol"] != last
+        || side["copier"]["symbol"] != copier
+        || side["forwarded"] != seeds.len()
+    {
+        return Err(bad());
+    }
+    let p = format!("{ns}.Prior");
+    let name = format!("c_{id}_f{f}");
+    let before = format!("{name}_prior");
+    let exec = format!("{name}_map");
+    let eq = format!("HaleIR.Equations{id}");
+    let uses = |from: &str, to: &str| ds.get(from).is_some_and(|d| d.proof_uses.contains(to));
+    let types = |from: &str, to: &str| ds.get(from).is_some_and(|d| d.type_uses.contains(to));
+    let evidence = label("native_spine_frame", &serde_json::json!([prior, side]));
+    let body = format!("{eq}.f{worker}._f");
+    let call = |a: &str, b: &str| uses(a, b) || types(a, b);
+    let terminal_call = call(&format!("{eq}.f{worker}"), &format!("{eq}.f{terminal}"))
+        || (call(&format!("{eq}.f{worker}"), &body) && call(&body, &format!("{eq}.f{terminal}")));
+    if !uses(root, &format!("{before}_start"))
+        || !uses(root, &exec)
+        || !uses(&format!("{before}_start"), &format!("{before}_all"))
+        || !types(root, "HaleNative.Spine.Folds")
+        || !types(root, "HaleNative.Spine.Processes")
+        || !uses(&format!("{p}.entry"), &format!("{p}.{evidence}"))
+        || !terminal_call
+    {
+        return Err(format!("missing native composed dependency for {root}"));
+    }
+    let initial = lean_list(&seeds);
+    let input = seeds.join(" ");
+    let words = lean_list(values);
+    let read = values.join(" ");
+    writeln!(
+        tests,
+        "
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkNativeImage `{p}.Input.image `{p}.entry `HaleNative.Spine.Entry.input
+  checkNativeImage `{p}.Output.image `{p}.entry `HaleNative.Spine.Entry.output
+  checkNativeImage `{ns}.Input.image `{ns}.entry `HaleNative.Spine.Entry.input
+  checkNativeImage `{ns}.Output.image `{ns}.entry `HaleNative.Spine.Entry.output
+example : {p}.Output.image = {ns}.Input.image := rfl
+example : {ns}.frame = {p}.entry := rfl
+example : {p}.entry.forwarded = {} := rfl
+example : {ns}.entry.forwarded = {control} := rfl
+example : ∀ x, HaleNative.Spine.Runs {p}.entry .copy ({p}.Output.image x) ({p}.Output.image x) := @{before}_copy
+example : ∀ x, HaleNative.Spine.Runs {ns}.entry .copy ({ns}.Output.image x) ({ns}.Output.image x) := @{name}_copy
+example : ∀ x, HaleNative.Spine.Folds {p}.entry {p}.terminal {initial} ({p}.Input.image x) ({p}.Output.image ({eq}.f{worker} x {input})) := @{before}_start
+example : ∀ x, HaleNative.Spine.Processes {ns}.entry {words} ({ns}.Input.image x) ({ns}.Output.image ({eq}.f{reader} x {read})) := @{exec}
+example : ∀ x, {eq}.f{i} x = {eq}.f{reader} ({p}.assembled x) {read} := fun x => rfl
+example : ∀ x, HaleNative.Spine.Folds {p}.entry {p}.terminal {initial} ({p}.Input.image x) ({p}.Output.image ({eq}.f{worker} x {input})) ∧ HaleNative.Spine.Processes {ns}.entry {words} ({ns}.Input.image ({p}.assembled x)) ({ns}.Output.image ({eq}.f{r} x)) := @{root}",
+        seeds.len(),
+    )
+    .unwrap();
+    Ok(())
 }
 
 /// The windows and runtime addresses of each native recursive entry,
@@ -306,6 +442,41 @@ example : {ns}.entry.roles = {{ alloc := {}, create := {}, set := {}, release :=
         )
         .unwrap();
         x86::check_input(e, arm, spec, bytes, &ns, &mut check)?;
+        if let Some(side) = e.get("prior") {
+            // The writer's entry, its terminal and its copier, found again.
+            let mut at = BTreeMap::new();
+            for key in ["worker", "terminal", "copier"] {
+                let row = &side[key];
+                let symbol = row["symbol"].as_str().ok_or("missing recursive window symbol")?;
+                let w = native_window::window_size(spec, bytes, symbol, false, CODE)?;
+                if (w.bytes.len() as u64) >= CODE
+                    || row["address"] != w.address
+                    || row["offset"] != w.offset
+                    || row["window"] != w.bytes.len()
+                {
+                    return Err("linked recursive window does not match the manifest".into());
+                }
+                at.insert(key, (w.address, lean_list(w.bytes)));
+            }
+            writeln!(
+                check,
+                "example : {ns}.Prior.entry.arm = {arm} := rfl
+example : {ns}.Prior.entry.worker = {} := rfl
+example : {ns}.Prior.entry.code = {} := by decide +kernel
+example : {ns}.Prior.entry.copier = {} := rfl
+example : {ns}.Prior.entry.copyCode = {} := by decide +kernel
+example : {ns}.Prior.terminal.addr = {} := rfl
+example : {ns}.Prior.terminal.code = {} := by decide +kernel
+example : {ns}.Prior.entry.roles = {ns}.entry.roles := rfl",
+                at["worker"].0,
+                at["worker"].1,
+                at["copier"].0,
+                at["copier"].1,
+                at["terminal"].0,
+                at["terminal"].1,
+            )
+            .unwrap();
+        }
     }
     Ok(Some(check))
 }

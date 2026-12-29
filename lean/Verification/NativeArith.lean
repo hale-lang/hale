@@ -144,6 +144,24 @@ theorem shr8Low (x : BitVec 64) : (x &&& 4294967295#64) >>> 8 &&& 255#64 = x >>>
     Nat.and_two_pow_sub_one_eq_mod]
   omega
 
+/-- The byte `>>> 8 &&& 255` keeps from a 32-bit complement is the 64-bit
+    complement's: ARM64 complements a word below bit 32 in a W register. -/
+theorem notShr8Low (x : BitVec 64) :
+    ((x &&& 4294967295#64) ^^^ 4294967295#64) >>> 8 &&& 255#64 =
+      (x ^^^ 18446744073709551615#64) >>> 8 &&& 255#64 := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  rw [show (255#64) = BitVec.ofNat 64 (2^8 - 1) from rfl,
+    show (4294967295#64) = BitVec.ofNat 64 (2^32 - 1) from rfl,
+    show (18446744073709551615#64) = BitVec.ofNat 64 (2^64 - 1) from rfl]
+  simp only [BitVec.getLsbD_and, BitVec.getLsbD_ushiftRight, BitVec.getLsbD_xor,
+    BitVec.getLsbD_ofNat, Nat.testBit_two_pow_sub_one]
+  by_cases h : i < 8
+  · have h1 : 8 + i < 32 := by omega
+    have h2 : 8 + i < 64 := by omega
+    simp [h, h1, h2, hi]
+  · simp [h]
+
 /-- Flipping bit 63 adds 2^63 modulo 2^64. -/
 private theorem toNat_xor_top (t : BitVec 64) :
     (t ^^^ 9223372036854775808#64).toNat = (t.toNat + 2^63) % 2^64 := by
@@ -185,6 +203,15 @@ theorem adler (y : BitVec 64) :
   rw [ashr15, BitVec.add_comm y (smulh y 9225483582474543847#64),
     BitVec.add_comm ((smulh y 9225483582474543847#64 + y) >>> 63), ← BitVec.sub_eq_add_neg]
   exact srem_65521 y
+
+/-- `adler` with the sign flip's operands the other way round, as a
+    writer's actions leave it under `BitVec.xor_comm`. -/
+theorem adlerXor (y : BitVec 64) :
+    y + -(((y + smulh y 9225483582474543847#64) >>> 63 + (18446462598732840960#64 +
+      (9223372036854775808#64 ^^^ (y + smulh y 9225483582474543847#64)) >>> 15)) * 65521#64) =
+      y.srem 65521#64 := by
+  rw [BitVec.xor_comm]
+  exact adler y
 
 /-- The bit-field insert of a byte under a 56-bit count is their sum:
     the bits are disjoint, and the count's top byte leaves the word. -/

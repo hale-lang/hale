@@ -193,6 +193,17 @@ fn audit_both_and_replay(dir: &Path, pkg: &str, app: &str) -> serde_json::Value 
     cov
 }
 
+/// stored.hl's claims left to the model: on ARM64 `corrupt` and `direct`
+/// link as compositions of `blocks` and `scan` (native_prior.rs), so only
+/// `transcode`'s remains; on x86-64 those two remain as well.
+fn stored_model_only() -> serde_json::Value {
+    if ARM {
+        json!([3])
+    } else {
+        json!([0, 1, 3])
+    }
+}
+
 fn stored_writer_source() -> String {
     let stored_base = fs::read_to_string(repo().join("tests/lean/verification/stored.hl")).unwrap();
     let s_idx = stored_base.find("\nfn main()").unwrap();
@@ -379,7 +390,7 @@ fn existing_native_stored_fixture_keeps_image_only_boundary_and_refuses_forged_w
     let m_all = emit_native_manifest(&dir, "app", "pkg_all");
     let a_all = &m_all["artifact"];
     assert_eq!(a_all["coverage"]["whole_program"], json!(false));
-    assert_eq!(a_all["coverage"]["model_only_ordinals"], json!([0, 1, 3]));
+    assert_eq!(a_all["coverage"]["model_only_ordinals"], stored_model_only());
     assert!(
         a_all.get("output_writers").is_none(),
         "unmodified image-only stored.hl must receive zero physical writer rows: {a_all}"
@@ -450,12 +461,12 @@ fn native_stored_output_writer_proves_physical_writes_bounds_prefix_frame_and_re
     build_native(&dir, "app");
     run_native_app(&dir, "app");
 
-    // Full 4-claim package preserves explicit whole-claim gaps (`model_only_ordinals: [0, 1, 3]`,
+    // Full 4-claim package preserves explicit whole-claim gaps (`stored_model_only()`,
     // `whole_program: false`) while emitting `write_output` on ordinal 2 (`bounded`).
     let m_all = emit_native_manifest(&dir, "app", "pkg_all");
     let a_all = &m_all["artifact"];
     assert_eq!(a_all["coverage"]["whole_program"], json!(false));
-    assert_eq!(a_all["coverage"]["model_only_ordinals"], json!([0, 1, 3]));
+    assert_eq!(a_all["coverage"]["model_only_ordinals"], stored_model_only());
     let all_writers = a_all["output_writers"].as_array().unwrap();
     assert_eq!(all_writers.len(), 1);
     assert_eq!(all_writers[0]["ordinal"], 2);
