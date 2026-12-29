@@ -7,6 +7,14 @@ use super::*;
 use serde_json::json;
 use std::collections::BTreeSet;
 
+pub(super) fn domain(targets: usize) -> &'static str {
+    if targets == 1 {
+        "all"
+    } else {
+        "empty_first_or_short_second"
+    }
+}
+
 pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, String> {
     let a = &m["artifact"];
     let mut tests = String::new();
@@ -65,11 +73,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             }
             symbols.push(lean_list(name.as_bytes()));
         }
-        let domain = if targets.len() == 1 {
-            "all"
-        } else {
-            "empty_first_or_short_second"
-        };
+        let domain = domain(targets.len());
         let mut expected = json!({"ordinal":n,"parser_execution":root,"frame":row["frame"],"function":i,
                 "targets":targets,"domain":domain,"scope":"worker","input":k,"output":j,"cell":cell});
         if row.get("prefixes").is_some() {

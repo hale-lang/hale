@@ -941,6 +941,9 @@ fn inventory_with_origins<'a>(
                 }
             }
         }
+        if a.get("frame_readers").is_some() {
+            spine::frame_inventory(a)?;
+        }
         for entry in rows(a, "entries")? {
             tally(&mut evidence, entry);
             if entry["abi"] == "hale-receiver" {

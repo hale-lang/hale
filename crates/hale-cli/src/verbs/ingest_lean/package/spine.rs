@@ -3,6 +3,7 @@
 mod comparison;
 mod frame;
 mod frame_reader;
+pub(super) use frame_reader::inventory as frame_inventory;
 mod framed;
 mod output_buffer;
 mod parser;
