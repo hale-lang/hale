@@ -9528,8 +9528,27 @@ For example the little-endian bit expansion of octets `03 00` has six
 padding positions left to consume. With a nonempty first input the
 worker returns `End` for up to seven remaining words and `Trailing`
 for more. The theorem quantifies over words, without presuming they
-are bits. It leaves literal and copy symbols, stored and dynamic blocks,
-and general parsing open. These worker roots leave the enclosing
+are bits.
+
+An optional `reader` provides three further worker roots. The recursive
+one is conditional on `Accepts`, a predicate over the unread tape,
+counter, accumulator and flag. At each cell a proved transition equates
+the projected step with the decoded instructions. `Accepts` follows
+the actual tail and surviving registers on a recursive call. Ingestion
+rechecks the transition, both predicate equations, argument positions
+after specialization and the result of each invocation. A returned row
+with a child must use the checked recursive result or the actual unread
+pointer, and its copier must preserve the child image.
+The `unit` root starts that reader with the projected initial words under
+the type guards. Its `final` root additionally requires the selecting
+first word and covers any finite fuel, including empty fuel.
+
+For a fixed compression block this includes arbitrary finite sequences
+of eight- and nine-bit literals, cuts within a symbol, reserved codes,
+and a final end marker followed by padding or excess input. A nonfinal
+end marker returns the exact unread tape at the single-block worker.
+Joining subsequent blocks, decoding lengths and distances, and stored
+and dynamic blocks remain open. These worker roots leave the enclosing
 frame's premises, open obligations and claim count unchanged.
 
 A structural worker with a proved call invariant can have a retained

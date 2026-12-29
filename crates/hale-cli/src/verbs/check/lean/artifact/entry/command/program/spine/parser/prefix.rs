@@ -116,15 +116,20 @@ fn routes(p: &Proofs<'_>, bytes: &[u8], f: usize, output: usize) -> Vec<Route> {
 
 // Force the full-width mask before using word guards. A branch may
 // otherwise be left over after reduction of the address environment.
-fn path_proof(p: &mut Proofs<'_>, plan: &str, guards: &str) -> Option<String> {
+fn path_start(p: &mut Proofs<'_>, plan: &str, guards: &str) -> Option<(String, String)> {
     let pos = p.stage(plan)?;
-    let mut text = format!(
+    let text = format!(
         "  have hs := congrArg (fun ps : List ParserResult.Path => ps[{pos}]?.getD .reject) knownStages0
   simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some] at hs
   rw [hs]
 "
     );
     let rules = format!(", ParserResult.eval, ite_false, show ∀ a : BitVec 64, a &&& (18446744073709551615#64) = a from fun _ => BitVec.and_allOnes{guards}");
+    Some((text, rules))
+}
+
+fn path_proof(p: &mut Proofs<'_>, plan: &str, guards: &str) -> Option<String> {
+    let (mut text, rules) = path_start(p, plan, guards)?;
     accumulator::simplify_action(&mut text, &rules, "prefix path");
     Some(text.trim_end().to_string())
 }
@@ -250,7 +255,14 @@ theorem _root_.{name} : ∀ (fuel : D{k}) {bind}, ParserResult.Runs artifactByte
     }
 }
 
-pub(super) fn prove(p: &mut Proofs<'_>, bytes: &[u8], root: &str, j: usize) -> (String, Vec<Json>) {
+pub(super) fn prove(
+    p: &mut Proofs<'_>,
+    bytes: &[u8],
+    root: &str,
+    j: usize,
+    frame: Option<&str>,
+) -> (String, Vec<Json>, Option<Json>) {
+    let mut reader = None;
     let mut text = String::new();
     let mut rows = Vec::new();
     let mut next = None;
@@ -289,7 +301,15 @@ pub(super) fn prove(p: &mut Proofs<'_>, bytes: &[u8], root: &str, j: usize) -> (
             text.push_str(&proof);
             rows.push(row);
             *p = trial;
+            if let Some(frame) = frame {
+                let mut trial = p.clone();
+                if let Some((proof, row)) = h.reader(&mut trial, id, root, frame) {
+                    text.push_str(&proof);
+                    reader = Some(row);
+                    *p = trial;
+                }
+            }
         }
     }
-    (text, rows)
+    (text, rows, reader)
 }
