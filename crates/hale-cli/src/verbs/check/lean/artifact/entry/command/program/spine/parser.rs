@@ -245,8 +245,7 @@ impl Proofs<'_> {
         if let Some(proof) = self.paths.get(&key) {
             return proof.clone();
         }
-        let group = slot / machine::STAGES_PER_PROOF;
-        let slot = slot % machine::STAGES_PER_PROOF;
+        let equation = machine::stage_equation(slot);
         let name = format!("path{}", self.paths.len());
         let mut bind = String::new();
         let mut apply = name.clone();
@@ -260,9 +259,7 @@ impl Proofs<'_> {
             self.lemmas,
             "theorem {name}{bind} :
     ParserResult.eval {regs} ({plan}) = {expected} := by
-  have hs := congrArg (fun ps : List ParserResult.Path => ps[{slot}]?.getD .reject) knownStages{group}
-  simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some] at hs
-  rw [hs]"
+  rw [{equation}]"
         )
         .unwrap();
         accumulator::simplify_action(&mut self.lemmas, ", ParserResult.eval", "parser transition");

@@ -531,15 +531,11 @@ fn transition(
         )
     };
     let rhs = result(&arm.step, history, &next);
-    let slot = tag % machine::STAGES_PER_PROOF;
-    let group = tag / machine::STAGES_PER_PROOF;
+    let equation = machine::stage_equation(tag);
     writeln!(out,"theorem branch{tag} (x2 : D{}) ({} : BitVec 64) :
     Transition {tag} {payload} {words} ({history}.Output.image x2) {read} {word} {rhs} := by
 {facts}  unfold Transition
-  have hs := congrArg (fun ps : List StreamPlan => ps[{slot}]?.getD .reject) knownStages{group}
-  simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some] at hs
-  rw [hs]
-  clear hs
+  rw [{equation}]
 {prepare}  generalize hb : artifactBytes = b
   generalize hf : frame = fr
   simp (config := {{decide := true, ground := true}}) only [evalStream, StreamCall.eval, act,

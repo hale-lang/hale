@@ -117,13 +117,8 @@ fn routes(p: &Proofs<'_>, bytes: &[u8], f: usize, output: usize) -> Vec<Route> {
 // Force the full-width mask before using word guards. A branch may
 // otherwise be left over after reduction of the address environment.
 fn path_start(p: &mut Proofs<'_>, plan: &str, guards: &str) -> Option<(String, String)> {
-    let pos = p.stage(plan)?;
-    let text = format!(
-        "  have hs := congrArg (fun ps : List ParserResult.Path => ps[{pos}]?.getD .reject) knownStages0
-  simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some] at hs
-  rw [hs]
-"
-    );
+    let equation = machine::stage_equation(p.stage(plan)?);
+    let text = format!("  rw [{equation}]\n");
     let rules = format!(", ParserResult.eval, ite_false, show ∀ a : BitVec 64, a &&& (18446744073709551615#64) = a from fun _ => BitVec.and_allOnes{guards}");
     Some((text, rules))
 }

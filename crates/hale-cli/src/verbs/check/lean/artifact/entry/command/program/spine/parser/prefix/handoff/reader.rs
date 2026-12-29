@@ -250,7 +250,6 @@ theorem dispatch (x0 x1 x2 x3 : BitVec 64) :
     ParserResult.eval {values} ({cell}) = transition x0 x1 x2 x3 := by
   unfold transition
 {proof}
-    clear hs
     have unsigned (w : BitVec 64) (h : 0 ≤ w.toInt) : (w.toNat : Int) = w.toInt := by
       rw [BitVec.toInt_eq_toNat_cond] at h ⊢
       split at h <;> split <;> omega
