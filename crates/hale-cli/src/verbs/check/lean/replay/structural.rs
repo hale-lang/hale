@@ -377,11 +377,12 @@ fn prefixes(
     out: &mut String,
     i: usize,
     reference: usize,
-    inputs: &[Sort],
+    replay: &Replay<'_>,
+    scope: &str,
     cases: &[Prefix],
     defs: &str,
-    guards: &str,
 ) -> String {
+    let inputs = &replay.program.functions[i].inputs;
     let (vars, actual) = measure::binders(inputs);
     let mut params = String::new();
     let mut arguments = String::new();
@@ -406,7 +407,9 @@ fn prefixes(
     };
     for (k, case) in cases.iter().enumerate() {
         let id = format!("prefix_{i}_{k}");
-        let route = routes(out, &id, &case.laws, guards);
+        let route = replay
+            .phase_routes
+            .steps(out, scope, &id, Some(k), &case.laws, replay.guards);
         let mut binders = String::new();
         let mut args = String::new();
         for (j, t) in case.fields.iter().enumerate() {
@@ -1208,7 +1211,7 @@ end {ns}"
                     self,
                 );
                 let rules = format!("{defs}, induction_{name}");
-                prefixes(out, i, reference, &f.inputs, cases, &rules, guards)
+                prefixes(out, i, reference, self, ns_path, cases, &rules)
             }
             Derivation::Inspect { cases, reader } => {
                 let reader_ns = format!("Reader_{i}_{depth}");
@@ -1314,7 +1317,7 @@ end {ns}"
                 proof
             }
             Derivation::Prefixes(cases) => {
-                prefixes(out, i, reference, &f.inputs, cases, defs, guards)
+                prefixes(out, i, reference, self, ns_path, cases, defs)
             }
             Derivation::Fold { family: sub, helper, outer } => {
                 let name = format!("helper_{i}");
