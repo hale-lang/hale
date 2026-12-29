@@ -19,6 +19,7 @@ pub(crate) const VALUE_FLAGS: &[&str] = &[
     "--adopt",
     "-o",
     "--out",
+    "--verified-command",
     // F.69: the generated Lean package and its two gates take a directory.
     "--lean",
     "--lean-check",
@@ -37,6 +38,7 @@ pub(crate) const BUILD_ONLY_FLAGS: &[&str] = &[
     "-o",
     "--out",
     "--build-record",
+    "--verified-command",
     "--locality-report",
     "--target-cache",
     "--strict",
@@ -185,14 +187,15 @@ pub(crate) fn split_target_args(
     (before, None, Vec::new())
 }
 
-/// Extract the output path and optional build record from either side
-/// of the target. Neither option changes the execution identity.
+/// Extract the output path, build record and optional proof gate from
+/// either side of the target. They do not change execution identity.
 pub(crate) fn take_output_flags(
     flags: &[String],
-) -> Result<(Vec<String>, Option<PathBuf>, bool), String> {
+) -> Result<(Vec<String>, Option<PathBuf>, bool, Option<u32>), String> {
     let mut rest = Vec::new();
     let mut out: Option<PathBuf> = None;
     let mut record = false;
+    let mut verified = None;
     let mut i = 0;
     while i < flags.len() {
         let f = flags[i].as_str();
@@ -204,6 +207,14 @@ pub(crate) fn take_output_flags(
                 return Err(format!("hale build: {f} given twice — one build, one artifact"));
             }
             out = Some(PathBuf::from(v));
+            i += 2;
+        } else if f == "--verified-command" {
+            if verified.is_some() {
+                return Err("hale build: --verified-command given twice".into());
+            }
+            let ordinal = flags.get(i + 1).and_then(|v| v.parse::<u32>().ok())
+                .ok_or("hale build: --verified-command requires a claim ordinal")?;
+            verified = Some(ordinal);
             i += 2;
         } else if f == "--build-record" {
             record = true;
@@ -217,7 +228,7 @@ pub(crate) fn take_output_flags(
             i += 1;
         }
     }
-    Ok((rest, out, record))
+    Ok((rest, out, record, verified))
 }
 
 /// Stage-1 FFI (2026-05-22): parse `--link` / `--csrc` flags from

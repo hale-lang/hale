@@ -61,6 +61,8 @@ pub(super) fn input(manifest: &Value, bytes: &[u8]) -> Result<Option<String>, St
     });
 
     let mut check = String::from("import Main\n");
+    let mut checked_callers = BTreeSet::new();
+    let mut checked_entries = BTreeSet::new();
     for w in writers {
         if w["runtime"] != expected_runtime {
             return Err(
@@ -97,6 +99,67 @@ example : {entry_def}.releaseId = {} := rfl",
             roles["release"].1,
         )
         .unwrap();
+
+        if let Some(prod) = w.get("producer") {
+            let map_entry = prod["entry"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or("missing producer map entry")?;
+            if checked_entries.insert(map_entry.to_owned()) {
+                for (kind, field) in [("worker", "worker"), ("copier", "copier")] {
+                    let sub = &prod[kind];
+                    let sym = sub["symbol"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .ok_or("missing producer binary symbol")?;
+                    let r_sub = native_window::window_size(spec, bytes, sym, false, CODE)?;
+                    if (r_sub.bytes.len() as u64) >= CODE
+                        || sub["address"] != r_sub.address
+                        || sub["offset"] != r_sub.offset
+                        || sub["window"] != r_sub.bytes.len()
+                    {
+                        return Err(format!(
+                            "linked producer {kind} window `{sym}` does not match the manifest"
+                        ));
+                    }
+                    let code_field = if kind == "worker" { "code" } else { "copyCode" };
+                    writeln!(
+                        check,
+                        "example : {map_entry}.{field} = {} := rfl\nexample : {map_entry}.{code_field} = {} := by decide +kernel",
+                        r_sub.address,
+                        lean_list(r_sub.bytes),
+                    )
+                    .unwrap();
+                }
+            }
+            if prod["mode"] == "caller" {
+                let caller_entry = theorem(prod, "caller_entry")?;
+                if checked_callers.insert(caller_entry.to_owned()) {
+                    let c_sub = &prod["caller"];
+                    let c_sym = c_sub["symbol"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .ok_or("missing producer caller symbol")?;
+                    let r_c = native_window::window_size(spec, bytes, c_sym, false, CODE)?;
+                    if (r_c.bytes.len() as u64) >= CODE
+                        || c_sub["address"] != r_c.address
+                        || c_sub["offset"] != r_c.offset
+                        || c_sub["window"] != r_c.bytes.len()
+                    {
+                        return Err(
+                            "linked producer caller window does not match the manifest".into()
+                        );
+                    }
+                    writeln!(
+                        check,
+                        "example : {caller_entry}.address = {} := rfl\nexample : {caller_entry}.code = {} := by decide +kernel",
+                        r_c.address,
+                        lean_list(r_c.bytes),
+                    )
+                    .unwrap();
+                }
+            }
+        }
     }
     Ok(Some(check))
 }
@@ -414,6 +477,229 @@ example : ∀ x{extra}, {run} ∧
   @{write_root}"
         )
         .unwrap();
+
+        if binding["observation"] == "initialized-recursive-image" {
+            let prod = w.get("producer").ok_or_else(|| {
+                format!("missing producer bridge on native output writer {write_root}")
+            })?;
+            let produce_root = theorem(prod, "theorem")?;
+            let copy_thm = theorem(prod, "copy_theorem")?;
+            let worker_thm = theorem(prod, "worker_theorem")?;
+
+            let init_words_raw = rows(binding, "initial_words")?;
+            let initial_u64 = init_words_raw
+                .iter()
+                .map(|x| {
+                    x.as_i64()
+                        .map(|v| v as u64)
+                        .ok_or_else(|| "invalid initial word on native recursive binding".to_owned())
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let forwarded = match binding.get("forwarded_words") {
+                None => 0usize,
+                Some(v) => v
+                    .as_u64()
+                    .filter(|n| (1..30).contains(n))
+                    .ok_or("invalid forwarded words")? as usize,
+            };
+            let control = match binding.get("initial_offset") {
+                None => forwarded,
+                Some(v) => v
+                    .as_u64()
+                    .filter(|k| (*k as usize) < forwarded)
+                    .ok_or("invalid initializer position")? as usize,
+            };
+            let arity = initial_u64.len() + forwarded - 1;
+            let phases_lean = lean_list(
+                &rows(prod, "phases")?
+                    .iter()
+                    .map(|p| {
+                        p.as_i64()
+                            .map(|v| format!("({}#64)", v as u64))
+                            .ok_or_else(|| "invalid producer phase".to_owned())
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            );
+
+            for (role_label, thm_name) in [("copy", copy_thm), ("worker", worker_thm)] {
+                let d = ds.get(thm_name).ok_or_else(|| {
+                    format!("missing native producer {role_label} theorem {thm_name}")
+                })?;
+                if d.module != "Artifact" || !d.theorem() || !d.has_body() {
+                    return Err(format!(
+                        "invalid native producer {role_label} theorem {thm_name}"
+                    ));
+                }
+            }
+
+            let prod_decl = ds.get(produce_root).ok_or_else(|| {
+                format!("missing native producer-to-writer theorem {produce_root}")
+            })?;
+
+            let scalar_vars = (1..=forwarded).map(|j| format!("x{j}")).collect::<Vec<_>>();
+            let mut init_terms = scalar_vars.clone();
+            init_terms.splice(
+                control..control,
+                initial_u64.iter().map(|v| format!("({v}#64)")),
+            );
+
+            writeln!(
+                tests,
+                "
+example : HaleNative.Output.checkCopy {map_ns}.entry 128 = true := {copy_thm}
+example : HaleNative.Output.checkWorkerPhases {map_ns}.entry {phases_lean} {phases_lean} {arity} 128 = true := {worker_thm}"
+            )
+            .unwrap();
+
+            if prod["mode"] == "caller" {
+                let caller_thm = theorem(prod, "caller_theorem")?;
+                let caller_entry = theorem(prod, "caller_entry")?;
+                let caller_code_def = format!("c_{id}_f{f}_caller_code");
+                let caller_ev = label("native_producer_caller", &prod["caller"]);
+
+                let c_entry_decl = ds.get(caller_entry).ok_or_else(|| {
+                    format!("missing native producer caller entry {caller_entry}")
+                })?;
+                let c_ev_decl = ds.get(&caller_ev).ok_or_else(|| {
+                    format!("missing native producer caller digest entry {caller_ev}")
+                })?;
+                let c_thm_decl = ds.get(caller_thm).ok_or_else(|| {
+                    format!("missing native producer caller theorem {caller_thm}")
+                })?;
+                if c_entry_decl.module != "Artifact"
+                    || c_entry_decl.kind != "def"
+                    || !c_entry_decl.has_body()
+                    || !c_entry_decl.proof_uses.contains(&caller_ev)
+                    || c_ev_decl.module != "Artifact"
+                    || c_ev_decl.kind != "def"
+                    || !c_ev_decl.has_body()
+                    || !c_ev_decl.proof_uses.contains(&caller_code_def)
+                    || c_thm_decl.module != "Artifact"
+                    || !c_thm_decl.theorem()
+                    || !c_thm_decl.has_body()
+                {
+                    return Err(format!(
+                        "invalid native producer caller evidence for {produce_root}"
+                    ));
+                }
+
+                if ![
+                    "HaleNative.Output.produce_and_publish",
+                    copy_thm,
+                    worker_thm,
+                    caller_thm,
+                    exec_map.as_str(),
+                    ready,
+                    writer_def,
+                    &format!("{ns}.returns_{i}"),
+                    &format!("{ns}.run_{i}"),
+                ]
+                .iter()
+                .all(|dep| prod_decl.proof_uses.contains(*dep))
+                {
+                    return Err(format!(
+                        "missing native producer-to-writer dependency for {produce_root}"
+                    ));
+                }
+
+                let mut expected_cws = (1..=forwarded)
+                    .map(|j| format!("HaleNative.Output.CallerWord.param {j}"))
+                    .collect::<Vec<_>>();
+                expected_cws.splice(
+                    control..control,
+                    initial_u64
+                        .iter()
+                        .map(|v| format!("HaleNative.Output.CallerWord.lit ({v}#64)")),
+                );
+                let expected_cws_lean = lean_list(&expected_cws);
+
+                let mut placed_vals =
+                    vec!["L.callerHandle".to_owned(), "BitVec.ofNat 64 inPtr".to_owned()];
+                placed_vals.extend(scalar_vars);
+                let placed_vals_lean = lean_list(&placed_vals);
+
+                writeln!(
+                    tests,
+                    "example : HaleNative.Output.checkCaller {map_ns}.entry {caller_entry} {expected_cws_lean} = true := {caller_thm}
+example : ∀ x{extra},
+    {assumptions}∀ (L : HaleNative.Output.ProducerLayout {cap})
+      (inFuel inPtr : Nat) (callerEnv : HaleTrace.Env)
+      (ast₀ : HaleNative.Output.ArenaState) (m₀ : HaleMemory.Bytes)
+      (off : BitVec 64),
+      L.Valid →
+      ast₀.scopes = [] →
+      L.callerSpan.start ≤ ast₀.cur →
+      ast₀.cur + HaleNative.Output.producerBudget 128 128
+        ({map_ns}.Input.image x) ({map_ns}.Output.image {result}) ≤
+          L.callerSpan.stop →
+      HaleTrace.Output.StoredImage 8 m₀ L.inSpan inFuel
+        (HaleNative.Output.toOutputImage ({map_ns}.Input.image x)) inPtr →
+      HaleTrace.Output.PlacedArgs
+        ({map_ns}.entry.params.take {})
+        {placed_vals_lean}
+        callerEnv.reg →
+      HaleNative.Output.ProducedAndPublished L {map_ns}.entry
+        {caller_entry} 128 128
+        ({map_ns}.Input.image x) {map_ns}.Output.image {ns}.stream {writer_def}
+        callerEnv ast₀ m₀ off x{budget} {result} :=
+  @{produce_root}",
+                    2 + forwarded
+                )
+                .unwrap();
+            } else if prod["mode"] == "worker" {
+                if ![
+                    "HaleNative.Output.produce_worker_and_publish",
+                    copy_thm,
+                    worker_thm,
+                    exec_map.as_str(),
+                    ready,
+                    writer_def,
+                    &format!("{ns}.returns_{i}"),
+                    &format!("{ns}.run_{i}"),
+                ]
+                .iter()
+                .all(|dep| prod_decl.proof_uses.contains(*dep))
+                {
+                    return Err(format!(
+                        "missing native worker-to-writer dependency for {produce_root}"
+                    ));
+                }
+
+                let mut placed_w_vals =
+                    vec!["L.callerHandle".to_owned(), "BitVec.ofNat 64 inPtr".to_owned()];
+                let init_len = init_terms.len();
+                placed_w_vals.extend(init_terms);
+                let placed_w_lean = lean_list(&placed_w_vals);
+
+                writeln!(
+                    tests,
+                    "example : ∀ x{extra},
+    {assumptions}∀ (L : HaleNative.Output.ProducerLayout {cap})
+      (inFuel inPtr : Nat) (workerEnv : HaleTrace.Env)
+      (ast₀ : HaleNative.Output.ArenaState) (m₀ : HaleMemory.Bytes)
+      (off : BitVec 64),
+      L.Valid →
+      L.callerSpan.start ≤ ast₀.cur →
+      ast₀.cur + HaleNative.Output.workerBudget 128 128
+        ({map_ns}.Input.image x) ({map_ns}.Output.image {result}) ≤
+          L.callerSpan.stop →
+      HaleTrace.Output.StoredImage 8 m₀ L.inSpan inFuel
+        (HaleNative.Output.toOutputImage ({map_ns}.Input.image x)) inPtr →
+      HaleTrace.Output.PlacedArgs
+        ({map_ns}.entry.params.take {})
+        {placed_w_lean}
+        workerEnv.reg →
+      HaleNative.Output.WorkerProducedAndPublished L {map_ns}.entry 128 128
+        ({map_ns}.Input.image x) {map_ns}.Output.image {ns}.stream {writer_def}
+        workerEnv ast₀ m₀ off x{budget} {result} :=
+  @{produce_root}",
+                    2 + init_len
+                )
+                .unwrap();
+            } else {
+                return Err(format!("invalid native producer mode for {produce_root}"));
+            }
+        }
     }
     Ok(tests)
 }

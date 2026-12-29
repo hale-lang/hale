@@ -12,6 +12,7 @@
     all(target_os = "macos", target_arch = "aarch64")
 ))]
 use super::*;
+use object::{Object, ObjectSymbol};
 use serde_json::json;
 use std::process::Command;
 
@@ -295,6 +296,137 @@ fn assert_native_stored_writer_row(w: &serde_json::Value) {
             "sufficient_stack_and_noninterfering_arena_subregion_operations"
         ])
     );
+    let p = &w["producer"];
+    assert_eq!(p["mode"], "caller", "{w}");
+    assert_eq!(p["open"], json!([]), "{w}");
+    assert_eq!(p["caller"]["symbol"], "streaming", "{w}");
+    assert_eq!(p["worker"]["symbol"], "stream", "{w}");
+    assert_eq!(
+        p["copier"]["symbol"], "__hale_deep_copy.Output.shared",
+        "{w}"
+    );
+    assert_eq!(
+        p["phases"],
+        json!([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
+        "{w}"
+    );
+    assert_eq!(p["step_alloc_cap"], 128, "{w}");
+    assert_eq!(p["copy_alloc_cap"], 128, "{w}");
+    assert_eq!(
+        p["requires"],
+        json!([
+            "producer_layout_valid_and_disjoint_spans",
+            "caller_arena_bump_capacity_within_producer_budget",
+            "aligned_16_byte_arena_allocations_and_lifo_subregions"
+        ]),
+        "{w}"
+    );
+}
+
+fn find_symbol_address(bytes: &[u8], wanted: &str) -> u64 {
+    let expected = if ARM {
+        format!("_{wanted}")
+    } else {
+        wanted.to_owned()
+    };
+    let file = object::File::parse(bytes).unwrap();
+    file.symbols()
+        .chain(file.dynamic_symbols())
+        .find_map(|sym| {
+            let raw = sym.name().ok()?;
+            (raw == expected && sym.address() != 0).then(|| sym.address())
+        })
+        .unwrap_or_else(|| panic!("missing symbol {wanted}"))
+}
+
+fn retarget_caller_copier_to_foreign(
+    dir: &Path,
+    m: &serde_json::Value,
+    foreign_symbol: &str,
+    out_name: &str,
+) -> String {
+    let prod = &m["artifact"]["output_writers"][0]["producer"];
+    let caller_addr = prod["caller"]["address"].as_u64().unwrap();
+    let caller_off = prod["caller"]["offset"].as_u64().unwrap() as usize;
+    let caller_len = prod["caller"]["window"].as_u64().unwrap() as usize;
+    let copier_addr = prod["copier"]["address"].as_u64().unwrap();
+
+    let mut bytes = fs::read(dir.join("app")).unwrap();
+    let foreign_addr = find_symbol_address(&bytes, foreign_symbol);
+    assert_ne!(foreign_addr, copier_addr);
+
+    let slice = &mut bytes[caller_off..caller_off + caller_len];
+    let mut patched = 0usize;
+    if ARM {
+        for i in (0..caller_len).step_by(4) {
+            let word = u32::from_le_bytes(slice[i..i + 4].try_into().unwrap());
+            if (word >> 26) == 0b100101 {
+                let imm26 = (word & 0x03ff_ffff) as i64;
+                let signed_imm = if (imm26 & (1 << 25)) != 0 {
+                    imm26 - (1 << 26)
+                } else {
+                    imm26
+                };
+                let pc = caller_addr as i64 + i as i64;
+                if (pc + signed_imm * 4) as u64 == copier_addr {
+                    let new_disp = (foreign_addr as i64 - pc) / 4;
+                    let new_word = 0x9400_0000u32 | ((new_disp as u32) & 0x03ff_ffff);
+                    slice[i..i + 4].copy_from_slice(&new_word.to_le_bytes());
+                    patched += 1;
+                }
+            }
+        }
+    } else {
+        for i in 0..caller_len.saturating_sub(4) {
+            if slice[i] == 0xe8 {
+                let rel = i32::from_le_bytes(slice[i + 1..i + 5].try_into().unwrap()) as i64;
+                let next_pc = caller_addr as i64 + i as i64 + 5;
+                if (next_pc + rel) as u64 == copier_addr {
+                    let new_rel = i32::try_from(foreign_addr as i64 - next_pc).unwrap();
+                    slice[i + 1..i + 5].copy_from_slice(&new_rel.to_le_bytes());
+                    patched += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(
+        patched, 1,
+        "expected unique copier call in producer caller window"
+    );
+    fs::write(dir.join(out_name), bytes).unwrap();
+    out_name.to_owned()
+}
+
+fn mutate_producer_caller_window(
+    dir: &Path,
+    m: &serde_json::Value,
+    patterns: &[(&[u8], &[u8])],
+    out_name: &str,
+) -> String {
+    let win = &m["artifact"]["output_writers"][0]["producer"]["caller"];
+    let start = win["offset"].as_u64().unwrap() as usize;
+    let len = win["window"].as_u64().unwrap() as usize;
+    let mut bytes = fs::read(dir.join("app")).unwrap();
+    let slice = &bytes[start..start + len];
+    let found: Vec<(usize, &[u8])> = patterns
+        .iter()
+        .flat_map(|(from, to)| {
+            slice
+                .windows(from.len())
+                .enumerate()
+                .filter(move |(_, s)| s == from)
+                .map(move |(i, _)| (i, *to))
+        })
+        .collect();
+    assert_eq!(
+        found.len(),
+        1,
+        "expected unique pattern in producer caller window ({out_name}), found {found:?}"
+    );
+    let (at, to) = found[0];
+    bytes[start + at..start + at + to.len()].copy_from_slice(to);
+    fs::write(dir.join(out_name), bytes).unwrap();
+    out_name.to_owned()
 }
 
 fn mutate_writer_window(
@@ -348,15 +480,28 @@ fn native_output_unit_checks_arm64_and_x86_64_decoders_and_negative_controls() {
         "lean/Verification/Spans.lean",
         "lean/Verification/Memory.lean",
         "lean/Verification/Storage.lean",
+        "lean/Verification/Heap.lean",
+        "lean/Verification/Native.lean",
+        "lean/Verification/NativeHeap.lean",
+        "lean/Verification/Setter.lean",
         "lean/Verification/Structural.lean",
         "lean/Verification/Output.lean",
         "lean/Verification/Events.lean",
         "lean/Verification/NativeEvents.lean",
+        "lean/Verification/NativeFrame.lean",
         "lean/Verification/NativeArith.lean",
         "lean/Verification/NativeArithX86.lean",
         "lean/Verification/NativeSpineX86.lean",
         "lean/Verification/NativeSpine.lean",
         "lean/Verification/LinkedOutput.lean",
+    ] {
+        combined.push_str(&fs::read_to_string(root.join(rel)).unwrap());
+        combined.push('\n');
+    }
+    // Mirror `Artifact.lean`'s top-level `open HaleWord` so any namespace
+    // collision with `open HaleTrace` fails closed here as well.
+    combined.push_str("open HaleWord\n");
+    for rel in [
         "lean/Verification/NativeOutput.lean",
         "tests/lean/verification/native_output.lean",
     ] {
@@ -463,7 +608,8 @@ fn native_stored_output_writer_proves_physical_writes_bounds_prefix_frame_and_re
     run_native_app(&dir, "app");
 
     // Full 4-claim package preserves explicit whole-claim gaps (`stored_model_only()`,
-    // `whole_program: false`) while emitting `write_output` on ordinal 2 (`bounded`).
+    // `whole_program: false`, `callers[].status: "reduced"`) while emitting `write_output`
+    // + `producer` on ordinal 2 (`bounded`).
     let m_all = emit_native_manifest(&dir, "app", "pkg_all");
     let a_all = &m_all["artifact"];
     assert_eq!(a_all["coverage"]["whole_program"], json!(false));
@@ -486,6 +632,7 @@ fn native_stored_output_writer_proves_physical_writes_bounds_prefix_frame_and_re
     let m = manifest(&dir);
     let a = &m["artifact"];
     assert_eq!(a["coverage"]["whole_program"], json!(false));
+    assert_eq!(a["callers"][0]["status"], json!("reduced"));
     let writers = a["output_writers"].as_array().unwrap();
     assert_eq!(writers.len(), 1);
     assert_native_stored_writer_row(&writers[0]);
@@ -493,7 +640,12 @@ fn native_stored_output_writer_proves_physical_writes_bounds_prefix_frame_and_re
     let cov = audit_both_and_replay(&dir, "pkg", "app");
     let roots = cov["roots"].as_array().unwrap();
     let thm = &writers[0]["theorem"];
+    let prod_thm = &writers[0]["producer"]["theorem"];
     assert!(roots.contains(thm), "missing root {thm} in {roots:?}");
+    assert!(
+        roots.contains(prod_thm),
+        "missing producer-to-writer root {prod_thm} in {roots:?}"
+    );
 }
 
 #[test]
@@ -553,9 +705,19 @@ fn write_framed(xs: Output, dst: [U8; 12], off: Int, room: Int) -> Int {
     assert_eq!(w["byte_tag"], 1);
     assert_eq!(w["tail_slot"], 1);
     assert_eq!(w["bits"], 64);
+    assert_eq!(w["producer"]["mode"], "caller");
+    assert_eq!(w["producer"]["open"], json!([]));
+    assert_eq!(w["producer"]["caller"]["symbol"], "framing");
+    assert_eq!(w["producer"]["worker"]["symbol"], "frames");
+    assert_eq!(
+        w["producer"]["copier"]["symbol"],
+        "__hale_deep_copy.Output.shared"
+    );
 
     let cov = audit_both_and_replay(&dir, "pkg", "app");
-    assert!(cov["roots"].as_array().unwrap().contains(&w["theorem"]));
+    let roots = cov["roots"].as_array().unwrap();
+    assert!(roots.contains(&w["theorem"]));
+    assert!(roots.contains(&w["producer"]["theorem"]));
 }
 
 #[test]
@@ -615,9 +777,13 @@ fn write_framed(dst: [U8; 10], xs: Output, room: Int, off: Int) -> Int {
         json!({"input": 1, "buffer": 0, "offset": 3, "room": 2})
     );
     assert_eq!(w["requires"][0], json!("conditional_word_fit"), "{w}");
+    assert_eq!(w["producer"]["mode"], "caller", "{w}");
+    assert_eq!(w["producer"]["open"], json!([]), "{w}");
 
     let cov = audit_both_and_replay(&dir, "pkg", "app");
-    assert!(cov["roots"].as_array().unwrap().contains(&w["theorem"]));
+    let roots = cov["roots"].as_array().unwrap();
+    assert!(roots.contains(&w["theorem"]));
+    assert!(roots.contains(&w["producer"]["theorem"]));
 
     // Dropping `conditional_word_fit` from `requires` must fail closed in `ingest-lean`.
     let mut dropped = m.clone();
@@ -811,7 +977,7 @@ fn native_output_writer_negative_controls_reject_tampered_manifests() {
     let orig_addr = base_manifest["artifact"]["output_writers"][0]["window"]["address"]
         .as_u64()
         .unwrap();
-    let mutations: [(&str, Box<dyn Fn(&mut serde_json::Value)>); 5] = [
+    let mutations: [(&str, Box<dyn Fn(&mut serde_json::Value)>); 9] = [
         (
             "bad-capacity",
             Box::new(|m| m["artifact"]["output_writers"][0]["capacity"] = json!(17)),
@@ -837,6 +1003,50 @@ fn native_output_writer_negative_controls_reject_tampered_manifests() {
             "wrong-scope",
             Box::new(|m| m["artifact"]["output_writers"][0]["scope"] = json!("caller")),
         ),
+        (
+            "missing-producer",
+            Box::new(|m| {
+                m["artifact"]["output_writers"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("producer");
+            }),
+        ),
+        (
+            "downgraded-worker-mode",
+            Box::new(|m| {
+                let p = m["artifact"]["output_writers"][0]["producer"]
+                    .as_object_mut()
+                    .unwrap();
+                p.insert("mode".to_owned(), json!("worker"));
+                p.insert("open".to_owned(), json!(["member_caller_entry"]));
+                p.insert(
+                    "requires".to_owned(),
+                    json!([
+                        "producer_layout_valid_and_disjoint_spans",
+                        "caller_arena_bump_capacity_within_worker_budget",
+                        "aligned_16_byte_arena_allocations_and_lifo_subregions"
+                    ]),
+                );
+                p.remove("caller");
+                p.remove("caller_theorem");
+                p.remove("caller_entry");
+            }),
+        ),
+        (
+            "tampered-producer-phases",
+            Box::new(|m| {
+                m["artifact"]["output_writers"][0]["producer"]["phases"] =
+                    json!([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+            }),
+        ),
+        (
+            "tampered-producer-copier",
+            Box::new(|m| {
+                m["artifact"]["output_writers"][0]["producer"]["copier"]["symbol"] =
+                    json!("__hale_deep_copy.Octets.shared");
+            }),
+        ),
     ];
     for (tag, mutate) in mutations {
         let mut bad = base_manifest.clone();
@@ -847,4 +1057,146 @@ fn native_output_writer_negative_controls_reject_tampered_manifests() {
         assert!(!dir.join(tag).join("coverage.json").exists());
     }
     fs::write(dir.join("pkg/MANIFEST.json"), base_manifest.to_string()).unwrap();
+}
+
+#[test]
+fn native_producer_bridge_negative_control_rejects_foreign_copier_binary() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = scratch("native-producer-neg-foreign-copier");
+    let prog = select_claim(&stored_writer_source(), "bounded");
+    fs::write(dir.join("main.hl"), &prog).unwrap();
+    build_native(&dir, "app");
+    let (code, out, err) = verify_native(&dir, "app", "pkg");
+    assert_eq!(code, 0, "{out}\n{err}");
+    let base_manifest = manifest(&dir);
+
+    // Retarget `streaming`'s `BL`/`CALL` from `__hale_deep_copy.Output.shared` to
+    // `__hale_deep_copy.Octets.shared` (both present in `l.copies`, but wrong output copier).
+    let bad_app = retarget_caller_copier_to_foreign(
+        &dir,
+        &base_manifest,
+        "__hale_deep_copy.Octets.shared",
+        "app_foreign_copier",
+    );
+
+    let (acode, aout, aerr) = audit_native(&dir, "pkg", "audit-foreign-copier", Some(&bad_app));
+    assert_ne!(
+        acode, 0,
+        "foreign copier binary passed artifact audit:\n{aout}\n{aerr}"
+    );
+
+    let (vcode, vout, verr) = verify_native(&dir, &bad_app, "pkg_foreign_copier");
+    assert_ne!(
+        vcode, 0,
+        "foreign copier binary passed Lean kernel:\n{vout}\n{verr}"
+    );
+}
+
+#[test]
+fn native_producer_bridge_negative_control_rejects_bad_caller_initial_word_binary() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = scratch("native-producer-neg-bad-caller-word");
+    let prog = select_claim(&stored_writer_source(), "bounded");
+    fs::write(dir.join("main.hl"), &prog).unwrap();
+    build_native(&dir, "app");
+    let base_manifest = emit_native_manifest(&dir, "app", "pkg_meta");
+
+    // Mutate `streaming`'s initial Adler-A literal `1` -> `0` before calling `stream`.
+    let adler_patterns: &[(&[u8], &[u8])] = if ARM {
+        // MOV W5, #1 (`0x52800025`) -> MOV W5, #0 (`0x52800005`).
+        &[(&[0x25, 0x00, 0x80, 0x52], &[0x05, 0x00, 0x80, 0x52])]
+    } else {
+        // MOV R9D, 1 (`41 b9 01 00 00 00`) -> MOV R9D, 0 (`41 b9 00 00 00 00`).
+        &[(
+            &[0x41, 0xb9, 0x01, 0x00, 0x00, 0x00],
+            &[0x41, 0xb9, 0x00, 0x00, 0x00, 0x00],
+        )]
+    };
+    let bad_word_app =
+        mutate_producer_caller_window(&dir, &base_manifest, adler_patterns, "app_bad_adler_word");
+    let (vcode, vout, verr) = verify_native(&dir, &bad_word_app, "pkg_bad_adler_word");
+    assert_ne!(
+        vcode, 0,
+        "mutated caller initial word passed Lean kernel:\n{vout}\n{verr}"
+    );
+}
+
+#[test]
+fn native_producer_bridge_validates_worker_only_mode_when_member_caller_unlinked() {
+    if lake().is_none() {
+        return;
+    }
+    let stored_base = fs::read_to_string(repo().join("tests/lean/verification/stored.hl")).unwrap();
+    let prefix = strip_main(&stored_base);
+    let dir = scratch("native-producer-worker-only-mode");
+    // `main()` invokes `stream(...)` and `write_output(...)` directly without calling
+    // `streaming(...)`, so LLVM dead-strips `streaming` from the linked native executable.
+    let prog = format!(
+        "{prefix}\n{}",
+        r#"
+fn write_output(xs: Output, dst: [U8; 16], off: Int, room: Int) -> Int {
+    if off < 0 || room < 0 || room > 16 - off {
+        return -1;
+    }
+    return match xs.node {
+        ResultNode::More(b, rest) -> if room == 0 {
+            0
+        } else {
+            dst[off] = U8(b & 255) or 0;
+            1 + write_output(rest, dst, off + 1, room - 1)
+        },
+        _ -> 0,
+    };
+}
+
+fn main() {
+    let end = Octets { };
+    let external = put(120, put(1, put(1, put(3, put(0, put(252, put(255,
+        put(97, put(98, put(99, put(2, put(77, put(1, put(39, end))))))))))))));
+    let mut buf: [U8; 16] = [238; 16];
+    let n = write_output(stream(external, 0, 0, 0, 1, 0, 5), buf, 3, 5);
+    std::test::assert(n == 3 && Int(buf[3]) == 97 && Int(buf[5]) == 99, "worker direct");
+    std::test::assert(write_output(stream(external, 0, 0, 0, 1, 0, 2), buf, 14, 4) == -1, "overflow span");
+    std::test::assert(write_output(stream(external, 0, 0, 0, 1, 0, 2), buf, -1, 2) == -1, "neg off");
+    std::test::assert(write_output(stream(external, 0, 0, 0, 1, 0, 2), buf, 2, -1) == -1, "neg room");
+    std::test::assert(status(reference(external, 5)) == 0, "keep ref");
+}
+"#
+    );
+    fs::write(dir.join("main.hl"), select_claim(&prog, "bounded")).unwrap();
+    build_native(&dir, "app");
+    run_native_app(&dir, "app");
+
+    let (code, out, err) = verify_native(&dir, "app", "pkg");
+    assert_eq!(code, 0, "{out}\n{err}");
+
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(a["coverage"]["whole_program"], json!(false));
+    assert!(
+        a.get("callers").is_none(),
+        "dead-stripped `streaming` must not appear in callers: {a}"
+    );
+    let w = &a["output_writers"][0];
+    assert_eq!(w["producer"]["mode"], "worker", "{w}");
+    assert_eq!(w["producer"]["open"], json!(["member_caller_entry"]), "{w}");
+    assert!(w["producer"].get("caller").is_none(), "{w}");
+
+    let cov = audit_both_and_replay(&dir, "pkg", "app");
+    let roots = cov["roots"].as_array().unwrap();
+    assert!(roots.contains(&w["theorem"]));
+    assert!(roots.contains(&w["producer"]["theorem"]));
+
+    // Forging `mode: "caller"` when `callers` does not link `streaming` must fail closed.
+    let mut forged = m.clone();
+    forged["artifact"]["output_writers"][0]["producer"]["mode"] = json!("caller");
+    forged["artifact"]["output_writers"][0]["producer"]["open"] = json!([]);
+    fs::write(dir.join("pkg/MANIFEST.json"), forged.to_string()).unwrap();
+    let (fcode, fout, ferr) = audit_native(&dir, "pkg", "forged-caller-mode", None);
+    assert_ne!(fcode, 0, "{fout}\n{ferr}");
+    assert!(!dir.join("forged-caller-mode/coverage.json").exists());
 }
