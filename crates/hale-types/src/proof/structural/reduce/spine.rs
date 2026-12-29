@@ -427,3 +427,5 @@ mod caller;
 pub use caller::{reader_uses, strict_call, Reach, ReaderUse, StrictCall};
 mod framed;
 pub use framed::{writer as framed_writer, Frame, Framed, Terminal};
+mod literals;
+pub use literals::{literal_codes, LiteralCodes};

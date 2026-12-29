@@ -3694,10 +3694,70 @@ entry including its copier and layouts. An unrestricted worker closes
 the parser obligation. A restricted worker leaves its exact domain as
 a premise of the enclosing theorem. Both inputs are expansions of the
 same data, so `empty_first_or_short_second` requires an expansion of
-at most one cell here. Longer inputs still need parser evidence.
-Ingestion requires the execution theorem when the continuation and
-matching worker are both present. Regenerate older packages that
-contain both stages before auditing them.
+at most one cell here.
+
+For each guarded worker prefix with an arbitrary tail, the optional
+`continuation.execution.prefixes` list pairs a caller theorem with its
+worker theorem. The actual expansion supplies the first worker input
+and must equal the entire second input, including the tail. Ingestion
+reconstructs the word, tail, guard and fold premises from the checked
+worker type. For the retained headers, payloads `07` and `03 00` reach
+the reserved block type and the final fixed end symbol respectively.
+The closed two-cell worker case cannot occur on whole octets. Other
+parser paths, external input mapping and physical stores remain open.
+
+For a right fold that retains a suffix and then prepends each earlier
+word unchanged, `continuation.execution.source_bytes` can name additional
+conditional theorems. The compiler derives the suffix length from the
+first state carrying the empty payload. It checks the base and the
+inductive step against the projected equations. The parameters to
+`finish` are the trailer words in input order followed by the payload.
+The payload may have any finite tail.
+
+A `_bytes` theorem gives both the exact expansion and the same caller
+result at arbitrary room. It requires the projected header comparisons
+and masks on input words. Each bit is taken in the writer's actual
+order. Zero input fields suffice for a zero-initialized fold tested
+against zero. The theorem replays the original wrapping fold and keeps
+the unused fields of the final word before the expansion of the tail.
+A `_excluded` theorem instead proves that a closed tape shorter than
+one expansion and longer than zero is unreachable for every payload.
+
+A `_literals` theorem discharges the final reader's `Accepts` premise
+from the source words. The compiler follows binary input edges up to
+the first emitted row. It retains a code only when that row returns
+the recursive result on the exact remaining child with the initial
+registers restored. Discovery is bounded to 16 bits per symbol and
+16 consecutive code ranges under the structural reduction budget.
+The sequence of symbols has no length bound.
+
+For the retained fixed-block readers, the recovered alphabet has 256
+values. Symbols 0 through 143 use eight bits of the symbol plus 48.
+Symbols 144 through 255 use nine bits of the symbol plus 256. Each
+code is read high bit first, while the projected writer exposes each
+octet low bit first. The theorem requires the existing header gates
+and a payload whose fields equal the three bits `1,1,0`, the codes,
+seven zero bits and the supplied padding, in order. For example,
+`63 e8 9f f0 1f f0` encodes 0, 143, 144 and 255 with four final
+one bits. The trailer words remain independent.
+
+Lean checks each symbol on an arbitrary unread suffix against both
+the reader transition and the source output equation. Induction on
+the list then proves the exact literal rows and retains the reader's
+own result on the end marker and padding. Excess input can still
+produce a failure. The source theorem supplies the exact expansion
+and reader premise, leaving execution to the separate caller proof.
+Back-references and subsequent blocks are outside this condition.
+
+Ingestion checks the source array against the ordered worker paths,
+reconstructs excluded tapes and checks the expansion, raw argument,
+room and reference result of each lifted caller. The exact byte
+conditions are premises in the theorem type. These optional roots
+leave the worker domain, open obligations and binding inventory unchanged.
+
+Ingestion requires the execution theorem and all applicable guarded
+prefixes when the continuation and matching worker are both present.
+Regenerate older packages that contain both stages before auditing them.
 
 When the outer delivery worker survives linking, `delivery_worker`
 names its checked body. The worker takes the parent arena, a header

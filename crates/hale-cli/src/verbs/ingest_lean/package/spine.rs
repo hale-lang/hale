@@ -2,6 +2,7 @@
 //! A projection, copy theorem or closed command cannot occupy a member slot.
 mod comparison;
 mod frame;
+mod frame_reader;
 mod framed;
 mod output_buffer;
 mod parser;
@@ -37,6 +38,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
     }
     let mut tests = word::checks(m, ds)?;
     tests.push_str(&parser::checks(m, ds)?);
+    frame_reader::check(&mut tests, a, ds)?;
     let partial = a["partial_groups"].as_array().into_iter().flatten();
     let members = partial
         .clone()
