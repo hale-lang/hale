@@ -162,21 +162,25 @@ private def moreSysV (atAddr : Nat) (code : List Nat) (rex p op : Nat) (wide : B
       | .mem _ => none
     let v := wrap (.mul (wrap src) imm)
     return .go (pc + next + tail) { st.put reg v with flags := none, carry := none }
-  if !wide && (op == 0x31 || op == 0x33) then
-    -- 32-bit XOR on two distinct registers or a frame doubleword.
+  if op == 0x31 || op == 0x33 then
+    -- 32-bit or 64-bit XOR on registers or a frame slot (`HaleTrace.step`
+    -- guards `!wide && r == reg` inside `op == 0x31`, falling through here
+    -- for distinct registers and 64-bit `0x31`).
     let (reg, operand, next) ← modrm atAddr code (p + 1) rex 0 st
     guard (reg != 4)
+    let bytes := if wide then 8 else 4
+    let wrap := if wide then id else Term.low32
     match operand with
     | .reg r =>
       guard (r != 4)
       let (dst, src) := if op == 0x31 then (r, reg) else (reg, r)
-      let v := if r == reg then Term.lit 0 else (Term.bxor (st.get dst) (st.get src)).low32
-      return .go (pc + next) { st.put dst v with flags := some ⟨4, v, .lit 0, .eq⟩, carry := none }
+      let v := if r == reg then Term.lit 0 else wrap (Term.bxor (st.get dst) (st.get src))
+      return .go (pc + next) { st.put dst v with flags := some ⟨bytes, v, .lit 0, .eq⟩, carry := none }
     | .mem (.frame o) =>
       guard (op == 0x33)
-      let y ← st.frameSlice o 4
-      let v := (Term.bxor (st.get reg) y).low32
-      return .go (pc + next) { st.put reg v with flags := some ⟨4, v, .lit 0, .eq⟩, carry := none }
+      let y ← st.frameSlice o bytes
+      let v := wrap (Term.bxor (st.get reg) y)
+      return .go (pc + next) { st.put reg v with flags := some ⟨bytes, v, .lit 0, .eq⟩, carry := none }
     | .mem _ => none
   if op == 0x30 || op == 0x32 then
     -- Byte XOR r/m8, r8 and r8, r/m8: replaces the destination's low

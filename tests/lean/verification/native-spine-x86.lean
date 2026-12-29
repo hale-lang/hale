@@ -248,6 +248,22 @@ example :
 example : (stepWindow 0xb000 2 (image [0xf7, 0xd4]) [] [] 0 entered).isNone = true := by
   decide +kernel
 
+-- Positive: 64-bit `xorq %rax, %r14` (`49 31 c6`, emitted in `stored.hl`'s
+-- `trailer` and 6-word `writeLines`) decodes through `moreSysV` without
+-- 32-bit truncation, sets an 8-byte zero-equality flags record, and clears
+-- `carry`.
+private def xor64Reg : Option (Term × Option Test × Option Test) := do
+  let st0 := (entered.put 14 (.arg 6)).put 0 (.arg 2)
+  let .go 3 st1 ← stepWindow 0xb100 3 (image [0x49, 0x31, 0xc6]) [] [] 0 st0 | none
+  return (st1.get 14, st1.flags, st1.carry)
+
+example :
+    xor64Reg =
+      some (.bxor (.arg 6) (.arg 2),
+        some ⟨8, .bxor (.arg 6) (.arg 2), .lit 0, .eq⟩,
+        none) := by
+  decide +kernel
+
 -- Positive: `notl %eax; shrl $8, %eax` (`stored.hl`'s `scan` phase 6)
 -- normalizes through `shr8Low` and `notShr8Low` to the 64-bit complement's
 -- shifted low byte; past bit 31 (`>>> 32`), the 32-bit complement differs.
