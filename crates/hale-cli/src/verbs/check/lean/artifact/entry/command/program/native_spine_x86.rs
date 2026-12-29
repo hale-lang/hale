@@ -193,6 +193,7 @@ mod tests {
         assert!(!arm.rules().contains("HaleNative.Arith.X86."));
         assert!(arm.rules().contains("HaleNative.Arith.header31"));
         for rule in [
+            "HaleNative.Arith.notShr8Low",
             "HaleNative.Arith.header31",
             "HaleNative.Arith.X86.div31Right",
             "HaleNative.Arith.X86.div31Left",

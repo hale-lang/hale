@@ -9282,17 +9282,17 @@ normalizes a phase's whole plan to connect the two.
   code makes the package fail to build, and ingestion refuses it. A
   changed linked file is refused the same way.
 
-On ARM64 a `composed-recursive-image` binding proves a member that reads,
-with a worker that carries words, a header the member puts on a framed
-writer's result: `stored.hl`'s `corrupt` and `direct`, which read
-`blocks(xs, 1, 0, flag)` under the zlib header with `scan`. The writer is
-a recursive worker with words whose cases push words and copy, the empty
-case ending in a terminal helper. `NativeBuilder.lean` reads its seed and
-fold plans from the linked writer, following the call into the terminal
-and through the writer's copier, as `StructuralBuilder.lean` does for
-Wasm32. `HaleNative.Spine.Folds` is the interpretation. The proof text is
-Wasm32's, with the entry in place of the module. The root states two
-conjuncts: the writer from its initial words
+On Linux x86-64 and macOS ARM64 a `composed-recursive-image` binding
+proves a member that reads, with a worker that carries words, a header
+the member puts on a framed writer's result: `stored.hl`'s `corrupt` and
+`direct`, which read `blocks(xs, 1, 0, flag)` under the zlib header with
+`scan`. The writer is a recursive worker with words whose cases push
+words and copy, the empty case ending in a terminal helper.
+`NativeBuilder.lean` reads its seed and fold plans from the linked writer,
+following the call into the terminal and through the writer's copier, as
+`StructuralBuilder.lean` does for Wasm32. `HaleNative.Spine.Folds` is the
+interpretation. The proof text is Wasm32's, with the entry in place of the
+module. The root states two conjuncts: the writer from its initial words
 (`Folds Prior.entry Prior.terminal w₀ (Input.image x) (Output.image (writer x w₀))`),
 and the reader from its own over the header on the writer's result
 (`Processes entry r₀ (Input.image (Prior.assembled x)) (Output.image (f_ref x))`).
@@ -9308,30 +9308,35 @@ claim stays model-only. Ingestion requires the row as well.
   with `frame` naming the writer, its terminal, their symbols, the
   writer's initial words, the reader's symbol, and `entry`, the writer's
   entry (`NativeMap<n>_<f>.frame`). The entry row adds `prior`: the
-  windows of the writer, the terminal and the writer's copier, and the
-  writer's word count.
+  windows of the writer, the terminal and the writer's copier, the
+  writer's word count, and on x86-64 any read-only `.rodata` jump-table
+  slices (`tables`) formed in those windows (just as `entry` records the
+  reader's `tables`).
 * The native reading covers a member over its input alone, whose reader
   forwards no word of its own and is covered as above, and whose writer
   takes at most six words and only pushes words and copies, any remainder
-  by 65521 or 31. A writer passes its sixth word in X7 when it calls
-  itself; the shared ARM64 reader lists X0 to X6 at a call, so the
-  writer's reading adds X7, as the state before the call holds it, and
-  each call must pass exactly the writer's words. No word may be one that
+  by 65521 or 31. On ARM64 a writer passes its sixth word in X7 when it
+  calls itself, so the writer's reading lists X7 after X0 to X6; on System
+  V x86-64 `NativeSpineX86.followWriterSysV` reads the fifth and sixth
+  writer words from `[RSP+8]` and `[RSP+16]` above the entry return
+  address and lists all eight C-ABI call arguments (`RDI`, `RSI`, `RDX`,
+  `RCX`, `R8`, `R9`, `[RSP+0]`, `[RSP+8]`). On both targets each call must
+  pass exactly the writer's words. No word may be one that
   every recursive call passes on unchanged and every call of the writer
   that the package sees passes the same literal: the compiler may fold
   it, so that the linked writer takes one word fewer. The member, the writer, the terminal, both copiers and
   the reader must all be in the linked file. A member the compiler inlined
   (`settled_journal.hl`'s `posted`, a call of `unseal` on `archive`)
-  leaves its claim model-only, as does every composition on x86-64.
+  leaves its claim model-only.
 * Each of the writer's plans is decided on its own (`checkedStages`), and
   its remainders by 65521 rewrite as the reader's do, with the sign flip's
   operands in either order (`adlerXor`).
-* Ingestion finds the three windows again in the linked file. It checks
+* Ingestion finds the three windows (and on x86-64 any jump-table slices
+  on either entry) again in the linked file. It checks
   both entries' images, that the writer's output image is the reader's
   input image, that `frame` is the writer's entry, `Folds` at the writer's
   initial words, `Processes` at the reader's, that the member is the
-  reader over `Prior.assembled` (by `rfl`), and the root. It refuses a
-  composed row on x86-64.
+  reader over `Prior.assembled` (by `rfl`), and the root.
 
 On the same targets, a member of a `refines` group that is a
 straight-line caller has an `artifact.callers` row. Such a caller opens

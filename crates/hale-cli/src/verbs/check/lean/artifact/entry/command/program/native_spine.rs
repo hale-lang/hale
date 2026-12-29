@@ -94,8 +94,7 @@ fn folded(p: &Program, w: &spine::Framed) -> bool {
 /// Whether a composition is one the native reading covers: a framed writer
 /// whose steps only push and copy, from the member's input, read by a
 /// worker with words over the writer's family, with the same guards as a
-/// worker with words on each. ARM64 only, until the writer is read on
-/// x86-64.
+/// worker with words on each.
 fn framed(p: &Program, c: &spine::Composition, arm: bool, k: usize) -> bool {
     let (spine::Producer::Framed(w), spine::Reader::Initialized(m)) = (&c.first, &c.second) else {
         return false;
@@ -107,7 +106,7 @@ fn framed(p: &Program, c: &spine::Composition, arm: bool, k: usize) -> bool {
         .chain(w.arms.iter().flat_map(|a| a.terminal.iter().flat_map(|t| t.pieces.iter())))
         .collect::<Vec<_>>();
     let mut seen = BTreeSet::new();
-    arm && p.functions[w.worker].inputs.first() == Some(&Sort::Data(k))
+    p.functions[w.worker].inputs.first() == Some(&Sort::Data(k))
         && p.functions[m.worker].inputs.first() == Some(&Sort::Data(c.middle))
         && w.initial.len() <= 6
         && w.fixed.len() == w.initial.len()
@@ -641,10 +640,10 @@ pub(in super::super::super) fn emit(
                 };
                 let middle = c.middle;
                 let names = [&program.functions[w.worker].name, &program.functions[w.terminal].name];
-                let (writer_at, _, writer_code, writer_row) = function(target, bytes, names[0], false)?;
-                let (terminal_at, _, terminal_code, terminal_row) = function(target, bytes, names[1], false)?;
+                let (writer_at, writer_raw, writer_code, writer_row) = function(target, bytes, names[0], false)?;
+                let (terminal_at, terminal_raw, terminal_code, terminal_row) = function(target, bytes, names[1], false)?;
                 let middle_copier = self::copier(program, middle);
-                let (mcopy_at, _, mcopy_code, mcopy_row) = function(target, bytes, &middle_copier, false)?;
+                let (mcopy_at, mcopy_raw, mcopy_code, mcopy_row) = function(target, bytes, &middle_copier, false)?;
                 binding["observation"] = json!("composed-recursive-image");
                 binding["structural_worker"] = json!(m.worker);
                 binding["initial_words"] = json!(m.initial);
@@ -667,6 +666,37 @@ pub(in super::super::super) fn emit(
                 entry["forwarded"] = json!(m.control);
                 entry["prior"] = json!({"worker":writer_row,"terminal":terminal_row,"copier":mcopy_row,
                     "forwarded":w.initial.len()});
+                let prior_lean_tables = if arm {
+                    String::new()
+                } else {
+                    let (lean_tables, table_rows) = x86::tables(
+                        target,
+                        bytes,
+                        &[
+                            (writer_at, writer_raw),
+                            (terminal_at, terminal_raw),
+                            (mcopy_at, mcopy_raw),
+                        ],
+                    )?;
+                    if !table_rows.is_empty() {
+                        entry["prior"]["tables"] = json!(table_rows);
+                        format!(", tables := {lean_tables}")
+                    } else {
+                        String::new()
+                    }
+                };
+                let lean_tables = if arm {
+                    String::new()
+                } else {
+                    let (lean_tables, table_rows) =
+                        x86::tables(target, bytes, &[(at, worker_raw), (copy_at, copy_raw)])?;
+                    if !table_rows.is_empty() {
+                        entry["tables"] = json!(table_rows);
+                        format!(", tables := {lean_tables}")
+                    } else {
+                        String::new()
+                    }
+                };
                 state(text);
                 let before = format!("{label}_prior");
                 writeln!(text, "\nnamespace {ns}\nopen HaleIR.Equations{n}\nopen HaleNative.Spine\nnamespace Prior").unwrap();
@@ -680,7 +710,7 @@ pub(in super::super::super) fn emit(
                 let prior_evidence = crate::verbs::lean_evidence::label("native_spine_frame", &json!([binding["prior"], entry["prior"]]));
                 writeln!(
                     text,
-                    "@[irreducible] def workerCode : List Nat := {writer_code}\n@[irreducible] def copierCode : List Nat := {mcopy_code}\n@[irreducible] def terminalCode : List Nat := {terminal_code}\ndef {prior_evidence} : HaleNative.Spine.Entry :=\n  {{ arm := {arm}, worker := {writer_at},  code := workerCode,\n    copier := {mcopy_at}, copyCode := copierCode,\n    roles := {roles},\n    input := {}, output := {}, forwarded := {} }}\ndef entry := {prior_evidence}",
+                    "@[irreducible] def workerCode : List Nat := {writer_code}\n@[irreducible] def copierCode : List Nat := {mcopy_code}\n@[irreducible] def terminalCode : List Nat := {terminal_code}\ndef {prior_evidence} : HaleNative.Spine.Entry :=\n  {{ arm := {arm}, worker := {writer_at},  code := workerCode,\n    copier := {mcopy_at}, copyCode := copierCode,\n    roles := {roles},\n    input := {}, output := {}, forwarded := {}{prior_lean_tables} }}\ndef entry := {prior_evidence}",
                     layout(program, k),
                     layout(program, middle),
                     w.initial.len()
@@ -704,7 +734,7 @@ pub(in super::super::super) fn emit(
                 let evidence = crate::verbs::lean_evidence::label("native_spine", &json!([binding, entry]));
                 writeln!(
                     text,
-                    "@[irreducible] def workerCode : List Nat := {code}\n@[irreducible] def copierCode : List Nat := {copy_code}\ndef {evidence} : HaleNative.Spine.Entry :=\n  {{ arm := {arm}, worker := {at}, code := workerCode,\n    copier := {copy_at}, copyCode := copierCode,\n    roles := {roles},\n    input := {}, output := {}, forwarded := {forwarded} }}\ndef entry := {evidence}",
+                    "@[irreducible] def workerCode : List Nat := {code}\n@[irreducible] def copierCode : List Nat := {copy_code}\ndef {evidence} : HaleNative.Spine.Entry :=\n  {{ arm := {arm}, worker := {at}, code := workerCode,\n    copier := {copy_at}, copyCode := copierCode,\n    roles := {roles},\n    input := {}, output := {}, forwarded := {forwarded}{lean_tables} }}\ndef entry := {evidence}",
                     layout(program, middle),
                     layout(program, j)
                 )

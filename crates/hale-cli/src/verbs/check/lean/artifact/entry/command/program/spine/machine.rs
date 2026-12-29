@@ -44,7 +44,7 @@ pub(in super::super) const NATIVE: Ctx = Ctx {
 };
 pub(in super::super) const NATIVE_X86: Ctx = Ctx {
     x86: true,
-    rules: ", HaleNative.Arith.shr8Low, HaleNative.Arith.adler, HaleNative.Arith.header31, HaleNative.Arith.X86.div31Right, HaleNative.Arith.X86.div31Left, HaleNative.Arith.X86.header31Shl",
+    rules: ", HaleNative.Arith.shr8Low, HaleNative.Arith.notShr8Low, HaleNative.Arith.adler, HaleNative.Arith.header31, HaleNative.Arith.X86.div31Right, HaleNative.Arith.X86.div31Left, HaleNative.Arith.X86.header31Shl",
     ..NATIVE
 };
 

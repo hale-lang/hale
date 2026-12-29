@@ -248,6 +248,19 @@ example :
 example : (stepWindow 0xb000 2 (image [0xf7, 0xd4]) [] [] 0 entered).isNone = true := by
   decide +kernel
 
+-- Positive: `notl %eax; shrl $8, %eax` (`stored.hl`'s `scan` phase 6)
+-- normalizes through `shr8Low` and `notShr8Low` to the 64-bit complement's
+-- shifted low byte; past bit 31 (`>>> 32`), the 32-bit complement differs.
+example (x : BitVec 64) :
+    (((x &&& 4294967295#64) ^^^ 4294967295#64) &&& 4294967295#64) >>> 8 &&& 255#64 =
+      (x ^^^ 18446744073709551615#64) >>> 8 &&& 255#64 := by
+  simp only [HaleNative.Arith.shr8Low, HaleNative.Arith.notShr8Low]
+
+example :
+    ((((0#64 &&& 4294967295#64) ^^^ 4294967295#64) &&& 4294967295#64) >>> 32 &&& 255#64) ≠
+      ((0#64 ^^^ 18446744073709551615#64) >>> 32 &&& 255#64) := by
+  decide +kernel
+
 -- Positive: `followWriterSysV` reads the 5th and 6th writer words from
 -- `[RSP+8]` (`.arg 500`) and `[RSP+16]` (`.arg 501`), pushes updated
 -- 7th and 8th C-ABI arguments onto an aligned stack for a recursive

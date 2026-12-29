@@ -404,26 +404,8 @@ fn a_linked_framing_caller_is_its_source_body_on_every_input() {
     enters(&dir, "streaming", "stream");
     // `corrupt` and `direct` read what they build over one call of
     // `blocks`; they differ only in the flip that call passes.
-    if ARM {
-        pipes(&dir, "corrupt", 1);
-        pipes(&dir, "direct", 0);
-    } else {
-        // On x86-64 the composed binding is not written yet: neither
-        // caller has a worker, and neither claim has a composed binding.
-        let m = manifest(&dir);
-        let bindings = m["artifact"]["bindings"].as_array().unwrap();
-        assert!(
-            bindings
-                .iter()
-                .all(|b| b["observation"] != "composed-recursive-image"),
-            "{m}"
-        );
-        for r in m["artifact"]["callers"].as_array().unwrap() {
-            if r["name"] == "corrupt" || r["name"] == "direct" {
-                assert!(r["worker"].is_null(), "{r}");
-            }
-        }
-    }
+    pipes(&dir, "corrupt", 1);
+    pipes(&dir, "direct", 0);
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -586,11 +568,13 @@ fn pipes(dir: &Path, caller: &str, flip: u64) {
 /// their windows are the same.
 #[test]
 fn a_composed_caller_with_a_changed_header_or_writer_word_is_refused() {
-    if lake().is_none() || !ARM {
+    if lake().is_none() {
         return;
     }
     let dir = fixture("stored.hl", "native-frame-composed-mutations");
-    let (code, out, err) = run(&["build", "main.hl", "--lean-derive", "-o", "app"], &dir);
+    let mut build = vec!["build", "main.hl", "--lean-derive", "-o", "app"];
+    build.extend(tuning(true));
+    let (code, out, err) = run(&build, &dir);
     assert_eq!(code, 0, "{out} {err}");
     // The package's rows, without checking it: where `corrupt` is.
     let (code, out, err) = run(
@@ -606,18 +590,39 @@ fn a_composed_caller_with_a_changed_header_or_writer_word_is_refused() {
         &dir,
     );
     assert_eq!(code, 0, "{out} {err}");
-    let changes: [(&str, &[(&[u8], &[u8])]); 2] = [
-        // MOV W8,#120 as #121: the zlib header's first byte.
-        (
-            "app_header",
-            &[(&[0x08, 0x0f, 0x80, 0x52], &[0x28, 0x0f, 0x80, 0x52])],
-        ),
-        // MOV W4,#1 as #0: the flip `corrupt` passes `blocks`.
-        (
-            "app_writer_word",
-            &[(&[0x24, 0x00, 0x80, 0x52], &[0x04, 0x00, 0x80, 0x52])],
-        ),
-    ];
+    let changes: [(&str, &[(&[u8], &[u8])]); 2] = if ARM {
+        [
+            // MOV W8,#120 as #121: the zlib header's first byte.
+            (
+                "app_header",
+                &[(&[0x08, 0x0f, 0x80, 0x52], &[0x28, 0x0f, 0x80, 0x52])],
+            ),
+            // MOV W4,#1 as #0: the flip `corrupt` passes `blocks`.
+            (
+                "app_writer_word",
+                &[(&[0x24, 0x00, 0x80, 0x52], &[0x04, 0x00, 0x80, 0x52])],
+            ),
+        ]
+    } else {
+        [
+            // MOV QWORD PTR [RAX+4],0x78 as 0x79: the zlib header's first byte.
+            (
+                "app_header",
+                &[(
+                    &[0x48, 0xc7, 0x40, 0x04, 0x78, 0x00, 0x00, 0x00],
+                    &[0x48, 0xc7, 0x40, 0x04, 0x79, 0x00, 0x00, 0x00],
+                )],
+            ),
+            // MOV R8D,1 as 0: the flip `corrupt` passes `blocks`.
+            (
+                "app_writer_word",
+                &[(
+                    &[0x41, 0xb8, 0x01, 0x00, 0x00, 0x00],
+                    &[0x41, 0xb8, 0x00, 0x00, 0x00, 0x00],
+                )],
+            ),
+        ]
+    };
     for (name, change) in changes {
         refused(&dir, &mutated(&dir, "corrupt", change, name), "corrupt");
     }
@@ -683,12 +688,10 @@ fn a_composed_member_without_a_caller_worker_stays_model_only() {
     );
     let callers = a["callers"].as_array().unwrap();
     assert!(callers.iter().all(|r| r["name"] != "corrupt"), "{m}");
-    if ARM {
-        let direct = bound(1).unwrap_or_else(|| panic!("{m}"));
-        assert_eq!(direct["observation"], "composed-recursive-image", "{m}");
-        let row = callers.iter().find(|r| r["name"] == "direct").unwrap();
-        assert!(row["worker"]["frame"].is_object(), "{row}");
-    }
+    let direct = bound(1).unwrap_or_else(|| panic!("{m}"));
+    assert_eq!(direct["observation"], "composed-recursive-image", "{m}");
+    let row = callers.iter().find(|r| r["name"] == "direct").unwrap();
+    assert!(row["worker"]["frame"].is_object(), "{row}");
     fs::remove_dir_all(dir).unwrap();
 }
 
