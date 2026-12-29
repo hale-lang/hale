@@ -9285,7 +9285,10 @@ conjuncts: the writer from its initial words
 and the reader from its own over the header on the writer's result
 (`Processes entry r₀ (Input.image (Prior.assembled x)) (Output.image (f_ref x))`).
 The header and the two calls are the member's own code. The caller row's
-`frame_n_i_worker` reads them (below); the root does not.
+`frame_n_i_worker` reads them (below); the root does not. So a composition
+binds only for a member whose caller row the same package writes with that
+worker theorem, naming the same reader, writer and words; otherwise its
+claim stays model-only. Ingestion requires the row as well.
 
 * The binding records `structural_worker` (the reader), `initial_words`,
   and `prior`: the writer's `copier` and, where the file has it, the
@@ -9298,7 +9301,13 @@ The header and the two calls are the member's own code. The caller row's
 * The native reading covers a member over its input alone, whose reader
   forwards no word of its own and is covered as above, and whose writer
   takes at most six words and only pushes words and copies, any remainder
-  by 65521 or 31. The member, the writer, the terminal, both copiers and
+  by 65521 or 31. A writer passes its sixth word in X7 when it calls
+  itself; the shared ARM64 reader lists X0 to X6 at a call, so the
+  writer's reading adds X7, as the state before the call holds it, and
+  each call must pass exactly the writer's words. No word may be one that
+  every recursive call passes on unchanged and every call of the writer
+  that the package sees passes the same literal: the compiler may fold
+  it, so that the linked writer takes one word fewer. The member, the writer, the terminal, both copiers and
   the reader must all be in the linked file. A member the compiler inlined
   (`settled_journal.hl`'s `posted`, a call of `unseal` on `archive`)
   leaves its claim model-only, as does every composition on x86-64.
