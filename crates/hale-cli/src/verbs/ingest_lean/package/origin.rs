@@ -14,6 +14,44 @@ impl<'a> Roots<'a> {
         Ok(name)
     }
 
+    fn frame_execution(
+        &mut self,
+        frame: &str,
+        exec: &'a Value,
+        roots: &mut BTreeSet<&'a str>,
+    ) -> Result<Value, String> {
+        let linked = super::theorem(exec, "theorem")?;
+        if linked != format!("{frame}_executed") || !roots.insert(linked) {
+            return Err(format!("invalid linked frame for {frame}"));
+        }
+        self.0.insert(linked);
+        let mut expected = serde_json::json!({
+            "theorem":linked,"worker":exec["worker"],"domain":exec["domain"]
+        });
+        if let Some(paths) = exec.get("prefixes") {
+            let base = format!("{}_prefix", super::theorem(exec, "worker")?);
+            let entries = super::rows(exec, "prefixes")?;
+            if entries.is_empty() {
+                return Err(format!("empty frame prefixes for {frame}"));
+            }
+            for prefix in entries {
+                let worker = super::theorem(prefix, "worker")?;
+                let proof = super::theorem(prefix, "theorem")?;
+                let index = worker
+                    .strip_prefix(&base)
+                    .and_then(|s| s.parse::<usize>().ok());
+                if index.is_none_or(|i| proof != format!("{linked}_prefix{i}"))
+                    || !roots.insert(proof)
+                {
+                    return Err(format!("invalid frame prefix for {frame}"));
+                }
+                self.0.insert(proof);
+            }
+            expected["prefixes"] = paths.clone();
+        }
+        Ok(expected)
+    }
+
     pub(super) fn publication(
         &mut self,
         row: &'a Value,
@@ -138,16 +176,8 @@ impl<'a> Roots<'a> {
                                         "output_stores"
                                     ]);
                                     if let Some(exec) = run.get("execution") {
-                                        let linked = super::theorem(exec, "theorem")?;
-                                        if linked != format!("{name}_executed")
-                                            || !roots.insert(linked)
-                                        {
-                                            return Err(format!("invalid linked frame for {root}"));
-                                        }
-                                        self.0.insert(linked);
-                                        expected["continuation"]["execution"] = serde_json::json!({
-                                            "theorem":linked,"worker":exec["worker"],"domain":exec["domain"]
-                                        });
+                                        expected["continuation"]["execution"] =
+                                            self.frame_execution(name, exec, roots)?;
                                         if exec["domain"] == "all" {
                                             expected["open"] = serde_json::json!([
                                                 "input_mapping",

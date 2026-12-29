@@ -3694,10 +3694,21 @@ entry including its copier and layouts. An unrestricted worker closes
 the parser obligation. A restricted worker leaves its exact domain as
 a premise of the enclosing theorem. Both inputs are expansions of the
 same data, so `empty_first_or_short_second` requires an expansion of
-at most one cell here. Longer inputs still need parser evidence.
-Ingestion requires the execution theorem when the continuation and
-matching worker are both present. Regenerate older packages that
-contain both stages before auditing them.
+at most one cell here.
+
+For each guarded worker prefix with an arbitrary tail, the optional
+`continuation.execution.prefixes` list pairs a caller theorem with its
+worker theorem. The actual expansion supplies the first worker input
+and must equal the entire second input, including the tail. Ingestion
+reconstructs the word, tail, guard and fold premises from the checked
+worker type. For the retained headers, payloads `07` and `03 00` reach
+the reserved block type and the final fixed end symbol respectively.
+The closed two-cell worker case cannot occur on whole octets. Other
+parser paths, external input mapping and physical stores remain open.
+
+Ingestion requires the execution theorem and all applicable guarded
+prefixes when the continuation and matching worker are both present.
+Regenerate older packages that contain both stages before auditing them.
 
 When the outer delivery worker survives linking, `delivery_worker`
 names its checked body. The worker takes the parent arena, a header

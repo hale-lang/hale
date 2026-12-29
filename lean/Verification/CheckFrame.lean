@@ -19,7 +19,7 @@ private def checkFrame (root source stream caller outer reference member request
     (selection : Option (Name × Name))
     (invocation : Option (Name × List (Name × List Nat))) (initialized : Option Name)
     (continuation : Option (Name × Name × Name × Name × Name × Name))
-    (execution : Option (Name × Name × Option Name)) : MetaM Unit := do
+    (execution : Option (Name × Name × Option Name × List (Name × Name))) : MetaM Unit := do
   let env ← getEnv
   forallTelescope (← getConstInfo caller).type fun xs _ => do
     unless xs.size == 2 do throwError "expected input and room for {root}"
@@ -97,7 +97,7 @@ private def checkFrame (root source stream caller outer reference member request
           mkApp (mkConst tape) copy, mkApp (mkConst parsed) join, mkApp (mkConst output) spec]
       unless Kernel.isDefEqGuarded env {} (← getConstInfo run).type (← mkForallFVars xs expected) do
         throwError "wrong parser continuation for {root}"
-      if let some (proof,parser,domain) := execution then
+      if let some (proof,parser,domain,prefixes) := execution then
         let result ← mkAppM `HaleWasm.Heap.Spine.Continuation.Executes
           #[mkConst `artifactBytes, mkConst site, mkConst parser, mkApp (mkConst input) xs[0]!,
             xs[1]!, mkApp (mkConst output) spec]
@@ -106,6 +106,20 @@ private def checkFrame (root source stream caller outer reference member request
           | some d => mkArrow (mkApp2 (mkConst d) copy copy) result
         unless Kernel.isDefEqGuarded env {} (← getConstInfo proof).type (← mkForallFVars xs claimed) do
           throwError "wrong parser domain or linked frame result for {root}"
+        -- The worker was checked on an arbitrary first argument and
+        -- an explicit second tape. Preserve all remaining binders and
+        -- guards. The caller must supply exactly that second tape.
+        for (executed,worker) in prefixes do
+          forallTelescope (← getConstInfo worker).type fun params outcome => do
+            unless params.size > 1 && outcome.isAppOfArity `HaleWasm.Heap.Spine.ParserResult.Runs 5 do
+              throwError "wrong parser prefix worker for {root}"
+            let second := outcome.getAppArgs[3]!
+            unless second.isApp && Kernel.isDefEqGuarded env {} second.appFn! (mkConst tape) do
+              throwError "wrong parser tape for {root}"
+            let matched ← mkArrow (← mkEq copy second.appArg!) result
+            let expected ← mkForallFVars (xs ++ params.extract 1 params.size) matched
+            unless Kernel.isDefEqGuarded env {} (← getConstInfo executed).type expected do
+              throwError "wrong guarded caller result for {executed}"
       goals := goals ++ [expected]
     let write ← mkAppM ``frameWrite #[mkConst stream, body, spec, xs[1]!]
     let combined := (goals ++ [← mkEq body spec]).foldr (mkApp2 (mkConst ``And)) write

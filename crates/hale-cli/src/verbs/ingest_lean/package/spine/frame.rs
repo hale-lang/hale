@@ -429,7 +429,30 @@ example : {ns}.Return.parser = fun b e x y z =>
 example : {site}.parser = {group}.group.root.entry := rfl"
             )
             .unwrap();
-            execution = format!("(some (`{proof}, `{ns}.Return.parser, {domain}))");
+            let mut prefixes = Vec::new();
+            let mut links = e["prefixes"].as_array().into_iter().flatten();
+            for path in parser["prefixes"].as_array().into_iter().flatten() {
+                if path["closed"] != false || rows(path, "guards")?.is_empty() {
+                    continue;
+                }
+                let link = links.next().ok_or_else(fail)?;
+                let root = theorem(link, "theorem")?;
+                let worker = theorem(path, "parser_execution")?;
+                if link != &serde_json::json!({"theorem":root,"worker":worker})
+                    || !dep(root, worker)
+                    || !dep(root, &run)
+                {
+                    return Err(fail());
+                }
+                prefixes.push(format!("(`{root}, `{worker})"));
+            }
+            if links.next().is_some() {
+                return Err(fail());
+            }
+            execution = format!(
+                "(some (`{proof}, `{ns}.Return.parser, {domain}, [{}]))",
+                prefixes.join(", ")
+            );
         }
         format!("(some (`{run}, `{site}, `{pair}.Input.image, `{pair}.Output.image, `{ns}.Input.image, `{ns}.Output.image))")
     } else {

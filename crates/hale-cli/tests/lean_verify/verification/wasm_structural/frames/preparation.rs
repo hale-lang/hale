@@ -179,9 +179,81 @@ fn initialized_worker_needs_the_actual_recursive_return() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+// Apply the emitted caller theorems to complete inputs. The first
+// payload takes the reserved tag. The second reaches the folded exit
+// and passes the six remaining bits to the suffix worker.
+fn caller_witnesses(m: &serde_json::Value, ns: &str) -> String {
+    let a = &m["artifact"];
+    let frame = &a["byte_transfers"][1]["source_calls"][0]["prepared"]["frames"][0];
+    let exec = &frame["continuation"]["execution"];
+    let paths = exec["prefixes"].as_array().unwrap();
+    let workers = a["parser_results"][0]["prefixes"].as_array().unwrap();
+    assert_eq!(paths.len(), 2);
+    let spine = |xs: &[u8]| {
+        xs.iter()
+            .rev()
+            .fold(".c0".to_string(), |tail, x| format!("(.c1 {x} {tail})"))
+    };
+    let input = |first: u8, body: &[u8]| spine(&[&[first, 1][..], body, &[0, 0, 0, 1]].concat());
+    let reference = format!(
+        "HaleIR.Equations{}.f{}",
+        frame["ordinal"], frame["reference"]
+    );
+    let mut text = String::from("section\nvariable (room : BitVec 64)\n");
+    for (payload, count) in [(&[7u8][..], 3usize), (&[3, 0], 10)] {
+        let worker = workers.iter().find(|w| w["cells"] == count).unwrap();
+        assert_eq!(worker["closed"], false);
+        let path = paths
+            .iter()
+            .find(|p| p["worker"] == worker["parser_execution"])
+            .unwrap();
+        let proof = path["theorem"].as_str().unwrap();
+        let guards =
+            worker["guards"].as_array().unwrap().len() + usize::from(worker.get("fold").is_some());
+        let apply = |first: u8, body: &[u8]| {
+            let bits = body
+                .iter()
+                .flat_map(|x| (0..8).map(move |i| (x >> i) & 1))
+                .collect::<Vec<_>>();
+            let words = bits[..count]
+                .iter()
+                .map(u8::to_string)
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!(
+                "{proof} {} room {words} {} {}rfl",
+                input(first, body),
+                spine(&bits[count..]),
+                "(by decide) ".repeat(guards)
+            )
+        };
+        // Keep the proposed tape but invalidate the outer header.
+        // Then match the exact tape while violating its guard or fold.
+        let mut wrong = payload.to_vec();
+        if count == 3 {
+            wrong[0] ^= 2;
+        } else {
+            wrong[1] ^= 1;
+        }
+        let xs = input(120, payload);
+        text.push_str(&format!(
+            "example : Continuation.Executes artifactBytes {ns}.Return.site {ns}.Return.parser
+    ({ns}.Pair.Input.image {xs}) room ({ns}.Output.image ({reference} {xs} room)) := {}
+#check_failure {}
+#check_failure {}
+",
+            apply(120, payload),
+            apply(136, payload),
+            apply(120, &wrong)
+        ));
+    }
+    text.push_str("end\n");
+    text
+}
+
 // Keep the two guard decisions unchanged. Change only the mask on
 // the count, then pass a different i32 in the tail's position.
-fn check_request(dir: &Path, ns: &str) {
+fn check_request(dir: &Path, ns: &str, witnesses: &str) {
     let bytes = fs::read(dir.join("app.wasm")).unwrap();
     let probe = scratch("wasm-payload-request");
     let before_call = [
@@ -278,6 +350,7 @@ fn check_request(dir: &Path, ns: &str) {
             r#"import Artifact
 open HaleWasm.Heap.Spine {ns}
 
+{witnesses}
 def main (args : List String) : IO Unit := do
   let [count, tail, copy, dir] := args | throw (IO.userError "missing mutation files")
   let read := fun path => do
@@ -508,10 +581,11 @@ fn header_return_checks_the_reached_payload_and_copies() {
     assert_eq!(code, 0, "{out} {err}");
     let m = manifest(&dir);
     let namespace = header_namespace(&m, 3);
+    let witnesses = caller_witnesses(&m, &namespace);
     // The byte probes import the already checked Artifact module and
     // write only to scratch. Only the serial audits change MANIFEST.json.
     std::thread::scope(|scope| {
-        scope.spawn(|| check_request(&dir, &namespace));
+        scope.spawn(|| check_request(&dir, &namespace, &witnesses));
         audit_header(&dir, m);
     });
     fs::remove_dir_all(dir).unwrap();
@@ -520,6 +594,18 @@ fn header_return_checks_the_reached_payload_and_copies() {
 fn audit_header(dir: &Path, mut m: serde_json::Value) {
     super::super::parser::check(dir, &m, false);
     audit_results(dir, "app.wasm", &m, "audited", None);
+
+    let mut swapped = m.clone();
+    let paths = &mut swapped["artifact"]["byte_transfers"][1]["source_calls"][0]["prepared"]
+        ["frames"][0]["continuation"]["execution"]["prefixes"];
+    paths[1]["worker"] = paths[0]["worker"].clone();
+    audit_results(
+        dir,
+        "app.wasm",
+        &swapped,
+        "swapped_guard",
+        Some("invalid frame prefix"),
+    );
 
     let mut overclaimed = m.clone();
     let claim = &mut overclaimed["artifact"]["byte_transfers"][1]["source_calls"][0]["prepared"]
