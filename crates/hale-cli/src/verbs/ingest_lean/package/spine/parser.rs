@@ -1,6 +1,7 @@
 //! A worker result is useful independently of whether the surrounding
 //! frame has been linked. Recheck its exact domain and ordered targets
 //! against the projected family and the checked invocation, not the CLI.
+mod blocks;
 mod reader;
 use super::*;
 use serde_json::json;
@@ -113,6 +114,10 @@ example : ∀ (fuel : {eq}.D{k}) {bind}, HaleWasm.Heap.Spine.ParserResult.Runs
         if let Some(detail) = row.get("reader") {
             reader::check(row, &frame, ds, &mut tests)?;
             expected["reader"] = detail.clone();
+            if let Some(blocks) = row.get("blocks") {
+                blocks::check(row, &frame, ds, &mut tests)?;
+                expected["blocks"] = blocks.clone();
+            }
         }
         if root != format!("structural_parser_{n}_{i}")
             || !seen.insert((n, i))

@@ -1,14 +1,17 @@
 //! Recover the two-input consumer from the checked parser call. Project
 //! strict data calls in evaluation order, keeping repeated subexpressions
 //! as distinct calls. This is independent worker evidence, never a binding.
+mod blocks;
 mod prefix;
 use super::*;
 use hale_model::proof::{structural::Equations, Compare};
 use serde_json::Value as Json;
 use Value::*;
 
-const LIBRARY: &str =
-    include_str!("../../../../../../../../../../../lean/Verification/StructuralParserResult.lean");
+const LIBRARY: &str = concat!(
+    include_str!("../../../../../../../../../../../lean/Verification/StructuralAppend.lean"),
+    include_str!("../../../../../../../../../../../lean/Verification/StructuralParserResult.lean"),
+);
 
 pub(super) fn emit(out: &mut String, bytes: &[u8], n: u32, ir: &Program, helpers: &mut Components) {
     for transfer in &helpers.byte_transfers {
@@ -201,15 +204,18 @@ struct Calls {
 }
 
 impl Proofs<'_> {
-    fn stage(&mut self, plan: &str) -> Option<usize> {
-        let index = self
-            .plans
+    fn register(&mut self, plan: &str) -> usize {
+        self.plans
             .iter()
             .position(|q| q == plan)
             .unwrap_or_else(|| {
                 self.plans.push(plan.to_owned());
                 self.plans.len() - 1
-            });
+            })
+    }
+
+    fn stage(&mut self, plan: &str) -> Option<usize> {
+        let index = self.register(plan);
         (index < machine::STAGES_PER_PROOF).then_some(index)
     }
 
@@ -224,15 +230,23 @@ impl Proofs<'_> {
         let (l, ls, a) = focus(x)?;
         let (r, rs, b) = focus(y)?;
         let plan = format!("ParserResult.read artifactBytes group {id} {ls} {rs}");
-        let slot = self.stage(&plan)?;
+        self.stage(&plan)?;
         let registers = [vec![a, b], words.to_vec()].concat();
-        let regs = lean_list(&registers);
+        let proof = self.path(&plan, &registers, expected);
+        Some((l, r, proof))
+    }
+
+    fn path(&mut self, plan: &str, registers: &[String], expected: &str) -> String {
+        let slot = self.register(plan);
+        let regs = lean_list(registers);
         // Reuse the equation, not the call result. Two evaluations still
         // require two distinct slots and two execution derivations.
         let key = (slot, regs.clone(), expected.to_owned());
         if let Some(proof) = self.paths.get(&key) {
-            return Some((l, r, proof.clone()));
+            return proof.clone();
         }
+        let group = slot / machine::STAGES_PER_PROOF;
+        let slot = slot % machine::STAGES_PER_PROOF;
         let name = format!("path{}", self.paths.len());
         let mut bind = String::new();
         let mut apply = name.clone();
@@ -246,14 +260,14 @@ impl Proofs<'_> {
             self.lemmas,
             "theorem {name}{bind} :
     ParserResult.eval {regs} ({plan}) = {expected} := by
-  have hs := congrArg (fun ps : List ParserResult.Path => ps[{slot}]?.getD .reject) knownStages0
+  have hs := congrArg (fun ps : List ParserResult.Path => ps[{slot}]?.getD .reject) knownStages{group}
   simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some] at hs
   rw [hs]"
         )
         .unwrap();
         accumulator::simplify_action(&mut self.lemmas, ", ParserResult.eval", "parser transition");
         self.paths.insert(key, apply.clone());
-        Some((l, r, apply))
+        apply
     }
 
     // The empty field list is essential. A result with children needs
@@ -625,6 +639,13 @@ end Output\n"
             frame.get("continuation").map(|_| parent.as_str()),
         )
     };
+    let blocks = reader.as_ref().and_then(|detail| {
+        // Keep a partial traversal out of the existing reader proof.
+        let mut trial = p.clone();
+        let blocks = blocks::prove(&mut trial, &root, detail, &prefixes, j)?;
+        p = trial;
+        Some(blocks)
+    });
     let mut targets = vec![];
     for (id, f) in p.ids.iter().enumerate() {
         let Sort::Data(o) = ir.functions[*f].result else {
@@ -672,7 +693,7 @@ end Output\n"
         out,
         "theorem _root_.{root} : ∀ fuel tape : D{k}, {domain}ParserResult.Runs artifactBytes group
     (Input.image fuel) (Input.image tape) (Output.image (f{i} fuel tape)) := by
-{proof}{additional}end {ns}"
+{proof}{additional}"
     )
     .unwrap();
     let targets = p
@@ -689,5 +710,10 @@ end Output\n"
     if let Some(reader) = reader {
         row["reader"] = reader;
     }
+    if let Some((text, detail)) = blocks {
+        out.push_str(&text);
+        row["blocks"] = detail;
+    }
+    writeln!(out, "end {ns}").unwrap();
     Some((out, row))
 }

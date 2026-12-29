@@ -1,6 +1,7 @@
 //! Specialize one projected transition with symbolic counter, accumulator,
 //! flag and head. Recursive calls are backed by induction on the actual
 //! unread spine. Calls outside the invariant get no premise or execution.
+mod tokens;
 use super::*;
 
 struct Loop<'a> {
@@ -163,6 +164,7 @@ impl Handoff {
         entry: usize,
         root: &str,
         frame: &str,
+        bytes: &[u8],
     ) -> Option<(String, Json)> {
         let r = p.ids.iter().position(|f| *f == self.reader)?;
         let k = p.input;
@@ -291,7 +293,7 @@ theorem _root_.{name} (xs : D{k}) (x1 x2 x3 : BitVec 64) (ok : Accepts xs x1 x2 
         );
         let exec=format!("ParserResult.executeOutput (t := t{r}) (.more {m} x0 (Input.image t)) (.opaqueRef (Input.image t)) [] rfl ⟨rfl,Or.inr rfl⟩ trivial rfl step");
         step.returns(&mut out, &exec, "    ");
-        let unit = machine.lift(p, entry, root, &mut out)?;
+        let unit = machine.lift(p, entry, root, root, &mut out)?;
         let args = machine
             .state
             .iter()
@@ -305,10 +307,14 @@ theorem _root_.{name} (xs : D{k}) (x1 x2 x3 : BitVec 64) (ok : Accepts xs x1 x2 
                 })
             })
             .collect::<Option<Vec<_>>>()?;
-        Some((
-            out,
-            json!({"parser_execution":name,"scope":"worker","target":r,"arguments":args,"erased":self.erased,"unit":unit}),
-        ))
+        let mut row = json!({"parser_execution":name,"scope":"worker","target":r,"arguments":args,"erased":self.erased,"unit":unit});
+        let mut trial = p.clone();
+        if let Some((proof, tokens)) = tokens::emit(&machine, &mut trial, entry, root, bytes) {
+            row["tokens"] = tokens;
+            out.push_str(&proof);
+            *p = trial;
+        }
+        Some((out, row))
     }
 }
 
@@ -316,7 +322,14 @@ theorem _root_.{name} (xs : D{k}) (x1 x2 x3 : BitVec 64) (ok : Accepts xs x1 x2 
 // selecting root. The unary result includes a non-final, unread child.
 // A possibly looping outer caller needs a separate continuation proof.
 impl Loop<'_> {
-    fn lift(&self, p: &mut Proofs<'_>, id: usize, root: &str, out: &mut String) -> Option<Json> {
+    fn lift(
+        &self,
+        p: &mut Proofs<'_>,
+        id: usize,
+        base: &str,
+        root: &str,
+        out: &mut String,
+    ) -> Option<Json> {
         let h = self.reader;
         let (last, guards) = h.prefix.split_last()?;
         if !last.equal || last.word != 0 {
@@ -422,7 +435,7 @@ theorem _root_.{root}_final (fuel : D{k}) {bind} (selected : {start} = {required
     ParserResult.Runs artifactBytes group (Input.image fuel) (Input.image {input})
       (Output.image (f{outer} fuel {input})) := by
   cases fuel with
-  | c{e} => exact {root} _ _ (by trivial)
+  | c{e} => exact {base} _ _ (by trivial)
   | c{m} x0 x2 =>
     have parsed := {root}_unit {intro} ok
     subst {start}

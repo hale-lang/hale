@@ -82,9 +82,14 @@ pub(super) fn check(
     let reader = format!("{root}_reader");
     let block = format!("{root}_unit");
     let last_block = format!("{root}_final");
-    let expected = json!({"scope":"worker","parser_execution":reader,"target":r,"arguments":args,
+    let mut expected = json!({"scope":"worker","parser_execution":reader,"target":r,"arguments":args,
         "erased":erased,"unit":{"scope":"worker","parser_execution":block,"target":u,"initial":initial,
         "final":{"scope":"worker","parser_execution":last_block}}});
+    if paths.get("tokens").is_some() {
+        expected["tokens"] = json!({"scope":"worker","parser_execution":format!("{root}_tokens_reader"),"target":r,
+            "unit":{"scope":"worker","parser_execution":format!("{root}_tokens_unit"),"target":u,"initial":initial,
+            "final":{"scope":"worker","parser_execution":format!("{root}_tokens_final")}}});
+    }
     if paths != &expected {
         return Err(fail());
     }
@@ -176,5 +181,58 @@ example : ∀ (fuel : {eq}.D{k}) {bind}, w0 = {selected}#64 → {domain} →
         source.join(" ")
     )
     .unwrap();
+    if paths.get("tokens").is_some() {
+        let tokens = format!("{ns}.Tokens");
+        let read = format!("{root}_tokens_reader");
+        let one = format!("{root}_tokens_unit");
+        let last = format!("{root}_tokens_final");
+        for (name, deps) in [
+            (read.clone(), vec![format!("{tokens}.worker")]),
+            (one.clone(), vec![read.clone()]),
+            (last.clone(), vec![one.clone(), root.to_owned()]),
+            (
+                format!("{tokens}.worker"),
+                vec![
+                    format!("{tokens}.appendRun"),
+                    format!("{ns}.suffixRun"),
+                    "HaleWasm.Heap.Spine.ParserResult.Executes.cell".into(),
+                ],
+            ),
+            (
+                format!("{tokens}.appendRun"),
+                vec!["HaleWasm.Heap.Spine.ParserResult.Executes.append".into()],
+            ),
+        ] {
+            let decl = ds.get(&name).ok_or_else(fail)?;
+            if deps.iter().any(|dep| !decl.proof_uses.contains(dep)) {
+                return Err(fail());
+            }
+        }
+        let domain = format!("{tokens}.Accepts t ({}#64) ({seed}#64) w0", initial as u64);
+        writeln!(
+            tests,
+            "
+example (xs : {eq}.D{k}) (count accumulator flag : BitVec 64) :
+    {tokens}.Accepts xs count accumulator flag =
+      (count == ({}#64) && accumulator == ({seed}#64)) := rfl
+example : ∀ (xs : {eq}.D{k}) (flag : BitVec 64),
+    {tokens}.Accepts xs ({}#64) ({seed}#64) flag = true := @{tokens}.all
+example : ∀ (xs : {eq}.D{k}) (count accumulator flag : BitVec 64),
+    {tokens}.Accepts xs count accumulator flag →
+    HaleWasm.Heap.Spine.ParserResult.Executes artifactBytes {ns}.group {r} [{input} xs] {}
+      ({output} ({eq}.f{reader_fn} xs {})) := @{read}
+example : ∀ {bind}, {domain} →
+    HaleWasm.Heap.Spine.ParserResult.Executes artifactBytes {ns}.group {u} [{input} {tape}] []
+      ({output} ({eq}.f{unit_fn} {tape})) := @{one}
+example : ∀ (fuel : {eq}.D{k}) {bind}, w0 = {selected}#64 → {domain} →
+    HaleWasm.Heap.Spine.ParserResult.Runs artifactBytes {ns}.group ({input} fuel) ({input} {tape})
+      ({output} ({eq}.f{i} fuel {tape})) := @{last}",
+            initial as u64,
+            initial as u64,
+            lean_list(&regs),
+            source.join(" ")
+        )
+        .unwrap();
+    }
     Ok(())
 }

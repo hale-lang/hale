@@ -33,7 +33,7 @@ fn encoder(book: &LiteralCodes) -> Option<String> {
 
 // Split only the alphabet. A balanced proof keeps conversion depth
 // logarithmic and each leaf is checked with its suffix still arbitrary.
-fn cases(n: usize) -> String {
+pub(super) fn cases(n: usize) -> String {
     if n <= 4 {
         return format!(
             "{}fun i => Fin.elim0 i{}",
@@ -56,7 +56,7 @@ pub(super) fn emit(
     parser: &Json,
     path: &Json,
     name: &str,
-) -> Option<String> {
+) -> Option<(String, Option<String>)> {
     let reader = &parser["reader"];
     let unit = &reader["unit"];
     unit["final"]["parser_execution"].as_str()?;
@@ -101,14 +101,9 @@ pub(super) fn emit(
     }
     let id = reader["target"].as_u64()? as usize;
     let f = parser["targets"][id]["function"].as_u64()? as usize;
-    let book = literal_codes(
-        ir,
-        f,
-        exp.tape.cell,
-        &initial,
-        changing.try_into().ok()?,
-        forwarded?,
-    )?;
+    let changing = changing.try_into().ok()?;
+    let forwarded = forwarded?;
+    let book = literal_codes(ir, f, exp.tape.cell, &initial, changing, forwarded)?;
     let alphabet = book.codes.len();
     let encode = encoder(&book)?;
     let cases = cases(alphabet);
@@ -155,8 +150,55 @@ pub(super) fn emit(
         args,
         ..
     } = sel;
-    Some(format!(
-        "
+    let extra = (|| {
+        parser["blocks"]["suffix"].as_u64()?;
+        if flag != 1 || reader["arguments"][changing[0]] != "count" {
+            return None;
+        }
+        let codes = hale_types::proof::structural::spine::token_codes(
+            ir, f, cell, &initial, changing, forwarded,
+        )?;
+        let start = initial
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| {
+                if i == forwarded {
+                    "x0".into()
+                } else {
+                    term(&Lit(v))
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let source = tokens::Source {
+            ir,
+            parser,
+            group: &group,
+            tape: j,
+            output,
+            reader: f,
+            state: start,
+            literal: row,
+            alphabet,
+            end_width: width,
+            flags: &flags,
+            empty: &end,
+        };
+        let mut generated = source.emit(codes)?;
+        write!(generated,r#"
+theorem _root_.{name}_tokens ({header} : BitVec 64)
+    (payload : D{k}) (earlier : List (List Token)) (last : List Token) (padding : List (BitVec 64)){guard}
+    (packed : Literals.fields payload = wire earlier last padding) :
+    {group}.Blocks (f{w} (f{select} (f{first} {raw} {args}))) := by
+  rw [selected {header} payload{hyps}, Literals.expansion, packed]
+  exact blocks earlier last padding
+end Tokens
+"#).unwrap();
+        Some(generated)
+    })();
+    Some((
+        format!(
+            "
 namespace Literals
 
 def digits (width value : Nat) : List (BitVec 64) :=
@@ -219,5 +261,7 @@ theorem _root_.{name}_literals ({header} : BitVec 64)
   · exact congrArg Prod.fst (sequence symbols padding)
 end Literals
 "
+        ),
+        extra,
     ))
 }

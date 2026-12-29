@@ -303,7 +303,7 @@ pub(super) fn prove(
             *p = trial;
             if let Some(frame) = frame {
                 let mut trial = p.clone();
-                if let Some((proof, row)) = h.reader(&mut trial, id, root, frame) {
+                if let Some((proof, row)) = h.reader(&mut trial, id, root, frame, bytes) {
                     text.push_str(&proof);
                     reader = Some(row);
                     *p = trial;
