@@ -61,7 +61,10 @@ private def checkExcluded (name worker writer : Name) : MetaM Unit := do
     let tape := outcome.getAppArgs[3]!.appArg!
     forallTelescope (← getConstInfo writer).type fun data _ => do
       let ne ← mkAppM ``Ne #[mkAppN (mkConst writer) data, tape]
-      let expected ← mkForallFVars (data ++ params.extract 1 params.size) ne
+      -- Branch guards select a worker return. Impossibility of the
+      -- closed tape itself holds for all of its words.
+      let words := (params.extract 1 params.size).filter fun p => tape.containsFVar p.fvarId!
+      let expected ← mkForallFVars (data ++ words) ne
       unless Kernel.isDefEqGuarded env {} (← getConstInfo name).type expected do throwError fail
 
 private def checkFrame (root source stream caller outer reference member request : Name)
