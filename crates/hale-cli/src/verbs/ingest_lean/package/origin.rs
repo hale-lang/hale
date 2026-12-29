@@ -49,6 +49,20 @@ impl<'a> Roots<'a> {
             }
             expected["prefixes"] = paths.clone();
         }
+        if let Some(names) = exec.get("source_bytes") {
+            let paths = super::rows(exec, "source_bytes")?;
+            if paths.is_empty() {
+                return Err(format!("empty source byte paths for {frame}"));
+            }
+            for name in paths {
+                let name = name.as_str().ok_or("missing source byte theorem")?;
+                if !name.starts_with(&format!("{linked}_prefix")) || !roots.insert(name) {
+                    return Err(format!("invalid source byte path for {frame}"));
+                }
+                self.0.insert(name);
+            }
+            expected["source_bytes"] = names.clone();
+        }
         Ok(expected)
     }
 

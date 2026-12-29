@@ -247,6 +247,33 @@ fn caller_witnesses(m: &serde_json::Value, ns: &str) -> String {
             apply(120, &wrong)
         ));
     }
+    // The derived callers need only byte tests. Use a different valid
+    // header, an arbitrary payload suffix and an independent trailer.
+    let base = exec["theorem"].as_str().unwrap();
+    let input = frame["ordinal"].as_u64().unwrap();
+    text.push_str(&format!(
+        r#"open HaleIR.Equations{input}
+variable (tail : D1)
+#check {base}_prefix0_excluded tail 1 0
+"#,
+    ));
+    for (index, body, wrong) in [(1, "254", "253"), (2, "3 252", "3 254")] {
+        let args = format!("17 33 1 99 {body} tail room");
+        let proof = format!("{base}_prefix{index}_bytes");
+        let tests = "(by decide) ".repeat(index + 3);
+        text.push_str(&format!(
+            r#"example := ({proof} 8 29 {args} {tests}).1
+example := ({proof} 8 29 {args} {tests}).2
+#check_failure {proof} 8 30 {args} {tests}
+#check_failure {proof} 8 60 {args} {tests}
+#check_failure {proof} 8 29 17 33 1 99 {wrong} tail room {tests}
+"#,
+        ));
+    }
+    text.push_str(&format!(
+        "#check_failure {base}_prefix2_bytes 8 29 17 33 1 99 11 0 tail room {}\n",
+        "(by decide) ".repeat(5)
+    ));
     text.push_str("end\n");
     text
 }
@@ -477,6 +504,15 @@ fn header_namespace(m: &serde_json::Value, frame: usize) -> String {
     );
     let exec = &f["continuation"]["execution"];
     assert_eq!(exec["domain"], "empty_first_or_short_second");
+    let root = exec["theorem"].as_str().unwrap();
+    assert_eq!(
+        exec["source_bytes"],
+        serde_json::json!([
+            format!("{root}_prefix0_excluded"),
+            format!("{root}_prefix1_bytes"),
+            format!("{root}_prefix2_bytes")
+        ])
+    );
     assert_eq!(exec["worker"], a["parser_results"][0]["parser_execution"]);
     assert_eq!(
         exec["theorem"],
@@ -594,6 +630,18 @@ fn header_return_checks_the_reached_payload_and_copies() {
 fn audit_header(dir: &Path, mut m: serde_json::Value) {
     super::super::parser::check(dir, &m, false);
     audit_results(dir, "app.wasm", &m, "audited", None);
+
+    let mut redirected = m.clone();
+    let exec = &mut redirected["artifact"]["byte_transfers"][1]["source_calls"][0]["prepared"]
+        ["frames"][0]["continuation"]["execution"];
+    exec["source_bytes"][0] = exec["prefixes"][0]["theorem"].clone();
+    audit_results(
+        dir,
+        "app.wasm",
+        &redirected,
+        "wrong_source",
+        Some("invalid source byte path"),
+    );
 
     let mut swapped = m.clone();
     let paths = &mut swapped["artifact"]["byte_transfers"][1]["source_calls"][0]["prepared"]

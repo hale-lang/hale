@@ -13,13 +13,65 @@ private def frameReach {Req : Type → Type} {A B : Type} (source : Bodies Req)
     (caller : Req A) (target : Req B) : Prop :=
   Makes source (.call caller) ⟨B, target⟩
 
+-- Conditional source corollaries do not extend the underlying parser
+-- domain. Rebuild the raw call and the reference result at the same
+-- unrestricted room. Only word comparisons may remain as hypotheses.
+private def checkBytePath (name finish writer : Name) (xs : Array Expr)
+    (copy result : Expr) : MetaM Unit := do
+  let env ← getEnv
+  forallTelescope (← getConstInfo name).type fun ps target => do
+    let fail := m!"wrong source byte path for {name}"
+    unless target.isAppOfArity ``And 2 do throwError fail
+    let eq := target.appFn!.appArg!
+    let link := target.appArg!
+    unless eq.isAppOfArity ``Eq 3 &&
+        link.isAppOfArity `HaleWasm.Heap.Spine.Continuation.Executes 6 do throwError fail
+    let args := link.getAppArgs
+    let room := args[4]!
+    let some i := ps.findIdx? (· == room) | throwError fail
+    unless i ≥ 2 && i+1 < ps.size && args[3]!.isApp do throwError fail
+    let raw := args[3]!.appArg!
+    let tail := ps[i-1]!
+    let word ← inferType xs[1]!
+    unless (← inferType room) == word && (← inferType tail) == (← inferType xs[0]!) &&
+        eq.appFn!.appArg! == copy.replaceFVars xs #[raw, room] &&
+        link == result.replaceFVars xs #[raw, room] do throwError fail
+    for x in ps.extract 0 (i-1) do
+      unless (← inferType x) == word && raw.containsFVar x.fvarId! do throwError fail
+    for h in ps.extract (i+1) ps.size do
+      let g ← inferType h
+      unless (g.isAppOfArity ``Eq 3 || g.isAppOfArity ``Ne 3) &&
+          g.getAppArgs[0]! == word && !g.containsFVar room.fvarId! &&
+          !g.containsFVar tail.fvarId! do throwError fail
+    let some appended := raw.find? (·.isAppOf finish) | throwError fail
+    unless appended.appArg!.containsFVar tail.fvarId! && !raw.containsFVar room.fvarId! do
+      throwError fail
+    let expanded ← mkLambdaFVars ps (mkApp (mkConst writer) appended.appArg!)
+    unless Kernel.isDefEqGuarded env {} expanded (← mkLambdaFVars ps eq.appArg!) do
+      throwError fail
+
+-- A closed worker path is not a caller. Exclude exactly the worker's
+-- second tape for every input of the projected writer.
+private def checkExcluded (name worker writer : Name) : MetaM Unit := do
+  let env ← getEnv
+  forallTelescope (← getConstInfo worker).type fun params outcome => do
+    let fail := m!"wrong excluded source tape for {name}"
+    unless params.size > 1 && outcome.isAppOfArity `HaleWasm.Heap.Spine.ParserResult.Runs 5 do
+      throwError fail
+    let tape := outcome.getAppArgs[3]!.appArg!
+    forallTelescope (← getConstInfo writer).type fun data _ => do
+      let ne ← mkAppM ``Ne #[mkAppN (mkConst writer) data, tape]
+      let expected ← mkForallFVars (data ++ params.extract 1 params.size) ne
+      unless Kernel.isDefEqGuarded env {} (← getConstInfo name).type expected do throwError fail
+
 private def checkFrame (root source stream caller outer reference member request : Name)
     (path : List Name) (producer writer consumer expand readStage : Name)
     (pass delivery : Option (Name × Name)) (first : List Name)
     (selection : Option (Name × Name))
     (invocation : Option (Name × List (Name × List Nat))) (initialized : Option Name)
     (continuation : Option (Name × Name × Name × Name × Name × Name))
-    (execution : Option (Name × Name × Option Name × List (Name × Name))) : MetaM Unit := do
+    (execution : Option (Name × Name × Option Name × List (Name × Name) ×
+      Name × List (Name × Name × Bool))) : MetaM Unit := do
   let env ← getEnv
   forallTelescope (← getConstInfo caller).type fun xs _ => do
     unless xs.size == 2 do throwError "expected input and room for {root}"
@@ -97,7 +149,7 @@ private def checkFrame (root source stream caller outer reference member request
           mkApp (mkConst tape) copy, mkApp (mkConst parsed) join, mkApp (mkConst output) spec]
       unless Kernel.isDefEqGuarded env {} (← getConstInfo run).type (← mkForallFVars xs expected) do
         throwError "wrong parser continuation for {root}"
-      if let some (proof,parser,domain,prefixes) := execution then
+      if let some (proof,parser,domain,prefixes,finish,bytePaths) := execution then
         let result ← mkAppM `HaleWasm.Heap.Spine.Continuation.Executes
           #[mkConst `artifactBytes, mkConst site, mkConst parser, mkApp (mkConst input) xs[0]!,
             xs[1]!, mkApp (mkConst output) spec]
@@ -120,6 +172,9 @@ private def checkFrame (root source stream caller outer reference member request
             let expected ← mkForallFVars (xs ++ params.extract 1 params.size) matched
             unless Kernel.isDefEqGuarded env {} (← getConstInfo executed).type expected do
               throwError "wrong guarded caller result for {executed}"
+        for (name,worker,closed) in bytePaths do
+          if closed then checkExcluded name worker writer
+          else checkBytePath name finish writer xs copy result
       goals := goals ++ [expected]
     let write ← mkAppM ``frameWrite #[mkConst stream, body, spec, xs[1]!]
     let combined := (goals ++ [← mkEq body spec]).foldr (mkApp2 (mkConst ``And)) write

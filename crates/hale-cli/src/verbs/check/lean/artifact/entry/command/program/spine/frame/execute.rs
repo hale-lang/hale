@@ -122,6 +122,9 @@ theorem _root_.{name}{bind} {params}
     if !prefixes.is_empty() {
         row["prefixes"] = json!(prefixes);
     }
+    if let Some(paths) = bytes::emit(out, ir, parser, frame, &root) {
+        row["source_bytes"] = paths;
+    }
     writeln!(out, "end {ns}.Return").unwrap();
     Some(row)
 }
