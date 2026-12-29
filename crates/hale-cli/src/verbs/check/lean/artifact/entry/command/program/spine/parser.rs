@@ -61,7 +61,7 @@ fn arm<'a>(p: &'a Program, f: usize, args: &mut Vec<Value>) -> Option<&'a Value>
 // Inline only projected equations. An opaque tail cannot be inspected.
 // Both this specialization and the resulting source value are independently
 // checked by reduction of the original equations in the emitted theorem.
-fn reduce(
+pub(super) fn reduce(
     p: &Program,
     v: &Value,
     args: &[Value],

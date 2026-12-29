@@ -429,7 +429,67 @@ example : {ns}.Return.parser = fun b e x y z =>
 example : {site}.parser = {group}.group.root.entry := rfl"
             )
             .unwrap();
-            execution = format!("(some (`{proof}, `{ns}.Return.parser, {domain}))");
+            let mut prefixes = Vec::new();
+            let mut links = e["prefixes"].as_array().into_iter().flatten();
+            for path in parser["prefixes"].as_array().into_iter().flatten() {
+                if path["closed"] != false || rows(path, "guards")?.is_empty() {
+                    continue;
+                }
+                let link = links.next().ok_or_else(fail)?;
+                let root = theorem(link, "theorem")?;
+                let worker = theorem(path, "parser_execution")?;
+                if link != &serde_json::json!({"theorem":root,"worker":worker})
+                    || !dep(root, worker)
+                    || !dep(root, &run)
+                {
+                    return Err(fail());
+                }
+                prefixes.push(format!("(`{root}, `{worker})"));
+            }
+            if links.next().is_some() {
+                return Err(fail());
+            }
+            // These names carry conditional source corollaries only. A
+            // missing candidate cannot upgrade the caller's domain.
+            let mut bytes = Vec::new();
+            let mut selected = e["source_bytes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .peekable();
+            for (i, path) in parser["prefixes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
+                let (suffix, closed) = if path["closed"] == true {
+                    ("excluded", true)
+                } else {
+                    ("bytes", false)
+                };
+                let prefix = format!("{proof}_prefix{i}");
+                let name = format!("{prefix}_{suffix}");
+                if !selected.peek().is_some_and(|v| **v == name) {
+                    continue;
+                }
+                selected.next();
+                let worker = theorem(path, "parser_execution")?;
+                if !closed
+                    && (!dep(&name, &prefix) || !dep(&name, &format!("{ns}.Return.selected")))
+                {
+                    return Err(fail());
+                }
+                bytes.push(format!("(`{name}, `{worker}, {closed})"));
+            }
+            if selected.next().is_some() {
+                return Err(fail());
+            }
+            execution = format!(
+                "(some (`{proof}, `{ns}.Return.parser, {domain}, [{}], `{ns}.Return.finish, [{}]))",
+                prefixes.join(", "),
+                bytes.join(", ")
+            );
         }
         format!("(some (`{run}, `{site}, `{pair}.Input.image, `{pair}.Output.image, `{ns}.Input.image, `{ns}.Output.image))")
     } else {
