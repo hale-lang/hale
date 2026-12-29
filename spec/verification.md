@@ -9505,8 +9505,32 @@ block with arbitrary fuel and arbitrary head words. A nonempty expansion
 of a whole octet already exceeds the short tape bound. The result
 therefore gives no general parser guarantee for such packets. Ingestion
 checks the frame's parser, projected symbols, ordered targets, domain,
-images and result type. These worker roots leave the enclosing frame's
-open obligations and claim count unchanged.
+images and result type.
+
+Optional `prefixes` on a worker give independent results over longer
+second inputs and arbitrary finite first inputs. Each `parser_execution`
+root states the exact spine, word guards and source result checked by
+ingestion. A `closed` prefix ends at the stated cell count. An open one
+has an arbitrary finite tail. Each deeper load needs the preceding
+cell's child, the right offset and width, and a matching layout. A final
+opaque pointer can be passed to another worker but cannot supply a field.
+The call's actual word registers and the returned constructor must agree
+with the projected computation even when optimization drops a constant
+argument.
+
+For the retained compression headers this covers exactly two words,
+a reserved block type (both type words nonzero), and a final fixed
+block whose first symbol ends the block. In the last case the first
+three words are 1, nonzero, 0. The next seven words must give zero
+under the wrapping 64-bit fold `p * 2 + word` from zero. The recursive
+padding worker runs on the remaining tape with seven positions free.
+For example the little-endian bit expansion of octets `03 00` has six
+padding positions left to consume. With a nonempty first input the
+worker returns `End` for up to seven remaining words and `Trailing`
+for more. The theorem quantifies over words, without presuming they
+are bits. It leaves literal and copy symbols, stored and dynamic blocks,
+and general parsing open. These worker roots leave the enclosing
+frame's premises, open obligations and claim count unchanged.
 
 A structural worker with a proved call invariant can have a retained
 word helper even when its whole frame cannot yet be read. The optional
