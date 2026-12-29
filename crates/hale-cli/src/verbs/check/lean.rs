@@ -4753,15 +4753,19 @@ struct LeanMessage {
 
 /// Whether a Lean message reports the prover running out of a resource —
 /// the elaborator's recursion depth, the kernel's deterministic timeout,
-/// heartbeats — rather than a checker that evaluated to `false`. A
-/// certificate the kernel never finished evaluating was not refused.
-fn is_resource_limit(message: &str) -> bool {
+/// heartbeats, or memory — rather than a checker that evaluated to `false`.
+/// A certificate the kernel never finished evaluating was not refused.
+pub(crate) fn is_resource_limit(message: &str) -> bool {
     let m = message.to_ascii_lowercase();
     m.contains("maximum recursion depth")
         || m.contains("deterministic timeout")
         || m.contains("heartbeats")
         || m.contains("maxrecdepth")
         || m.contains("stack overflow")
+        || m.contains("excessive memory")
+        || m.contains("maximum memory")
+        || m.contains("out of memory")
+        || m.contains("memory allocation failed")
 }
 
 fn parse_lake(output: &str) -> Vec<LeanMessage> {
@@ -5069,6 +5073,7 @@ mod tests {
         assert!(super::is_resource_limit("maximum recursion depth has been reached"));
         assert!(super::is_resource_limit("(kernel) deterministic timeout"));
         assert!(super::is_resource_limit("(deterministic) timeout at `whnf`, maximum number of heartbeats (200000) has been reached"));
+        assert!(super::is_resource_limit("excessive memory consumption detected at `whnf` (threshold: 4096 MiB)"));
         assert!(!super::is_resource_limit("decide failed: check claim_0 model cert_0 evaluated to false"));
     }
 

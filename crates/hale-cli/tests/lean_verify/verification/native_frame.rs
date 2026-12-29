@@ -234,13 +234,13 @@ fn tampered(dir: &Path) {
     let taken = first["linked"]["routines"][0]["address"].clone();
     let cases: [(&str, &str, serde_json::Value, bool, &str); 12] = [
         // The member's body with one word changed: the same callees, so
-        // only Lean can tell.
+        // only Lean's unreduced body/statement comparison can tell.
         (
             "wrong_body",
             "/artifact/callers/0/body/app/1/0/app/1/0/word",
             serde_json::json!(121),
             false,
-            "could not confirm linked reference or structural observations",
+            "exact definition mismatch for frame_0_body_5 (native caller body)",
         ),
         // Outstanding callees erased, or exchanged for another function.
         (
@@ -347,6 +347,7 @@ fn tampered(dir: &Path) {
         let (code, out, err) = audit(dir, name, with_file);
         let text = format!("{out}{err}");
         assert_ne!(code, 0, "{name}: {text}");
+        assert!(!text.contains("not a refusal"), "{name}: {text}");
         assert!(text.contains(refusal), "{name}: {text}");
     }
     // A routine's types and arity cut together, consistently: only the
@@ -363,6 +364,7 @@ fn tampered(dir: &Path) {
     let (code, out, err) = audit(dir, "short_routine", false);
     let text = format!("{out}{err}");
     assert_ne!(code, 0, "short_routine: {text}");
+    assert!(!text.contains("not a refusal"), "short_routine: {text}");
     assert!(
         text.contains("could not confirm linked reference or structural observations"),
         "short_routine: {text}"
@@ -660,8 +662,9 @@ fn a_composed_caller_with_a_changed_header_or_writer_word_is_refused() {
     let (code, out, err) = audit(&dir, "unfolded_worker", false);
     let text = format!("{out}{err}");
     assert_ne!(code, 0, "{text}");
+    assert!(!text.contains("not a refusal"), "{text}");
     assert!(
-        text.contains("could not confirm linked reference or structural observations"),
+        text.contains("exact statement mismatch for frame_0_5_worker (native caller worker)"),
         "{text}"
     );
     fs::remove_dir_all(dir).unwrap();

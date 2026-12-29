@@ -556,20 +556,87 @@ example : HaleIR.PrintsWord HaleWasm.stdout HaleWasm.status (fun _ : Unit => Tru
         checks.push_str(&references);
     }
     std::fs::write(&helper, format!("{header}\n{checks}")).map_err(|e| e.to_string())?;
-    let status = Command::new(lake)
+    let mem_limit = std::env::var("HALE_INGEST_LEAN_MAX_MEMORY_MB")
+        .ok()
+        .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()))
+        .unwrap_or_else(|| "8192".into());
+    let output = Command::new(lake)
         .current_dir(dir)
-        .args(["env", "lean"])
+        .args(["env", "lean", "-M", &mem_limit])
         .arg(&helper)
-        .status()
+        .output()
         .map_err(|e| e.to_string())?;
-    if !status.success() {
-        return Err(if references.is_empty() {
-            "could not confirm structural observations against the imported package".into()
+    classify_structural_lean_output(
+        output.status.code(),
+        &String::from_utf8_lossy(&output.stdout),
+        &String::from_utf8_lossy(&output.stderr),
+        !references.is_empty(),
+    )
+}
+
+fn summarize_lean_errors(combined: &str) -> String {
+    let mut errors = Vec::new();
+    for raw in combined.lines() {
+        let line = raw.trim();
+        let msg = if let Some((_, rest)) = line.split_once(": error: ") {
+            Some(rest)
         } else {
-            "could not confirm linked reference or structural observations against the imported package".into()
-        });
+            line.strip_prefix("error: ")
+        };
+        if let Some(m) = msg {
+            let clean = m.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !clean.is_empty() && !errors.contains(&clean) {
+                errors.push(clean);
+            }
+        }
     }
-    Ok(())
+    if errors.is_empty() {
+        combined
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+            .unwrap_or_default()
+    } else {
+        errors.join("; ")
+    }
+}
+
+fn classify_structural_lean_output(
+    status_code: Option<i32>,
+    stdout: &str,
+    stderr: &str,
+    with_references: bool,
+) -> Result<(), String> {
+    let combined = format!("{stdout}\n{stderr}");
+    let resource_or_abnormal = status_code.is_none()
+        || matches!(status_code, Some(124 | 134 | 137 | 139))
+        || combined.contains("PANIC")
+        || crate::verbs::check::lean::is_resource_limit(&combined);
+    if status_code == Some(0) && !resource_or_abnormal {
+        return Ok(());
+    }
+    let detail = summarize_lean_errors(&combined);
+    if resource_or_abnormal {
+        let why = if detail.is_empty() {
+            format!("terminated abnormally (status {status_code:?})")
+        } else {
+            detail
+        };
+        return Err(format!(
+            "Lean hit a resource limit or abnormal exit while checking structural observations (not a refusal): {why}"
+        ));
+    }
+    let prefix = if with_references {
+        "could not confirm linked reference or structural observations against the imported package"
+    } else {
+        "could not confirm structural observations against the imported package"
+    };
+    Err(if detail.is_empty() {
+        prefix.into()
+    } else {
+        format!("{prefix}: {detail}")
+    })
 }
 
 #[cfg(test)]
@@ -761,5 +828,58 @@ mod tests {
             ds.get_mut(&qualify(name)).unwrap().proof_uses.clear();
         }
         check(&partial, &ds).unwrap();
+    }
+
+    #[test]
+    fn structural_lean_failures_distinguish_resource_limits_from_semantic_mismatches() {
+        super::classify_structural_lean_output(Some(0), "", "", true).unwrap();
+
+        for (code, out, err) in [
+            (
+                Some(1),
+                "CheckStructural.lean:185:0: error: (deterministic) timeout at `whnf`, maximum number of heartbeats (200000) has been reached",
+                "",
+            ),
+            (
+                Some(1),
+                "",
+                "CheckStructural.lean:185:0: error: excessive memory consumption detected at `whnf` (threshold: 4096 MiB)",
+            ),
+            (None, "", ""),
+            (Some(137), "", "Killed"),
+            (Some(0), "", "PANIC at Lean.Kernel"),
+        ] {
+            let msg = super::classify_structural_lean_output(code, out, err, true).unwrap_err();
+            assert!(msg.contains("not a refusal"), "{msg}");
+            assert!(!msg.contains("could not confirm"), "{msg}");
+        }
+
+        let worker_err = super::classify_structural_lean_output(
+            Some(1),
+            "/tmp/CheckStructural.lean:201:0: error: exact statement mismatch for frame_0_5_worker (native caller worker)",
+            "",
+            true,
+        )
+        .unwrap_err();
+        assert!(
+            worker_err.contains(
+                "could not confirm linked reference or structural observations against the imported package: exact statement mismatch for frame_0_5_worker (native caller worker)"
+            ),
+            "{worker_err}"
+        );
+        assert!(!worker_err.contains("not a refusal"), "{worker_err}");
+
+        let body_err = super::classify_structural_lean_output(
+            Some(1),
+            "/tmp/CheckStructural.lean:208:0: error: exact definition mismatch for frame_0_body_5 (native caller body)",
+            "",
+            true,
+        )
+        .unwrap_err();
+        assert!(
+            body_err.contains("exact definition mismatch for frame_0_body_5 (native caller body)"),
+            "{body_err}"
+        );
+        assert!(!body_err.contains("not a refusal"), "{body_err}");
     }
 }
