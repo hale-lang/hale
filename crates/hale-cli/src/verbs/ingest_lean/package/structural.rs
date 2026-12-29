@@ -63,6 +63,15 @@ pub(super) fn artifact_root<'a>(row: &'a Value, key: &str) -> Result<&'a str, St
             "output writer publication {name} cannot certify another role"
         ));
     }
+    if role
+        .strip_prefix('f')
+        .and_then(|s| s.split_once("_produce_write_"))
+        .is_some_and(|(f, w)| f.parse::<u64>().is_ok() && w.parse::<u64>().is_ok())
+    {
+        return Err(format!(
+            "producer-to-writer publication {name} cannot certify another role"
+        ));
+    }
     if role.ends_with("_observed") {
         return Err(format!(
             "reader comparison {name} cannot certify another role"
