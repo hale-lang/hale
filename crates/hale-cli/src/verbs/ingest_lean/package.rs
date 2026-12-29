@@ -23,6 +23,7 @@ mod methods;
 #[allow(dead_code)]
 mod native_window;
 mod native_frame;
+mod native_output;
 mod native_spine;
 mod origin;
 mod structural;
@@ -814,6 +815,67 @@ fn inventory_with_origins<'a>(
                     .as_array_mut()
                     .unwrap()
                     .push(caller.clone());
+            }
+        }
+        if a.get("output_writers").is_some() {
+            if a["target"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("wasm32"))
+            {
+                return Err("top-level output_writers is only valid on native artifacts".into());
+            }
+            let items = rows(a, "output_writers")?;
+            if items.is_empty() {
+                return Err("empty native output_writers array".into());
+            }
+            let mut seen_writers = BTreeSet::new();
+            for w in items {
+                let id = ordinal(w)?;
+                let f = w["function"]
+                    .as_u64()
+                    .ok_or("missing native output writer member function")?;
+                let wf = w["writer_function"]
+                    .as_u64()
+                    .ok_or("missing native output writer function")?;
+                if !seen_writers.insert((id, f, wf)) {
+                    return Err(format!(
+                        "duplicate native output writer ({id}, {f}, {wf})"
+                    ));
+                }
+                let claim = claims
+                    .get_mut(&id)
+                    .filter(|r| r["model"].is_string())
+                    .ok_or_else(|| format!("native output writer without a model theorem for {id}"))?;
+                let bound = &claim["sequence_bound"];
+                let conditional = bound.get("conditional_word_fit").is_some();
+                if bound.get("byte_output").is_none()
+                    || (!conditional && bound.get("word_fit").is_none())
+                {
+                    return Err(format!(
+                        "invalid native output writer for claim {id}: missing byte guarantee"
+                    ));
+                }
+                if !rows(claim, "bindings")?.iter().any(|b| {
+                    b["function"] == f
+                        && b["theorem"] == w["binding"]
+                        && matches!(
+                            b["observation"].as_str(),
+                            Some("recursive-image" | "initialized-recursive-image")
+                        )
+                }) {
+                    return Err(format!(
+                        "native output writer for claim {id} has no matching native recursive binding"
+                    ));
+                }
+                origins.native_output_writer(w, conditional, &mut roots)?;
+                claim
+                    .as_object_mut()
+                    .unwrap()
+                    .entry("output_writers")
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut()
+                    .unwrap()
+                    .push(w.clone());
             }
         }
         if let Some(command) = a.get("command") {
@@ -1925,54 +1987,57 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     // of a Wasm32 module, the image, data and reader of a native linked
     // sampling theorem, and the resolved windows and rodata of native
     // linked buffer entries.
-    let (input, native_buffers, native_spines, native_callers) = if let Some(file) = artifact {
-        let data = fs::read(file).map_err(io)?;
-        if summary["artifact_sha256"] != sha(&data) || manifest["artifact"]["size"] != data.len() {
-            return Err("linked file does not match the manifest".into());
-        }
-        let primary = match wasm_input(&summary["target"], &data)? {
-            Some(check) => Some((
-                "WasmInput.lean",
-                // Both start with the package's import.
-                match sampling::native_input(&manifest, &data)? {
-                    Some(crew) => check + crew.trim_start_matches("import Main\n"),
-                    None => check,
-                },
-                "could not match the supplied Wasm file to imported artifactBytes",
-            )),
-            None => sampling::native_input(&manifest, &data)?.map(|check| {
-                (
-                    "NativeInput.lean",
-                    check,
-                    "could not match the supplied linked file to the imported command image",
-                )
-            }),
-        };
-        (
-            primary,
-            native_buffer_input(&manifest["artifact"], &data)?,
-            native_spine::input(&manifest["artifact"], &data)?,
-            native_frame::input(&manifest, &data)?,
-        )
-    } else if summary["target"]
-        .as_str()
-        .is_some_and(|t| t.starts_with("wasm32"))
-    {
-        // A Wasm32 command's module is in the package: how its cells
-        // compute is held to the row there. A crew's reader inputs come
-        // from its row alone and are held to it without the file.
-        sampling::wasm_arithmetic(&manifest, &embedded_module(dir)?)?;
-        let crew = sampling::native_input(&manifest, &[])?.map(|check| {
+    let (input, native_buffers, native_spines, native_callers, native_writers) =
+        if let Some(file) = artifact {
+            let data = fs::read(file).map_err(io)?;
+            if summary["artifact_sha256"] != sha(&data) || manifest["artifact"]["size"] != data.len()
+            {
+                return Err("linked file does not match the manifest".into());
+            }
+            let primary = match wasm_input(&summary["target"], &data)? {
+                Some(check) => Some((
+                    "WasmInput.lean",
+                    // Both start with the package's import.
+                    match sampling::native_input(&manifest, &data)? {
+                        Some(crew) => check + crew.trim_start_matches("import Main\n"),
+                        None => check,
+                    },
+                    "could not match the supplied Wasm file to imported artifactBytes",
+                )),
+                None => sampling::native_input(&manifest, &data)?.map(|check| {
+                    (
+                        "NativeInput.lean",
+                        check,
+                        "could not match the supplied linked file to the imported command image",
+                    )
+                }),
+            };
             (
-                "CrewInput.lean",
-                check,
-                "could not match the Wasm crew's definitions to its row",
+                primary,
+                native_buffer_input(&manifest["artifact"], &data)?,
+                native_spine::input(&manifest["artifact"], &data)?,
+                native_frame::input(&manifest, &data)?,
+                native_output::input(&manifest, &data)?,
             )
-        });
-        (crew, None, None, None)
-    } else {
-        (None, None, None, None)
-    };
+        } else if summary["target"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("wasm32"))
+        {
+            // A Wasm32 command's module is in the package: how its cells
+            // compute is held to the row there. A crew's reader inputs come
+            // from its row alone and are held to it without the file.
+            sampling::wasm_arithmetic(&manifest, &embedded_module(dir)?)?;
+            let crew = sampling::native_input(&manifest, &[])?.map(|check| {
+                (
+                    "CrewInput.lean",
+                    check,
+                    "could not match the Wasm crew's definitions to its row",
+                )
+            });
+            (crew, None, None, None, None)
+        } else {
+            (None, None, None, None, None)
+        };
     summary["manifest_sha256"] = json!(sha(&bytes));
     summary["artifact_digest_checked"] = json!(artifact.is_some());
     let roots: Vec<_> = roots.into_iter().collect();
@@ -2047,6 +2112,22 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
             .success()
         {
             return Err("could not match the supplied native file to imported caller code".into());
+        }
+    }
+    if let Some(input) = native_writers {
+        let check = path.join("NativeOutputInput.lean");
+        fs::write(&check, input).map_err(io)?;
+        if !Command::new(&lake)
+            .current_dir(dir)
+            .args(["env", "lean"])
+            .arg(&check)
+            .status()
+            .map_err(io)?
+            .success()
+        {
+            return Err(
+                "could not match the supplied native file to imported output writer windows".into(),
+            );
         }
     }
     check_files(dir, &manifest)?;
@@ -2986,6 +3067,123 @@ mod tests {
             &|v| v["artifact"]["buffer_pipelines"][0]["stage2"] = json!(1),
             &|v| v["artifact"]["buffers"][1] = json!({"function": 2, "symbol": "stage2", "status": "open", "reason": "unfollowed"}),
             &|v| v["artifact"]["buffers"][0]["rodata"] = json!([]),
+        ] {
+            let mut bad = m.clone();
+            mutate(&mut bad);
+            assert!(inventory(&bad).is_err());
+        }
+    }
+
+    #[test]
+    fn native_output_writers_require_matching_recursive_binding_and_byte_fit_and_fail_closed() {
+        let writer = json!({
+            "ordinal": 2,
+            "function": 25,
+            "binding": "c_2_f25_bytes",
+            "writer_function": 30,
+            "symbol": "write_output",
+            "theorem": "c_2_f25_write_30",
+            "writer": "c_2_f25_writer_30",
+            "entry": "c_2_f25_writer_30_entry",
+            "capacity": 16,
+            "byte_tag": 1,
+            "tail_slot": 1,
+            "slots": {"input": 0, "buffer": 1, "offset": 2, "room": 3},
+            "bits": 64,
+            "window": {"symbol": "write_output", "address": 4096, "offset": 512, "window": 180},
+            "runtime": {
+                "create": {"symbol": "lotus_arena_create_subregion", "address": 8192},
+                "set": {"symbol": "lotus_set_caller_arena", "address": 8320},
+                "release": {"symbol": "lotus_arena_destroy", "address": 8448}
+            },
+            "scope": "linked_stores",
+            "evidence": "instruction-semantics",
+            "requires": [
+                "linked_native_executable_mapping",
+                "faithful_private_and_runtime_symbols",
+                "live_disjoint_input_image_and_destination_buffer",
+                "sufficient_stack_and_noninterfering_arena_subregion_operations"
+            ]
+        });
+        let m = json!({
+            "theorems": [{"ordinal": 2, "theorem": "c_2"}],
+            "not_emitted": [],
+            "files": {"Artifact.lean": "sha"},
+            "structural_projections": [{
+                "ordinal": 2,
+                "theorem": "c_2_projection",
+                "functions": [{"index": 19, "name": "reference"}, {"index": 24, "name": "streaming"}]
+            }],
+            "sequence_bounds": [{
+                "ordinal": 2,
+                "theorem": "c_2_capacity",
+                "argument": 1,
+                "unit": "nonterminal_constructor",
+                "interpretation": "unsigned",
+                "byte_output": {
+                    "theorem": "c_2_capacity_buffer",
+                    "capacity": "c_2_capacity",
+                    "scope": "model",
+                    "conditional": true,
+                    "requires": ["address_and_room_fit", "each_word_fits_one_byte"],
+                    "backend_requires": [
+                        "input_mapping",
+                        "owned_writable_span",
+                        "disjoint_live_inputs",
+                        "matching_stores_count_and_terminal"
+                    ]
+                },
+                "word_fit": {
+                    "theorem": "c_2_capacity_bytes",
+                    "adapter": "c_2_capacity_buffer",
+                    "proves": "each_word_fits_one_byte",
+                    "scope": "model"
+                }
+            }],
+            "artifact": {
+                "target": "aarch64-apple-darwin",
+                "entries": [],
+                "bindings": [{
+                    "ordinal": 2,
+                    "function": 25,
+                    "symbol": "stream",
+                    "theorem": "c_2_f25_bytes",
+                    "observation": "initialized-recursive-image"
+                }],
+                "output_writers": [writer]
+            }
+        });
+        let (roots, summary) = inventory(&m).unwrap();
+        assert!(roots.contains("c_2_f25_write_30"));
+        assert_eq!(summary["linked_claims"], 1);
+        assert_eq!(
+            summary["claim_rows"][0]["output_writers"],
+            m["artifact"]["output_writers"]
+        );
+
+        for mutate in [
+            &(|v: &mut Value| v["artifact"]["target"] = json!("wasm32-unknown-unknown"))
+                as &dyn Fn(&mut Value),
+            &|v| v["artifact"]["output_writers"] = json!([]),
+            &|v| v["artifact"]["output_writers"][0]["bits"] = json!(32),
+            &|v| v["artifact"]["output_writers"][0]["slots"]["room"] = json!(2),
+            &|v| v["artifact"]["output_writers"][0]["runtime"]["create"]["address"] = json!(4096),
+            &|v| v["artifact"]["bindings"][0]["observation"] = json!("scalar"),
+            &|v| {
+                v["sequence_bounds"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("word_fit");
+            },
+            &|v| {
+                v["artifact"]["output_writers"][0]["requires"] = json!([
+                    "conditional_word_fit",
+                    "linked_native_executable_mapping",
+                    "faithful_private_and_runtime_symbols",
+                    "live_disjoint_input_image_and_destination_buffer",
+                    "sufficient_stack_and_noninterfering_arena_subregion_operations"
+                ]);
+            },
         ] {
             let mut bad = m.clone();
             mutate(&mut bad);

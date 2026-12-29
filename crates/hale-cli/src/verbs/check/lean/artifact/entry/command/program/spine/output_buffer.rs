@@ -19,14 +19,14 @@ const LINKED_OUTPUT: &str =
 const WASM_OUTPUT: &str =
     include_str!("../../../../../../../../../../../lean/Verification/WasmOutput.lean");
 
-struct WriterCandidate {
-    function: usize,
-    symbol: String,
-    capacity: u64,
-    xs_slot: usize,
-    dst_slot: usize,
-    off_slot: usize,
-    room_slot: usize,
+pub(in super::super) struct WriterCandidate {
+    pub(in super::super) function: usize,
+    pub(in super::super) symbol: String,
+    pub(in super::super) capacity: u64,
+    pub(in super::super) xs_slot: usize,
+    pub(in super::super) dst_slot: usize,
+    pub(in super::super) off_slot: usize,
+    pub(in super::super) room_slot: usize,
 }
 
 fn library(text: &mut String) {
@@ -379,11 +379,11 @@ fn identify_scalar_slots(
     winner
 }
 
-fn discover_writers(
+pub(in super::super) fn discover_writers_with(
     programs: &BTreeMap<PathBuf, AstProgram>,
     model: &ApplicationModel,
-    bytes: &[u8],
     out_record: &str,
+    mut present: impl FnMut(&str) -> bool,
 ) -> Vec<WriterCandidate> {
     let u8_ty = Meaning::Integer(Carrier {
         bits: 8,
@@ -482,7 +482,7 @@ fn discover_writers(
         ) else {
             continue;
         };
-        if !super::candidate(bytes, &entity.name) {
+        if !present(&entity.name) {
             continue;
         }
         found.push(WriterCandidate {
@@ -496,6 +496,17 @@ fn discover_writers(
         });
     }
     found
+}
+
+fn discover_writers(
+    programs: &BTreeMap<PathBuf, AstProgram>,
+    model: &ApplicationModel,
+    bytes: &[u8],
+    out_record: &str,
+) -> Vec<WriterCandidate> {
+    discover_writers_with(programs, model, out_record, |name| {
+        super::candidate(bytes, name)
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

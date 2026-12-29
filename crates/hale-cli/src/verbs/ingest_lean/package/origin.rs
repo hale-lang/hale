@@ -310,6 +310,134 @@ impl<'a> Roots<'a> {
         Ok(root)
     }
 
+    pub(super) fn native_output_writer(
+        &mut self,
+        w: &'a Value,
+        conditional: bool,
+        roots: &mut BTreeSet<&'a str>,
+    ) -> Result<&'a str, String> {
+        let id = super::ordinal(w)?;
+        let f = w["function"]
+            .as_u64()
+            .ok_or("missing native output writer member function")?;
+        let wf = w["writer_function"]
+            .as_u64()
+            .ok_or("missing native output writer function")?;
+        let symbol = w["symbol"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or("missing native output writer symbol")?;
+        let cap = w["capacity"]
+            .as_u64()
+            .filter(|&c| (1..(1u64 << 31)).contains(&c))
+            .ok_or("invalid native output writer capacity")?;
+        let byte_tag = w["byte_tag"]
+            .as_u64()
+            .filter(|&t| t < (1u64 << 32))
+            .ok_or("invalid native output writer byte_tag")?;
+        let tail_slot = w["tail_slot"]
+            .as_u64()
+            .filter(|&t| t <= 1)
+            .ok_or("invalid native output writer tail_slot")?;
+        let slots = &w["slots"];
+        let xs = slots["input"].as_u64().ok_or("missing writer input slot")?;
+        let dst = slots["buffer"]
+            .as_u64()
+            .ok_or("missing writer buffer slot")?;
+        let off = slots["offset"]
+            .as_u64()
+            .ok_or("missing writer offset slot")?;
+        let room = slots["room"].as_u64().ok_or("missing writer room slot")?;
+        let mut perm = [xs, dst, off, room];
+        perm.sort_unstable();
+
+        let win = &w["window"];
+        let w_addr = win["address"]
+            .as_u64()
+            .ok_or("missing native writer window address")?;
+        let w_off = win["offset"]
+            .as_u64()
+            .ok_or("missing native writer window offset")?;
+        let w_len = win["window"]
+            .as_u64()
+            .filter(|&n| (1..16384).contains(&n))
+            .ok_or("invalid native writer window size")?;
+
+        let rt = &w["runtime"];
+        let c_addr = rt["create"]["address"]
+            .as_u64()
+            .ok_or("missing native writer create address")?;
+        let s_addr = rt["set"]["address"]
+            .as_u64()
+            .ok_or("missing native writer set address")?;
+        let r_addr = rt["release"]["address"]
+            .as_u64()
+            .ok_or("missing native writer release address")?;
+        let addrs = BTreeSet::from([w_addr, c_addr, s_addr, r_addr]);
+
+        let writer_requires = if conditional {
+            serde_json::json!([
+                "conditional_word_fit",
+                "linked_native_executable_mapping",
+                "faithful_private_and_runtime_symbols",
+                "live_disjoint_input_image_and_destination_buffer",
+                "sufficient_stack_and_noninterfering_arena_subregion_operations"
+            ])
+        } else {
+            serde_json::json!([
+                "linked_native_executable_mapping",
+                "faithful_private_and_runtime_symbols",
+                "live_disjoint_input_image_and_destination_buffer",
+                "sufficient_stack_and_noninterfering_arena_subregion_operations"
+            ])
+        };
+
+        let write_root = super::theorem(w, "theorem")?;
+        let expected_w = serde_json::json!({
+            "ordinal": id,
+            "function": f,
+            "binding": format!("c_{id}_f{f}_bytes"),
+            "writer_function": wf,
+            "symbol": symbol,
+            "theorem": format!("c_{id}_f{f}_write_{wf}"),
+            "writer": format!("c_{id}_f{f}_writer_{wf}"),
+            "entry": format!("c_{id}_f{f}_writer_{wf}_entry"),
+            "capacity": cap,
+            "byte_tag": byte_tag,
+            "tail_slot": tail_slot,
+            "slots": {
+                "input": xs,
+                "buffer": dst,
+                "offset": off,
+                "room": room
+            },
+            "bits": 64,
+            "window": {
+                "symbol": symbol,
+                "address": w_addr,
+                "offset": w_off,
+                "window": w_len
+            },
+            "runtime": {
+                "create": {"symbol": "lotus_arena_create_subregion", "address": c_addr},
+                "set": {"symbol": "lotus_set_caller_arena", "address": s_addr},
+                "release": {"symbol": "lotus_arena_destroy", "address": r_addr}
+            },
+            "scope": "linked_stores",
+            "evidence": "instruction-semantics",
+            "requires": writer_requires
+        });
+        if perm != [0, 1, 2, 3]
+            || addrs.len() != 4
+            || w != &expected_w
+            || !roots.insert(write_root)
+        {
+            return Err(format!("invalid native output writer {write_root}"));
+        }
+        self.0.insert(write_root);
+        Ok(write_root)
+    }
+
     pub(super) fn check(&self, declarations: &BTreeMap<String, Decl>) -> Result<(), String> {
         for &name in &self.0 {
             let d = declarations
