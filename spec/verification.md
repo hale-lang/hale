@@ -9363,10 +9363,13 @@ parameters. The term holds for every value of the arguments.
   member still applies, and what they compute is their own theorem. A
   row never links its claim. It is emitted only when every function it
   leaves open is on a cycle of calls, since the compiler may inline any
-  other function, and when no parameter receives the same literal at
-  every known source call, since the compiler may specialize for it. A
-  function specialized for a call from a `main` that is not a source
-  command fails its theorem, and the build reports which caller.
+  other function, and when no parameter of the member or of a function it
+  leaves open receives the same literal at every known source call, since
+  the compiler may specialize for it. A recursive function's own call that
+  passes a parameter on unchanged is not counted, so a worker every other
+  call passes one literal is taken as specialized for it. A function
+  specialized for a call from a `main` that is not a source command fails
+  its theorem, and the build reports which caller.
 * The assumptions are the hale arena ABI and arena services that succeed
   as contracted.
 * A member whose body is one call of a worker that an

@@ -125,27 +125,39 @@ fn sites<'a>(v: &'a Value, f: usize, out: &mut Vec<&'a [Value]>) {
 /// Whether the compiler may have specialized `f` for a constant: a
 /// parameter that every known source call passes the same literal. Such
 /// a linked function computes the source function for that constant
-/// only. A call from a `main` that is no source command is not known
-/// here; a function specialized for one fails its check in Lean instead.
+/// only. A call of `f` from its own body that passes the parameter on
+/// unchanged says nothing of its value, so it is not counted: a
+/// recursive function whose every other call passes one literal may be
+/// specialized for it. A call from a `main` that is no source command is
+/// not known here; a function specialized for one fails its check in
+/// Lean instead.
 fn specialized(p: &Program, f: usize) -> bool {
-    let mut found = Vec::new();
+    // Each call's arguments, and whether the call is in `f`'s own body.
+    let mut found: Vec<(&[Value], bool)> = Vec::new();
     for g in 0..p.functions.len() {
+        let mut here = Vec::new();
         bodies(p, g)
             .into_iter()
-            .for_each(|v| sites(v, f, &mut found));
+            .for_each(|v| sites(v, f, &mut here));
+        found.extend(here.into_iter().map(|args| (args, g == f)));
     }
     if let Some(c) = &p.command {
+        let mut here = Vec::new();
         for (a, b) in &c.equalities {
-            sites(a, f, &mut found);
-            sites(b, f, &mut found);
+            sites(a, f, &mut here);
+            sites(b, f, &mut here);
         }
-        sites(&c.printed, f, &mut found);
+        sites(&c.printed, f, &mut here);
+        found.extend(here.into_iter().map(|args| (args, false)));
     }
     (0..p.functions[f].inputs.len()).any(|j| {
-        let mut literals = found.iter().map(|args| match args.get(j) {
-            Some(Value::Lit(n)) => Some(*n),
-            _ => None,
-        });
+        let mut literals = found
+            .iter()
+            .filter(|(args, own)| !(*own && args.get(j) == Some(&Value::Slot(j))))
+            .map(|(args, _)| match args.get(j) {
+                Some(Value::Lit(n)) => Some(*n),
+                _ => None,
+            });
         match literals.next() {
             None => false,
             Some(None) => false,
@@ -525,7 +537,9 @@ fn remaining(p: &Program, defs: &BTreeSet<usize>, v: &Value, out: &mut BTreeSet<
 /// equations that the file links, whose body calls only the equations'
 /// functions and is a term this file can write, every callee it keeps
 /// once the definitions unfold is recursive, and the compiler had no
-/// constant to specialize it for.
+/// constant to specialize it, or any callee it keeps, for: a callee
+/// specialized for a word the member passes takes fewer words than the
+/// source call.
 fn followed<'p, 'r, 'a>(
     proof: &Proof<'p>,
     routines: &'r [Routine<'a>],
@@ -549,6 +563,7 @@ fn followed<'p, 'r, 'a>(
                 && term(v).is_some()
                 && open.is_subset(&cycles)
                 && !specialized(program, *i)
+                && open.iter().all(|g| !specialized(program, *g))
         })
         .collect()
 }
@@ -930,4 +945,58 @@ theorem {callee} :
         }
     }
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hale_model::proof::structural::{Function, Op, Sort};
+
+    fn function(name: &str, inputs: Vec<Sort>, body: Value) -> Function {
+        Function {
+            name: name.to_owned(),
+            inputs,
+            result: Sort::Data(0),
+            equations: Ok(Equations::Return(body)),
+        }
+    }
+
+    /// `walk(xs, f, k)` passes `f` on unchanged and `k` changed; a member
+    /// calls it with `f` given as `first`.
+    fn program(first: Value, swapped: bool) -> Program {
+        let (f, k) = if swapped {
+            (Value::Slot(2), Value::Slot(1))
+        } else {
+            (
+                Value::Slot(1),
+                Value::Binary(Op::Add, Box::new(Value::Slot(2)), Box::new(Value::Lit(1))),
+            )
+        };
+        let walk = function(
+            "walk",
+            vec![Sort::Data(0), Sort::Word, Sort::Word],
+            Value::Apply(0, vec![Value::Slot(0), f, k]),
+        );
+        let member = function(
+            "member",
+            vec![Sort::Data(0), Sort::Word],
+            Value::Apply(0, vec![Value::Slot(0), first, Value::Lit(0)]),
+        );
+        Program {
+            functions: vec![walk, member],
+            ..Default::default()
+        }
+    }
+
+    /// A recursive function whose own calls pass a parameter on unchanged
+    /// may be specialized for the one literal every other call passes.
+    #[test]
+    fn a_parameter_passed_on_unchanged_counts_only_its_other_calls() {
+        assert!(specialized(&program(Value::Lit(5), false), 0));
+        // The member passes its own parameter: nothing to specialize for.
+        assert!(!specialized(&program(Value::Slot(1), false), 0));
+        // A self-call that moves a parameter to another position is a
+        // call like any other.
+        assert!(!specialized(&program(Value::Lit(5), true), 0));
+    }
 }
