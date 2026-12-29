@@ -313,6 +313,7 @@ impl<'a> Roots<'a> {
     pub(super) fn native_output_writer(
         &mut self,
         w: &'a Value,
+        artifact: &'a Value,
         conditional: bool,
         roots: &mut BTreeSet<&'a str>,
     ) -> Result<&'a str, String> {
@@ -393,7 +394,7 @@ impl<'a> Roots<'a> {
         };
 
         let write_root = super::theorem(w, "theorem")?;
-        let expected_w = serde_json::json!({
+        let mut expected_w = serde_json::json!({
             "ordinal": id,
             "function": f,
             "binding": format!("c_{id}_f{f}_bytes"),
@@ -427,6 +428,195 @@ impl<'a> Roots<'a> {
             "evidence": "instruction-semantics",
             "requires": writer_requires
         });
+
+        let binding = super::rows(artifact, "bindings")?
+            .iter()
+            .find(|b| {
+                b["ordinal"] == id
+                    && b["function"] == f
+                    && b["theorem"] == format!("c_{id}_f{f}_bytes")
+            })
+            .ok_or_else(|| format!("missing native recursive binding for {write_root}"))?;
+
+        let mut produce_root_opt: Option<&'a str> = None;
+        if binding["observation"] == "initialized-recursive-image" {
+            let prod = w
+                .get("producer")
+                .ok_or_else(|| format!("missing producer bridge on native output writer {write_root}"))?;
+            let entry = super::rows(artifact, "entries")?
+                .iter()
+                .find(|e| e["function"] == f)
+                .ok_or_else(|| format!("missing native spine entry for {write_root}"))?;
+            let i_member = binding["structural_member"]
+                .as_u64()
+                .ok_or("missing structural_member on native recursive binding")?;
+            let init_words = super::rows(binding, "initial_words")?;
+            let init0 = init_words
+                .first()
+                .and_then(|v| v.as_i64())
+                .ok_or("missing initial phase word on native recursive binding")?;
+            let phases_raw = super::rows(prod, "phases")?;
+            if phases_raw.is_empty() || phases_raw.len() > 64 {
+                return Err(format!("invalid producer phase table for {write_root}"));
+            }
+            let mut phases = Vec::with_capacity(phases_raw.len());
+            for p in phases_raw {
+                let pv = p.as_i64().ok_or("invalid producer phase value")?;
+                if phases.last().is_some_and(|&prev| prev >= pv) {
+                    return Err(format!(
+                        "producer phases must be strictly sorted for {write_root}"
+                    ));
+                }
+                phases.push(pv);
+            }
+            if !phases.contains(&init0) {
+                return Err(format!(
+                    "producer phases do not contain initial phase for {write_root}"
+                ));
+            }
+            let wk = &entry["worker"];
+            let cp = &entry["copier"];
+            for (kind, sub) in [("worker", wk), ("copier", cp)] {
+                if sub["symbol"].as_str().filter(|s| !s.is_empty()).is_none()
+                    || sub["address"].as_u64().is_none()
+                    || sub["offset"].as_u64().is_none()
+                    || sub["window"]
+                        .as_u64()
+                        .filter(|&n| (1..16384).contains(&n))
+                        .is_none()
+                {
+                    return Err(format!("invalid producer {kind} window for {write_root}"));
+                }
+            }
+            let map_entry = format!("NativeMap{id}_{f}.entry");
+            let linked_caller = artifact
+                .get("callers")
+                .map(|_| super::rows(artifact, "callers"))
+                .transpose()?
+                .and_then(|cs| {
+                    cs.iter().find(|c| {
+                        c["ordinal"] == id
+                            && c["function"] == i_member
+                            && c["worker"]["entry"] == map_entry
+                    })
+                });
+            let produce_root = super::theorem(prod, "theorem")?;
+            let expected_prod = if let Some(caller_row) = linked_caller {
+                let caller_sym = caller_row["symbol"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or("missing producer caller symbol")?;
+                let c_win_addr = caller_row["routine"]["address"]
+                    .as_u64()
+                    .ok_or("missing producer caller address")?;
+                let c_win_off = caller_row["routine"]["offset"]
+                    .as_u64()
+                    .ok_or("missing producer caller offset")?;
+                let c_win_len = caller_row["routine"]["size"]
+                    .as_u64()
+                    .filter(|&n| (1..16384).contains(&n))
+                    .ok_or("invalid producer caller window size")?;
+                if BTreeSet::from([
+                    w_addr,
+                    c_addr,
+                    s_addr,
+                    r_addr,
+                    c_win_addr,
+                    wk["address"].as_u64().unwrap(),
+                    cp["address"].as_u64().unwrap(),
+                ])
+                .len()
+                    != 7
+                {
+                    return Err(format!(
+                        "colliding producer/writer addresses for {write_root}"
+                    ));
+                }
+                serde_json::json!({
+                    "mode": "caller",
+                    "theorem": format!("c_{id}_f{f}_produce_write_{wf}"),
+                    "copy_theorem": format!("c_{id}_f{f}_copy_exec"),
+                    "worker_theorem": format!("c_{id}_f{f}_worker_exec"),
+                    "caller_theorem": format!("c_{id}_f{f}_caller_exec"),
+                    "caller_entry": format!("c_{id}_f{f}_caller_entry"),
+                    "entry": map_entry,
+                    "caller": {
+                        "symbol": caller_sym,
+                        "address": c_win_addr,
+                        "offset": c_win_off,
+                        "window": c_win_len
+                    },
+                    "worker": {
+                        "symbol": wk["symbol"],
+                        "address": wk["address"],
+                        "offset": wk["offset"],
+                        "window": wk["window"]
+                    },
+                    "copier": {
+                        "symbol": cp["symbol"],
+                        "address": cp["address"],
+                        "offset": cp["offset"],
+                        "window": cp["window"]
+                    },
+                    "phases": phases,
+                    "step_alloc_cap": 128,
+                    "copy_alloc_cap": 128,
+                    "open": [],
+                    "requires": [
+                        "producer_layout_valid_and_disjoint_spans",
+                        "caller_arena_bump_capacity_within_producer_budget",
+                        "aligned_16_byte_arena_allocations_and_lifo_subregions"
+                    ]
+                })
+            } else {
+                if BTreeSet::from([
+                    w_addr,
+                    c_addr,
+                    s_addr,
+                    r_addr,
+                    wk["address"].as_u64().unwrap(),
+                    cp["address"].as_u64().unwrap(),
+                ])
+                .len()
+                    != 6
+                {
+                    return Err(format!(
+                        "colliding worker/writer addresses for {write_root}"
+                    ));
+                }
+                serde_json::json!({
+                    "mode": "worker",
+                    "theorem": format!("c_{id}_f{f}_produce_write_{wf}"),
+                    "copy_theorem": format!("c_{id}_f{f}_copy_exec"),
+                    "worker_theorem": format!("c_{id}_f{f}_worker_exec"),
+                    "entry": map_entry,
+                    "worker": {
+                        "symbol": wk["symbol"],
+                        "address": wk["address"],
+                        "offset": wk["offset"],
+                        "window": wk["window"]
+                    },
+                    "copier": {
+                        "symbol": cp["symbol"],
+                        "address": cp["address"],
+                        "offset": cp["offset"],
+                        "window": cp["window"]
+                    },
+                    "phases": phases,
+                    "step_alloc_cap": 128,
+                    "copy_alloc_cap": 128,
+                    "open": ["member_caller_entry"],
+                    "requires": [
+                        "producer_layout_valid_and_disjoint_spans",
+                        "caller_arena_bump_capacity_within_worker_budget",
+                        "aligned_16_byte_arena_allocations_and_lifo_subregions"
+                    ]
+                })
+            };
+            expected_w["producer"] = expected_prod;
+            produce_root_opt = Some(produce_root);
+        }
+
         if perm != [0, 1, 2, 3]
             || addrs.len() != 4
             || w != &expected_w
@@ -435,6 +625,12 @@ impl<'a> Roots<'a> {
             return Err(format!("invalid native output writer {write_root}"));
         }
         self.0.insert(write_root);
+        if let Some(produce_root) = produce_root_opt {
+            if !roots.insert(produce_root) {
+                return Err(format!("duplicate producer-to-writer theorem {produce_root}"));
+            }
+            self.0.insert(produce_root);
+        }
         Ok(write_root)
     }
 

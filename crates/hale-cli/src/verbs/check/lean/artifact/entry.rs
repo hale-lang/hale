@@ -1622,6 +1622,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
         )?;
         native_writers = command::program::native_output::emit(
             programs, model, checks, table, theorems, target, &bytes, &mut text, &bindings,
+            &entries, &callers,
         )?;
     }
     // Methods that are all open leave nothing to check on the linked
