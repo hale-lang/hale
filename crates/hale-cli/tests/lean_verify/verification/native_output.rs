@@ -316,13 +316,17 @@ fn assert_native_stored_writer_row(w: &serde_json::Value) {
 }
 
 fn find_symbol_address(bytes: &[u8], wanted: &str) -> u64 {
+    let expected = if ARM {
+        format!("_{wanted}")
+    } else {
+        wanted.to_owned()
+    };
     let file = object::File::parse(bytes).unwrap();
     file.symbols()
         .chain(file.dynamic_symbols())
         .find_map(|sym| {
             let raw = sym.name().ok()?;
-            let clean = raw.strip_prefix('_').unwrap_or(raw);
-            (clean == wanted && sym.address() != 0).then(|| sym.address())
+            (raw == expected && sym.address() != 0).then(|| sym.address())
         })
         .unwrap_or_else(|| panic!("missing symbol {wanted}"))
 }
@@ -1148,6 +1152,9 @@ fn main() {
     let mut buf: [U8; 16] = [238; 16];
     let n = write_output(stream(external, 0, 0, 0, 1, 0, 5), buf, 3, 5);
     std::test::assert(n == 3 && Int(buf[3]) == 97 && Int(buf[5]) == 99, "worker direct");
+    std::test::assert(write_output(stream(external, 0, 0, 0, 1, 0, 2), buf, 14, 4) == -1, "overflow span");
+    std::test::assert(write_output(stream(external, 0, 0, 0, 1, 0, 2), buf, -1, 2) == -1, "neg off");
+    std::test::assert(write_output(stream(external, 0, 0, 0, 1, 0, 2), buf, 2, -1) == -1, "neg room");
     std::test::assert(status(reference(external, 5)) == 0, "keep ref");
 }
 "#
