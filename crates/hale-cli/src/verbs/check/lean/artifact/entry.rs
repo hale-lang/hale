@@ -1792,6 +1792,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
     if !components.parsers.is_empty() {
         meta["parser_results"] = json!(components.parsers);
     }
+    if !components.frame_readers.is_empty() {
+        meta["frame_readers"] = json!(components.frame_readers);
+    }
     if !components.words.is_empty() {
         meta["word_helpers"] = json!(components.words);
     }

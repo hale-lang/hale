@@ -7,6 +7,7 @@ mod comparison;
 mod component;
 mod delivery;
 mod frame;
+mod frame_reader;
 pub(super) mod framed;
 mod lookup;
 pub(super) mod machine;
@@ -310,6 +311,7 @@ pub(in super::super::super) struct Components {
     pub byte_transfers: Vec<serde_json::Value>,
     pub partial_groups: Vec<serde_json::Value>,
     pub parsers: Vec<serde_json::Value>,
+    pub frame_readers: Vec<serde_json::Value>,
     pub words: Vec<serde_json::Value>,
     pub updates: Vec<serde_json::Value>,
 }
@@ -318,6 +320,7 @@ impl Components {
     pub fn is_empty(&self) -> bool {
         self.words.is_empty()
             && self.parsers.is_empty()
+            && self.frame_readers.is_empty()
             && self.updates.is_empty()
             && self.partial_groups.is_empty()
             && self.byte_transfers.is_empty()
@@ -899,6 +902,7 @@ theorem {root} (x : D{k}){bind} :
             frame::emit(text, bytes, n, p, bindings, &mut helpers.byte_transfers);
             parser::emit(text, bytes, n, p.program, &mut helpers);
             frame::execute::emit(text, n, p.program, &mut helpers);
+            frame_reader::emit(text, n, p.program, &mut helpers);
         }
     }
     helpers

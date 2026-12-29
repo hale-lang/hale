@@ -17,37 +17,13 @@ structure Site where
 def Site.parser (s : Site) : Entry :=
   ⟨s.path.parser,s.copier,s.pair.output,s.reader.worker.input,0⟩
 
--- The result may contain either a recursive child or a value of the
--- expansion family. Decode the result copier at its own address even
--- when the unique child call must go to a different copier.
-def checkCopy (b : Bytes) (s : Site) (tag : Nat) (fs : List Bool)
-    (nested : Bool) : Bool :=
-  let check : Option Unit := do
-    guard (s.reader.worker.input[tag]? == some fs && fs.count true ≤ 1)
-    let m ← openModule b
-    let roles ← Trace.roles b
-    let f ← privateIndex b s.copier
-    let g ← if nested then privateIndex b s.pair.copier else some f
-    guard ((roles.lookup (f : Int)).isNone && (roles.lookup (g : Int)).isNone)
-    let _ ← entryBody m f [96,2,127,127,1,127]
-    let .done k ts ← readFrame b f ⟨g,none,roles,s.reader.worker.input⟩ 1
-      (.node tag fs) [.wrapper,.arena] | none
-    guard (tag == k && ts == slots fs)
-  check.isSome
+-- The worker and caller must use the same deep-copy check, including
+-- the reversed arena ABI when a returned child is a nested input.
+abbrev checkCopy (b : Bytes) (s : Site) :=
+  checkOutputCopy b s.copier s.reader.worker.input s.pair
 
-inductive Copied (b : Bytes) (s : Site) : Image → Prop where
-  | leaf (r : Row) :
-      r.fields.all Option.isSome →
-      checkCopy b s r.tag (r.fields.map Option.isNone) false →
-      Copied b s (r.image (.word 0))
-  | next (r : Row) {x} :
-      r.fields.contains none →
-      checkCopy b s r.tag (r.fields.map Option.isNone) false →
-      Copied b s x → Copied b s (r.image x)
-  | nested (r : Row) {x} :
-      r.fields.contains none →
-      checkCopy b s r.tag (r.fields.map Option.isNone) true →
-      Runs b s.pair .copy x x → Copied b s (r.image x)
+abbrev Copied (b : Bytes) (s : Site) :=
+  OutputCopy b s.copier s.reader.worker.input s.pair
 
 structure Route where
   words : List Term

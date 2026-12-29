@@ -899,13 +899,37 @@ fn inventory_with_origins<'a>(
         }
         for (key, root) in [
             ("parser_results", "parser_execution"),
+            ("frame_readers", "frame_execution"),
             ("word_helpers", "word_execution"),
             ("state_updates", "update_execution"),
         ] {
             if a.get(key).is_some() {
+                if key == "frame_readers"
+                    && (rows(a, key)?.is_empty()
+                        || !a["target"].as_str().is_some_and(|t| t.starts_with("wasm32")))
+                {
+                    return Err("invalid Wasm frame reader inventory".into());
+                }
                 for helper in rows(a, key)? {
                     if !roots.insert(origins.read(helper, root)?) {
                         return Err(format!("duplicate structural helper in {key}"));
+                    }
+                    if key == "parser_results" {
+                        if let Some(r) = helper.get("reader") {
+                            for entry in [r, &r["unit"], &r["unit"]["final"]] {
+                                if !roots.insert(origins.read(entry, root)?) {
+                                    return Err("duplicate parser reader".into());
+                                }
+                            }
+                        }
+                        if helper.get("prefixes").is_none() {
+                            continue;
+                        }
+                        for prefix in rows(helper, "prefixes")? {
+                            if !roots.insert(origins.read(prefix, root)?) {
+                                return Err("duplicate parser prefix".into());
+                            }
+                        }
                     }
                 }
             }

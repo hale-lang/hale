@@ -40,6 +40,7 @@ def Plan.eval (xs : List W) : Plan → Option Row
 
 private inductive Cell where
   | arena | scratch | wrapper | payload | child | result | copied | held
+  | cursor (depth : Nat) (payload : Bool)
   | block (site bytes : Nat)
   | scalar (expr : Term)
 
@@ -566,6 +567,38 @@ inductive Runs (b : Bytes) (e : Entry) : Mode → Image → Image → Prop where
       plan b e .worker tag = .suffix head tail →
       Runs b e .copy (head.image (tail.image (.word 0))) v →
       Runs b e .worker (.node tag []) v
+
+-- The result may contain either a recursive child or a value of the
+-- expansion family. Decode the result copier at its own address even
+-- when the unique child call must go to a different copier.
+def checkOutputCopy (b : Bytes) (copier : List Nat) (layout : Layout) (pair : Entry) (tag : Nat) (fs : List Bool)
+    (nested : Bool) : Bool :=
+  let check : Option Unit := do
+    guard (layout[tag]? == some fs && fs.count true ≤ 1)
+    let m ← openModule b
+    let roles ← Trace.roles b
+    let f ← privateIndex b copier
+    let g ← if nested then privateIndex b pair.copier else some f
+    guard ((roles.lookup (f : Int)).isNone && (roles.lookup (g : Int)).isNone)
+    let _ ← entryBody m f [96,2,127,127,1,127]
+    let .done k ts ← readFrame b f ⟨g,none,roles,layout⟩ 1
+      (.node tag fs) [.wrapper,.arena] | none
+    guard (tag == k && ts == slots fs)
+  check.isSome
+
+inductive OutputCopy (b : Bytes) (copier : List Nat) (layout : Layout) (pair : Entry) : Image → Prop where
+  | leaf (r : Row) :
+      r.fields.all Option.isSome →
+      checkOutputCopy b copier layout pair r.tag (r.fields.map Option.isNone) false →
+      OutputCopy b copier layout pair (r.image (.word 0))
+  | next (r : Row) {x} :
+      r.fields.contains none →
+      checkOutputCopy b copier layout pair r.tag (r.fields.map Option.isNone) false →
+      OutputCopy b copier layout pair x → OutputCopy b copier layout pair (r.image x)
+  | nested (r : Row) {x} :
+      r.fields.contains none →
+      checkOutputCopy b copier layout pair r.tag (r.fields.map Option.isNone) true →
+      Runs b pair .copy x x → OutputCopy b copier layout pair (r.image x)
 
 private theorem copy_row {b : Bytes} {e : Entry} {r s : Row} (fit : Fits e .copy r)
     (ok : (plan b e .copy r.tag).eval r.words = some s) : r = s := by
