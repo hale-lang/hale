@@ -9344,12 +9344,12 @@ normalizes a phase's whole plan to connect the two.
 
 On Linux x86-64 and macOS ARM64 a `composed-recursive-image` binding
 proves a member that reads, with a worker that carries words, a header
-the member puts on a framed writer's result: `stored.hl`'s `corrupt` and
-`direct`, which read `blocks(xs, 1, 0, flag)` under the zlib header with
-`scan`. The writer is a recursive worker with words whose cases push
-words and copy, the empty case ending in a terminal helper.
-`NativeBuilder.lean` reads its seed and fold plans from the linked writer,
-following the call into the terminal and through the writer's copier, as
+the member puts on a framed writer's result: `stored.hl`'s `corrupt`,
+which reads `blocks(xs, 1, 0, 1)` under the zlib header with `scan`.
+The writer is a recursive worker with words whose cases push words and
+copy, the empty case ending in a terminal helper. `NativeBuilder.lean`
+reads its seed and fold plans from the linked writer, following the call
+into the terminal and through the writer's copier, as
 `StructuralBuilder.lean` does for Wasm32. `HaleNative.Spine.Folds` is the
 interpretation. The proof text is Wasm32's, with the entry in place of the
 module. The root states two conjuncts: the writer from its initial words
@@ -9360,7 +9360,10 @@ The header and the two calls are the member's own code. The caller row's
 `frame_n_i_worker` reads them (below); the root does not. So a composition
 binds only for a member whose caller row the same package writes with that
 worker theorem, naming the same reader, writer and words; otherwise its
-claim stays model-only. Ingestion requires the row as well.
+claim stays model-only. Ingestion requires the row as well. A member whose
+linked code calls a helper out of line to build the header or call the
+writer (`stored.hl`'s `direct`, through `encode`) has no such row: no
+theorem reads that helper's own code, so its claim stays model-only.
 
 * The binding records `structural_worker` (the reader), `initial_words`,
   and `prior`: the writer's `copier` and, where the file has it, the
@@ -9453,8 +9456,9 @@ parameters. The term holds for every value of the arguments.
   each with a `composed-recursive-image` binding's words, also has
   `worker` on its row, with `frame` naming the frame worker and the
   binding's `prior.frame.entry`. Its `frame_n_i_worker` is decided: the
-  linked member's evaluated term, unfolded the same way, is exactly that
-  term; the reader's target is the binding's `entry.worker` and the frame
+  linked member's evaluated term is exactly that term, with no definition
+  unfolded on the linked side, so the member's own code builds the
+  constructors and calls the frame worker; the reader's target is the binding's `entry.worker` and the frame
   worker's is `prior.frame.entry`'s `worker`; and no other linked address
   is either function. The reader's words are rebuilt as above; the frame
   worker's are `prior.frame.initial_words` after the member's input. The
@@ -9466,8 +9470,10 @@ parameters. The term holds for every value of the arguments.
   this row. Its binding proves both workers but not the header and the
   two calls, which are the member's own code, so a member whose caller
   row would have no composed worker theorem (one the reading does not
-  follow, whose body is not a term it writes, or whose calls are not the
-  binding's) leaves its claim model-only, and the build refuses a
+  follow, whose body is not a term it writes, whose calls are not the
+  binding's, or whose own code calls a one-term definition out of line,
+  as `stored.hl`'s `direct` calls `encode`, since no theorem here
+  reads that definition's code) leaves its claim model-only, and the build refuses a
   composed binding without such a row. Ingestion refuses a native
   composed binding with no row for its member that carries a composed
   `worker`; with `--artifact` that row's window is found again in the file.
