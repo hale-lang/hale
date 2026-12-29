@@ -130,12 +130,13 @@ fn refused(dir: &Path, app: &str) {
     assert!(format!("{out}{err}").contains("Artifact.lean:"), "{app}: {out} {err}");
 }
 
-/// stored.hl's corrupting and direct round trips: `corrupt` puts the
-/// zlib header on `blocks(xs, 1, 0, 1)` and reads it with `scan` from
-/// `[0, 0, 0, 1, 0]`, `direct` the same through `encode` with the flag
-/// clear. On ARM64 both bind as compositions beside the bounded stream;
-/// `transcode`, which the file does not have, stays model-only. x86-64
-/// binds the stream alone.
+/// stored.hl's corrupting round trip: `corrupt` puts the zlib header on
+/// `blocks(xs, 1, 0, 1)` itself and reads it with `scan` from
+/// `[0, 0, 0, 1, 0]`. On ARM64 it binds as a composition beside the bounded
+/// stream. `direct` does the same through `encode`, which the linked
+/// `direct` calls out of line: no theorem reads `encode`'s own code, so its
+/// claim stays model-only, as does `transcode`'s, which the file does not
+/// have. x86-64 binds the stream alone.
 #[test]
 fn a_framed_writer_and_its_reader_link_on_arm64() {
     if lake().is_none() {
@@ -151,17 +152,16 @@ fn a_framed_writer_and_its_reader_link_on_arm64() {
         assert_eq!(bound, vec![(2.into(), "initialized-recursive-image".into())]);
         return;
     }
-    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([3]));
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([1, 3]));
     assert_eq!(
         bound,
         vec![
             (0.into(), "composed-recursive-image".into()),
-            (1.into(), "composed-recursive-image".into()),
             (2.into(), "initialized-recursive-image".into()),
         ]
     );
     let mut roots = Vec::new();
-    for (ordinal, member, flag, caller) in [(0, 5, 1, "corrupt"), (1, 7, 0, "encode")] {
+    for (ordinal, member, flag, caller) in [(0, 5, 1, "corrupt")] {
         let (b, e) = claim(&m, ordinal);
         assert_eq!(b["structural_member"], member);
         assert_eq!(b["symbol"], "scan");
@@ -190,7 +190,7 @@ fn a_framed_writer_and_its_reader_link_on_arm64() {
     for (name, with_file) in [("graph", true), ("unbound", false)] {
         let (code, out, err) = audit(&dir, name, with_file);
         assert_eq!(code, 0, "{out} {err}");
-        assert!(format!("{out}{err}").contains("3 linked claims"), "{out} {err}");
+        assert!(format!("{out}{err}").contains("2 linked claims"), "{out} {err}");
         assert!(format!("{out}{err}").contains(" 0 flagged"), "{out} {err}");
     }
     replay(&dir, &roots.iter().map(String::as_str).collect::<Vec<_>>());

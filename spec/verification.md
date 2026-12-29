@@ -9344,8 +9344,8 @@ normalizes a phase's whole plan to connect the two.
 
 On ARM64 a `composed-recursive-image` binding proves a member that reads,
 with a worker that carries words, a header the member puts on a framed
-writer's result: `stored.hl`'s `corrupt` and `direct`, which read
-`blocks(xs, 1, 0, flag)` under the zlib header with `scan`. The writer is
+writer's result: `stored.hl`'s `corrupt`, which reads
+`blocks(xs, 1, 0, 1)` under the zlib header with `scan`. The writer is
 a recursive worker with words whose cases push words and copy, the empty
 case ending in a terminal helper. `NativeBuilder.lean` reads its seed and
 fold plans from the linked writer, following the call into the terminal
@@ -9360,7 +9360,10 @@ The header and the two calls are the member's own code. The caller row's
 `frame_n_i_worker` reads them (below); the root does not. So a composition
 binds only for a member whose caller row the same package writes with that
 worker theorem, naming the same reader, writer and words; otherwise its
-claim stays model-only. Ingestion requires the row as well.
+claim stays model-only. Ingestion requires the row as well. A member whose
+linked code calls a helper out of line to build the header or call the
+writer (`stored.hl`'s `direct`, through `encode`) has no such row: no
+theorem reads that helper's own code, so its claim stays model-only.
 
 * The binding records `structural_worker` (the reader), `initial_words`,
   and `prior`: the writer's `copier` and, where the file has it, the
