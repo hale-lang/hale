@@ -251,12 +251,14 @@ pub(super) fn check(dir: &Path, m: &serde_json::Value, full: bool) {
 "#
         )
     };
+    let caller = super::frame_reader::check(dir, m, full);
     let check = probe.join("Parser.lean");
     fs::write(
         &check,
         format!(
             r#"import Artifact
 open HaleWasm.Heap.Spine
+{caller}
 def main (args : List String) : IO Unit := do
 {coverage}  let transition := fun b => ParserResult.eval [15,0]
     (ParserResult.read b {ns}.group 0 (some (1,true)) (some (1,true)))

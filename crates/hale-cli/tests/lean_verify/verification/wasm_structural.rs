@@ -12,6 +12,8 @@ mod frames;
 mod passes;
 #[path = "wasm_structural/history.rs"]
 mod history;
+#[path = "wasm_structural/frame_reader.rs"]
+mod frame_reader;
 #[path = "wasm_structural/parser.rs"]
 mod parser;
 
