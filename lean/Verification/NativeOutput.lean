@@ -12,7 +12,8 @@
    routines, and instantiating `HaleTrace.Output.nativeLinkedWriter` at
    `bits = 64, ptrBytes = 8, limit = 2^64`. -/
 namespace HaleNative.Output
-open HaleTrace
+open HaleTrace hiding W
+open HaleWord (W)
 
 structure OutputEntry where
   arm : Bool
@@ -103,7 +104,7 @@ private def nextNzcv (prev : Option Nat) : Next → Option Nat
 private def stepArm (base : Nat) (quiet : List Int) (code : List Nat) (pc : Nat)
     (s : State) (nzcv : Option Nat) : Option ArmNext := do
   guard ((base + pc) % 4 == 0)
-  let w ← le32 code pc
+  let w ← HaleTrace.le32 code pc
   let rd := w % 32
   let rn := (w >>> 5) % 32
   -- B.cond when hardware NZCV holds an immediate literal from a falsified CCMP.
@@ -218,7 +219,7 @@ private def stepSysV (base : Nat) (quiet : List Int) (code : List Nat) (pc : Nat
     let c ← s.flags
     guard (c.b == .lit 0 && (c.bytes == 4 || c.bytes == 8))
     let c ← c.signedOrder .lt
-    let target ← inside code ((pc + 6 : Nat) + signed (← le32 code (pc + 2)) 32)
+    let target ← inside code ((pc + 6 : Nat) + signed (← HaleTrace.le32 code (pc + 2)) 32)
     return if b1 == 0x88 then .fork c target (pc + 6) s else .fork c (pc + 6) target s
   -- MOV r/m8, r8 (opcode 0x88, optionally preceded by a non-REX.W prefix 0x40..0x47).
   let rex := if 0x40 ≤ b0 && b0 < 0x50 then b0 else 0
@@ -234,7 +235,7 @@ private def stepSysV (base : Nat) (quiet : List Int) (code : List Nat) (pc : Nat
       let kept := Term.band (s.get r) (.lit (2^64 - 256))
       let low := Term.band (s.get reg) (.lit 255)
       return .go next (s.put r (.bor kept low))
-  step base [] quiet code pc s
+  HaleTrace.step base [] quiet code pc s
 
 private def trimCalls (selfId : Int) (quiet : List Int) : Tree → Tree
   | .step (.call fn args []) rest =>

@@ -468,15 +468,28 @@ fn native_output_unit_checks_arm64_and_x86_64_decoders_and_negative_controls() {
         "lean/Verification/Spans.lean",
         "lean/Verification/Memory.lean",
         "lean/Verification/Storage.lean",
+        "lean/Verification/Heap.lean",
+        "lean/Verification/Native.lean",
+        "lean/Verification/NativeHeap.lean",
+        "lean/Verification/Setter.lean",
         "lean/Verification/Structural.lean",
         "lean/Verification/Output.lean",
         "lean/Verification/Events.lean",
         "lean/Verification/NativeEvents.lean",
+        "lean/Verification/NativeFrame.lean",
         "lean/Verification/NativeArith.lean",
         "lean/Verification/NativeArithX86.lean",
         "lean/Verification/NativeSpineX86.lean",
         "lean/Verification/NativeSpine.lean",
         "lean/Verification/LinkedOutput.lean",
+    ] {
+        combined.push_str(&fs::read_to_string(root.join(rel)).unwrap());
+        combined.push('\n');
+    }
+    // Mirror `Artifact.lean`'s top-level `open HaleWord` so any namespace
+    // collision with `open HaleTrace` fails closed here as well.
+    combined.push_str("open HaleWord\n");
+    for rel in [
         "lean/Verification/NativeOutput.lean",
         "tests/lean/verification/native_output.lean",
     ] {
@@ -1130,13 +1143,12 @@ fn write_output(xs: Output, dst: [U8; 16], off: Int, room: Int) -> Int {
 
 fn main() {
     let end = Octets { };
-    let plain = abc(end);
     let external = put(120, put(1, put(1, put(3, put(0, put(252, put(255,
         put(97, put(98, put(99, put(2, put(77, put(1, put(39, end))))))))))))));
     let mut buf: [U8; 16] = [238; 16];
     let n = write_output(stream(external, 0, 0, 0, 1, 0, 5), buf, 3, 5);
     std::test::assert(n == 3 && Int(buf[3]) == 97 && Int(buf[5]) == 99, "worker direct");
-    std::test::assert(status(reference(plain, 5)) == 0, "keep ref");
+    std::test::assert(status(reference(external, 5)) == 0, "keep ref");
 }
 "#
     );

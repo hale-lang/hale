@@ -3,7 +3,9 @@
    and composition with `HaleTrace.Output.nativeLinkedWriter` + `Published`. -/
 
 namespace NativeOutputTests
-open HaleTrace HaleTrace.Output HaleNative.Output
+open HaleTrace hiding W
+open HaleWord (W)
+open HaleTrace.Output HaleNative.Output
 
 inductive NativeOut where
   | end_
