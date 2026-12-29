@@ -9448,8 +9448,9 @@ parameters. The term holds for every value of the arguments.
   each with a `composed-recursive-image` binding's words, also has
   `worker` on its row, with `frame` naming the frame worker and the
   binding's `prior.frame.entry`. Its `frame_n_i_worker` is decided: the
-  linked member's evaluated term, unfolded the same way, is exactly that
-  term; the reader's target is the binding's `entry.worker` and the frame
+  linked member's evaluated term is exactly that term, with no definition
+  unfolded on the linked side, so the member's own code builds the
+  constructors and calls the frame worker; the reader's target is the binding's `entry.worker` and the frame
   worker's is `prior.frame.entry`'s `worker`; and no other linked address
   is either function. The reader's words are rebuilt as above; the frame
   worker's are `prior.frame.initial_words` after the member's input. The
@@ -9461,8 +9462,10 @@ parameters. The term holds for every value of the arguments.
   this row. Its binding proves both workers but not the header and the
   two calls, which are the member's own code, so a member whose caller
   row would have no composed worker theorem (one the reading does not
-  follow, whose body is not a term it writes, or whose calls are not the
-  binding's) leaves its claim model-only, and the build refuses a
+  follow, whose body is not a term it writes, whose calls are not the
+  binding's, or whose own code calls a one-term definition out of line,
+  as `stored.hl`'s `direct` calls `encode` on ARM64, since no theorem here
+  reads that definition's code) leaves its claim model-only, and the build refuses a
   composed binding without such a row. Ingestion refuses a native
   composed binding with no row for its member that carries a composed
   `worker`; with `--artifact` that row's window is found again in the file.

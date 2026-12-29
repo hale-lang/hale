@@ -402,11 +402,12 @@ fn a_linked_framing_caller_is_its_source_body_on_every_input() {
     );
     tampered(&dir);
     enters(&dir, "streaming", "stream");
-    // `corrupt` and `direct` read what they build over one call of
-    // `blocks`; they differ only in the flip that call passes.
+    // `corrupt` reads what it builds over one call of `blocks`. `direct`
+    // reads `encode`'s result, and on ARM64 its code calls `encode` out of
+    // line: no theorem reads that code, so its claim stays model-only.
     if ARM {
         pipes(&dir, "corrupt", 1);
-        pipes(&dir, "direct", 0);
+        out_of_line(&dir, "direct");
     } else {
         // On x86-64 the composed binding is not written yet: neither
         // caller has a worker, and neither claim has a composed binding.
@@ -621,6 +622,29 @@ fn a_composed_caller_with_a_changed_header_or_writer_word_is_refused() {
     for (name, change) in changes {
         refused(&dir, &mutated(&dir, "corrupt", change, name), "corrupt");
     }
+    // A package whose `corrupt` theorem unfolds the definitions on the
+    // linked side too: still true of `corrupt`, but no longer that its
+    // own code builds the header. Ingestion restates the exact form, and
+    // refuses the package.
+    let path = dir.join("pkg/Artifact.lean");
+    let text = fs::read_to_string(&path).unwrap();
+    let theorem = text.find("theorem frame_0_5_worker :").unwrap();
+    let exact = "(HaleNative.Frame.evaluate frame_0_linked";
+    let at = theorem + text[theorem..].find(exact).unwrap();
+    let close = at + text[at..].find("\n        == some").unwrap();
+    let mut weak = text[..at].to_owned();
+    weak.push('(');
+    weak.push_str(&text[at..close]);
+    weak.push_str(").map\n        (HaleNative.Frame.Val.unfold frame_0_defs 64)");
+    weak.push_str(&text[close..]);
+    fs::write(&path, weak).unwrap();
+    let (code, out, err) = audit(&dir, "unfolded_worker", false);
+    let text = format!("{out}{err}");
+    assert_ne!(code, 0, "{text}");
+    assert!(
+        text.contains("could not confirm linked reference or structural observations"),
+        "{text}"
+    );
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -684,12 +708,44 @@ fn a_composed_member_without_a_caller_worker_stays_model_only() {
     let callers = a["callers"].as_array().unwrap();
     assert!(callers.iter().all(|r| r["name"] != "corrupt"), "{m}");
     if ARM {
-        let direct = bound(1).unwrap_or_else(|| panic!("{m}"));
-        assert_eq!(direct["observation"], "composed-recursive-image", "{m}");
-        let row = callers.iter().find(|r| r["name"] == "direct").unwrap();
-        assert!(row["worker"]["frame"].is_object(), "{row}");
+        // `direct` calls `encode` out of line, and `streaming`'s binding
+        // is not composed: neither changes.
+        out_of_line(&dir, "direct");
+        let streaming = bound(2).unwrap_or_else(|| panic!("{m}"));
+        assert_eq!(streaming["observation"], "initialized-recursive-image");
     }
     fs::remove_dir_all(dir).unwrap();
+}
+
+/// `caller` calls a one-term definition's routine out of line, so its own
+/// code does not build what its reader reads: its row has no worker, its
+/// claim no binding, and the claim is model-only.
+fn out_of_line(dir: &Path, caller: &str) {
+    let m = manifest(dir);
+    let a = &m["artifact"];
+    let row = a["callers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == caller)
+        .unwrap_or_else(|| panic!("no row for {caller}: {m}"));
+    assert!(row["worker"].is_null(), "{row}");
+    let n = &row["ordinal"];
+    assert!(
+        a["bindings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|b| b["ordinal"] != *n),
+        "{m}"
+    );
+    assert!(
+        a["coverage"]["model_only_ordinals"]
+            .as_array()
+            .unwrap()
+            .contains(n),
+        "{m}"
+    );
 }
 
 /// Change the last word of every call of `blocks` with four arguments

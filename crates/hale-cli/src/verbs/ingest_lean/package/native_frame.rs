@@ -461,7 +461,11 @@ fn constant(v: &Value) -> Option<&str> {
 /// frame; once the row's checked definitions unfold, its checked body is
 /// the reader applied to constructors over the frame call, each with
 /// exactly the binding's words; and the decided theorem says so of the
-/// linked caller and the binding's own two entry addresses.
+/// linked caller and the binding's own two entry addresses. The theorem
+/// is restated with the linked caller's evaluated term equal to that
+/// term as it stands, with no definition unfolded on the linked side: the
+/// caller's own code builds the header and calls the frame worker, never
+/// a definition's routine, whose code no theorem here reads.
 #[allow(clippy::too_many_arguments)]
 fn piped(
     out: &mut String,
@@ -522,12 +526,9 @@ fn piped(
         .get(&theorem)
         .filter(|d| d.module == "Artifact" && d.body_present == Some(true) && d.theorem())
         .ok_or_else(|| format!("missing caller declaration `{theorem}`"))?;
-    let defs_name = format!("frame_{n}_defs");
     if ![
         "HaleNative.Frame.evaluate",
-        "HaleNative.Frame.Val.unfold",
         &format!("frame_{n}_linked"),
-        &defs_name,
         routine,
         entry.as_str(),
         frame_entry,
@@ -550,8 +551,8 @@ fn piped(
     let (val, _) = render(&term)?;
     writeln!(
         out,
-        "example : ((HaleNative.Frame.evaluate frame_{n}_linked ({routine}.read 0 {routine}.start)).map
-        (HaleNative.Frame.Val.unfold {defs_name} 64) == some {val}) = true ∧
+        "example : (HaleNative.Frame.evaluate frame_{n}_linked ({routine}.read 0 {routine}.start)
+        == some {val}) = true ∧
     frame_{n}_linked.routines.lookup ((({entry}.worker : Nat)) : Int) = some ⟨{wf}, {ra}⟩ ∧
     (frame_{n}_linked.routines.filter (·.2.fn == {wf})).length = 1 ∧
     frame_{n}_linked.routines.lookup ((({frame_entry}.worker : Nat)) : Int) = some ⟨{ff}, {fa}⟩ ∧

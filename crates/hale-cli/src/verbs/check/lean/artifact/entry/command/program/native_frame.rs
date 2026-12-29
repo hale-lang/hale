@@ -602,6 +602,22 @@ struct Shape {
     term: Value,
 }
 
+/// Whether a member's own code calls a one-term source definition out of
+/// line. A composed row's theorem is about the member's own code: it must
+/// build the header and call the frame worker itself, since nothing here
+/// proves what a definition's routine computes.
+fn calls_out_of_line(
+    r: &Routine<'_>,
+    routines: &[Routine<'_>],
+    defs: &BTreeSet<usize>,
+    arm: bool,
+) -> bool {
+    let called = targets(&r.window, arm);
+    routines.iter().any(|g| {
+        g.function.is_some_and(|f| defs.contains(&f)) && called.contains(&g.window.address)
+    })
+}
+
 /// What a member that this file writes a caller row for passes, when it
 /// reads what it builds over one call of a frame worker: the reader and
 /// its words, the frame worker and its words, every word a literal.
@@ -659,7 +675,10 @@ pub(in super::super::super) fn pipings(
         let routines = routines(proof, target, bytes, &file, &main, arm)?;
         let equations = proof.order.iter().copied().collect::<BTreeSet<_>>();
         let defs = unfolding(program, &equations);
-        for (i, _, v) in followed(proof, &routines, &equations, &defs) {
+        for (i, r, v) in followed(proof, &routines, &equations, &defs) {
+            if calls_out_of_line(r, &routines, &defs, arm) {
+                continue;
+            }
             let Some(s) = shape(program, &defs, i, v) else {
                 continue;
             };
@@ -865,6 +884,9 @@ theorem {callee} :
                     "entry": format!("{ns}.entry"), "map": map})
             });
             let worker = worker.or_else(|| {
+                if calls_out_of_line(r, &routines, &defs, arm) {
+                    return None;
+                }
                 let c = piped(program, n, i, v, &defs, bindings, entries)?;
                 let callee = format!("frame_{n}_{i}_worker");
                 let (r, f) = (c.reader, c.frame);
@@ -876,8 +898,8 @@ theorem {callee} :
     `{}`, at the addresses `{ns}` reads, with exactly the words of its
     source calls, and no other address is either function. -/
 theorem {callee} :
-    ((HaleNative.Frame.evaluate frame_{n}_linked ({routine}.read 0 {routine}.start)).map
-        (HaleNative.Frame.Val.unfold frame_{n}_defs 64) == some {}) = true ∧
+    (HaleNative.Frame.evaluate frame_{n}_linked ({routine}.read 0 {routine}.start)
+        == some {}) = true ∧
     frame_{n}_linked.routines.lookup ((({ns}.entry.worker : Nat)) : Int) = some ⟨{r}, {}⟩ ∧
     (frame_{n}_linked.routines.filter (·.2.fn == {r})).length = 1 ∧
     frame_{n}_linked.routines.lookup ((({fe}.worker : Nat)) : Int) = some ⟨{f}, {}⟩ ∧
