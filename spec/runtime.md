@@ -4849,6 +4849,7 @@ build.
 | `HALE_API_BEARER` | none | The bearer `hale api describe` and `hale api call` (and their short forms `hale describe`, `hale call`) present to an HTTP exposure when `--bearer` is not given; over a socket the caller is the peer's kernel credentials and the variable is ignored; empty is unset. | no bearer |
 | `HALE_BIN` | none | The `hale` binary a child process runs as its toolchain: `hale dna` sets it, to the binary it is running as, for the hosts and fixtures it starts. | the running binary |
 | `HALE_IMPORT_DEBUG` (*set*) | none | Trace import resolution on stderr, per call. | off |
+| `HALE_INGEST_LEAN_MAX_MEMORY_MB` | none | `hale ingest-lean`: the memory limit, in MiB, of the Lean run that checks the structural and linked-reference observations against the imported package (`lake env lean -M <n>`). Only a value of ASCII digits counts; any other value is ignored. A run that reaches the limit, or any other resource limit or abnormal exit, is reported as a resource failure, not a refusal, and the audit still fails. | `8192` |
 | `HALE_MCP_ROOT` | none | `hale mcp`: every path a tool call names must resolve under this directory. | unset: no restriction |
 | `HALE_MODEL_TRACE` | none | Print the model builder's and the fleet lowering's demand-proof line on stderr (`1` turns it on). | off |
 | `HALE_REPLAY_TEST_HOLD` | none | A test hook: `hale replay` waits, between admitting a recording and starting it, until this path exists, so a test can replace the recording at a chosen moment. | unset |

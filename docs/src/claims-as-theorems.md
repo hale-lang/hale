@@ -400,6 +400,7 @@ hale verify target/audit/main.hl --lean target/graph --lean-derive --check-lean 
 - **What `target/audit/coverage.json` checks and reports:**
   - Validates artifact file size/SHA-256 when `--artifact <bin>` is supplied, rejects missing/swapped member bindings or forged `derivation_checked` / `word_fit` entries, and checks quantified scalar `ensures` / `theorem` claims against each linked member's decoded return value.
   - Reports `package.claims`, `model_theorems`, `linked_claims`, `open_ordinals` (claims without a model theorem), `model_only_ordinals` (model theorems without target bindings), `claim_rows`, `call_sites` (`enclosing_theorem`), `receivers`, `idempotency`, `method_projections`, and `sequence_bound.byte_output` / `word_fit`.
+- **Structural and linked-reference checks:** a native caller's imported theorems and definitions must state exactly what the audit restates, compared as unreduced expressions, so a weaker statement that would still evaluate to the same Boolean is refused with `exact statement mismatch` or `exact definition mismatch`. That Lean run is capped at `HALE_INGEST_LEAN_MAX_MEMORY_MB` MiB (default `8192`). A run that reaches the cap, or any other resource limit, is reported as a resource failure (`not a refusal`), never as a refusal, and the audit fails either way.
 
 ### Corpus Sweep and Dual Independent Kernel Replay (`leanchecker` & `lean4lean`)
 

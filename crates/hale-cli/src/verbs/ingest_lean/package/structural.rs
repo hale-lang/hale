@@ -566,7 +566,7 @@ example : HaleIR.PrintsWord HaleWasm.stdout HaleWasm.status (fun _ : Unit => Tru
         .arg(&helper)
         .output()
         .map_err(|e| e.to_string())?;
-    classify_structural_lean_output(
+    check_structural_lean_status(
         output.status.code(),
         &String::from_utf8_lossy(&output.stdout),
         &String::from_utf8_lossy(&output.stderr),
@@ -574,7 +574,7 @@ example : HaleIR.PrintsWord HaleWasm.stdout HaleWasm.status (fun _ : Unit => Tru
     )
 }
 
-fn summarize_lean_errors(combined: &str) -> String {
+fn lean_error_summary(combined: &str) -> String {
     let mut errors = Vec::new();
     for raw in combined.lines() {
         let line = raw.trim();
@@ -602,7 +602,7 @@ fn summarize_lean_errors(combined: &str) -> String {
     }
 }
 
-fn classify_structural_lean_output(
+fn check_structural_lean_status(
     status_code: Option<i32>,
     stdout: &str,
     stderr: &str,
@@ -616,7 +616,7 @@ fn classify_structural_lean_output(
     if status_code == Some(0) && !resource_or_abnormal {
         return Ok(());
     }
-    let detail = summarize_lean_errors(&combined);
+    let detail = lean_error_summary(&combined);
     if resource_or_abnormal {
         let why = if detail.is_empty() {
             format!("terminated abnormally (status {status_code:?})")
@@ -832,7 +832,7 @@ mod tests {
 
     #[test]
     fn structural_lean_failures_distinguish_resource_limits_from_semantic_mismatches() {
-        super::classify_structural_lean_output(Some(0), "", "", true).unwrap();
+        super::check_structural_lean_status(Some(0), "", "", true).unwrap();
 
         for (code, out, err) in [
             (
@@ -849,12 +849,12 @@ mod tests {
             (Some(137), "", "Killed"),
             (Some(0), "", "PANIC at Lean.Kernel"),
         ] {
-            let msg = super::classify_structural_lean_output(code, out, err, true).unwrap_err();
+            let msg = super::check_structural_lean_status(code, out, err, true).unwrap_err();
             assert!(msg.contains("not a refusal"), "{msg}");
             assert!(!msg.contains("could not confirm"), "{msg}");
         }
 
-        let worker_err = super::classify_structural_lean_output(
+        let worker_err = super::check_structural_lean_status(
             Some(1),
             "/tmp/CheckStructural.lean:201:0: error: exact statement mismatch for frame_0_5_worker (native caller worker)",
             "",
@@ -869,7 +869,7 @@ mod tests {
         );
         assert!(!worker_err.contains("not a refusal"), "{worker_err}");
 
-        let body_err = super::classify_structural_lean_output(
+        let body_err = super::check_structural_lean_status(
             Some(1),
             "/tmp/CheckStructural.lean:208:0: error: exact definition mismatch for frame_0_body_5 (native caller body)",
             "",
