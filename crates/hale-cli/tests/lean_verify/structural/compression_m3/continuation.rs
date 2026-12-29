@@ -24,6 +24,16 @@ fn a_dynamic_match_between_stored_blocks_returns_the_actual_unread_bits() {
     assert!(proof.contains("have consumed : rank (cursor x2) + 192 ≤ rank fuel"));
     assert!(proof.contains("have enough : rank (cursor x2) + 3 ≤ rank fuel"));
     assert!(proof.contains("simp only [prefix_2]"));
+    // Six local inductions use the same eight word rewrites at each
+    // of eight nonempty prefix lengths. Only the word lemmas are shared.
+    assert_eq!(proof.matches("theorem route_prefix_").count(), 64);
+    assert_eq!(
+        proof
+            .lines()
+            .filter(|l| l.starts_with("theorem prefix_") && l.contains(" (ih :"))
+            .count(),
+        6
+    );
     audit_clean(&dir, "pkg", "audit", 23);
     fs::remove_dir_all(dir).unwrap();
 }
