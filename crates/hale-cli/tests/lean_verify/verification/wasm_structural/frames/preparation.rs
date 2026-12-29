@@ -604,6 +604,22 @@ fn header_return_checks_all_source_claims() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+// Each group of refusal checks rewrites MANIFEST.json and invokes Lake.
+// Copy the checked package, including its build products, so neither
+// the manifest nor Lake's writable files are shared across groups.
+fn copy_checked_package(src: &Path, dst: &Path) {
+    fs::create_dir(dst).unwrap();
+    for entry in fs::read_dir(src).unwrap() {
+        let entry = entry.unwrap();
+        let dest = dst.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_checked_package(&entry.path(), &dest);
+        } else {
+            fs::copy(entry.path(), dest).unwrap();
+        }
+    }
+}
+
 #[test]
 fn header_return_checks_the_reached_payload_and_copies() {
     if !available() {
@@ -629,11 +645,16 @@ fn header_return_checks_the_reached_payload_and_copies() {
     fs::write(path, format!("{selected}\n")).unwrap();
     let (code, out, err) = verify(&dir);
     assert_eq!(code, 0, "{out} {err}");
+    let parser = dir.join("parser");
+    fs::create_dir(&parser).unwrap();
+    fs::copy(dir.join("app.wasm"), parser.join("app.wasm")).unwrap();
+    copy_checked_package(&dir.join("pkg"), &parser.join("pkg"));
+
     let m = manifest(&dir);
     let namespace = header_namespace(&m, 3);
     let witnesses = caller_witnesses(&m, &namespace);
     // The byte probes import the already checked Artifact module and
-    // write only to scratch. Only the serial audits change MANIFEST.json.
+    // write only to scratch. Each manifest has a single writer.
     std::thread::scope(|scope| {
         scope.spawn(|| check_request(&dir, &namespace, &witnesses));
         audit_header(&dir, m);
@@ -641,8 +662,14 @@ fn header_return_checks_the_reached_payload_and_copies() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-fn audit_header(dir: &Path, mut m: serde_json::Value) {
-    super::super::parser::check(dir, &m, false);
+fn audit_header(dir: &Path, m: serde_json::Value) {
+    std::thread::scope(|scope| {
+        scope.spawn(|| super::super::parser::check(&dir.join("parser"), &m, false));
+        audit_frame(dir, m.clone());
+    });
+}
+
+fn audit_frame(dir: &Path, mut m: serde_json::Value) {
     audit_results(dir, "app.wasm", &m, "audited", None);
 
     let mut redirected = m.clone();
