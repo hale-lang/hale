@@ -2060,6 +2060,7 @@ fn subscription_covers(model: &ApplicationModel, s: &hale_model::Subscribe, subj
 // ---------------------------------------------------------- claims and certs
 
 mod artifact;
+pub(crate) mod publication;
 
 /// What the native rendering reader is applied to, from a linked file:
 /// the audit of an imported package finds it again there.

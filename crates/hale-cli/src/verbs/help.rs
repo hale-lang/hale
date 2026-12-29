@@ -265,6 +265,10 @@ that is not a flag is the target, as in `hale check`:
   -o, --out <path>                 write the artifact to <path> instead
                                    of beside the target (`build` only:
                                    `run` and `replay` execute theirs)
+  --verified-command <ordinal>     publish a closed signed print command only
+                                   after linked Lean checking, proof audit and
+                                   independent replay of this refinement
+                                   (implies --build-record)
   --build-record                   also write FILE.build.json beside the
                                    output with tool versions, target
                                    settings and the artifact SHA-256

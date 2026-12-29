@@ -19,9 +19,23 @@ const NATIVE_OUTPUT: &str =
     include_str!("../../../../../../../../../../lean/Verification/NativeOutput.lean");
 
 const CODE: u64 = 16 * 1024;
+const STEP_ALLOC_CAP: u64 = 128;
+const COPY_ALLOC_CAP: u64 = 128;
 const CREATE: &str = "lotus_arena_create_subregion";
 const SET: &str = "lotus_set_caller_arena";
 const RELEASE: &str = "lotus_arena_destroy";
+
+struct ProducerSetup {
+    mode_caller: Option<(String, serde_json::Value)>,
+    entry_row: serde_json::Value,
+    phases: Vec<i64>,
+    init0_u64: u64,
+    forwarded: usize,
+    init_words_count: usize,
+    scalar_vars_lean: String,
+    placed_caller_vals: String,
+    placed_worker_vals: String,
+}
 
 fn library(text: &mut String) {
     if !text.starts_with("import Lean\n") {
@@ -78,6 +92,8 @@ pub(in super::super::super) fn emit(
     bytes: &[u8],
     text: &mut String,
     bindings: &[serde_json::Value],
+    entries: &[serde_json::Value],
+    callers: &[serde_json::Value],
 ) -> Result<Vec<serde_json::Value>, String> {
     let arm = match target.arch {
         TargetArch::Aarch64 => true,
@@ -299,6 +315,181 @@ theorem {label}_stream_image :
                 }
             }
 
+            let producer_setup = if binding["observation"] == "initialized-recursive-image" {
+                let m = hale_types::proof::structural::spine::machine(proof.program, *i)
+                    .ok_or_else(|| {
+                        format!(
+                            "missing structural machine for initialized native binding {binding_thm}"
+                        )
+                    })?;
+                let entry_row = entries
+                    .iter()
+                    .find(|e| e["function"] == f)
+                    .ok_or_else(|| format!("missing native spine entry for {binding_thm}"))?
+                    .clone();
+                let phases: Vec<i64> = m
+                    .phases
+                    .iter()
+                    .map(|(ph, _)| *ph)
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+                if phases.is_empty() {
+                    return Err(format!("empty phase table for {binding_thm}"));
+                }
+                let phases_lean_items: Vec<String> = phases
+                    .iter()
+                    .map(|&p| format!("({}#64)", p as u64))
+                    .collect();
+                let all_phases_lean = lean_list(&phases_lean_items);
+                let arity = m.initial.len() + m.forwarded - 1;
+                let init0_u64 = m.initial[0] as u64;
+
+                writeln!(
+                    text,
+                    "
+theorem {label}_copy_exec :
+    HaleNative.Output.checkCopy {map_ns}.entry {COPY_ALLOC_CAP} = true := by
+  first
+  | decide +kernel
+  | fail \"the linked native output deep-copier failed operational verification\""
+                )
+                .unwrap();
+
+                let chunks: Vec<&[String]> = phases_lean_items.chunks(2).collect();
+                for (c_idx, chunk) in chunks.iter().enumerate() {
+                    let chunk_lean = lean_list(chunk);
+                    writeln!(
+                        text,
+                        "
+theorem {label}_worker_chunk_{c_idx} :
+    HaleNative.Output.checkWorkerPhases {map_ns}.entry {all_phases_lean} {chunk_lean} {arity} {STEP_ALLOC_CAP} = true := by
+  first
+  | decide +kernel
+  | fail \"the linked native producer worker failed operational phase verification\""
+                    )
+                    .unwrap();
+                }
+                let mut combined = format!("{label}_worker_chunk_{}", chunks.len() - 1);
+                for c_idx in (0..chunks.len() - 1).rev() {
+                    combined = format!(
+                        "HaleNative.Output.checkWorkerPhases_append {label}_worker_chunk_{c_idx} ({combined})"
+                    );
+                }
+                writeln!(
+                    text,
+                    "
+theorem {label}_worker_exec :
+    HaleNative.Output.checkWorkerPhases {map_ns}.entry {all_phases_lean} {all_phases_lean} {arity} {STEP_ALLOC_CAP} = true :=
+  {combined}"
+                )
+                .unwrap();
+
+                let scalar_vars = (1..=m.forwarded)
+                    .map(|j| format!("x{j}"))
+                    .collect::<Vec<_>>();
+                let scalar_vars_lean = lean_list(&scalar_vars);
+                let mut init_terms = scalar_vars.clone();
+                init_terms.splice(
+                    m.control..m.control,
+                    m.initial.iter().map(|&v| format!("({}#64)", v as u64)),
+                );
+                let init_words_count = init_terms.len();
+
+                let mut placed_c =
+                    vec!["L.callerHandle".to_owned(), "BitVec.ofNat 64 inPtr".to_owned()];
+                placed_c.extend(scalar_vars);
+                let placed_caller_vals = lean_list(&placed_c);
+
+                let mut placed_w =
+                    vec!["L.callerHandle".to_owned(), "BitVec.ofNat 64 inPtr".to_owned()];
+                placed_w.extend(init_terms);
+                let placed_worker_vals = lean_list(&placed_w);
+
+                let map_entry_name = format!("{map_ns}.entry");
+                let linked_caller = callers.iter().find(|c| {
+                    c["ordinal"] == n
+                        && c["function"] == *i
+                        && c["worker"]["entry"] == map_entry_name
+                });
+
+                let mode_caller = if let Some(caller_row) = linked_caller {
+                    let caller_sym = caller_row["symbol"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .ok_or("missing producer caller symbol")?;
+                    let c_win = window_size(target, bytes, caller_sym, false, CODE)?;
+                    if (c_win.bytes.len() as u64) >= CODE {
+                        return Err(format!(
+                            "native producer caller `{caller_sym}` exceeds reader window limit"
+                        ));
+                    }
+                    let caller_win_row = json!({
+                        "symbol": caller_sym,
+                        "address": c_win.address,
+                        "offset": c_win.offset,
+                        "window": c_win.bytes.len()
+                    });
+                    let caller_ev = crate::verbs::lean_evidence::label(
+                        "native_producer_caller",
+                        &caller_win_row,
+                    );
+                    let caller_entry_def = format!("{label}_caller_entry");
+                    let caller_code_def = format!("{label}_caller_code");
+                    let c_code_lean = lean_list(c_win.bytes);
+
+                    let mut expected_cws = (1..=m.forwarded)
+                        .map(|j| format!("HaleNative.Output.CallerWord.param {j}"))
+                        .collect::<Vec<_>>();
+                    expected_cws.splice(
+                        m.control..m.control,
+                        m.initial.iter().map(|&v| {
+                            format!("HaleNative.Output.CallerWord.lit ({}#64)", v as u64)
+                        }),
+                    );
+                    let expected_cws_lean = lean_list(&expected_cws);
+
+                    writeln!(
+                        text,
+                        "
+@[irreducible] def {caller_code_def} : List Nat := {c_code_lean}
+
+def {caller_ev} : HaleNative.Output.ProducerCaller := {{
+  address := {}
+  code := {caller_code_def}
+}}
+
+def {caller_entry_def} : HaleNative.Output.ProducerCaller := {caller_ev}
+
+theorem {label}_caller_exec :
+    HaleNative.Output.checkCaller {map_ns}.entry {caller_entry_def} {expected_cws_lean} = true := by
+  first
+  | decide +kernel
+  | fail \"the linked native producer caller failed operational verification\"",
+                        c_win.address
+                    )
+                    .unwrap();
+
+                    Some((caller_entry_def, caller_win_row))
+                } else {
+                    None
+                };
+
+                Some(ProducerSetup {
+                    mode_caller,
+                    entry_row,
+                    phases,
+                    init0_u64,
+                    forwarded: m.forwarded,
+                    init_words_count,
+                    scalar_vars_lean,
+                    placed_caller_vals,
+                    placed_worker_vals,
+                })
+            } else {
+                None
+            };
+
             for (w, (w_addr, w_code, win_row)) in writers.iter().zip(&writer_windows) {
                 let wf = w.function;
                 let cap = w.capacity;
@@ -307,8 +498,9 @@ theorem {label}_stream_image :
                 let code_def = format!("{writer_def}_code");
                 let entry_def = format!("{writer_def}_entry");
                 let write_root = format!("{label}_write_{wf}");
+                let produce_root = format!("{label}_produce_write_{wf}");
 
-                let row = json!({
+                let mut row = json!({
                     "ordinal": n,
                     "function": f,
                     "binding": binding_thm,
@@ -333,12 +525,82 @@ theorem {label}_stream_image :
                     "evidence": "instruction-semantics",
                     "requires": writer_requires
                 });
+
+                if let Some(ps) = &producer_setup {
+                    let wk = &ps.entry_row["worker"];
+                    let cp = &ps.entry_row["copier"];
+                    row["producer"] = if let Some((caller_entry_def, caller_win_row)) =
+                        &ps.mode_caller
+                    {
+                        json!({
+                            "mode": "caller",
+                            "theorem": produce_root,
+                            "copy_theorem": format!("{label}_copy_exec"),
+                            "worker_theorem": format!("{label}_worker_exec"),
+                            "caller_theorem": format!("{label}_caller_exec"),
+                            "caller_entry": caller_entry_def,
+                            "entry": format!("{map_ns}.entry"),
+                            "caller": caller_win_row,
+                            "worker": {
+                                "symbol": wk["symbol"],
+                                "address": wk["address"],
+                                "offset": wk["offset"],
+                                "window": wk["window"]
+                            },
+                            "copier": {
+                                "symbol": cp["symbol"],
+                                "address": cp["address"],
+                                "offset": cp["offset"],
+                                "window": cp["window"]
+                            },
+                            "phases": ps.phases,
+                            "step_alloc_cap": STEP_ALLOC_CAP,
+                            "copy_alloc_cap": COPY_ALLOC_CAP,
+                            "open": [],
+                            "requires": [
+                                "producer_layout_valid_and_disjoint_spans",
+                                "caller_arena_bump_capacity_within_producer_budget",
+                                "aligned_16_byte_arena_allocations_and_lifo_subregions"
+                            ]
+                        })
+                    } else {
+                        json!({
+                            "mode": "worker",
+                            "theorem": produce_root,
+                            "copy_theorem": format!("{label}_copy_exec"),
+                            "worker_theorem": format!("{label}_worker_exec"),
+                            "entry": format!("{map_ns}.entry"),
+                            "worker": {
+                                "symbol": wk["symbol"],
+                                "address": wk["address"],
+                                "offset": wk["offset"],
+                                "window": wk["window"]
+                            },
+                            "copier": {
+                                "symbol": cp["symbol"],
+                                "address": cp["address"],
+                                "offset": cp["offset"],
+                                "window": cp["window"]
+                            },
+                            "phases": ps.phases,
+                            "step_alloc_cap": STEP_ALLOC_CAP,
+                            "copy_alloc_cap": COPY_ALLOC_CAP,
+                            "open": ["member_caller_entry"],
+                            "requires": [
+                                "producer_layout_valid_and_disjoint_spans",
+                                "caller_arena_bump_capacity_within_worker_budget",
+                                "aligned_16_byte_arena_allocations_and_lifo_subregions"
+                            ]
+                        })
+                    };
+                }
+
                 let evidence_label = crate::verbs::lean_evidence::label("native_output", &row);
 
                 writeln!(
                     text,
                     "
-def {code_def} : List Nat := {w_code}
+@[irreducible] def {code_def} : List Nat := {w_code}
 
 def {evidence_label} : HaleNative.Output.OutputEntry := {{
   arm := {arm}
@@ -459,6 +721,93 @@ theorem {write_root}{bind} :
     ctx Keep m imgSpan fuel outPtr dst hctx himg hdst hdisj hstored hkeep"
                 )
                 .unwrap();
+
+                if let Some(ps) = &producer_setup {
+                    if let Some((caller_entry_def, _)) = &ps.mode_caller {
+                        let caller_arity = 2 + ps.forwarded;
+                        let placed_vals = &ps.placed_caller_vals;
+                        let scalar_vars_lean = &ps.scalar_vars_lean;
+                        let init0 = ps.init0_u64;
+                        writeln!(
+                            text,
+                            "
+open HaleIR.Equations{n} HaleIR.Structural.Output in
+theorem {produce_root}{bind} :
+    {assumptions}∀ (L : HaleNative.Output.ProducerLayout {cap})
+      (inFuel inPtr : Nat) (callerEnv : HaleTrace.Env)
+      (ast₀ : HaleNative.Output.ArenaState) (m₀ : HaleMemory.Bytes)
+      (off : BitVec 64),
+      L.Valid →
+      ast₀.scopes = [] →
+      L.callerSpan.start ≤ ast₀.cur →
+      ast₀.cur + HaleNative.Output.producerBudget {STEP_ALLOC_CAP} {COPY_ALLOC_CAP}
+        ({map_ns}.Input.image x) ({map_ns}.Output.image (f{reference} {args})) ≤
+          L.callerSpan.stop →
+      HaleTrace.Output.StoredImage 8 m₀ L.inSpan inFuel
+        (HaleNative.Output.toOutputImage ({map_ns}.Input.image x)) inPtr →
+      HaleTrace.Output.PlacedArgs
+        ({map_ns}.entry.params.take {caller_arity})
+        {placed_vals}
+        callerEnv.reg →
+      HaleNative.Output.ProducedAndPublished L {map_ns}.entry
+        {caller_entry_def} {STEP_ALLOC_CAP} {COPY_ALLOC_CAP}
+        ({map_ns}.Input.image x) {map_ns}.Output.image stream {writer_def}
+        callerEnv ast₀ m₀ off {room_var} (f{reference} {args}) := by
+  intro{hypotheses} L inFuel inPtr callerEnv ast₀ m₀ off hL hsc hcur hfit hstored hplaced
+  have same : f{i} {args} = f{reference} {args} := returns_{i} ({tuple}) trivial
+  have hmap : {run_rel} ({map_ns}.Input.image x) ({map_ns}.Output.image (f{reference} {args})) := by
+    rw [← same]; exact {label}_map {args}
+  have ready := {ready}{member}.1 {args}{hypotheses}
+  exact HaleNative.Output.produce_and_publish (scalarParams := {scalar_vars_lean}) hL
+    {label}_copy_exec {label}_worker_exec {label}_caller_exec rfl
+    {writer_def} rfl hmap rfl ⟨({init0}#64), by decide, rfl⟩
+    (by rw [HaleNative.Output.entry_params_len]; simp)
+    ready (run_{i} {args}) same
+    inFuel inPtr callerEnv ast₀ m₀ hsc hcur hfit hstored hplaced"
+                        )
+                        .unwrap();
+                    } else {
+                        let worker_arity = 2 + ps.init_words_count;
+                        let placed_vals = &ps.placed_worker_vals;
+                        let init0 = ps.init0_u64;
+                        writeln!(
+                            text,
+                            "
+open HaleIR.Equations{n} HaleIR.Structural.Output in
+theorem {produce_root}{bind} :
+    {assumptions}∀ (L : HaleNative.Output.ProducerLayout {cap})
+      (inFuel inPtr : Nat) (workerEnv : HaleTrace.Env)
+      (ast₀ : HaleNative.Output.ArenaState) (m₀ : HaleMemory.Bytes)
+      (off : BitVec 64),
+      L.Valid →
+      L.callerSpan.start ≤ ast₀.cur →
+      ast₀.cur + HaleNative.Output.workerBudget {STEP_ALLOC_CAP} {COPY_ALLOC_CAP}
+        ({map_ns}.Input.image x) ({map_ns}.Output.image (f{reference} {args})) ≤
+          L.callerSpan.stop →
+      HaleTrace.Output.StoredImage 8 m₀ L.inSpan inFuel
+        (HaleNative.Output.toOutputImage ({map_ns}.Input.image x)) inPtr →
+      HaleTrace.Output.PlacedArgs
+        ({map_ns}.entry.params.take {worker_arity})
+        {placed_vals}
+        workerEnv.reg →
+      HaleNative.Output.WorkerProducedAndPublished L {map_ns}.entry
+        {STEP_ALLOC_CAP} {COPY_ALLOC_CAP}
+        ({map_ns}.Input.image x) {map_ns}.Output.image stream {writer_def}
+        workerEnv ast₀ m₀ off {room_var} (f{reference} {args}) := by
+  intro{hypotheses} L inFuel inPtr workerEnv ast₀ m₀ off hL hcur hfit hstored hplaced
+  have same : f{i} {args} = f{reference} {args} := returns_{i} ({tuple}) trivial
+  have hmap : {run_rel} ({map_ns}.Input.image x) ({map_ns}.Output.image (f{reference} {args})) := by
+    rw [← same]; exact {label}_map {args}
+  have ready := {ready}{member}.1 {args}{hypotheses}
+  exact HaleNative.Output.produce_worker_and_publish hL
+    {label}_copy_exec {label}_worker_exec
+    {writer_def} rfl hmap rfl ⟨({init0}#64), by decide, rfl⟩
+    ready (run_{i} {args}) same
+    inFuel inPtr workerEnv ast₀ m₀ hcur hfit hstored hplaced"
+                        )
+                        .unwrap();
+                    }
+                }
 
                 rows.push(row);
             }

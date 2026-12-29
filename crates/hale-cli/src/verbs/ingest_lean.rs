@@ -342,7 +342,7 @@ fn project(
     Ok((src, coverage))
 }
 
-fn ingest(args: &[String]) -> Result<(), String> {
+pub(super) fn ingest(args: &[String]) -> Result<(), String> {
     if let [mode, inputs @ .., out, output] = args {
         if mode == "--plan-structural" && out == "-o" {
             return kernel::structure::run(inputs, Path::new(output));

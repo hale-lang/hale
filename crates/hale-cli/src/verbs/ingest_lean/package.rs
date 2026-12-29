@@ -867,7 +867,7 @@ fn inventory_with_origins<'a>(
                         "native output writer for claim {id} has no matching native recursive binding"
                     ));
                 }
-                origins.native_output_writer(w, conditional, &mut roots)?;
+                origins.native_output_writer(w, a, conditional, &mut roots)?;
                 claim
                     .as_object_mut()
                     .unwrap()
@@ -3127,7 +3127,28 @@ mod tests {
                 "faithful_private_and_runtime_symbols",
                 "live_disjoint_input_image_and_destination_buffer",
                 "sufficient_stack_and_noninterfering_arena_subregion_operations"
-            ]
+            ],
+            "producer": {
+                "mode": "caller",
+                "theorem": "c_2_f25_produce_write_30",
+                "copy_theorem": "c_2_f25_copy_exec",
+                "worker_theorem": "c_2_f25_worker_exec",
+                "caller_theorem": "c_2_f25_caller_exec",
+                "caller_entry": "c_2_f25_caller_entry",
+                "entry": "NativeMap2_25.entry",
+                "caller": {"symbol": "streaming", "address": 3072, "offset": 384, "window": 116},
+                "worker": {"symbol": "stream", "address": 2048, "offset": 256, "window": 1024},
+                "copier": {"symbol": "__hale_deep_copy.Output.shared", "address": 5120, "offset": 768, "window": 564},
+                "phases": [0, 1, 2],
+                "step_alloc_cap": 128,
+                "copy_alloc_cap": 128,
+                "open": [],
+                "requires": [
+                    "producer_layout_valid_and_disjoint_spans",
+                    "caller_arena_bump_capacity_within_producer_budget",
+                    "aligned_16_byte_arena_allocations_and_lifo_subregions"
+                ]
+            }
         });
         let m = json!({
             "theorems": [{"ordinal": 2, "theorem": "c_2"}],
@@ -3136,7 +3157,7 @@ mod tests {
             "structural_projections": [{
                 "ordinal": 2,
                 "theorem": "c_2_projection",
-                "functions": [{"index": 19, "name": "reference"}, {"index": 24, "name": "streaming"}]
+                "functions": [{"index": 19, "name": "reference"}, {"index": 23, "name": "stream"}, {"index": 24, "name": "streaming"}]
             }],
             "sequence_bounds": [{
                 "ordinal": 2,
@@ -3166,24 +3187,74 @@ mod tests {
             }],
             "artifact": {
                 "target": "aarch64-apple-darwin",
-                "entries": [],
+                "entries": [{
+                    "function": 25,
+                    "symbol": "stream",
+                    "abi": "hale-arena",
+                    "arity": 7,
+                    "forwarded": 0,
+                    "invocation": "c_2_f25_map",
+                    "refinement": "c_2_f25_copy",
+                    "worker": {"symbol": "stream", "address": 2048, "offset": 256, "window": 1024},
+                    "copier": {"symbol": "__hale_deep_copy.Output.shared", "address": 5120, "offset": 768, "window": 564}
+                }],
                 "bindings": [{
                     "ordinal": 2,
                     "function": 25,
                     "symbol": "stream",
                     "theorem": "c_2_f25_bytes",
-                    "observation": "initialized-recursive-image"
+                    "observation": "initialized-recursive-image",
+                    "structural_member": 24,
+                    "structural_reference": 19,
+                    "structural_worker": 23,
+                    "initial_words": [0, 0, 0, 1, 0],
+                    "forwarded_words": 1,
+                    "initial_offset": 0
+                }],
+                "callers": [{
+                    "ordinal": 2,
+                    "function": 24,
+                    "name": "streaming",
+                    "symbol": "streaming",
+                    "theorem": "frame_2_24",
+                    "source": "frame_2_source_24",
+                    "routine": {"symbol": "streaming", "address": 3072, "offset": 384, "size": 116, "data": []},
+                    "defs": [],
+                    "status": "reduced",
+                    "worker": {"theorem": "frame_2_24_worker", "function": 23, "entry": "NativeMap2_25.entry", "map": "NativeMap2_25.c_2_f25_map"}
                 }],
                 "output_writers": [writer]
             }
         });
         let (roots, summary) = inventory(&m).unwrap();
         assert!(roots.contains("c_2_f25_write_30"));
+        assert!(roots.contains("c_2_f25_produce_write_30"));
         assert_eq!(summary["linked_claims"], 1);
         assert_eq!(
             summary["claim_rows"][0]["output_writers"],
             m["artifact"]["output_writers"]
         );
+
+        let mut worker_mode = m.clone();
+        worker_mode["artifact"].as_object_mut().unwrap().remove("callers");
+        let p_obj = worker_mode["artifact"]["output_writers"][0]["producer"]
+            .as_object_mut()
+            .unwrap();
+        p_obj.insert("mode".into(), json!("worker"));
+        p_obj.remove("caller_theorem");
+        p_obj.remove("caller_entry");
+        p_obj.remove("caller");
+        p_obj.insert("open".into(), json!(["member_caller_entry"]));
+        p_obj.insert(
+            "requires".into(),
+            json!([
+                "producer_layout_valid_and_disjoint_spans",
+                "caller_arena_bump_capacity_within_worker_budget",
+                "aligned_16_byte_arena_allocations_and_lifo_subregions"
+            ]),
+        );
+        let (w_roots, _) = inventory(&worker_mode).unwrap();
+        assert!(w_roots.contains("c_2_f25_produce_write_30"));
 
         for mutate in [
             &(|v: &mut Value| v["artifact"]["target"] = json!("wasm32-unknown-unknown"))
@@ -3193,6 +3264,22 @@ mod tests {
             &|v| v["artifact"]["output_writers"][0]["slots"]["room"] = json!(2),
             &|v| v["artifact"]["output_writers"][0]["runtime"]["create"]["address"] = json!(4096),
             &|v| v["artifact"]["bindings"][0]["observation"] = json!("scalar"),
+            &|v| {
+                v["artifact"]["output_writers"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("producer");
+            },
+            &|v| v["artifact"]["output_writers"][0]["producer"]["mode"] = json!("worker"),
+            &|v| {
+                v["artifact"].as_object_mut().unwrap().remove("callers");
+            },
+            &|v| v["artifact"]["output_writers"][0]["producer"]["phases"] = json!([1, 2]),
+            &|v| v["artifact"]["output_writers"][0]["producer"]["phases"] = json!([2, 0, 1]),
+            &|v| {
+                v["artifact"]["output_writers"][0]["producer"]["copier"]["symbol"] =
+                    json!("__hale_deep_copy.Octets.shared");
+            },
             &|v| {
                 v["sequence_bounds"][0]
                     .as_object_mut()

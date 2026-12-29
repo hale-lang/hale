@@ -26,6 +26,8 @@ mod python_mapped_accelerator;
 mod commands;
 #[path = "verification/programs.rs"]
 mod programs;
+#[path = "verification/publication.rs"]
+mod publication;
 #[path = "verification/compression.rs"]
 mod compression;
 #[path = "verification/projection.rs"]

@@ -29,6 +29,24 @@ hale verify shop.hl --lean shop.lean --lean-derive --lean-artifact target/shop -
 - `--lean-check <dir>` regenerates the package in memory and rejects any byte difference or stray file (the same CI freshness contract as `hale fmt --check`).
 - `--check-lean <dir>` verifies that `shape_hash`, `law_digest`, `inputs_digest`, and every file SHA-256 in `MANIFEST.json` match the current source, invokes `lake build` under the pinned `lean-toolchain` (exiting `2` if `lake`/`elan` is absent), and reports any kernel refusal or heartbeat exhaustion **at the claim's line in `.hl` source**.
 
+### Publishing a closed command
+
+For a structural refinement that returns an `Int`, use its zero-based
+claim ordinal to gate publication on the linked command proof.
+
+```sh
+hale build tests/lean/verification/expression.hl --verified-command 0 -o expr
+hale build tests/lean/verification/expression.hl --target wasm32 --verified-command 0 -o expr.wasm
+```
+
+Both builds check that `main` prints the signed result of `interpret(t)`
+followed by a newline and returns zero, subject to the runtime and host
+contracts reported by the build. The compiler checks the final file,
+audits the proof dependencies and runs both independent replayers
+before replacing the output. This requires the pinned Lean toolchain
+with `leanexport`, `leanchecker` and `lean4lean`. The proof covers this
+invocation. The theorem for all expression trees remains a model theorem.
+
 ### What the Package Contains
 
 ```text

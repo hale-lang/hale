@@ -8668,6 +8668,31 @@ the record to bytes without authenticating tool descriptions.
 Freshness checks ignore `build` and still compare the artifact digest.
 No theorem, root, evidence label or coverage count depends on `build`.
 
+#### Publishing a checked closed command
+
+`hale build --verified-command N` selects the zero-based claim ordinal
+of a structural word refinement. It implies a build record and opts
+into derivation for this build. The closed `main` must end by printing
+a direct call to a member on one constructor tree with literal word
+fields. The command reader must select that ordinal. A member used only
+in a check cannot justify printing another expression.
+
+The compiler links in a private directory on the output filesystem.
+It uses the same checked snapshot and the staged file for the Lean
+package and checks the closed calls before reducing them to words.
+`command_prints` must describe the reference applied to that input,
+signed decimal output with one newline and zero status. The gate runs
+the folded `ingest-lean` package audit against that file, checks the
+generated dependency policies, requires bodies for the audited roots
+and replays the exported terms using both `leanchecker` and `lean4lean`.
+It checks the staged file digest again at publication. A proof refusal
+leaves the previous output and build record untouched. The build record
+remains provenance only.
+
+This covers one invocation under the native or Wasm32 command contracts
+below, including host formatting. It gives no linked all-input credit
+and does not guarantee compilation succeeds for every source tree.
+
 ### Artifact bindings
 
 `--lean-artifact` requires a package verb. The effective target determines

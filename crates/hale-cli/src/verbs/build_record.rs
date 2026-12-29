@@ -1,5 +1,6 @@
 //! Diagnostic provenance for one output. The artifact reader, never this
 //! record, supplies the bytes and digest that the proof package describes.
+use crate::verbs::check::lean::publication::Checked;
 use hale_codegen::codegen::{host_clang_identity, BuildTools, LinkTools, LtoMode};
 use object::{read::Bytes, Object, ObjectSection};
 use serde::{Deserialize, Serialize};
@@ -144,7 +145,12 @@ impl Staged {
         unreachable!()
     }
 
-    pub(super) fn publish(self, output: &Path, tools: BuildTools) -> io::Result<()> {
+    pub(super) fn publish(
+        self,
+        output: &Path,
+        tools: BuildTools,
+        verified: Option<&Checked>,
+    ) -> io::Result<()> {
         let wasm = matches!(tools.link, LinkTools::Wasm { .. });
         let record = record(&self.path, tools)?;
         let json = sidecar(&self.path);
@@ -152,12 +158,22 @@ impl Staged {
 
         // The digest is bound to this private file. If publications
         // interleave, verification ignores a mismatched sidecar.
+        if let Some(check) = verified {
+            check.confirm(&self.path, &record.sha256)?;
+        }
         fs::rename(&self.path, output)?;
         if wasm && self.path.with_extension("mjs") != self.path {
             fs::rename(
                 self.path.with_extension("mjs"),
                 output.with_extension("mjs"),
             )?;
+        }
+        if verified.is_some() {
+            let ir = self.path.with_extension("ll");
+            if ir.is_file() {
+                // Match codegen's best-effort LOTUS_DUMP_IR behavior.
+                let _ = fs::rename(ir, output.with_extension("ll"));
+            }
         }
         fs::rename(json, sidecar(output))
     }
@@ -168,6 +184,8 @@ fn hex(digest: [u8; 32]) -> String {
 }
 
 fn record(output: &Path, tools: BuildTools) -> io::Result<BuildRecord> {
+    // Finish probing external tools before the final digest check.
+    let (c_compiler, linker) = identities(tools.link);
     let mut file = File::open(output)?;
     let mut sha = openssl::sha::Sha256::new();
     let mut buffer = [0; 64 * 1024];
@@ -179,7 +197,6 @@ fn record(output: &Path, tools: BuildTools) -> io::Result<BuildRecord> {
         sha.update(&buffer[..n]);
     }
     let (major, minor, patch) = tools.llvm;
-    let (c_compiler, linker) = identities(tools.link);
     Ok(BuildRecord {
         source: "sidecar".into(),
         compiler_version: env!("CARGO_PKG_VERSION").into(),
