@@ -27,7 +27,7 @@ use crate::shared::options::source_frames;
 use crate::shared::options::take_output_flags;
 use hale_frontend::snapshot::{LoadError, Snapshot};
 pub(crate) fn run_build(target: &Path, flags: &[String]) -> ExitCode {
-    let (flags_without_out, out_override, record) = match take_output_flags(flags) {
+    let (flags_without_out, out_override, record, verified) = match take_output_flags(flags) {
         Ok(x) => x,
         Err(e) => {
             eprintln!("{e}");
@@ -78,7 +78,7 @@ pub(crate) fn run_build(target: &Path, flags: &[String]) -> ExitCode {
     let explicit = flags.iter().any(|f| f == "--target");
     let mut config = build_config(&options, &env_spec, explicit);
     config.wrap_main = wrap_main;
-    config.derive_theorems = derive;
+    config.derive_theorems = derive || verified.is_some();
 
     // F.40 phase 2.2b: one snapshot, and the lowering view demanded
     // from it. File targets follow `import "..."` directives starting
@@ -409,7 +409,7 @@ pub(crate) fn run_build(target: &Path, flags: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let built = if record {
+    let built = if record || verified.is_some() {
         let staged = match build_record::Staged::new(&output, &mut options) {
             Ok(staged) => staged,
             Err(e) => {
@@ -417,6 +417,10 @@ pub(crate) fn run_build(target: &Path, flags: &[String]) -> ExitCode {
                 return ExitCode::from(1);
             }
         };
+        if verified.is_some() && options.dump_ir_beside_output {
+            // Even a debug dump can alias a previous executable.
+            options.dump_ir = Some(staged.path.with_extension("ll"));
+        }
         hale_codegen::codegen::build_resolved_with_tools(view, &staged.path, &options)
             .map(|tools| Some((staged, tools)))
     } else {
@@ -425,9 +429,21 @@ pub(crate) fn run_build(target: &Path, flags: &[String]) -> ExitCode {
     match built {
         Ok(publication) => {
             if let Some((staged, tools)) = publication {
-                if let Err(e) = staged.publish(&output, tools) {
+                let checked = match verified.map(|ordinal| {
+                    super::check::lean::publication::verify(&snap, target, &staged.path, ordinal)
+                }).transpose() {
+                    Ok(checked) => checked,
+                    Err(e) => {
+                        eprintln!("hale build: --verified-command refused: {e}");
+                        return ExitCode::from(1);
+                    }
+                };
+                if let Err(e) = staged.publish(&output, tools, checked.as_ref()) {
                     eprintln!("hale build: cannot publish {} and its build record: {e}", output.display());
                     return ExitCode::from(1);
+                }
+                if let Some(receipt) = checked {
+                    eprintln!("{}", receipt.summary);
                 }
             }
             eprintln!("built: {}{}", output.display(), tuned_for(&options));
