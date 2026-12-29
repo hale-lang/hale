@@ -1,0 +1,70 @@
+// Five selected sensor channels per sample. The last word is the station id.
+type Samples { node: Link = Link::End; }
+type Link = enum { End, Next(Int, Samples) };
+type Station { status: Report = Report::Missing; }
+type Report = enum { Missing, Reading(Int, Samples) };
+
+fn push(x: Int, xs: Samples) -> Samples {
+    return Samples { node: Link::Next(x, xs) };
+}
+fn addReading(prior: Station, x: Int, key: Int) -> Station {
+    return match prior.status {
+        Report::Missing -> Station {
+            status: Report::Reading(key + x, Samples { node: Link::End }),
+        },
+        Report::Reading(s, xs) -> Station { status: Report::Reading(s, push(x, xs)) },
+    };
+}
+fn extract(xs: Samples, key: Int) -> Station {
+    return match xs.node {
+        Link::End -> Station { status: Report::Missing },
+        Link::Next(x, t) -> addReading(extract(t, key), x, key),
+    };
+}
+fn frame(xs: Samples, step: Int, key: Int) -> Station {
+    return match xs.node {
+        Link::End -> Station { status: Report::Missing },
+        Link::Next(x, t) -> if step == 0 {
+            if (x & 7) == 3 {
+                frame(t, 2, x & 63)
+            } else { Station { status: Report::Missing } }
+        } else { if (x & 1) == 0 {
+            extract(t, key)
+        } else { Station { status: Report::Missing } } },
+    };
+}
+fn readings(r: Station) -> Samples {
+    return match r.status {
+        Report::Missing -> Samples { node: Link::End },
+        Report::Reading(s, xs) -> xs,
+    };
+}
+fn pick(x: Int, xs: Samples) -> Samples { return push(x & 1, xs); }
+fn samples(xs: Samples) -> Samples {
+    return match xs.node {
+        Link::End -> Samples { node: Link::End },
+        Link::Next(x, t) -> pick(x >> 6, pick(x >> 4, pick(x >> 5,
+            pick(x >> 3, pick(x, samples(t)))))),
+    };
+}
+fn measured(xs: Samples) -> Samples { return samples(readings(frame(xs, 0, 0))); }
+fn unpack(xs: Samples) -> Samples {
+    return match xs.node {
+        Link::End -> Samples { node: Link::End },
+        Link::Next(x, t) -> push((x >> 6) & 1, push((x >> 4) & 1, push((x >> 5) & 1,
+            push((x >> 3) & 1, push(x & 1, unpack(t)))))),
+    };
+}
+fn channels(xs: Samples) -> Samples { return unpack(readings(frame(xs, 0, 0))); }
+group reports = { channels };
+group splitters = { unpack };
+claims {
+    fields: require refines(all splitters, samples);
+    reading: require refines(all reports, measured);
+}
+fn main() {
+    let t = Samples { node: Link::End };
+    let a = push(3, push(2, push(48, push(5, t))));
+    let report = channels(a);
+    println(match report.node { Link::End -> 0, Link::Next(h, rest) -> h, });
+}

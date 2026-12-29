@@ -44,6 +44,11 @@ pub(super) fn artifact_root<'a>(row: &'a Value, key: &str) -> Result<&'a str, St
         return Err(format!("source reader use {name} cannot certify another role"));
     }
     if role.contains("_via_") && role.contains("_frame_") {
+        // Only the conditional frame inventory reads this key. The
+        // caller must never fill a binding, command or worker slot.
+        if key == "frame_execution" && role.ends_with("_executed_final") {
+            return Ok(name);
+        }
         return Err(format!("frame stages {name} cannot certify another role"));
     }
     if role.ends_with("_publish") || role.ends_with("_prepared") || role.ends_with("_delivered") {

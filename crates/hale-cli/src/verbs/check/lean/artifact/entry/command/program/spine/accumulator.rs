@@ -64,7 +64,7 @@ pub(super) fn simplify(
     simplify_action(out, &rules, operation);
 }
 
-pub(super) fn simplify_action(out: &mut String, rules: &str, operation: &str) {
+pub(super) fn normalize_action(out: &mut String, rules: &str) {
     writeln!(out,"  first
   | rfl
   | simp (config := {{decide := true, ground := true}}) only [act, Plan.eval, HaleTrace.Test.holds, HaleTrace.Rel.test,
@@ -72,8 +72,12 @@ pub(super) fn simplify_action(out: &mut String, rules: &str, operation: &str) {
       List.getElem?_cons_succ, Option.getD_some, BitVec.and_allOnes, beq_iff_eq,
       List.map_cons, List.map_nil, Option.map_some, Option.map_none,
       BitVec.add_comm, BitVec.sub_eq_add_neg, BitVec.slt_iff_toInt_lt, bias{rules}]
-    try simp only [show ∀ a : BitVec 64, a &&& (18446744073709551615#64) = a from fun _ => BitVec.and_allOnes, bias]
-    repeat' first | (with_reducible rfl) | (split <;> try simp only [eq_self, ite_true]) | (exfalso; omega)
+    try simp only [show ∀ a : BitVec 64, a &&& (18446744073709551615#64) = a from fun _ => BitVec.and_allOnes, bias]").unwrap();
+}
+
+pub(super) fn simplify_action(out: &mut String, rules: &str, operation: &str) {
+    normalize_action(out, rules);
+    writeln!(out,"    repeat' first | (with_reducible rfl) | (split <;> try simp only [eq_self, ite_true]) | (exfalso; omega)
     all_goals fail \"could not verify the linked {operation}\"").unwrap();
 }
 

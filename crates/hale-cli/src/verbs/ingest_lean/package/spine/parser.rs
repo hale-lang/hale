@@ -1,6 +1,7 @@
 //! A worker result is useful independently of whether the surrounding
 //! frame has been linked. Recheck its exact domain and ordered targets
 //! against the projected family and the checked invocation, not the CLI.
+mod reader;
 use super::*;
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -68,6 +69,51 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         } else {
             "empty_first_or_short_second"
         };
+        let mut expected = json!({"ordinal":n,"parser_execution":root,"frame":row["frame"],"function":i,
+                "targets":targets,"domain":domain,"scope":"worker","input":k,"output":j,"cell":cell});
+        if row.get("prefixes").is_some() {
+            let routes = rows(row, "prefixes")?;
+            if domain == "all" || routes.is_empty() || cell > 1 {
+                return Err(fail());
+            }
+            for (num, path) in routes.iter().enumerate() {
+                let name = theorem(path, "parser_execution")?;
+                let decl = ds.get(name).ok_or_else(fail)?;
+                if name != format!("{root}_prefix{num}")
+                    || !decl
+                        .type_uses
+                        .contains("HaleWasm.Heap.Spine.ParserResult.Runs")
+                    || !decl.type_uses.contains(&format!("{eq}.f{i}"))
+                    || !decl
+                        .proof_uses
+                        .contains("HaleWasm.Heap.Spine.ParserResult.executePrefix")
+                    || !decl.proof_uses.contains(root)
+                {
+                    return Err(fail());
+                }
+                if path.get("fold").is_some()
+                    && ["advance", "suffixRun"]
+                        .iter()
+                        .any(|part| !decl.proof_uses.contains(&format!("{ns}.{part}")))
+                {
+                    return Err(fail());
+                }
+                let (bind, tape) = prefix_domain(path, name, &eq, k, cell)?;
+                writeln!(
+                    tests,
+                    "
+example : ∀ (fuel : {eq}.D{k}) {bind}, HaleWasm.Heap.Spine.ParserResult.Runs
+    artifactBytes {ns}.group ({frame}.Pair.Output.image fuel) ({frame}.Pair.Output.image {tape})
+    ({frame}.Input.image ({eq}.f{i} fuel {tape})) := @{name}"
+                )
+                .unwrap();
+            }
+            expected["prefixes"] = json!(routes);
+        }
+        if let Some(detail) = row.get("reader") {
+            reader::check(row, &frame, ds, &mut tests)?;
+            expected["reader"] = detail.clone();
+        }
         if root != format!("structural_parser_{n}_{i}")
             || !seen.insert((n, i))
             || !a["target"]
@@ -76,9 +122,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             || targets.first().is_none_or(|r| r["function"] != i)
             || cell > 1
             || k == j
-            || row
-                != &json!({"ordinal":n,"parser_execution":root,"frame":row["frame"],"function":i,
-                "targets":targets,"domain":domain,"scope":"worker","input":k,"output":j,"cell":cell})
+            || row != &expected
             || !proof
                 .type_uses
                 .contains("HaleWasm.Heap.Spine.ParserResult.Runs")
@@ -122,4 +166,73 @@ example : ∀ fuel tape : {eq}.D{k}, {premise}HaleWasm.Heap.Spine.ParserResult.R
     ({frame}.Input.image ({eq}.f{i} fuel tape)) := @{root}",lean_list(&symbols)).unwrap();
     }
     Ok(tests)
+}
+
+// Rebuild the quantified input from the manifest. The imported theorem
+// must have precisely this spine, these guards and this word recurrence.
+fn prefix_domain(
+    path: &Value,
+    name: &str,
+    eq: &str,
+    k: u64,
+    cell: u64,
+) -> Result<(String, String), String> {
+    let fail = || format!("invalid parser prefix for {name}");
+    let count = path["cells"]
+        .as_u64()
+        .filter(|v| (2..=16).contains(v))
+        .ok_or_else(fail)?;
+    let closed = path["closed"].as_bool().ok_or_else(fail)?;
+    let guards = rows(path, "guards")?;
+    if guards.len() > count as usize {
+        return Err(fail());
+    }
+    let mut descriptor = json!({"parser_execution":name,"scope":"worker","cells":count,
+                    "closed":closed,"guards":guards});
+    let words = (0..count)
+        .map(|v| format!("w{v}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut bind = format!("({words} : BitVec 64)");
+    let mut tape = if closed {
+        format!("{eq}.D{k}.c{}", 1 - cell)
+    } else {
+        write!(bind, " (tail : {eq}.D{k})").unwrap();
+        "tail".to_owned()
+    };
+    for j in (0..count).rev() {
+        tape = format!("({eq}.D{k}.c{cell} w{j} {tape})");
+    }
+    for g in guards {
+        let w = g["word"].as_u64().filter(|v| *v < count).ok_or_else(fail)?;
+        let equal = g["equal"].as_bool().ok_or_else(fail)?;
+        let value = g["value"].as_i64().ok_or_else(fail)?;
+        if g != &json!({"word":w,"equal":equal,"value":value}) {
+            return Err(fail());
+        }
+        let op = if equal { "=" } else { "≠" };
+        write!(bind, " (_ : w{w} {op} {}#64)", value as u64).unwrap();
+    }
+    if let Some(fold) = path.get("fold") {
+        let start = fold["start"]
+            .as_u64()
+            .filter(|&s| s >= 2 && s < count)
+            .ok_or_else(fail)?;
+        let seed = fold["seed"].as_i64().ok_or_else(fail)?;
+        let scale = fold["scale"].as_i64().ok_or_else(fail)?;
+        let value = fold["value"].as_i64().ok_or_else(fail)?;
+        if closed {
+            return Err(fail());
+        }
+        let mut accumulator = format!("{}#64", seed as u64);
+        for i in start..count {
+            accumulator = format!("(({accumulator} * {}#64) + w{i})", scale as u64);
+        }
+        write!(bind, " (_ : {accumulator} = {}#64)", value as u64).unwrap();
+        descriptor["fold"] = json!({"start":start,"scale":scale,"seed":seed,"value":value});
+    }
+    if &descriptor != path {
+        return Err(fail());
+    }
+    Ok((bind, tape))
 }

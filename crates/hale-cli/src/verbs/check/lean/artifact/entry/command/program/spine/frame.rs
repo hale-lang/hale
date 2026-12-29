@@ -2,6 +2,7 @@
 //! projection. A retained caller can also resume with a typed parser
 //! reply, conditional on correspondence at the paired call.
 //! This adds evidence to a strict use, never an artifact binding.
+mod bytes;
 mod continuation;
 mod dispatch;
 pub(super) mod execute;
