@@ -274,6 +274,19 @@ example := ({proof} 8 29 {args} {tests}).2
         "#check_failure {base}_prefix2_bytes 8 29 17 33 1 99 11 0 tail room {}\n",
         "(by decide) ".repeat(5)
     ));
+    // Empty and mixed-width literal sequences, including both sides
+    // of the code boundary. The final unused bits are nonzero.
+    let literals = format!("{base}_prefix2_literals 8 29 17 33 1 99");
+    let data = spine(&[99, 232, 159, 240, 31, 240]);
+    let changed = spine(&[99, 232, 159, 240, 31, 241]);
+    text.push_str(&format!(
+        r#"#check {literals} (.c1 3 (.c1 252 .c0)) [] [1,1,1,1,1,1] rfl rfl rfl rfl
+#check {literals} {data} [0,143,144,255] [1,1,1,1] rfl rfl rfl rfl
+#check_failure {literals} {data} [0,144,143,255] [1,1,1,1] rfl rfl rfl rfl
+#check_failure {literals} {changed} [0,143,144,255] [1,1,1,1] rfl rfl rfl rfl
+#check_failure {literals} (.c1 3 .c0) [] [1,1,1,1,1,1] rfl rfl rfl rfl
+"#,
+    ));
     text.push_str("end\n");
     text
 }
@@ -510,7 +523,8 @@ fn header_namespace(m: &serde_json::Value, frame: usize) -> String {
         serde_json::json!([
             format!("{root}_prefix0_excluded"),
             format!("{root}_prefix1_bytes"),
-            format!("{root}_prefix2_bytes")
+            format!("{root}_prefix2_bytes"),
+            format!("{root}_prefix2_literals")
         ])
     );
     assert_eq!(exec["worker"], a["parser_results"][0]["parser_execution"]);

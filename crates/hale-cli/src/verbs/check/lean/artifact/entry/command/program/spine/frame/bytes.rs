@@ -1,6 +1,7 @@
 //! Lift a guarded parser prefix through the actual selection and
 //! expansion. No tape variables or reachability hypotheses are left
 //! on these specializations. They do not change the binding domain.
+mod literals;
 mod masks;
 mod selection;
 #[cfg(test)]
@@ -169,6 +170,10 @@ pub(super) fn emit(
                 }
                 out.push_str(&proof);
                 proofs.push(format!("{name}_bytes"));
+                if let Some(proof) = literals::emit(ir, &projection, sel, parser, path, &name) {
+                    out.push_str(&proof);
+                    proofs.push(format!("{name}_literals"));
+                }
             }
         }
     }

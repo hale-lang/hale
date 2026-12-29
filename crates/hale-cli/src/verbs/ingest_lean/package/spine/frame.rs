@@ -481,6 +481,57 @@ example : {site}.parser = {group}.group.root.entry := rfl"
                     return Err(fail());
                 }
                 bytes.push(format!("(`{name}, `{worker}, {closed})"));
+                let literals = format!("{prefix}_literals");
+                if selected.peek().is_some_and(|v| **v == literals) {
+                    selected.next();
+                    let fold = &path["fold"];
+                    let unit = &parser["reader"]["unit"];
+                    let k = parser["input"].as_u64().ok_or_else(fail)?;
+                    let cell = parser["cell"].as_u64().ok_or_else(fail)?;
+                    let count = unit["initial"].as_i64().ok_or_else(fail)? as u64;
+                    let seed = fold["seed"].as_i64().ok_or_else(fail)? as u64;
+                    let width = fold["start"]
+                        .as_u64()
+                        .filter(|w| (2..16).contains(w))
+                        .ok_or_else(fail)?;
+                    let mut bits = vec![None; width as usize];
+                    for g in rows(path, "guards")? {
+                        let i = g["word"].as_u64().filter(|&i| i < width).ok_or_else(fail)?;
+                        let v = g["value"].as_u64().filter(|&v| v <= 1).ok_or_else(fail)?;
+                        let bit = if g["equal"].as_bool().ok_or_else(fail)? {
+                            v
+                        } else {
+                            1 - v
+                        };
+                        if bits[i as usize].replace(bit).is_some() {
+                            return Err(fail());
+                        }
+                    }
+                    let bits = bits
+                        .into_iter()
+                        .collect::<Option<Vec<_>>>()
+                        .ok_or_else(fail)?;
+                    let source = format!("{ns}.Return.selected");
+                    let ls = format!("{ns}.Return.Literals");
+                    if closed
+                        || unit.get("final").is_none()
+                        || !dep(&literals, &source)
+                        || !dep(&literals, &format!("{ls}.expansion"))
+                        || !dep(&literals, &format!("{ls}.sequence"))
+                        || !dep(&format!("{ls}.sequence"), &format!("{ls}.single"))
+                    {
+                        return Err(fail());
+                    }
+                    writeln!(
+                        tests,
+                        "
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkLiterals `{literals} `{source} `{src}.f{expand} `{src}.D{k}.c{cell}
+    `{group}.Accepts {} {count} {seed}",
+                        lean_list(&bits)
+                    )
+                    .unwrap();
+                }
             }
             if selected.next().is_some() {
                 return Err(fail());

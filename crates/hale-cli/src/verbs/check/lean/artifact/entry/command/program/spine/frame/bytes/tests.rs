@@ -79,3 +79,50 @@ fn noncontiguous_sensor_bits_cross_a_word_after_five_channels() {
     let exp = Expansion::project(ir, ir.symbols["samples"]).unwrap();
     assert!(setup(ir, &exp.input).is_none());
 }
+
+// A station packs five non-adjacent bits per sample. Its alarm stream
+// has three two-bit symbols, a zero terminator and reordered registers.
+#[test]
+fn station_codes_must_emit_the_symbol_and_restore_every_register() {
+    use hale_types::proof::structural::spine::literal_codes;
+    let station = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/lean/verification/station_channels.hl"
+    ));
+    let src = format!(
+        "{station}\n{}",
+        r#"
+fn alarm(xs: Samples, v: Int, key: Int, n: Int) -> Samples {
+    return match xs.node {
+        Link::End -> Samples { node: Link::End },
+        Link::Next(b, t) -> if n == 0 {
+            alarm(t, b, key, 1)
+        } else { if v * 2 + b == 0 { Samples { node: Link::End } }
+            else { Samples { node: Link::Next(v * 2 + b - 1, alarm(t, 0, key, 0)) } } },
+    };
+}
+"#
+    );
+    let discover = |s: &str| {
+        let snapshot = project(s);
+        let ir = &snapshot
+            .demand_model()
+            .unwrap()
+            .analyses
+            .proof_bodies
+            .structural;
+        let exp = Expansion::project(ir, ir.symbols["samples"]).unwrap();
+        let worker = ir.symbols["alarm"];
+        let book = literal_codes(ir, worker, exp.tape.cell, &[0, 1, 0], [2, 0], 1)?;
+        Some(book.codes)
+    };
+    assert_eq!(discover(&src), Some(vec![(2, 1), (2, 2), (2, 3)]));
+    for changed in [
+        src.replace("b - 1", "b - 2"),
+        src.replace("alarm(t, 0, key, 0)", "alarm(t, 0, key, 1)"),
+        src.replace("alarm(t, b, key, 1)", "alarm(t, b, key + 1, 1)"),
+        src.replace("alarm(t, b, key, 1)", "alarm(t, b, 1, 1)"),
+    ] {
+        assert_eq!(discover(&changed), None);
+    }
+}

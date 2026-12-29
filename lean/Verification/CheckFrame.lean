@@ -183,3 +183,36 @@ private def checkFrame (root source stream caller outer reference member request
     let combined := (goals ++ [← mkEq body spec]).foldr (mkApp2 (mkConst ``And)) write
     unless Kernel.isDefEqGuarded env {} (← getConstInfo root).type (← mkForallFVars xs combined) do
       throwError "wrong frame observation for {root}"
+
+-- Rebuild the exact source telescope from the selected projection and
+-- the final reader. No worker hypothesis can be added to the result.
+private def checkLiterals (name selected writer cell accepts : Name)
+    (flags : List Nat) (count seed : Nat) : MetaM Unit := do
+  let fail := m!"wrong literal sequence for {name}"
+  let env ← getEnv
+  let ns := selected.getPrefix ++ `Literals
+  let code := (← getConstInfo (ns ++ `code)).type
+  unless code.isForall && code.bindingDomain!.isAppOfArity ``Fin 1 do throwError fail
+  let word := mkApp (mkConst ``BitVec) (mkRawNatLit 64)
+  let list := mkConst ``List [.zero]
+  let value := fun n => mkApp2 (mkConst ``BitVec.ofNat) (mkRawNatLit 64) (mkRawNatLit n)
+  forallTelescope (← getConstInfo selected).type fun ps eq => do
+    unless eq.isAppOfArity ``Eq 3 do throwError fail
+    let payload := eq.appArg!
+    let some i := ps.findIdx? (· == payload) | throwError fail
+    withLocalDeclD `symbols (mkApp list code.bindingDomain!) fun xs => do
+    withLocalDeclD `padding (mkApp list word) fun padding => do
+      let body := mkApp2 (mkConst (ns ++ `body)) xs padding
+      let tail := mkApp2 (mkConst (ns ++ `unread)) xs padding
+      let fields := mkApp (mkConst (ns ++ `fields)) payload
+      let bits := flags.map value
+      let some flag := bits.head? | throwError fail
+      let packed ← mkEq fields (← mkAppM ``List.append #[← mkListLit word bits, body])
+      let tape := bits.foldr (fun b t => mkApp2 (mkConst cell) b t) tail
+      let matched ← mkEq (mkApp (mkConst writer) eq.appFn!.appArg!) tape
+      let accepted ← mkEq (mkApp4 (mkConst accepts) tail (value count) (value seed) flag)
+        (mkConst ``Bool.true)
+      let result ← mkArrow packed (mkApp2 (mkConst ``And) matched accepted)
+      let args := ps.extract 0 (i+1) ++ #[xs,padding] ++ ps.extract (i+1) ps.size
+      unless Kernel.isDefEqGuarded env {} (← getConstInfo name).type (← mkForallFVars args result) do
+        throwError fail

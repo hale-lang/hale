@@ -3723,6 +3723,32 @@ the unused fields of the final word before the expansion of the tail.
 A `_excluded` theorem instead proves that a closed tape shorter than
 one expansion and longer than zero is unreachable for every payload.
 
+A `_literals` theorem discharges the final reader's `Accepts` premise
+from the source words. The compiler follows binary input edges up to
+the first emitted row. It retains a code only when that row returns
+the recursive result on the exact remaining child with the initial
+registers restored. Discovery is bounded to 16 bits per symbol and
+16 consecutive code ranges under the structural reduction budget.
+The sequence of symbols has no length bound.
+
+For the retained fixed-block readers, the recovered alphabet has 256
+values. Symbols 0 through 143 use eight bits of the symbol plus 48.
+Symbols 144 through 255 use nine bits of the symbol plus 256. Each
+code is read high bit first, while the projected writer exposes each
+octet low bit first. The theorem requires the existing header gates
+and a payload whose fields equal the three bits `1,1,0`, the codes,
+seven zero bits and the supplied padding, in order. For example,
+`63 e8 9f f0 1f f0` encodes 0, 143, 144 and 255 with four final
+one bits. The trailer words remain independent.
+
+Lean checks each symbol on an arbitrary unread suffix against both
+the reader transition and the source output equation. Induction on
+the list then proves the exact literal rows and retains the reader's
+own result on the end marker and padding. Excess input can still
+produce a failure. The source theorem supplies the exact expansion
+and reader premise, leaving execution to the separate caller proof.
+Back-references and subsequent blocks are outside this condition.
+
 Ingestion checks the source array against the ordered worker paths,
 reconstructs excluded tapes and checks the expansion, raw argument,
 room and reference result of each lifted caller. The exact byte
