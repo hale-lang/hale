@@ -18,7 +18,8 @@ private def checkFrame (root source stream caller outer reference member request
     (pass delivery : Option (Name × Name)) (first : List Name)
     (selection : Option (Name × Name))
     (invocation : Option (Name × List (Name × List Nat))) (initialized : Option Name)
-    (continuation : Option (Name × Name × Name × Name × Name × Name)) : MetaM Unit := do
+    (continuation : Option (Name × Name × Name × Name × Name × Name))
+    (execution : Option (Name × Name × Option Name)) : MetaM Unit := do
   let env ← getEnv
   forallTelescope (← getConstInfo caller).type fun xs _ => do
     unless xs.size == 2 do throwError "expected input and room for {root}"
@@ -96,6 +97,15 @@ private def checkFrame (root source stream caller outer reference member request
           mkApp (mkConst tape) copy, mkApp (mkConst parsed) join, mkApp (mkConst output) spec]
       unless Kernel.isDefEqGuarded env {} (← getConstInfo run).type (← mkForallFVars xs expected) do
         throwError "wrong parser continuation for {root}"
+      if let some (proof,parser,domain) := execution then
+        let result ← mkAppM `HaleWasm.Heap.Spine.Continuation.Executes
+          #[mkConst `artifactBytes, mkConst site, mkConst parser, mkApp (mkConst input) xs[0]!,
+            xs[1]!, mkApp (mkConst output) spec]
+        let claimed ← match domain with
+          | none => pure result
+          | some d => mkArrow (mkApp2 (mkConst d) copy copy) result
+        unless Kernel.isDefEqGuarded env {} (← getConstInfo proof).type (← mkForallFVars xs claimed) do
+          throwError "wrong parser domain or linked frame result for {root}"
       goals := goals ++ [expected]
     let write ← mkAppM ``frameWrite #[mkConst stream, body, spec, xs[1]!]
     let combined := (goals ++ [← mkEq body spec]).foldr (mkApp2 (mkConst ``And)) write

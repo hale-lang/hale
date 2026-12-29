@@ -3687,6 +3687,18 @@ exact terminal and any prefix retained on failure. Ingestion checks
 the linked site, copy and stage dependencies and reconstructs the
 premise and result from the source application.
 
+When a matching `parser_results` worker is available, the nested
+`continuation.execution` theorem instantiates that premise with the
+checked worker on both actual expansions. It identifies the parser
+entry including its copier and layouts. An unrestricted worker closes
+the parser obligation. A restricted worker leaves its exact domain as
+a premise of the enclosing theorem. Both inputs are expansions of the
+same data, so `empty_first_or_short_second` requires an expansion of
+at most one cell here. Longer inputs still need parser evidence.
+Ingestion requires the execution theorem when the continuation and
+matching worker are both present. Regenerate older packages that
+contain both stages before auditing them.
+
 When the outer delivery worker survives linking, `delivery_worker`
 names its checked body. The worker takes the parent arena, a header
 image and the reader or inspection result. Every input tag either
