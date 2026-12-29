@@ -506,7 +506,7 @@ theorem readLE_prefix {m : HaleMemory.Bytes} {p k n : Nat} (hkn : k ≤ n) :
     | succ n =>
       simp only [HaleMemory.readLE]
       rw [ih (by omega : k ≤ n)]
-      set X := HaleMemory.readLE m (p + 1) n
+      let X := HaleMemory.readLE m (p + 1) n
       have hbyte : (m p).toNat < 256 := (m p).isLt
       have hrem : X % 256^k < 256^k := Nat.mod_lt _ (Nat.pow_pos (by decide))
       have hpow : 256^(k + 1) = 256 * 256^k := Nat.pow_succ'
@@ -527,11 +527,9 @@ theorem heap_store_at (m : HaleMemory.Bytes) {d k : Nat}
   cases k with
   | zero =>
     funext p
-    simp only [HaleTrace.Output.Heap.store, HaleTrace.Output.heap, HaleMemory.replace,
-      HaleMemory.Span.contains, HaleMemory.Span.stop, Nat.not_lt_zero, ite_false, Nat.add_zero]
-    split
-    · rename_i h; omega
-    · rfl
+    have hnot : ¬ (HaleMemory.Span.mk d 0).contains p.toNat := by
+      simp only [HaleMemory.Span.contains, HaleMemory.Span.stop]; omega
+    simp [HaleTrace.Output.Heap.store, HaleTrace.Output.heap, HaleMemory.outside hnot]
   | succ k' =>
     funext p
     unfold HaleTrace.Output.Heap.store HaleTrace.Output.heap HaleMemory.replace
@@ -638,13 +636,15 @@ theorem storedImage_row_unpack {m : HaleMemory.Bytes} {span : HaleMemory.Span}
       omega
     refine ⟨fuel', q, rfl, htag_lt, hwrap, htag, ?_, ?_⟩
     · intro j wv hj
-      have hmap : (r.fields.map (fun | some v => HaleTrace.Output.Image.word v
+      have hmap : (r.fields.map (fun x => match x with
+          | some v => HaleTrace.Output.Image.word v
           | none => .ref (toOutputImage child)))[j]? = some (.word wv) := by
         simp [hj]
       cases hchildren j (.word wv) hmap with
       | word hf => exact hf
     · intro j hj
-      have hmap : (r.fields.map (fun | some v => HaleTrace.Output.Image.word v
+      have hmap : (r.fields.map (fun x => match x with
+          | some v => HaleTrace.Output.Image.word v
           | none => .ref (toOutputImage child)))[j]? = some (.ref (toOutputImage child)) := by
         simp [hj]
       cases hchildren j (.ref (toOutputImage child)) hmap with
@@ -839,8 +839,11 @@ inductive ExecProg {capacity : Nat} (L : ProducerLayout capacity)
   | winTable {entryScopes base size bytes pc arms fallback st st' env site w ast m post} :
       stepEntryWindow e.arm base size bytes e.tables e.quiet pc st =
         some (.table arms fallback st') →
-      let (target, st'') := resolveTable (entrySp e) w env arms fallback st'
-      ExecProg L e entryScopes (.window base size bytes target st'') env site w ast m post →
+      ExecProg L e entryScopes
+        (.window base size bytes
+          (resolveTable (entrySp e) w env arms fallback st').1
+          (resolveTable (entrySp e) w env arms fallback st').2)
+        env site w ast m post →
       ExecProg L e entryScopes (.window base size bytes pc st) env site w ast m post
   | winEvents {entryScopes base size bytes pc es pc' st st' env site w ast m post} :
       stepEntryWindow e.arm base size bytes e.tables e.quiet pc st = some (.events es pc' st') →
@@ -1137,17 +1140,19 @@ def putCell (s : Frame) (k : Nat) (v : Term) : Option Cell :=
     | _ => (scalar s v).map Cell.scalar
   | _ => none
 
+def putCellOk (k d : Nat) : Cell → Bool
+  | .scalar (.lit tag) => (k == 4 && d == 0 && decide (tag < 2^32)) || (k == 8 && d != 0)
+  | .scalar _ => k == 8 && d != 0
+  | .block .. => k == 8
+  | .result => k == 8 && d != 0
+  | _ => false
+
 def put (s : Frame) (a : Term) (k : Nat) (v : Term) : Option Frame := do
   let (.block id size, d) ← address s a | none
   guard (d + k ≤ size && (d == 0 || d % 8 == 4) && (s.writes.lookup (id, d)).isNone)
   guard (k == 4 || d != 0 || size == 8)
   let c ← putCell s k v
-  guard (match c with
-    | .scalar (.lit tag) => (k == 4 && d == 0 && decide (tag < 2^32)) || (k == 8 && d != 0)
-    | .scalar _ => k == 8 && d != 0
-    | .block .. => k == 8
-    | .result => k == 8 && d != 0
-    | _ => false)
+  guard (putCellOk k d c)
   return { s with writes := ((id, d), c) :: s.writes }
 
 structure Built where
@@ -2243,7 +2248,7 @@ theorem finish_is_resume_of_args_nonempty {layout : HaleNative.Spine.Layout}
     exact ⟨some (r.tag, r.fields), h3.symm⟩
   | some lk =>
     rw [hlk] at h1
-    cases lk <;> try cases h1
+    cases lk <;> dsimp only at h1 <;> try (cases h1; done)
     obtain ⟨_, _, h2⟩ := bind_some_eq h1
     obtain ⟨_, _, h3⟩ := bind_some_eq h2
     simp only [hne_b, Bool.false_eq_true, ite_false, Option.some.injEq] at h3
@@ -2256,7 +2261,7 @@ private theorem put_props {s u : Frame} {a : Term} {k : Nat} {v : Term}
   unfold put at hput
   simp only [Option.bind_eq_bind, Option.pure_def] at hput
   obtain ⟨⟨bc, d⟩, _, hp1⟩ := bind_some_eq hput
-  cases bc <;> try cases hp1
+  cases bc <;> dsimp only at hp1 <;> try (cases hp1; done)
   obtain ⟨_, _, hp2⟩ := bind_some_eq hp1
   obtain ⟨_, _, hp3⟩ := bind_some_eq hp2
   obtain ⟨_, _, hp4⟩ := bind_some_eq hp3
@@ -2293,62 +2298,87 @@ private theorem role_call_props {role : HaleNative.Spine.Role} {s u : Frame}
     u.args = s.args ∧ u.child = s.child ∧ u.arguments = s.arguments ∧
     u.result = s.result ∧ s.allocated ≤ u.allocated := by
   simp only [Option.bind_eq_bind, Option.pure_def] at h
-  obtain ⟨vs, _, hr1⟩ := bind_some_eq h
+  obtain ⟨vs, hvs, hr1⟩ := bind_some_eq h
+  clear hvs
   cases role with
   | alloc =>
-    cases vs with | nil => cases hr1 | cons v0 tl0 =>
-    cases v0 <;> try cases hr1
-    cases tl0 with | nil => cases hr1 | cons v1 tl1 =>
-    cases v1 <;> try cases hr1
-    rename_i e1; cases e1 <;> try cases hr1
-    cases tl1 with | nil => cases hr1 | cons v2 tl2 =>
-    cases v2 <;> try cases hr1
-    rename_i e2; cases e2 <;> try cases hr1
-    cases tl2 with | cons _ _ => cases hr1 | nil =>
-    dsimp only at hr1
+    cases vs with | nil => try dsimp only at hr1; cases hr1 | cons v0 tl0 =>
+    cases v0 <;> try dsimp only at hr1 <;> try (cases hr1; done)
+    cases tl0 with | nil => try dsimp only at hr1; cases hr1 | cons v1 tl1 =>
+    cases v1 <;> try dsimp only at hr1 <;> try (cases hr1; done)
+    rename_i e1; cases e1 <;> try dsimp only at hr1 <;> try (cases hr1; done)
+    cases tl1 with | nil => try dsimp only at hr1; cases hr1 | cons v2 tl2 =>
+    cases v2 <;> try dsimp only at hr1 <;> try (cases hr1; done)
+    rename_i e2; cases e2 <;> try dsimp only at hr1 <;> try (cases hr1; done)
+    cases tl2 with | cons _ _ => try dsimp only at hr1; cases hr1 | nil =>
+    try dsimp only at hr1
     obtain ⟨_, _, hr2⟩ := bind_some_eq hr1
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hr2)
-    exact ⟨rfl, rfl, rfl, rfl, by omega⟩
+    exact ⟨rfl, rfl, rfl, rfl, by dsimp only; omega⟩
   | create =>
-    cases vs with | nil => cases hr1 | cons v0 tl0 =>
-    cases tl0 with | cons _ _ => cases hr1 | nil =>
-    cases v0 <;> try cases hr1
-    · obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hr1)
+    dsimp only [HaleNative.Spine.Role.arity] at hr1
+    cases vs with | nil => try dsimp only at hr1; cases hr1 | cons v0 tl0 =>
+    cases v0 <;> try dsimp only at hr1 <;> try (cases hr1; done)
+    · cases tl0 with | cons _ _ => try dsimp only at hr1; cases hr1 | nil =>
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hr1)
       exact ⟨rfl, rfl, rfl, rfl, Nat.le_refl _⟩
-    · dsimp only at hr1
-      cases all.take 1 with | nil => cases hr1 | cons t0 restA =>
-      cases t0 <;> try cases hr1
-      cases restA with | cons _ _ => cases hr1 | nil =>
-      cases s.scopes with | nil => cases hr1 | cons sc restSc =>
-      rcases sc with ⟨k, act⟩
-      cases act <;> try cases hr1
-      obtain ⟨_, _, hr2⟩ := bind_some_eq hr1
-      obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hr2)
-      exact ⟨rfl, rfl, rfl, rfl, Nat.le_refl _⟩
+    · cases tl0 with | cons _ _ => try dsimp only at hr1; cases hr1 | nil =>
+      try dsimp only at hr1
+      cases htk : all.take 1 with
+      | nil => try rw [htk] at hr1; try dsimp only at hr1; cases hr1
+      | cons t0 restA =>
+        try rw [htk] at hr1
+        cases t0 <;> try dsimp only at hr1 <;> try (cases hr1; done)
+        cases restA with
+        | cons _ _ => try dsimp only at hr1; cases hr1
+        | nil =>
+          cases hsc : s.scopes with
+          | nil => try rw [hsc] at hr1; try dsimp only at hr1; cases hr1
+          | cons sc restSc =>
+            try rw [hsc] at hr1
+            rcases sc with ⟨k, act⟩
+            cases act <;> try dsimp only at hr1 <;> try (cases hr1; done)
+            obtain ⟨_, _, hr2⟩ := bind_some_eq hr1
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hr2)
+            exact ⟨rfl, rfl, rfl, rfl, Nat.le_refl _⟩
   | set =>
-    cases vs with | nil => cases hr1 | cons v0 tl0 =>
-    cases tl0 with | cons _ _ => cases hr1 | nil =>
-    cases v0 <;> try cases hr1
-    dsimp only at hr1
-    cases s.scopes with | nil => cases hr1 | cons sc restSc =>
-    rcases sc with ⟨k, act⟩
-    cases act <;> try cases hr1
-    obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hr1)
-    exact ⟨rfl, rfl, rfl, rfl, Nat.le_refl _⟩
+    dsimp only [HaleNative.Spine.Role.arity] at hr1
+    cases vs with | nil => try dsimp only at hr1; cases hr1 | cons v0 tl0 =>
+    cases v0 <;> try dsimp only at hr1 <;> try (cases hr1; done)
+    cases tl0 with | cons _ _ => try dsimp only at hr1; cases hr1 | nil =>
+    try dsimp only at hr1
+    cases hsc : s.scopes with
+    | nil => try rw [hsc] at hr1; try dsimp only at hr1; cases hr1
+    | cons sc restSc =>
+      try rw [hsc] at hr1
+      rcases sc with ⟨k, act⟩
+      cases act <;> try dsimp only at hr1 <;> try (cases hr1; done)
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hr1)
+      exact ⟨rfl, rfl, rfl, rfl, Nat.le_refl _⟩
   | release =>
-    cases vs with | nil => cases hr1 | cons v0 tl0 =>
-    cases tl0 with | cons _ _ => cases hr1 | nil =>
-    cases v0 <;> try cases hr1
-    dsimp only at hr1
-    cases all.take 1 with | nil => cases hr1 | cons t0 restA =>
-    cases t0 <;> try cases hr1
-    cases restA with | cons _ _ => cases hr1 | nil =>
-    cases s.scopes with | nil => cases hr1 | cons sc restSc =>
-    rcases sc with ⟨k, act⟩
-    obtain ⟨_, _, hr2⟩ := bind_some_eq hr1
-    obtain ⟨_, _, hr3⟩ := bind_some_eq hr2
-    obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hr3)
-    exact ⟨rfl, rfl, rfl, rfl, Nat.le_refl _⟩
+    dsimp only [HaleNative.Spine.Role.arity] at hr1
+    cases vs with | nil => try dsimp only at hr1; cases hr1 | cons v0 tl0 =>
+    cases v0 <;> try dsimp only at hr1 <;> try (cases hr1; done)
+    cases tl0 with | cons _ _ => try dsimp only at hr1; cases hr1 | nil =>
+    try dsimp only at hr1
+    cases htk : all.take 1 with
+    | nil => try rw [htk] at hr1; try dsimp only at hr1; cases hr1
+    | cons t0 restA =>
+      try rw [htk] at hr1
+      cases t0 <;> try dsimp only at hr1 <;> try (cases hr1; done)
+      cases restA with
+      | cons _ _ => try dsimp only at hr1; cases hr1
+      | nil =>
+        cases hsc : s.scopes with
+        | nil => try rw [hsc] at hr1; try dsimp only at hr1; cases hr1
+        | cons sc restSc =>
+          try rw [hsc] at hr1
+          rcases sc with ⟨k, act⟩
+          try dsimp only at hr1
+          obtain ⟨_, _, hr2⟩ := bind_some_eq hr1
+          obtain ⟨_, _, hr3⟩ := bind_some_eq hr2
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hr3)
+          exact ⟨rfl, rfl, rfl, rfl, Nat.le_refl _⟩
 
 theorem step_preserves_worker_child {c : Code} {tag : Nat} {fields : List Bool}
     {s u : Frame} {ev : Event} {cell : Option Cell}
@@ -2389,38 +2419,42 @@ theorem step_preserves_worker_child {c : Code} {tag : Nat} {fields : List Bool}
         exact ⟨h1p.trans hch, h2p, fun res hr => hres res (h3p ▸ hr)⟩
       | none =>
         rw [hrole] at hs
-        dsimp only [Option.bind_eq_bind, Option.pure_def] at hs
-        obtain ⟨copier, _, hc1⟩ := bind_some_eq hs
-        obtain ⟨_, _, hc2⟩ := bind_some_eq hc1
-        obtain ⟨cvs, _, hc3⟩ := bind_some_eq hc2
-        cases cvs with
-        | nil => cases hc3
-        | cons v tl =>
-          cases tl with
-          | nil => cases hc3
-          | cons ar tl2 =>
-            cases tl2 with
-            | cons _ _ => cases hc3
-            | nil =>
-              cases ar <;> try cases hc3
-              by_cases hv : v = .result
-              · subst hv
-                dsimp only at hc3
-                obtain ⟨_, _, hc4⟩ := bind_some_eq hc3
-                obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hc4)
-                refine ⟨hch, rfl, ?_⟩
-                intro res hr
-                obtain rfl := Option.some.inj hr
-                exact ⟨none, rfl⟩
-              · cases v <;> try (exfalso; exact hv rfl)
-                all_goals
-                  dsimp only at hc3
-                  obtain ⟨row, hfin, hc4⟩ := bind_some_eq hc3
+        cases hcp : c.copy with
+        | none => rw [hcp] at hs; cases hs
+        | some copier =>
+          rw [hcp] at hs
+          dsimp only [Option.bind_eq_bind, Option.pure_def] at hs
+          obtain ⟨_, _, hc2⟩ := bind_some_eq hs
+          obtain ⟨cvs, hcvs, hc3⟩ := bind_some_eq hc2
+          clear hcvs
+          cases cvs with
+          | nil => try dsimp only at hc3; cases hc3
+          | cons v tl =>
+            cases tl with
+            | nil => try dsimp only at hc3; cases hc3
+            | cons ar tl2 =>
+              cases ar <;> try dsimp only at hc3 <;> try (cases hc3; done)
+              cases tl2 with
+              | cons _ _ => try dsimp only at hc3; cases hc3
+              | nil =>
+                by_cases hv : v = .result
+                · subst hv
+                  try dsimp only at hc3
+                  obtain ⟨_, _, hc4⟩ := bind_some_eq hc3
                   obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hc4)
                   refine ⟨hch, rfl, ?_⟩
                   intro res hr
                   obtain rfl := Option.some.inj hr
-                  exact finish_is_resume_of_args_nonempty hne hfin
+                  exact ⟨none, rfl⟩
+                · cases v <;> try (exfalso; exact hv rfl)
+                  all_goals
+                    try dsimp only at hc3
+                    obtain ⟨row, hfin, hc4⟩ := bind_some_eq hc3
+                    obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hc4)
+                    refine ⟨hch, rfl, ?_⟩
+                    intro res hr
+                    obtain rfl := Option.some.inj hr
+                    exact finish_is_resume_of_args_nonempty hne hfin
 
 theorem step_preserves_result_some {c : Code} {tag : Nat} {fields : List Bool}
     {s u : Frame} {ev : Event} {cell : Option Cell} {res : HaleNative.Spine.Plan}
@@ -2457,9 +2491,13 @@ theorem step_preserves_result_some {c : Code} {tag : Nat} {fields : List Bool}
         exact (role_call_props hs).2.2.2.1.trans hres
       | none =>
         rw [hrole] at hs
-        dsimp only [Option.bind_eq_bind, Option.pure_def] at hs
-        obtain ⟨copier, _, hc1⟩ := bind_some_eq hs
-        simp [hnone, guard] at hc1
+        cases hcp : c.copy with
+        | none => rw [hcp] at hs; cases hs
+        | some copier =>
+          rw [hcp] at hs
+          dsimp only [Option.bind_eq_bind, Option.pure_def] at hs
+          obtain ⟨_, hg, _⟩ := bind_some_eq hs
+          simp [hnone, guard] at hg
 
 private theorem onEvent_cases (c : Code) (tag : Nat) (fields : List Bool)
     (s : Frame) (ev : Event) (k : Frame → HaleNative.Spine.Plan × Nat) :
@@ -2479,28 +2517,27 @@ private theorem onEvent_cases (c : Code) (tag : Nat) (fields : List Bool)
       | none => (.reject, 0)
       | some (r, u) => k { u with sites := u.sites ++ [r] } := by
   cases ev with
-  | load _ _ | store _ _ _ => exact Or.inr rfl
+  | load _ _ | store _ _ _ => exact Or.inr (by simp [onEvent])
   | call fn all passed =>
     cases passed with
-    | cons _ _ => exact Or.inr rfl
+    | cons _ _ => exact Or.inr (by simp [onEvent])
     | nil =>
       cases all with
-      | nil => exact Or.inr rfl
+      | nil => exact Or.inr (by simp [onEvent])
       | cons a tl1 =>
         cases tl1 with
-        | nil => exact Or.inr rfl
+        | nil => exact Or.inr (by simp [onEvent])
         | cons b tl2 =>
           cases tl2 with
-          | cons _ _ => exact Or.inr rfl
+          | cons _ _ => exact Or.inr (by simp [onEvent])
           | nil =>
-            dsimp only [onEvent]
             cases hmh : (fn == mulHigh) with
             | true =>
               have hfn : fn = mulHigh := eq_of_beq hmh
               subst hfn
-              exact Or.inl ⟨a, b, rfl, by simp⟩
+              exact Or.inl ⟨a, b, rfl, by simp [onEvent]⟩
             | false =>
-              exact Or.inr (by simp [hmh])
+              exact Or.inr (by simp [onEvent, hmh])
 
 private theorem onEvent_worker_child_props (c : Code) (tag : Nat) (fields : List Bool)
     (s : Frame) (ev : Event) (k : Frame → HaleNative.Spine.Plan × Nat)
@@ -2541,7 +2578,7 @@ theorem followTree_worker_child_props (c : Code) (tag : Nat) (fields : List Bool
     cases s.live with
     | true => exact ⟨rfl, rfl⟩
     | false =>
-      dsimp only [Bool.false_eq_true, ite_false]
+      simp only [Bool.false_eq_true, ite_false]
       cases hcp : c.copy with
       | none => simp [hcp] at hcopy
       | some _ =>
@@ -2588,14 +2625,14 @@ private theorem onEvents_worker_child_props (c : Code) (tag : Nat) (fields : Lis
       (∀ res, s.result = some res → ∃ em, res = .resume s.arguments em) →
       let p := (onEvents c tag fields s es k).1
       planNoStop p = true ∧ planResumeArgsEq s.arguments p = true
-  | [], s, k, hk, hch, _, hres => hk s hch rfl hres
+  | [], s, _k, hk, hch, _, hres => hk s hch rfl hres
   | ev :: es, s, k, hk, hch, hne, hres =>
     onEvent_worker_child_props c tag fields s ev
       (fun u => onEvents c tag fields u es k)
       (fun u h1 h2 h3 => by
         have ih := onEvents_worker_child_props c tag fields es u k
           (fun u' h1' h2' h3' => by
-            have := hk u' h1' (h2'.trans h2) h3'
+            have := hk u' h1' (h2'.trans h2) (fun res hr => h2 ▸ h3' res hr)
             simpa [h2] using this)
           h1 (h2 ▸ hne) (fun res hr => h2 ▸ h3 res hr)
         simpa [h2] using ih)
@@ -2615,7 +2652,7 @@ private theorem walkArms_worker_child_props (s : Frame)
     cases t.hasMarker with
     | true => exact ⟨rfl, rfl⟩
     | false =>
-      dsimp only [Bool.false_eq_true, ite_false]
+      simp only [Bool.false_eq_true, ite_false]
       cases test s t with
       | none => exact ⟨rfl, rfl⟩
       | some tt =>
@@ -2648,7 +2685,7 @@ theorem walkWindow_worker_child_props (arm : Bool) (c : Code) (tag : Nat)
     cases (s.sites.length != st.site) with
     | true => exact ⟨rfl, rfl⟩
     | false =>
-      dsimp only [Bool.false_eq_true, ite_false]
+      simp only [Bool.false_eq_true, ite_false]
       cases stepEntryWindow arm base size bytes tables quiet pc st with
       | none => exact ⟨rfl, rfl⟩
       | some stp =>
@@ -2678,7 +2715,7 @@ theorem walkWindow_worker_child_props (arm : Bool) (c : Code) (tag : Nat)
           cases (t.hasMarker || st'.site != s.sites.length) with
           | true => exact ⟨rfl, rfl⟩
           | false =>
-            dsimp only [Bool.false_eq_true, ite_false]
+            simp only [Bool.false_eq_true, ite_false]
             cases test s t with
             | none => exact ⟨rfl, rfl⟩
             | some tt =>
@@ -2738,7 +2775,8 @@ private theorem onEvent_planIsResult (c : Code) (tag : Nat) (fields : List Bool)
     | none => rfl
     | some pair =>
       rcases pair with ⟨optC, u⟩
-      exact hk { u with sites := u.sites ++ [optC] } (step_preserves_result_some hres hst)
+      have hres' : u.result = some res := step_preserves_result_some hres hst
+      exact hk { u with sites := u.sites ++ [optC] } hres'
 
 theorem followTree_planIsResult (c : Code) (tag : Nat) (fields : List Bool)
     {res : HaleNative.Spine.Plan}
@@ -2751,7 +2789,7 @@ theorem followTree_planIsResult (c : Code) (tag : Nat) (fields : List Bool)
     cases s.live with
     | true => rfl
     | false =>
-      dsimp only [Bool.false_eq_true, ite_false]
+      simp only [Bool.false_eq_true, ite_false]
       cases hcp : c.copy with
       | none => simp [hcp] at hcopy
       | some _ =>
@@ -2790,7 +2828,7 @@ private theorem onEvents_planIsResult (c : Code) (tag : Nat) (fields : List Bool
       (∀ u : Frame, u.result = some res → planIsResult res (k u).1 = true) →
       s.result = some res →
       planIsResult res (onEvents c tag fields s es k).1 = true
-  | [], s, k, hk, hres => hk s hres
+  | [], s, _k, hk, hres => hk s hres
   | ev :: es, s, k, hk, hres =>
     onEvent_planIsResult c tag fields s ev
       (fun u => onEvents c tag fields u es k)
@@ -2809,7 +2847,7 @@ private theorem walkArms_planIsResult {res : HaleNative.Spine.Plan} (s : Frame)
     cases t.hasMarker with
     | true => rfl
     | false =>
-      dsimp only [Bool.false_eq_true, ite_false]
+      simp only [Bool.false_eq_true, ite_false]
       cases test s t with
       | none => rfl
       | some tt =>
@@ -2842,7 +2880,7 @@ theorem walkWindow_planIsResult (arm : Bool) (c : Code) (tag : Nat)
     cases (s.sites.length != st.site) with
     | true => rfl
     | false =>
-      dsimp only [Bool.false_eq_true, ite_false]
+      simp only [Bool.false_eq_true, ite_false]
       cases stepEntryWindow arm base size bytes tables quiet pc st with
       | none => rfl
       | some stp =>
@@ -2870,7 +2908,7 @@ theorem walkWindow_planIsResult (arm : Bool) (c : Code) (tag : Nat)
           cases (t.hasMarker || st'.site != s.sites.length) with
           | true => rfl
           | false =>
-            dsimp only [Bool.false_eq_true, ite_false]
+            simp only [Bool.false_eq_true, ite_false]
             cases test s t with
             | none => rfl
             | some tt =>
@@ -2962,58 +3000,61 @@ theorem step_allocated_le {c : Code} {tag : Nat} {fields : List Bool}
       unfold call at hs
       cases hself : (fn == c.self && !s.child && s.result.isNone) with
       | true =>
-        rw [hself, ite_true] at hs
-        simp only [Option.bind_eq_bind, Option.pure_def] at hs
+        simp only [hself, ite_true, Option.bind_eq_bind, Option.pure_def] at hs
         cases htk : args.take s.args.length with
-        | nil => rw [htk] at hs; cases hs
+        | nil => try rw [htk] at hs; try dsimp only at hs; cases hs
         | cons a tl1 =>
           cases tl1 with
-          | nil => rw [htk] at hs; cases hs
+          | nil => try rw [htk] at hs; try dsimp only at hs; cases hs
           | cons x rest =>
-            rw [htk] at hs
-            dsimp only at hs
+            try rw [htk] at hs
+            try dsimp only at hs
             cases h1 : s.get (match c.copy with | some _ => a | none => x) with
-            | none => rw [h1] at hs; cases hs
+            | none => try rw [h1] at hs; try dsimp only at hs; cases hs
             | some ca =>
-              rw [h1] at hs
-              cases ca <;> try cases hs
+              try rw [h1] at hs
+              cases ca <;> try dsimp only at hs <;> try (cases hs; done)
               cases h2 : s.get (match c.copy with | some _ => x | none => a) with
-              | none => rw [h2] at hs; cases hs
+              | none => try rw [h2] at hs; try dsimp only at hs; cases hs
               | some cx =>
-                rw [h2] at hs
-                cases cx <;> try cases hs
-                dsimp only at hs
+                try rw [h2] at hs
+                cases cx <;> try dsimp only at hs <;> try (cases hs; done)
+                try dsimp only at hs
                 obtain ⟨_, _, hs1⟩ := bind_some_eq hs
                 obtain ⟨_, _, hs2⟩ := bind_some_eq hs1
                 obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hs2)
                 exact Nat.le_refl _
       | false =>
-        rw [hself, Bool.false_eq_true, ite_false] at hs
+        simp only [hself, Bool.false_eq_true, ite_false] at hs
         cases hrole : c.roles.lookup fn with
         | some role =>
-          rw [hrole] at hs
+          try rw [hrole] at hs
           exact (role_call_props hs).2.2.2.2
         | none =>
-          rw [hrole] at hs
-          dsimp only [Option.bind_eq_bind, Option.pure_def] at hs
-          obtain ⟨copier, _, hc1⟩ := bind_some_eq hs
-          obtain ⟨_, _, hc2⟩ := bind_some_eq hc1
-          obtain ⟨cvs, _, hc3⟩ := bind_some_eq hc2
-          cases cvs with
-          | nil => cases hc3
-          | cons v tl =>
-            cases tl with
-            | nil => cases hc3
-            | cons ar tl2 =>
-              cases tl2 with
-              | cons _ _ => cases hc3
-              | nil =>
-                cases ar <;> try cases hc3
-                cases v <;> (
-                  dsimp only at hc3
-                  obtain ⟨_, _, hc4⟩ := bind_some_eq hc3
-                  obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hc4)
-                  exact Nat.le_refl _)
+          try rw [hrole] at hs
+          cases hcp : c.copy with
+          | none => try rw [hcp] at hs; try dsimp only at hs; cases hs
+          | some copier =>
+            try rw [hcp] at hs
+            dsimp only [Option.bind_eq_bind, Option.pure_def] at hs
+            obtain ⟨_, _, hc2⟩ := bind_some_eq hs
+            obtain ⟨cvs, hcvs, hc3⟩ := bind_some_eq hc2
+            clear hcvs
+            cases cvs with
+            | nil => try dsimp only at hc3; cases hc3
+            | cons v tl =>
+              cases tl with
+              | nil => try dsimp only at hc3; cases hc3
+              | cons ar tl2 =>
+                cases ar <;> try dsimp only at hc3 <;> try (cases hc3; done)
+                cases tl2 with
+                | cons _ _ => try dsimp only at hc3; cases hc3
+                | nil =>
+                  cases v <;> (
+                    try dsimp only at hc3
+                    obtain ⟨_, _, hc4⟩ := bind_some_eq hc3
+                    obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hc4)
+                    exact Nat.le_refl _)
 
 private theorem allocated_le_onEvent (c : Code) (tag : Nat) (fields : List Bool)
     (s : Frame) (ev : Event) (k : Frame → HaleNative.Spine.Plan × Nat)
@@ -3024,20 +3065,22 @@ private theorem allocated_le_onEvent (c : Code) (tag : Nat) (fields : List Bool)
   · rw [hdef] at hok ⊢
     dsimp only at hok ⊢
     cases ha : scalar s a with
-    | none => rw [ha] at hok; simp [planNoReject] at hok
+    | none => try rw [ha] at hok; simp [planNoReject] at hok
     | some _ =>
-      rw [ha] at hok ⊢
+      try rw [ha] at hok; try rw [ha]
       cases hb : scalar s b with
-      | none => rw [hb] at hok; simp [planNoReject] at hok
+      | none => try rw [hb] at hok; simp [planNoReject] at hok
       | some _ =>
-        rw [hb] at hok ⊢
+        try rw [hb] at hok; try rw [hb]
+        simp only [planNoReject] at hok
         exact hk _ hok
   · rw [hdef] at hok ⊢
     cases hst : step c tag fields s ev with
-    | none => rw [hst] at hok; simp [planNoReject] at hok
+    | none => try rw [hst] at hok; simp [planNoReject] at hok
     | some pair =>
       rcases pair with ⟨optC, u⟩
-      rw [hst] at hok ⊢
+      try rw [hst] at hok; try rw [hst]
+      try dsimp only at hok ⊢
       exact Nat.le_trans (step_allocated_le hst) (hk { u with sites := u.sites ++ [optC] } hok)
 
 theorem allocated_le_followTree (c : Code) (tag : Nat) (fields : List Bool) :
@@ -3047,35 +3090,38 @@ theorem allocated_le_followTree (c : Code) (tag : Nat) (fields : List Bool) :
   | .ret v, s, hok => by
     dsimp only [followTree] at hok ⊢
     cases hlive : s.live with
-    | true => rw [hlive, ite_true] at hok; simp [planNoReject] at hok
+    | true => simp [hlive, planNoReject] at hok
     | false =>
-      rw [hlive, Bool.false_eq_true, ite_false] at hok ⊢
+      simp only [hlive, Bool.false_eq_true, ite_false] at hok ⊢
       cases hcp : c.copy with
       | some _ =>
-        rw [hcp] at hok ⊢
+        try rw [hcp] at hok; try rw [hcp]
         cases hgv : s.get v with
-        | none => rw [hgv] at hok; simp [planNoReject] at hok
+        | none => try rw [hgv] at hok; simp [planNoReject] at hok
         | some cv =>
-          rw [hgv] at hok ⊢
-          cases cv <;> try (simp [planNoReject] at hok)
+          try rw [hgv] at hok; try rw [hgv]
+          cases cv <;> try (simp [planNoReject] at hok; done)
+          try dsimp only at hok ⊢
           cases hrs : s.result with
-          | none => rw [hrs] at hok; simp [planNoReject] at hok
-          | some _ => rw [hrs]; exact Nat.le_refl _
+          | none => try rw [hrs] at hok; simp [planNoReject] at hok
+          | some _ => simp [hrs]
       | none =>
-        rw [hcp] at hok ⊢
+        try rw [hcp] at hok; try rw [hcp]
         cases hgv : s.get v with
-        | none => rw [hgv] at hok; simp [planNoReject] at hok
+        | none => try rw [hgv] at hok; simp [planNoReject] at hok
         | some cv =>
-          rw [hgv] at hok ⊢
+          try rw [hgv] at hok; try rw [hgv]
           cases hrs : s.result with
-          | some _ => rw [hrs] at hok; simp [planNoReject] at hok
+          | some _ => try rw [hrs] at hok; simp [planNoReject] at hok
           | none =>
-            rw [hrs] at hok ⊢
+            try rw [hrs] at hok; try rw [hrs]
+            try dsimp only at hok ⊢
             cases hfin : finish c.output s cv with
-            | none => rw [hfin] at hok; simp [planNoReject] at hok
+            | none => try rw [hfin] at hok; simp [planNoReject] at hok
             | some fp =>
-              rw [hfin] at hok ⊢
-              cases fp <;> try (simp [planNoReject] at hok)
+              try rw [hfin] at hok; try rw [hfin]
+              cases fp <;> try (simp [planNoReject] at hok; done)
+              try dsimp only
               exact Nat.le_refl _
   | .step ev rest, s, hok =>
     allocated_le_onEvent c tag fields s ev
@@ -3085,22 +3131,22 @@ theorem allocated_le_followTree (c : Code) (tag : Nat) (fields : List Bool) :
   | .branch b yes no, s, hok => by
     dsimp only [followTree] at hok ⊢
     cases htest : test s b with
-    | none => rw [htest] at hok; simp [planNoReject] at hok
+    | none => try rw [htest] at hok; simp [planNoReject] at hok
     | some tt =>
-      rw [htest] at hok ⊢
-      dsimp only at hok ⊢
+      try rw [htest] at hok; try rw [htest]
+      try dsimp only at hok ⊢
       cases hfx : (fixed tt.a && fixed tt.b) with
       | true =>
-        rw [hfx, ite_true] at hok ⊢
+        simp only [hfx, ite_true] at hok ⊢
         cases hh : tt.holds 128 (fun _ => 8) (HaleNative.Spine.environment []) with
         | true =>
-          rw [hh, ite_true] at hok ⊢
+          simp only [hh, ite_true] at hok ⊢
           exact allocated_le_followTree c tag fields yes s hok
         | false =>
-          rw [hh, Bool.false_eq_true, ite_false] at hok ⊢
+          simp only [hh, Bool.false_eq_true, ite_false] at hok ⊢
           exact allocated_le_followTree c tag fields no s hok
       | false =>
-        rw [hfx, Bool.false_eq_true, ite_false] at hok ⊢
+        simp only [hfx, Bool.false_eq_true, ite_false] at hok ⊢
         simp only [planNoReject, Bool.and_eq_true] at hok
         exact Nat.le_trans (allocated_le_followTree c tag fields yes s hok.1)
           (Nat.le_max_left _ _)
@@ -3111,7 +3157,7 @@ theorem allocated_le_onEvents (c : Code) (tag : Nat) (fields : List Bool) :
       (∀ u : Frame, planNoReject (k u).1 = true → u.allocated ≤ (k u).2) →
       planNoReject (onEvents c tag fields s es k).1 = true →
       s.allocated ≤ (onEvents c tag fields s es k).2
-  | [], s, k, hk, hok => hk s hok
+  | [], s, _k, hk, hok => hk s hok
   | ev :: es, s, k, hk, hok =>
     allocated_le_onEvent c tag fields s ev
       (fun u => onEvents c tag fields u es k)
@@ -3129,27 +3175,27 @@ theorem allocated_le_walkArms (s : Frame)
   | (t, target) :: rest, st', hok => by
     dsimp only [walkArms] at hok ⊢
     cases hnm : t.hasMarker with
-    | true => rw [hnm, ite_true] at hok; simp [planNoReject] at hok
+    | true => simp [hnm, planNoReject] at hok
     | false =>
-      rw [hnm, Bool.false_eq_true, ite_false] at hok ⊢
+      simp only [hnm, Bool.false_eq_true, ite_false] at hok ⊢
       cases htest : test s t with
-      | none => rw [htest] at hok; simp [planNoReject] at hok
+      | none => try rw [htest] at hok; simp [planNoReject] at hok
       | some tt =>
-        rw [htest] at hok ⊢
-        dsimp only at hok ⊢
+        try rw [htest] at hok; try rw [htest]
+        try dsimp only at hok ⊢
         cases hfx : (fixed tt.a && fixed tt.b) with
         | true =>
-          rw [hfx, ite_true] at hok ⊢
+          simp only [hfx, ite_true] at hok ⊢
           cases hh : tt.holds 128 (fun _ => 8) (HaleNative.Spine.environment []) with
           | true =>
-            rw [hh, ite_true] at hok ⊢
+            simp only [hh, ite_true] at hok ⊢
             exact hk target { st' with facts := (t, true) :: st'.facts } hok
           | false =>
-            rw [hh, Bool.false_eq_true, ite_false] at hok ⊢
+            simp only [hh, Bool.false_eq_true, ite_false] at hok ⊢
             exact allocated_le_walkArms s k hk fallback rest
               { st' with facts := (t, false) :: st'.facts } hok
         | false =>
-          rw [hfx, Bool.false_eq_true, ite_false] at hok ⊢
+          simp only [hfx, Bool.false_eq_true, ite_false] at hok ⊢
           simp only [planNoReject, Bool.and_eq_true] at hok
           exact Nat.le_trans
             (hk target { st' with facts := (t, true) :: st'.facts } hok.1)
@@ -3165,28 +3211,28 @@ theorem allocated_le_walkWindow (arm : Bool) (c : Code) (tag : Nat)
   | fuel + 1, pc, st, s, hok => by
     dsimp only [walkWindow] at hok ⊢
     cases hsite : (s.sites.length != st.site) with
-    | true => rw [hsite, ite_true] at hok; simp [planNoReject] at hok
+    | true => simp [hsite, planNoReject] at hok
     | false =>
-      rw [hsite, Bool.false_eq_true, ite_false] at hok ⊢
+      simp only [hsite, Bool.false_eq_true, ite_false] at hok ⊢
       cases hstep : stepEntryWindow arm base size bytes tables quiet pc st with
-      | none => rw [hstep] at hok; simp [planNoReject] at hok
+      | none => try rw [hstep] at hok; simp [planNoReject] at hok
       | some stp =>
-        rw [hstep] at hok ⊢
+        try rw [hstep] at hok; try rw [hstep]
         cases stp with
         | go pc' st' =>
-          dsimp only at hok ⊢
+          try dsimp only at hok ⊢
           cases hs2 : (st'.site != s.sites.length) with
-          | true => rw [hs2, ite_true] at hok; simp [planNoReject] at hok
+          | true => simp [hs2, planNoReject] at hok
           | false =>
-            rw [hs2, Bool.false_eq_true, ite_false] at hok ⊢
+            simp only [hs2, Bool.false_eq_true, ite_false] at hok ⊢
             exact allocated_le_walkWindow arm c tag fields base size bytes tables quiet
               fuel pc' st' s hok
         | events es pc' st' =>
-          dsimp only at hok ⊢
+          try dsimp only at hok ⊢
           cases hs2 : (es.any Event.hasMarker || st'.site != s.sites.length + es.length) with
-          | true => rw [hs2, ite_true] at hok; simp [planNoReject] at hok
+          | true => simp [hs2, planNoReject] at hok
           | false =>
-            rw [hs2, Bool.false_eq_true, ite_false] at hok ⊢
+            simp only [hs2, Bool.false_eq_true, ite_false] at hok ⊢
             exact allocated_le_onEvents c tag fields es s
               (fun u => walkWindow arm c tag fields base size bytes tables quiet fuel pc' st' u)
               (fun u hu =>
@@ -3194,41 +3240,41 @@ theorem allocated_le_walkWindow (arm : Bool) (c : Code) (tag : Nat)
                   fuel pc' st' u hu)
               hok
         | fork t yes no st' =>
-          dsimp only at hok ⊢
+          try dsimp only at hok ⊢
           cases hs2 : (t.hasMarker || st'.site != s.sites.length) with
-          | true => rw [hs2, ite_true] at hok; simp [planNoReject] at hok
+          | true => simp [hs2, planNoReject] at hok
           | false =>
-            rw [hs2, Bool.false_eq_true, ite_false] at hok ⊢
+            simp only [hs2, Bool.false_eq_true, ite_false] at hok ⊢
             cases htest : test s t with
-            | none => rw [htest] at hok; simp [planNoReject] at hok
+            | none => try rw [htest] at hok; simp [planNoReject] at hok
             | some tt =>
-              rw [htest] at hok ⊢
-              dsimp only at hok ⊢
+              try rw [htest] at hok; try rw [htest]
+              try dsimp only at hok ⊢
               cases hfx : (fixed tt.a && fixed tt.b) with
               | true =>
-                rw [hfx, ite_true] at hok ⊢
+                simp only [hfx, ite_true] at hok ⊢
                 cases hh : tt.holds 128 (fun _ => 8) (HaleNative.Spine.environment []) with
                 | true =>
-                  rw [hh, ite_true] at hok ⊢
+                  simp only [hh, ite_true] at hok ⊢
                   exact allocated_le_walkWindow arm c tag fields base size bytes tables quiet
                     fuel yes { st' with facts := (t, true) :: st'.facts } s hok
                 | false =>
-                  rw [hh, Bool.false_eq_true, ite_false] at hok ⊢
+                  simp only [hh, Bool.false_eq_true, ite_false] at hok ⊢
                   exact allocated_le_walkWindow arm c tag fields base size bytes tables quiet
                     fuel no { st' with facts := (t, false) :: st'.facts } s hok
               | false =>
-                rw [hfx, Bool.false_eq_true, ite_false] at hok ⊢
+                simp only [hfx, Bool.false_eq_true, ite_false] at hok ⊢
                 simp only [planNoReject, Bool.and_eq_true] at hok
                 exact Nat.le_trans
                   (allocated_le_walkWindow arm c tag fields base size bytes tables quiet
                     fuel yes { st' with facts := (t, true) :: st'.facts } s hok.1)
                   (Nat.le_max_left _ _)
         | table arms fallback st' =>
-          dsimp only at hok ⊢
+          try dsimp only at hok ⊢
           cases hs2 : (st'.site != s.sites.length) with
-          | true => rw [hs2, ite_true] at hok; simp [planNoReject] at hok
+          | true => simp [hs2, planNoReject] at hok
           | false =>
-            rw [hs2, Bool.false_eq_true, ite_false] at hok ⊢
+            simp only [hs2, Bool.false_eq_true, ite_false] at hok ⊢
             exact allocated_le_walkArms s
               (fun pc' st'' =>
                 walkWindow arm c tag fields base size bytes tables quiet fuel pc' st'' s)
@@ -3237,11 +3283,11 @@ theorem allocated_le_walkWindow (arm : Bool) (c : Code) (tag : Nat)
                   fuel pc' st'' s hu)
               fallback arms st' hok
         | done tr =>
-          dsimp only at hok ⊢
+          try dsimp only at hok ⊢
           cases hs2 : tr.hasMarker with
-          | true => rw [hs2, ite_true] at hok; simp [planNoReject] at hok
+          | true => simp [hs2, planNoReject] at hok
           | false =>
-            rw [hs2, Bool.false_eq_true, ite_false] at hok ⊢
+            simp only [hs2, Bool.false_eq_true, ite_false] at hok ⊢
             exact allocated_le_followTree c tag fields tr s hok
 
 end ExecRead
@@ -3350,26 +3396,25 @@ theorem checkCopy_tag_props {e : HaleNative.Spine.Entry} {copyCap tag : Nat}
   unfold checkCopy at hchk
   simp only [Bool.and_eq_true, bne_iff_ne, beq_iff_eq, List.all_eq_true, List.mem_range] at hchk
   rcases hchk with ⟨⟨⟨⟨⟨_, _⟩, hwne⟩, hrw⟩, hrc⟩, hall⟩
-  have hlt : tag < e.output.length := by
-    by_contra hge
-    rw [List.getElem?_eq_none (by omega)] at htag
-    cases htag
+  have hlt : tag < e.output.length :=
+    Nat.lt_of_not_le fun hge => by
+      rw [List.getElem?_eq_none hge] at htag
+      cases htag
   have hrow := hall tag hlt
-  dsimp only at hrow
   rcases hrow with ⟨⟨hne_rej, halloc⟩, hplan_eq⟩
   unfold ExecRead.readCopy at hne_rej halloc hplan_eq
   rw [htag] at hne_rej halloc hplan_eq
   cases hrp : ExecRead.readExecPlan e .copy tag [] with
-  | none => rw [hrp] at hne_rej; simp at hne_rej
+  | none => try rw [hrp] at hne_rej; simp at hne_rej
   | some pair =>
-    rw [hrp] at hne_rej halloc hplan_eq
+    try rw [hrp] at hne_rej; try rw [hrp] at halloc; try rw [hrp] at hplan_eq
     rcases pair with ⟨p, alloc⟩
-    cases p <;> try (simp at hne_rej)
+    cases p <;> try (simp at hne_rej; done)
     rename_i j ts
-    dsimp only at hne_rej halloc hplan_eq
+    try dsimp only at hne_rej halloc hplan_eq
     split at hne_rej
     · rename_i hmatch
-      rw [ite_eq_left hmatch] at halloc hplan_eq
+      simp only [hmatch, ite_true, decide_eq_true_eq] at halloc hplan_eq
       simp only [Bool.and_eq_true, beq_iff_eq] at hmatch
       rcases hmatch with ⟨rfl, rfl⟩
       exact ⟨hwne, hrw, hrc, alloc, rfl, halloc, hplan_eq⟩
@@ -3384,18 +3429,18 @@ private theorem copy_runs_eq_aux {e : HaleNative.Spine.Entry} {copyCap : Nat}
     intro rfl hchk
     obtain ⟨_, _, _, _, _, _, hplan⟩ := checkCopy_tag_props hchk hfits
     rw [hplan] at heval
-    dsimp only [HaleNative.Spine.Plan.eval, ExecRead.copySlots] at heval
+    dsimp only [HaleNative.Spine.Plan.eval, HaleNative.Spine.Row.words, ExecRead.copySlots] at heval
     have hev := copySlots_zipIdx_eval [] r.fields
     simp only [List.length_nil, List.nil_append] at hev
     change some ⟨r.tag, _⟩ = some s at heval
     rw [hev] at heval
     have hsr : (⟨r.tag, r.fields⟩ : HaleNative.Spine.Row) = s := Option.some.inj heval
     rw [← hcopy rfl, ← hsr]
-  | @next m r s x y v hfits heval _ _ _ ih hcopy _ =>
+  | @next m r s x y v hfits heval _ _ _ hcopy _ ih =>
     intro rfl hchk
     obtain ⟨_, _, _, _, _, _, hplan⟩ := checkCopy_tag_props hchk hfits
     rw [hplan] at heval
-    dsimp only [HaleNative.Spine.Plan.eval, ExecRead.copySlots] at heval
+    dsimp only [HaleNative.Spine.Plan.eval, HaleNative.Spine.Row.words, ExecRead.copySlots] at heval
     have hev := copySlots_zipIdx_eval [] r.fields
     simp only [List.length_nil, List.nil_append] at hev
     change some ⟨r.tag, _⟩ = some s at heval
@@ -3428,7 +3473,7 @@ private theorem entry_params_nodup (e : HaleNative.Spine.Entry) : e.params.Nodup
   unfold HaleNative.Spine.Entry.params
   split <;> decide
 
-private theorem entry_params_len (e : HaleNative.Spine.Entry) : e.params.length = 8 := by
+theorem entry_params_len (e : HaleNative.Spine.Entry) : e.params.length = 8 := by
   unfold HaleNative.Spine.Entry.params
   split <;> rfl
 
@@ -3495,7 +3540,7 @@ private theorem take_take_self {α : Type} (xs : List α) (n : Nat) :
   simp [List.length_take, Nat.min_le_right]
 
 private theorem not_mem_true_of_count_zero :
-    ∀ {fs : List Bool}, fs.count true = 0 → ∀ i, fs[i]? ≠ some true
+    ∀ {fs : List Bool}, fs.count true = 0 → ∀ (i : Nat), fs[i]? ≠ some true
   | [], _, _ => by simp
   | false :: _, _, 0 => by simp
   | false :: _, hc, i + 1 =>
@@ -3534,19 +3579,26 @@ private theorem firstNoneIdx_some :
     simp only [firstNoneIdx, Option.some.injEq] at h
     subst h; rfl
   | some _ :: tl, j, h => by
-    simp only [firstNoneIdx, Option.map_eq_some'] at h
-    obtain ⟨k, hk, rfl⟩ := h
-    exact firstNoneIdx_some hk
+    dsimp only [firstNoneIdx] at h
+    cases hfn : firstNoneIdx tl with
+    | none => try rw [hfn] at h; cases h
+    | some k =>
+      try rw [hfn] at h
+      simp only [Option.map_some, Option.some.injEq] at h
+      subst h
+      simpa using firstNoneIdx_some hfn
 
 private theorem firstNoneIdx_none :
     ∀ {fs : List (Option W)},
-      firstNoneIdx fs = none → ∀ j, fs[j]? ≠ some none
+      firstNoneIdx fs = none → ∀ (j : Nat), fs[j]? ≠ some none
   | [], _, _ => by simp
   | none :: _, h, _ => by simp [firstNoneIdx] at h
   | some _ :: _, _, 0 => by simp
   | some _ :: tl, h, j + 1 => by
-    simp only [firstNoneIdx, Option.map_eq_none'] at h
-    exact firstNoneIdx_none h j
+    dsimp only [firstNoneIdx] at h
+    cases hfn : firstNoneIdx tl with
+    | none => exact firstNoneIdx_none hfn j
+    | some _ => try rw [hfn] at h; cases h
 
 private theorem unpack_single_child {P : Nat → Nat → Prop} {fs : List (Option W)}
     (hone : (fs.map Option.isNone).count true ≤ 1)
@@ -3637,12 +3689,15 @@ private theorem ofNat_mod_4294967296_eq_band (wv : W) :
   omega
 
 private theorem mask_eight (x : W) : x &&& mask 8 = x := by
-  unfold mask
-  simp [BitVec.and_allOnes]
+  have hm : mask 8 = BitVec.allOnes 64 := by decide
+  rw [hm]
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp only [BitVec.getLsbD_and, BitVec.getLsbD_allOnes, hi, decide_true, Bool.and_true]
 
 private theorem readLE_lt_pow (m : HaleMemory.Bytes) :
     ∀ (k p : Nat), HaleMemory.readLE m p k < 256^k
-  | 0, _ => by decide
+  | 0, _ => by simp [HaleMemory.readLE]
   | k + 1, p => by
     simp only [HaleMemory.readLE, Nat.pow_succ']
     have hb := (m p).isLt
@@ -3654,26 +3709,21 @@ private theorem load_and_mask_eq (m : HaleMemory.Bytes) (addr : W) {k : Nat}
     ((HaleTrace.Output.heap m).load addr k) &&& mask k =
       (HaleTrace.Output.heap m).load addr k := by
   unfold HaleTrace.Output.Heap.load
-  set v := HaleMemory.readLE (fun i => (HaleTrace.Output.heap m) (addr + BitVec.ofNat 64 i)) 0 k
+  let v := HaleMemory.readLE (fun i => (HaleTrace.Output.heap m) (addr + BitVec.ofNat 64 i)) 0 k
+  change BitVec.ofNat 64 v &&& mask k = BitVec.ofNat 64 v
   rcases hk with rfl | rfl | rfl | rfl
-  · have hlt : v < 256 := by simpa using readLE_lt_pow _ 1 0
-    have hv : (BitVec.ofNat 64 v).toNat % 256 = v := by
-      rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt hlt]
-    unfold mask; dsimp only
-    rw [show ¬ (1 ≥ 8) by decide, ite_false, show 2^(8 * 1) - 1 = 255 by decide,
-      ← ofNat_mod_256_eq_band, hv]
-  · have hlt : v < 65536 := by simpa using readLE_lt_pow _ 2 0
-    have hv : (BitVec.ofNat 64 v).toNat % 65536 = v := by
-      rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt hlt]
-    unfold mask; dsimp only
-    rw [show ¬ (2 ≥ 8) by decide, ite_false, show 2^(8 * 2) - 1 = 65535 by decide,
-      ← ofNat_mod_65536_eq_band, hv]
-  · have hlt : v < 4294967296 := by simpa using readLE_lt_pow _ 4 0
-    have hv : (BitVec.ofNat 64 v).toNat % 4294967296 = v := by
-      rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt hlt]
-    unfold mask; dsimp only
-    rw [show ¬ (4 ≥ 8) by decide, ite_false, show 2^(8 * 4) - 1 = 4294967295 by decide,
-      ← ofNat_mod_4294967296_eq_band, hv]
+  · have hlt : v < 256 := by simpa [v] using readLE_lt_pow _ 1 0
+    have hv : (BitVec.ofNat 64 v).toNat % 256 = v := by rw [BitVec.toNat_ofNat]; omega
+    have hm : mask 1 = BitVec.ofNat 64 255 := by decide
+    rw [hm, ← ofNat_mod_256_eq_band, hv]
+  · have hlt : v < 65536 := by simpa [v] using readLE_lt_pow _ 2 0
+    have hv : (BitVec.ofNat 64 v).toNat % 65536 = v := by rw [BitVec.toNat_ofNat]; omega
+    have hm : mask 2 = BitVec.ofNat 64 65535 := by decide
+    rw [hm, ← ofNat_mod_65536_eq_band, hv]
+  · have hlt : v < 4294967296 := by simpa [v] using readLE_lt_pow _ 4 0
+    have hv : (BitVec.ofNat 64 v).toNat % 4294967296 = v := by rw [BitVec.toNat_ofNat]; omega
+    have hm : mask 4 = BitVec.ofNat 64 4294967295 := by decide
+    rw [hm, ← ofNat_mod_4294967296_eq_band, hv]
   · exact mask_eight _
 
 private theorem covers_in_or_caller {capacity : Nat} {L : ProducerLayout capacity}
@@ -3716,20 +3766,49 @@ private theorem covers_caller_span {capacity : Nat} {L : ProducerLayout capacity
     (hins : (HaleMemory.Span.mk p k).inside L.callerSpan) :
     (BitVec.ofNat 64 p).toNat + k ≤ 2^64 ∧
     HaleTrace.Output.Covers (HaleTrace.Output.SpanSet L.callerSpan) (BitVec.ofNat 64 p) k := by
-  have hc := hL.callerStop
-  have hfit : p + k ≤ 2^64 := by
-    simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hins hc
+  cases k with
+  | zero =>
+    have hlt := (BitVec.ofNat 64 p).isLt
+    exact ⟨by omega, fun _ hi => by omega⟩
+  | succ k' =>
+    have hc := hL.callerStop
+    have hfit : p + (k' + 1) ≤ 2^64 := by
+      simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hins hc
+      omega
+    have hp : (BitVec.ofNat 64 p).toNat = p := Nat.mod_eq_of_lt (by omega)
+    refine ⟨by omega, fun i hi => ?_⟩
+    have hi' : (BitVec.ofNat 64 i).toNat = i := Nat.mod_eq_of_lt (by omega)
+    have hsum : (BitVec.ofNat 64 p + BitVec.ofNat 64 i).toNat = p + i := by
+      rw [BitVec.toNat_add, hp, hi', Nat.mod_eq_of_lt (by omega)]
+    unfold HaleTrace.Output.SpanSet
+    rw [hsum]
+    simp only [HaleMemory.Span.inside, HaleMemory.Span.contains, HaleMemory.Span.stop]
+      at hins ⊢
     omega
-  have hp : (BitVec.ofNat 64 p).toNat = p := Nat.mod_eq_of_lt (by omega)
-  refine ⟨by omega, fun i hi => ?_⟩
-  have hi' : (BitVec.ofNat 64 i).toNat = i := Nat.mod_eq_of_lt (by omega)
-  have hsum : (BitVec.ofNat 64 p + BitVec.ofNat 64 i).toNat = p + i := by
-    rw [BitVec.toNat_add, hp, hi', Nat.mod_eq_of_lt (by omega)]
-  unfold HaleTrace.Output.SpanSet
-  rw [hsum]
-  simp only [HaleMemory.Span.inside, HaleMemory.Span.contains, HaleMemory.Span.stop]
-    at hins ⊢
-  omega
+
+inductive Forall2 {α β : Type} (R : α → β → Prop) : List α → List β → Prop where
+  | nil : Forall2 R [] []
+  | cons {a b as bs} : R a b → Forall2 R as bs → Forall2 R (a :: as) (b :: bs)
+
+theorem Forall2.imp {α β : Type} {P Q : α → β → Prop}
+    (h : ∀ a b, P a b → Q a b) :
+    ∀ {as bs}, Forall2 P as bs → Forall2 Q as bs
+  | _, _, .nil => .nil
+  | _, _, .cons hr hrs => .cons (h _ _ hr) (hrs.imp h)
+
+private theorem forall2_nil_inv {α β : Type} {R : α → β → Prop} {bs : List β}
+    (h : Forall2 R [] bs) : bs = [] := by
+  generalize hbs : bs = l at h
+  cases h
+  rfl
+
+private theorem forall2_cons_inv {α β : Type} {R : α → β → Prop}
+    {a : α} {as : List α} {bs : List β}
+    (h : Forall2 R (a :: as) bs) :
+    ∃ b bs', bs = b :: bs' ∧ R a b ∧ Forall2 R as bs' := by
+  generalize hbs : bs = l at h
+  cases h with
+  | cons hr hrs => exact ⟨_, _, rfl, hr, hrs⟩
 
 /-! ### Unified symbolic-to-operational frame invariant (`walkWindow_sound`) -/
 
@@ -3862,7 +3941,7 @@ theorem FrameCtx.src_preserved {capacity : Nat} {ctx : FrameCtx capacity}
   · rcases hv.srcLoc with hin | ⟨hcal, hbef⟩
     · have hd := hv.layoutValid.inDisjCaller
       simp only [HaleMemory.Span.disjoint, HaleMemory.Span.inside, HaleMemory.Span.stop]
-        at hd hin ⊢
+        at hd hin hstop ⊢
       omega
     · simp only [HaleMemory.Span.disjoint, HaleMemory.Span.stop] at hbef ⊢
       omega
@@ -3978,7 +4057,7 @@ structure FrameInv {capacity : Nat} (ctx : FrameCtx capacity) (s : Frame) (wit :
     (∀ id sz, s.sites[id]? = some (some (.block id sz)) →
       (HaleMemory.Span.mk (wit.blkAddr id) sz).disjoint wit.cpSpan)
   scopesEq : ast.scopes = wit.localScopes ++ ctx.entryScopes
-  scopesRel : List.Forall₂
+  scopesRel : Forall2
     (fun (sc : Nat × Bool) (rt : Nat × W) =>
       sc.1 < site ∧ s.sites[sc.1]? = some (some .scratch) ∧ env.oracle sc.1 = rt.2)
     s.scopes wit.localScopes
@@ -4035,13 +4114,13 @@ theorem andLit_belowArg {bound : Nat} :
   | .arg _, _, h | .lit _, _, h | .frame _, _, h | .image _, _, h | .plus _ _, _, h
   | .read _, _, h | .result _, _, h | .fresh _, _, h | .add _ _, _, h | .sub _ _, _, h
   | .mul _ _, _, h | .bor _ _, _, h | .bxor _ _, _, h | .shr _ _, _, h
-  | .pick _ _ _ _ _ _, _, h => by simp [andLit, termBelowArg, h]
+  | .pick _ _ _ _ _ _, _, h => by revert h; simp [andLit, termBelowArg]
   | .band _ (.arg _), _, h | .band _ (.frame _), _, h | .band _ (.image _), _, h
   | .band _ (.plus _ _), _, h | .band _ (.read _), _, h | .band _ (.result _), _, h
   | .band _ (.fresh _), _, h | .band _ (.add _ _), _, h | .band _ (.sub _ _), _, h
   | .band _ (.mul _ _), _, h | .band _ (.band _ _), _, h | .band _ (.bor _ _), _, h
   | .band _ (.bxor _ _), _, h | .band _ (.shl _ _), _, h | .band _ (.shr _ _), _, h
-  | .band _ (.pick _ _ _ _ _ _), _, h => by simp [andLit, termBelowArg, h]
+  | .band _ (.pick _ _ _ _ _ _), _, h => by revert h; simp [andLit, termBelowArg]
 
 theorem scalar_sound {capacity : Nat} {ctx : FrameCtx capacity} {s : Frame} {wit : FrameWit}
     {env : Env} {site : Nat} {w : Nat → Nat} {ast : ArenaState} {m : HaleMemory.Bytes}
@@ -4081,14 +4160,15 @@ theorem scalar_sound {capacity : Nat} {ctx : FrameCtx capacity} {s : Frame} {wit
     obtain rfl := Option.some.inj h2
     obtain ⟨hba, hea⟩ := scalar_sound hinv ha
     obtain ⟨hbb, heb⟩ := scalar_sound hinv hb
-    cases b' with
-    | lit n =>
+    by_cases hlit : ∃ n, b' = .lit n
+    · rcases hlit with ⟨n, rfl⟩
       dsimp only
       refine ⟨andLit_belowArg n hba, ?_⟩
       rw [andLit_eval]
       simp [Term.eval, hea, heb]
-    | _ =>
-      dsimp only
+    · have hmatch : (match b' with | .lit n => andLit a' n | _ => .band a' b') = .band a' b' := by
+        cases b' <;> simp_all
+      rw [hmatch]
       exact ⟨by simp [termBelowArg, hba, hbb], by simp [Term.eval, hea, heb]⟩
   | .bor a b, u, hs => by
     simp only [scalar, Option.bind_eq_bind, Option.pure_def] at hs
@@ -4136,14 +4216,17 @@ theorem scalar_sound {capacity : Nat} {ctx : FrameCtx capacity} {s : Frame} {wit
     obtain ⟨a', ha, h1⟩ := bind_some_eq hs
     obtain rfl := Option.some.inj h1
     obtain ⟨hba, hea⟩ := scalar_sound hinv ha
-    exact ⟨by simp [termBelowArg, hba], by simp [Term.eval, hea, ofNat_emod_eq_ofInt]⟩
+    exact ⟨by simp [termBelowArg, hba], by simp only [Term.eval, hea, ofNat_emod_eq_ofInt]⟩
   | t@(.arg _), u, hs | t@(.lit _), u, hs | t@(.frame _), u, hs | t@(.image _), u, hs
   | t@(.read _), u, hs | t@(.result _), u, hs | t@(.fresh _), u, hs => by
     simp only [scalar, Option.bind_eq_bind, Option.pure_def] at hs
     obtain ⟨cell, hg, h1⟩ := bind_some_eq hs
-    cases cell <;> try cases h1
-    obtain rfl := Option.some.inj h1
-    exact get_sound hinv hg
+    cases cell with
+    | scalar v =>
+      dsimp only at h1
+      obtain rfl := Option.some.inj h1
+      exact get_sound hinv hg
+    | _ => simp at h1
 
 theorem test_sound {capacity : Nat} {ctx : FrameCtx capacity} {s : Frame} {wit : FrameWit}
     {env : Env} {site : Nat} {w : Nat → Nat} {ast : ArenaState} {m : HaleMemory.Bytes}
@@ -4196,15 +4279,14 @@ theorem address_sound {capacity : Nat} {ctx : FrameCtx capacity} {s : Frame} {wi
     congr 1
     have heq : (i.toNat : Int) = i := Int.toNat_of_nonneg hi
     rw [← heq]; rfl
-  | a =>
-    all_goals
-      unfold address at ha
-      simp only [Option.bind_eq_bind, Option.pure_def] at ha
-      obtain ⟨c', hga, h1⟩ := bind_some_eq ha
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h1)
-      refine ⟨_, get_sound hinv hga, ?_⟩
-      change _ = _ + 0#64
-      rw [BitVec.add_zero]
+  | _ =>
+    unfold address at ha
+    simp only [Option.bind_eq_bind, Option.pure_def] at ha
+    obtain ⟨c', hga, h1⟩ := bind_some_eq ha
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h1)
+    refine ⟨_, get_sound hinv hga, ?_⟩
+    change _ = _ + 0#64
+    rw [BitVec.add_zero]
 
 private theorem lift_cellMeaning {capacity : Nat} {ctx : FrameCtx capacity}
     {s u : Frame} {wit wit' : FrameWit} {cur cur' : Nat} {v : W} {cell : Cell}
@@ -4238,6 +4320,7 @@ private theorem lift_cellMeaning {capacity : Nat} {ctx : FrameCtx capacity}
   | scalar expr =>
     obtain ⟨hb, hv⟩ := hm
     obtain ⟨more, hxeq⟩ := hxs
+    dsimp only [CellMeaning]
     rw [hxeq]
     exact ⟨termBelowArg_mono (by simp) hb, by rw [termBelowArg_append wit.xs more hb, hv]⟩
 
@@ -4263,13 +4346,15 @@ private theorem lift_writeHolds {s u : Frame} {wit wit' : FrameWit}
     simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hins ⊢
     omega
   have hid_eq := hblk id hvb.1
-  have hsame := hm id sz hvb
+  have hsame : ∀ q, (HaleMemory.Span.mk (wit.blkAddr id) sz).contains q → m q = m' q :=
+    fun q hq => (hm id sz hvb q hq).symm
   refine ⟨sz, hvb', ?_⟩
   cases d with
   | zero =>
-    cases c <;> try exact hrest
-    · rename_i q qsz
+    cases c with
+    | block q qsz =>
       obtain ⟨hsz8, hq, hf⟩ := hrest
+      subst hsz8
       have hq_eq := hblk q hq.1
       have hq' : ValidBlock u wit'.blkAddr cur₀ cur' q qsz := by
         obtain ⟨hidq, hsiq, hposq, hltq, hinsq⟩ := hq
@@ -4277,23 +4362,26 @@ private theorem lift_writeHolds {s u : Frame} {wit wit' : FrameWit}
         rw [hq_eq]
         simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hinsq ⊢
         omega
-      refine ⟨hsz8, hq', ?_⟩
+      refine ⟨rfl, hq', ?_⟩
       rw [hid_eq, hq_eq]
-      exact hf.congr (hsz8 ▸ hsame)
-    · rename_i expr
-      cases expr <;> try exact hrest
+      exact hf.congr hsame
+    | scalar expr =>
+      cases expr <;> try exact absurd rfl hrest.1
       obtain ⟨h4, htg, hf⟩ := hrest
       refine ⟨h4, htg, ?_⟩
       rw [hid_eq]
       exact hf.congr hsame
+    | result => exact absurd rfl hrest.1
+    | _ => exact hrest
   | succ d1 =>
-    cases c <;> try exact hrest
-    · obtain ⟨hne, hmod, hfit, hsc, hf⟩ := hrest
+    cases c with
+    | result =>
+      obtain ⟨hne, hmod, hfit, hsc, hf⟩ := hrest
       obtain ⟨hsc', hr'⟩ := hch hsc
       refine ⟨hne, hmod, hfit, hsc', ?_⟩
       rw [hid_eq, hr']
       exact hf.congr hsame
-    · rename_i q qsz
+    | block q qsz =>
       obtain ⟨hne, hmod, hfit, hq, hf⟩ := hrest
       have hq_eq := hblk q hq.1
       have hq' : ValidBlock u wit'.blkAddr cur₀ cur' q qsz := by
@@ -4305,13 +4393,14 @@ private theorem lift_writeHolds {s u : Frame} {wit wit' : FrameWit}
       refine ⟨hne, hmod, hfit, hq', ?_⟩
       rw [hid_eq, hq_eq]
       exact hf.congr hsame
-    · rename_i expr
+    | scalar expr =>
       obtain ⟨hne, hmod, hfit, hbel, hf⟩ := hrest
       obtain ⟨more, hxeq⟩ := hxs
       refine ⟨hne, hmod, hfit, ?_, ?_⟩
       · rw [hxeq]; exact termBelowArg_mono (by simp) hbel
       · rw [hid_eq, hxeq, termBelowArg_append wit.xs more hbel]
         exact hf.congr hsame
+    | _ => exact hrest
 
 theorem inspectFields_sound {s : Frame} {wit : FrameWit} {cur₀ cur q : Nat}
     {m : HaleMemory.Bytes}
@@ -4340,7 +4429,7 @@ theorem inspectFields_sound {s : Frame} {wit : FrameWit} {cur₀ cur q : Nat}
   | i, false :: fs, vals, link, hcnt, h => by
     simp only [inspectFields, Option.bind_eq_bind, Option.pure_def] at h
     obtain ⟨c0, hlk0, h1⟩ := bind_some_eq h
-    cases c0 <;> try cases h1
+    cases c0 <;> dsimp only at h1 <;> try (cases h1; done)
     rename_i t0
     obtain ⟨⟨restVals, restLink⟩, hrest, h2⟩ := bind_some_eq h1
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h2)
@@ -4370,7 +4459,8 @@ theorem inspectFields_sound {s : Frame} {wit : FrameWit} {cur₀ cur q : Nat}
       · intro hln; simp [Option.isSome, hnone hln]
       · intro hlr
         obtain ⟨hch, hct, hrefs⟩ := hres hlr
-        refine ⟨hch, by simp [hct], fun idx hidx => ?_⟩
+        refine ⟨hch, List.contains_iff_mem.mpr (List.mem_cons_of_mem false
+          (List.contains_iff_mem.mp hct)), fun idx hidx => ?_⟩
         cases idx with
         | zero => simp at hidx
         | succ idx' =>
@@ -4382,10 +4472,6 @@ theorem inspectFields_sound {s : Frame} {wit : FrameWit} {cur₀ cur q : Nat}
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h2)
     have hfs0 : fs.count true = 0 := by simp [List.count_cons] at hcnt; omega
     have hrl_none : restLink = none := by
-      by_contra hne
-      obtain ⟨hlen, hmap, _, _, _⟩ :=
-        inspectFields_sound hwrites (i + 1) fs restVals restLink (by omega) hrest
-      clear hlen hmap
       have haux : ∀ (j : Nat) (gs : List Bool) (vs : List (Option Term)) (lk : Option Cell),
           gs.count true = 0 → inspectFields s.writes q j gs = some (vs, lk) → lk = none := by
         intro j gs
@@ -4401,23 +4487,25 @@ theorem inspectFields_sound {s : Frame} {wit : FrameWit} {cur₀ cur q : Nat}
           | false =>
             simp only [inspectFields, Option.bind_eq_bind, Option.pure_def] at hg
             obtain ⟨c1, _, hg1⟩ := bind_some_eq hg
-            cases c1 <;> try cases hg1
+            cases c1 <;> try dsimp only at hg1 <;> try (cases hg1; done)
             obtain ⟨⟨rv, rlk⟩, hg2, hg3⟩ := bind_some_eq hg1
             obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hg3)
             exact ih (j + 1) rv rlk (by simpa [List.count_cons] using hgc) hg2
-      exact hne (haux (i + 1) fs restVals restLink hfs0 hrest)
-    rw [hrl_none]
+      exact haux (i + 1) fs restVals restLink hfs0 hrest
+    rw [hrl_none] at hrest ⊢
     dsimp only
     obtain ⟨hlen, hmap, hwords, hnone, _⟩ :=
       inspectFields_sound hwrites (i + 1) fs restVals none (by omega) hrest
     have hall_rest := hnone rfl
-    refine ⟨by simp [hlen], by simp [Option.isNone, hmap], ?_, fun h => by cases h, ?_⟩
+    refine ⟨by simp [hlen], by simp [Option.isNone, hmap], ?_, ?_, ?_⟩
     · intro idx t hidx
       cases idx with
       | zero => simp at hidx
       | succ idx' =>
         have ⟨hb, hf⟩ := hwords idx' t (by simpa using hidx)
         exact ⟨hb, by simpa [show i + 1 + idx' = i + (idx' + 1) by omega] using hf⟩
+    · intro hnone_eq
+      cases hnone_eq
     · intro hlr
       obtain rfl := Option.some.inj hlr
       have hw0 := hwrites _ (list_lookup_mem hlk0)
@@ -4462,19 +4550,19 @@ theorem inspect_pack_sound {capacity : Nat} {ctx : FrameCtx capacity} {s : Frame
           (imageNodes (sRow.image ctx.childOut))
           (toOutputImage (sRow.image ctx.childOut)) (wit.blkAddr p)) := by
   unfold inspect at hinsp
-  cases v <;> try cases hinsp
+  cases v <;> try dsimp only at hinsp <;> try (cases hinsp; done)
   rename_i p n
   simp only [Option.bind_eq_bind, Option.pure_def] at hinsp
   obtain ⟨_, hgn, h1⟩ := bind_some_eq hinsp
   have hn8 : n = 8 := by simpa [beq_iff_eq] using guard_eq_some hgn
   subst hn8
   obtain ⟨cq, hlk_p, h2⟩ := bind_some_eq h1
-  cases cq <;> try cases h2
+  cases cq <;> try dsimp only at h2 <;> try (cases h2; done)
   rename_i q qsize
   obtain ⟨ctg, hlk_q, h3⟩ := bind_some_eq h2
-  cases ctg <;> try cases h3
+  cases ctg <;> try dsimp only at h3 <;> try (cases h3; done)
   rename_i tgExpr
-  cases tgExpr <;> try cases h3
+  cases tgExpr <;> try dsimp only at h3 <;> try (cases h3; done)
   rename_i tg
   obtain ⟨fs, hfs, h4⟩ := bind_some_eq h3
   obtain ⟨_, hg2, h5⟩ := bind_some_eq h4
@@ -4543,16 +4631,10 @@ theorem inspect_pack_sound {capacity : Nat} {ctx : FrameCtx capacity} {s : Frame
     have hhas_s : sRow.fields.contains none = true := by
       have : true ∈ sRow.fields.map Option.isNone := by
         rw [hsmap]; exact List.contains_iff_mem.mp hct
-      obtain ⟨_, hmem, his⟩ := List.mem_map.mp this
-      cases x_eq : _
-      · obtain ⟨opt, hm, hi⟩ := ⟨_, hmem, his⟩
-        cases opt with
-        | none => exact List.contains_iff_mem.mpr hm
-        | some _ => simp [Option.isNone] at hi
-      · obtain ⟨opt, hm, hi⟩ := ⟨_, hmem, his⟩
-        cases opt with
-        | none => exact List.contains_iff_mem.mpr hm
-        | some _ => simp [Option.isNone] at hi
+      obtain ⟨opt, hmem, his⟩ := List.mem_map.mp this
+      cases opt with
+      | none => exact List.contains_iff_mem.mpr hmem
+      | some _ => simp [Option.isNone] at his
     obtain ⟨_, hres_ins, hres_st, _⟩ := hinv.childRes hch
     have hchild_w := storedImage_widen hres_ins hres_st
     have hrefs_sRow : ∀ j, sRow.fields[j]? = some none →
@@ -4595,11 +4677,11 @@ theorem finish_belowArg {capacity : Nat} {ctx : FrameCtx capacity} {s : Frame} {
     rw [hdef] at hsome
     cases hemp : s.arguments.isEmpty with
     | true =>
-      rw [hemp, ite_true] at hsome
+      simp only [hemp, ite_true] at hsome
       obtain rfl := Option.some.inj hsome
       exact ⟨rfl, hfs_bel⟩
     | false =>
-      rw [hemp, Bool.false_eq_true, ite_false] at hsome
+      simp only [hemp, Bool.false_eq_true, ite_false] at hsome
       obtain rfl := Option.some.inj hsome
       have hch_true : s.child = true := by
         cases hc : s.child with
@@ -4623,8 +4705,8 @@ theorem finish_belowArg {capacity : Nat} {ctx : FrameCtx capacity} {s : Frame} {
     obtain ⟨_, _, h3⟩ := bind_some_eq h2
     exact finish_tail (some rowPlan) h3.symm rfl
   | some lk =>
-    rw [hlk] at h1
-    cases lk <;> try cases h1
+    try rw [hlk] at h1
+    cases lk <;> dsimp only at h1 <;> try (cases h1; done)
     obtain ⟨_, _, h2⟩ := bind_some_eq h1
     obtain ⟨_, _, h3⟩ := bind_some_eq h2
     exact finish_tail (some rowPlan) h3.symm rfl
@@ -4643,7 +4725,7 @@ private theorem ofNat_add_of_lt {a b : Nat} (h : a + b < 2^64) :
     BitVec.ofNat 64 a + BitVec.ofNat 64 b = BitVec.ofNat 64 (a + b) := by
   apply BitVec.eq_of_toNat_eq
   rw [BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofNat, BitVec.toNat_ofNat,
-    Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
+    Nat.mod_eq_of_lt (by omega : a < 2^64), Nat.mod_eq_of_lt (by omega : b < 2^64)]
 
 private theorem wordCount_eq_of_args_eq {s u : Frame} (h : u.args = s.args) :
     wordCount u = wordCount s := by
@@ -4676,7 +4758,7 @@ theorem step_load_sound {capacity : Nat} {ctx : FrameCtx capacity}
   obtain ⟨cell, hrs, h3⟩ := bind_some_eq h2
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h3)
   obtain ⟨baseVal, hbaseMean, ha_ev⟩ := address_sound hinv haddr
-  have hsrc_same := hctx.src_preserved hinv.curLo hinv.curStop hinv.memPres
+  have hsrc_same := FrameCtx.src_preserved hctx hinv.curLo hinv.curStop hinv.memPres
   have hsrc_either : ctx.srcSpan.inside ctx.L.inSpan ∨ ctx.srcSpan.inside ctx.L.callerSpan :=
     hctx.srcLoc.elim Or.inl (fun h => Or.inr h.1)
   have hload_spec :
@@ -4723,24 +4805,23 @@ theorem step_load_sound {capacity : Nat} {ctx : FrameCtx capacity}
         rw [HaleTrace.Output.heap_load_at m hfit, htf_m.2]
         rfl
       | succ d1 =>
-        set d := d1 + 1
         simp only [readSlot, Option.bind_eq_bind, Option.pure_def] at hrs
         obtain ⟨_, hgd4, hr1⟩ := bind_some_eq hrs
-        have hdmod : d % 8 = 4 := by simpa [beq_iff_eq] using guard_eq_some hgd4
-        set j := d / 8
-        have hd_eq : d = 4 + 8 * j := by omega
+        have hdmod : (d1 + 1) % 8 = 4 := by simpa [beq_iff_eq] using guard_eq_some hgd4
+        let j := (d1 + 1) / 8
+        have hd_eq : d1 + 1 = 4 + 8 * j := by omega
         obtain ⟨isChild, hfj, hr2⟩ := bind_some_eq hr1
         have hfj_raw : (ctx.inRow.fields.map Option.isNone)[j]? = some isChild := hfj
         rw [List.getElem?_map] at hfj_raw
         cases hrfj : ctx.inRow.fields[j]? with
         | none => simp [hrfj] at hfj_raw
         | some optField =>
-          rw [hrfj] at hfj_raw
+          try rw [hrfj] at hfj_raw
           cases optField with
           | none =>
             have hisCh : isChild = true := by simpa [Option.isNone] using hfj_raw.symm
             subst hisCh
-            dsimp only [ite_true] at hr2
+            simp only [ite_true] at hr2
             obtain ⟨_, hgk8, hr3⟩ := bind_some_eq hr2
             have hk8 : k = 8 := by simpa [beq_iff_eq] using guard_eq_some hgk8
             subst hk8
@@ -4760,19 +4841,19 @@ theorem step_load_sound {capacity : Nat} {ctx : FrameCtx capacity}
           | some wv =>
             have hisCh : isChild = false := by simpa [Option.isNone] using hfj_raw.symm
             subst hisCh
-            dsimp only [ Bool.false_eq_true, ite_false] at hr2
+            simp only [Bool.false_eq_true, ite_false] at hr2
             have ⟨hwf_0, hbase_j⟩ := hctx.wordFields j wv hrfj
             have hwf_m := hwf_0.congr (fun q hq => (hsrc_same q hq).symm)
-            have hj_lt_base : j < ctx.baseXs.length := by
-              by_contra hge
-              rw [List.getElem?_eq_none (by omega)] at hbase_j
-              cases hbase_j
+            have hj_lt_base : j < ctx.baseXs.length :=
+              Nat.lt_of_not_le fun hge => by
+                rw [List.getElem?_eq_none hge] at hbase_j
+                cases hbase_j
             have hxs_j : wit.xs[j]? = some wv :=
               (hinv.xsBase j hj_lt_base).trans hbase_j
-            have hj_lt_xs : j < wit.xs.length := by
-              by_contra hge
-              rw [List.getElem?_eq_none (by omega)] at hxs_j
-              cases hxs_j
+            have hj_lt_xs : j < wit.xs.length :=
+              Nat.lt_of_not_le fun hge => by
+                rw [List.getElem?_eq_none hge] at hxs_j
+                cases hxs_j
             have hk_le8 : k ≤ 8 := by rcases hk with rfl | rfl | rfl | rfl <;> decide
             have hins_k : (HaleMemory.Span.mk (ctx.payloadPtr + 4 + 8 * j) k).inside ctx.srcSpan := by
               have h8 := hwf_m.1
@@ -4784,37 +4865,35 @@ theorem step_load_sound {capacity : Nat} {ctx : FrameCtx capacity}
               rw [ha_ev, hbEq, hd_eq, ofNat_add_of_lt (by omega)]
               congr 1; omega
             rw [haEq]
+            dsimp only [j] at hj_lt_xs hxs_j
             refine ⟨hcov, ?_⟩
             rcases hk with rfl | rfl | rfl | rfl
-            · simp only [ Option.pure_def, ite_true, Option.some.injEq] at hr2
-              subst hr2
+            · dsimp only [Option.bind_eq_bind, Option.bind, Option.pure_def, guard] at hr2
+              obtain rfl := Option.some.inj hr2
               refine ⟨by simp [termBelowArg, hj_lt_xs], ?_⟩
               rw [HaleTrace.Output.heap_load_at m hfit, readLE_prefix (n := 8) (by decide),
                 hwf_m.2]
               change BitVec.ofNat 64 (wv.toNat % 256) = _
               rw [ofNat_mod_256_eq_band]
               simp [Term.eval, HaleNative.Spine.environment, hxs_j]
-            · simp only [Option.pure_def, Bool.false_eq_true, ite_false, ite_true,
-                Option.some.injEq] at hr2
-              subst hr2
+            · dsimp only [Option.bind_eq_bind, Option.bind, Option.pure_def, guard] at hr2
+              obtain rfl := Option.some.inj hr2
               refine ⟨by simp [termBelowArg, hj_lt_xs], ?_⟩
               rw [HaleTrace.Output.heap_load_at m hfit, readLE_prefix (n := 8) (by decide),
                 hwf_m.2]
               change BitVec.ofNat 64 (wv.toNat % 65536) = _
               rw [ofNat_mod_65536_eq_band]
               simp [Term.eval, HaleNative.Spine.environment, hxs_j]
-            · simp only [Option.pure_def, Bool.false_eq_true, ite_false, ite_true,
-                Option.some.injEq] at hr2
-              subst hr2
+            · dsimp only [Option.bind_eq_bind, Option.bind, Option.pure_def, guard] at hr2
+              obtain rfl := Option.some.inj hr2
               refine ⟨by simp [termBelowArg, hj_lt_xs], ?_⟩
               rw [HaleTrace.Output.heap_load_at m hfit, readLE_prefix (n := 8) (by decide),
                 hwf_m.2]
               change BitVec.ofNat 64 (wv.toNat % 4294967296) = _
               rw [ofNat_mod_4294967296_eq_band]
               simp [Term.eval, HaleNative.Spine.environment, hxs_j]
-            · simp only [Option.pure_def, Bool.false_eq_true, ite_false, guard_true,
-                Option.bind_some, Option.some.injEq] at hr2
-              subst hr2
+            · dsimp only [Option.bind_eq_bind, Option.bind, Option.pure_def, guard] at hr2
+              obtain rfl := Option.some.inj hr2
               refine ⟨by simp [termBelowArg, hj_lt_xs], ?_⟩
               rw [HaleTrace.Output.heap_load_at m hfit, hwf_m.2, BitVec.ofNat_toNat,
                 BitVec.setWidth_eq]
@@ -4838,12 +4917,12 @@ theorem step_load_sound {capacity : Nat} {ctx : FrameCtx capacity}
     xsBase := hinv.xsBase
     argsOk := fun r c hr =>
       lift_cellMeaning (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-        ⟨[], by simp⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) (hinv.argsOk r c hr)
+        ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) (hinv.argsOk r c hr)
     sitesOk := ?_
     blocksDisj := ?_
     writesOk := fun ent hent =>
       lift_writeHolds (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-        ⟨[], by simp⟩ (fun h => ⟨h, rfl⟩) (fun _ _ _ _ _ => rfl) (hinv.writesOk ent hent)
+        ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩) (fun _ _ _ _ _ => rfl) (hinv.writesOk ent hent)
     childArgs := hinv.childArgs
     childRes := ?_
     copiedRes := ?_
@@ -4859,9 +4938,9 @@ theorem step_load_sound {capacity : Nat} {ctx : FrameCtx capacity}
       have ⟨hm1, hm2⟩ := hinv.sitesOk i c hi
       simp only [HaleTrace.Output.stepEnv, hne, ite_false]
       exact ⟨lift_cellMeaning (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-          ⟨[], by simp⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm1,
+          ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm1,
         lift_cellMeaning (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-          ⟨[], by simp⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm2⟩
+          ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm2⟩
     · rename_i hge
       cases hd_sub : i - s.sites.length with
       | succ _ => rw [hd_sub] at hi; simp at hi
@@ -4891,7 +4970,7 @@ theorem step_load_sound {capacity : Nat} {ctx : FrameCtx capacity}
           obtain ⟨_, _, hr1⟩ := bind_some_eq hrs
           obtain ⟨ic, _, hr2⟩ := bind_some_eq hr1
           cases ic
-          · dsimp only [Bool.false_eq_true, ite_false] at hr2
+          · simp only [Bool.false_eq_true, ite_false] at hr2
             split at hr2
             · obtain rfl := Option.some.inj hr2; simp
             · split at hr2
@@ -4900,7 +4979,7 @@ theorem step_load_sound {capacity : Nat} {ctx : FrameCtx capacity}
                 · obtain rfl := Option.some.inj hr2; simp
                 · obtain ⟨_, _, hr3⟩ := bind_some_eq hr2
                   obtain rfl := Option.some.inj hr3; simp
-          · dsimp only [ite_true] at hr2
+          · simp only [ite_true] at hr2
             obtain ⟨_, _, hr3⟩ := bind_some_eq hr2
             obtain rfl := Option.some.inj hr3; simp
     have hlt1 : id₁ < s.sites.length := by
@@ -4953,10 +5032,10 @@ theorem step_load_sound {capacity : Nat} {ctx : FrameCtx capacity}
             obtain ⟨_, _, hr1⟩ := bind_some_eq hrs
             obtain ⟨ic, _, hr2⟩ := bind_some_eq hr1
             cases ic
-            · dsimp only [Bool.false_eq_true, ite_false] at hr2
+            · simp only [Bool.false_eq_true, ite_false] at hr2
               repeat' (split at hr2 <;> try cases hr2)
               obtain ⟨_, _, hr3⟩ := bind_some_eq hr2; cases hr3
-            · dsimp only [ite_true] at hr2
+            · simp only [ite_true] at hr2
               obtain ⟨_, _, hr3⟩ := bind_some_eq hr2; cases hr3
   · intro res hres
     obtain ⟨hmw, hrem, hins, hst_img, hdisj⟩ := hinv.copiedRes res hres
@@ -4983,10 +5062,10 @@ theorem step_load_sound {capacity : Nat} {ctx : FrameCtx capacity}
             obtain ⟨_, _, hr1⟩ := bind_some_eq hrs
             obtain ⟨ic, _, hr2⟩ := bind_some_eq hr1
             cases ic
-            · dsimp only [Bool.false_eq_true, ite_false] at hr2
+            · simp only [Bool.false_eq_true, ite_false] at hr2
               repeat' (split at hr2 <;> try cases hr2)
               obtain ⟨_, _, hr3⟩ := bind_some_eq hr2; cases hr3
-            · dsimp only [ite_true] at hr2
+            · simp only [ite_true] at hr2
               obtain ⟨_, _, hr3⟩ := bind_some_eq hr2; cases hr3
   · refine hinv.scopesRel.imp ?_
     intro sc rt ⟨hlt, hsi, hor⟩
@@ -4996,13 +5075,9 @@ theorem step_load_sound {capacity : Nat} {ctx : FrameCtx capacity}
       by simp [HaleTrace.Output.stepEnv, hne, hor]⟩
 
 private theorem put_guard_k4 {d : Nat} {wc : Cell}
-    (hg : (match wc with
-      | .scalar (.lit tag) => (4 == 4 && d == 0 && decide (tag < 2^32)) || (4 == 8 && d != 0)
-      | .scalar _ => 4 == 8 && d != 0
-      | .block .. => 4 == 8
-      | .result => 4 == 8 && d != 0
-      | _ => false) = true) :
+    (hg : putCellOk 4 d wc = true) :
     ∃ tg, wc = .scalar (.lit tg) ∧ d = 0 ∧ tg < 2^32 := by
+  unfold putCellOk at hg
   cases wc with
   | scalar expr =>
     cases expr with
@@ -5014,31 +5089,34 @@ private theorem put_guard_k4 {d : Nat} {wc : Cell}
   | _ => simp at hg
 
 private theorem put_guard_k8_zero {wc : Cell}
-    (hg : (match wc with
-      | .scalar (.lit tag) => (8 == 4 && (0 : Nat) == 0 && decide (tag < 2^32)) || (8 == 8 && (0 : Nat) != 0)
-      | .scalar _ => 8 == 8 && (0 : Nat) != 0
-      | .block .. => 8 == 8
-      | .result => 8 == 8 && (0 : Nat) != 0
-      | _ => false) = true) :
+    (hg : putCellOk 8 0 wc = true) :
     ∃ q qsz, wc = .block q qsz := by
+  unfold putCellOk at hg
   cases wc with
   | block q qsz => exact ⟨q, qsz, rfl⟩
   | scalar expr => cases expr <;> simp at hg
   | _ => simp at hg
 
 private theorem put_guard_k8_succ {d1 : Nat} {wc : Cell}
-    (hg : (match wc with
-      | .scalar (.lit tag) => (8 == 4 && (d1 + 1) == 0 && decide (tag < 2^32)) || (8 == 8 && (d1 + 1) != 0)
-      | .scalar _ => 8 == 8 && (d1 + 1) != 0
-      | .block .. => 8 == 8
-      | .result => 8 == 8 && (d1 + 1) != 0
-      | _ => false) = true) :
+    (hg : putCellOk 8 (d1 + 1) wc = true) :
     wc = .result ∨ (∃ q qsz, wc = .block q qsz) ∨ (∃ expr, wc = .scalar expr) := by
+  unfold putCellOk at hg
   cases wc with
   | result => exact Or.inl rfl
   | block q qsz => exact Or.inr (Or.inl ⟨q, qsz, rfl⟩)
   | scalar expr => exact Or.inr (Or.inr ⟨expr, rfl⟩)
   | _ => simp at hg
+
+private theorem map_scalar_eq_some {o : Option Term} {c : Cell}
+    (h : o.map Cell.scalar = some c) : ∃ e, o = some e ∧ c = .scalar e := by
+  cases o with
+  | none => cases h
+  | some e => exact ⟨e, rfl, (Option.some.inj h).symm⟩
+
+private theorem fieldAt_eq_val {m : HaleMemory.Bytes} {span : HaleMemory.Span}
+    {p k v₁ v₂ : Nat} (h : HaleTrace.Output.FieldAt m span p k v₁) (hv : v₁ = v₂) :
+    HaleTrace.Output.FieldAt m span p k v₂ :=
+  hv ▸ h
 
 theorem step_store_sound {capacity : Nat} {ctx : FrameCtx capacity}
     (hctx : ctx.Valid) {s u : Frame} {wit : FrameWit}
@@ -5063,7 +5141,7 @@ theorem step_store_sound {capacity : Nat} {ctx : FrameCtx capacity}
   unfold put at hput
   simp only [Option.bind_eq_bind, Option.pure_def] at hput
   obtain ⟨⟨bc, d⟩, haddr, hp1⟩ := bind_some_eq hput
-  cases bc <;> try cases hp1
+  cases bc <;> try dsimp only at hp1 <;> try (cases hp1; done)
   rename_i id size
   obtain ⟨_, hg1, hp2⟩ := bind_some_eq hp1
   obtain ⟨_, hg2, hp3⟩ := bind_some_eq hp2
@@ -5071,6 +5149,7 @@ theorem step_store_sound {capacity : Nat} {ctx : FrameCtx capacity}
   obtain ⟨_, hg3, hp5⟩ := bind_some_eq hp4
   have hu0_eq : u0 = { s with writes := ((id, d), wc) :: s.writes } :=
     (Option.some.inj hp5).symm
+  subst hu0_eq
   have hg1' := guard_eq_some hg1
   have hg2' := guard_eq_some hg2
   have hg3' := guard_eq_some hg3
@@ -5078,34 +5157,36 @@ theorem step_store_sound {capacity : Nat} {ctx : FrameCtx capacity}
     Option.isNone_iff_eq_none, decide_eq_true_eq] at hg1' hg2'
   rcases hg1' with ⟨⟨hdk_le, hd_align⟩, hlk_none⟩
   obtain ⟨baseVal, ⟨hvb_id, hbase_eq⟩, ha_ev⟩ := address_sound hinv haddr
+  have hcurLo := hinv.curLo
   have hcStart := hctx.curStart
   have hcStop := hctx.layoutValid.callerStop
   have hcurStop := hinv.curStop
+  have hk_pos : 0 < k := by rcases hk with rfl | rfl <;> decide
   have hblk_ins := hvb_id.2.2.2.2
   have hpk_cur : (HaleMemory.Span.mk (wit.blkAddr id + d) k).inside
       ⟨ctx.cur₀, ast.cur - ctx.cur₀⟩ := by
     simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hblk_ins ⊢; omega
   have hpk_caller : (HaleMemory.Span.mk (wit.blkAddr id + d) k).inside ctx.L.callerSpan := by
-    simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hpk_cur ⊢; omega
+    simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hpk_cur hcStop hcurStop ⊢; omega
   have ha_eq : a.eval (entrySp ctx.e) w env = BitVec.ofNat 64 (wit.blkAddr id + d) := by
     rw [ha_ev, hbase_eq, ofNat_add_of_lt (by
-      simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hpk_caller; omega)]
+      simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hpk_caller hcStop; omega)]
   have ha_nat : (a.eval (entrySp ctx.e) w env).toNat = wit.blkAddr id + d := by
     rw [ha_eq, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by
-      simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hpk_caller; omega)]
+      simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hpk_caller hcStop; omega)]
   obtain ⟨hfit64, hcov_cal⟩ := covers_caller_span hctx.layoutValid hpk_caller
   rw [ha_eq] at *
   have hfit64' : (BitVec.ofNat 64 (wit.blkAddr id + d)).toNat + k ≤ 2^64 := hfit64
-  set m' := HaleMemory.replace m ⟨(BitVec.ofNat 64 (wit.blkAddr id + d)).toNat, k⟩
-      (HaleMemory.octets (v.eval (entrySp ctx.e) w env).toNat)
+  generalize hm'_raw : HaleMemory.replace m ⟨(BitVec.ofNat 64 (wit.blkAddr id + d)).toNat, k⟩
+      (HaleMemory.octets (v.eval (entrySp ctx.e) w env).toNat) = m'
   have hspan_eq : (⟨(BitVec.ofNat 64 (wit.blkAddr id + d)).toNat, k⟩ : HaleMemory.Span) =
       ⟨wit.blkAddr id + d, k⟩ := by
-    congr 1; exact Nat.mod_eq_of_lt (by omega)
+    rw [ha_nat]
   have hm'_def : m' = HaleMemory.replace m ⟨wit.blkAddr id + d, k⟩
       (HaleMemory.octets (v.eval (entrySp ctx.e) w env).toNat) := by
-    unfold m'; rw [hspan_eq]
-  let u' : Frame := { u0 with sites := u0.sites ++ [none] }
-  have hu'_sites : u'.sites = s.sites ++ [none] := by simp [u', hu0_eq]
+    rw [← hm'_raw, hspan_eq]
+  let u' : Frame := { s with writes := ((id, d), wc) :: s.writes, sites := s.sites ++ [none] }
+  have hu'_sites : u'.sites = s.sites ++ [none] := rfl
   have hsites_pre : ∀ i < s.sites.length, u'.sites[i]? = s.sites[i]? := by
     intro i hi; rw [hu'_sites]; exact List.getElem?_append_left hi
   have hlen_le : s.sites.length ≤ u'.sites.length := by rw [hu'_sites]; simp
@@ -5125,10 +5206,11 @@ theorem step_store_sound {capacity : Nat} {ctx : FrameCtx capacity}
         rw [hv_ev, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
       refine ⟨size, hvb_u', by omega, htg_lt, ?_⟩
       rw [hm'_def, Nat.add_zero]
-      have hfw := fieldAt_write m (span := ⟨wit.blkAddr id, size⟩)
-        (p := wit.blkAddr id) (k := 4) (v := v.eval (entrySp ctx.e) w env)
-        (by simpa [Nat.add_zero] using hins_blk) (Or.inl ⟨rfl, by omega⟩)
-      rwa [hv_nat] at hfw
+      exact fieldAt_eq_val
+        (fieldAt_write m (span := ⟨wit.blkAddr id, size⟩)
+          (p := wit.blkAddr id) (k := 4) (v := v.eval (entrySp ctx.e) w env)
+          (by simpa [Nat.add_zero] using hins_blk) (Or.inl ⟨rfl, by omega⟩))
+        hv_nat
     · -- k = 8
       dsimp only [putCell] at hwc
       cases d with
@@ -5142,32 +5224,34 @@ theorem step_store_sound {capacity : Nat} {ctx : FrameCtx capacity}
         have hv_get : s.get v = some (.block q qsz) := by
           cases hsg : s.get v with
           | none =>
-            rw [hsg] at hwc
-            simp only [Option.map_eq_some'] at hwc
-            obtain ⟨_, _, hce⟩ := hwc; cases hce
+            rw [hsg] at hwc; dsimp only at hwc
+            obtain ⟨_, _, hce⟩ := map_scalar_eq_some hwc; cases hce
           | some cv =>
             rw [hsg] at hwc
-            cases cv <;> try (
+            cases cv with
+            | block _ _ => exact hwc
+            | result => cases hwc
+            | _ =>
               dsimp only at hwc
-              simp only [Option.map_eq_some'] at hwc
-              obtain ⟨_, _, hce⟩ := hwc; cases hce)
-            obtain rfl := Option.some.inj hwc; rfl
+              obtain ⟨_, _, hce⟩ := map_scalar_eq_some hwc; cases hce
         obtain ⟨hvb_q, hv_ev⟩ := get_sound hinv hv_get
         have hvb_q' : ValidBlock u' wit.blkAddr ctx.cur₀ ast.cur q qsz := by
           obtain ⟨hidq, hsiq, hposq, hltq, hinsq⟩ := hvb_q
           exact ⟨Nat.lt_of_lt_of_le hidq hlen_le, by rw [hsites_pre q hidq, hsiq],
             hposq, hltq, hinsq⟩
         have hq_lt : wit.blkAddr q < 2^64 := by
+          have hqpos := hvb_q.2.2.1
           have hqins := hvb_q.2.2.2.2
-          simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hqins; omega
+          simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hqins hcStop hcurStop; omega
         have hv_nat : (v.eval (entrySp ctx.e) w env).toNat = wit.blkAddr q := by
           rw [hv_ev, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hq_lt]
         refine ⟨size, hvb_u', hsz8, hvb_q', ?_⟩
         rw [hm'_def, Nat.add_zero]
-        have hfw := fieldAt_write m (span := ⟨wit.blkAddr id, 8⟩)
-          (p := wit.blkAddr id) (k := 8) (v := v.eval (entrySp ctx.e) w env)
-          (by subst hsz8; simpa [Nat.add_zero] using hins_blk) (Or.inr rfl)
-        rwa [hv_nat] at hfw
+        exact fieldAt_eq_val
+          (fieldAt_write m (span := ⟨wit.blkAddr id, 8⟩)
+            (p := wit.blkAddr id) (k := 8) (v := v.eval (entrySp ctx.e) w env)
+            (by subst hsz8; simpa [Nat.add_zero] using hins_blk) (Or.inr rfl))
+          hv_nat
       | succ d1 =>
         have hd_ne : d1 + 1 ≠ 0 := by omega
         have hd_mod : (d1 + 1) % 8 = 4 := by
@@ -5179,104 +5263,112 @@ theorem step_store_sound {capacity : Nat} {ctx : FrameCtx capacity}
           have hv_get : s.get v = some .result := by
             cases hsg : s.get v with
             | none =>
-              rw [hsg] at hwc; simp only [Option.map_eq_some'] at hwc
-              obtain ⟨_, _, hce⟩ := hwc; cases hce
+              rw [hsg] at hwc; dsimp only at hwc
+              obtain ⟨_, _, hce⟩ := map_scalar_eq_some hwc; cases hce
             | some cv =>
               rw [hsg] at hwc
-              cases cv <;> try (
-                dsimp only at hwc; simp only [Option.map_eq_some'] at hwc
-                obtain ⟨_, _, hce⟩ := hwc; cases hce)
-              obtain rfl := Option.some.inj hwc; rfl
+              cases cv with
+              | result => rfl
+              | block _ _ => cases hwc
+              | _ =>
+                dsimp only at hwc
+                obtain ⟨_, _, hce⟩ := map_scalar_eq_some hwc; cases hce
           obtain ⟨hch_t, hv_ev⟩ := get_sound hinv hv_get
           obtain ⟨_, hres_ins, hres_st, _⟩ := hinv.childRes hch_t
           have hres_lt : wit.resPtr < 2^64 :=
             hres_st.ptr_lt (by decide) (by
-              simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hres_ins ⊢; omega)
+              simp only [HaleMemory.Span.inside, HaleMemory.Span.stop]
+                at hres_ins hcStop hcurStop ⊢
+              omega)
           have hv_nat : (v.eval (entrySp ctx.e) w env).toNat = wit.resPtr := by
             rw [hv_ev, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hres_lt]
           refine ⟨size, hvb_u', hd_ne, hd_mod, hdk_le, hch_t, ?_⟩
           rw [hm'_def]
-          have hfw := fieldAt_write m (span := ⟨wit.blkAddr id, size⟩)
-            (p := wit.blkAddr id + (d1 + 1)) (k := 8) (v := v.eval (entrySp ctx.e) w env)
-            hins_blk (Or.inr rfl)
-          rwa [hv_nat] at hfw
+          exact fieldAt_eq_val
+            (fieldAt_write m (span := ⟨wit.blkAddr id, size⟩)
+              (p := wit.blkAddr id + (d1 + 1)) (k := 8) (v := v.eval (entrySp ctx.e) w env)
+              hins_blk (Or.inr rfl))
+            hv_nat
         · -- `.block q qsz`
           have hv_get : s.get v = some (.block q qsz) := by
             cases hsg : s.get v with
             | none =>
-              rw [hsg] at hwc; simp only [Option.map_eq_some'] at hwc
-              obtain ⟨_, _, hce⟩ := hwc; cases hce
+              rw [hsg] at hwc; dsimp only at hwc
+              obtain ⟨_, _, hce⟩ := map_scalar_eq_some hwc; cases hce
             | some cv =>
               rw [hsg] at hwc
-              cases cv <;> try (
-                dsimp only at hwc; simp only [Option.map_eq_some'] at hwc
-                obtain ⟨_, _, hce⟩ := hwc; cases hce)
-              obtain rfl := Option.some.inj hwc; rfl
+              cases cv with
+              | block _ _ => exact hwc
+              | result => cases hwc
+              | _ =>
+                dsimp only at hwc
+                obtain ⟨_, _, hce⟩ := map_scalar_eq_some hwc; cases hce
           obtain ⟨hvb_q, hv_ev⟩ := get_sound hinv hv_get
           have hvb_q' : ValidBlock u' wit.blkAddr ctx.cur₀ ast.cur q qsz := by
             obtain ⟨hidq, hsiq, hposq, hltq, hinsq⟩ := hvb_q
             exact ⟨Nat.lt_of_lt_of_le hidq hlen_le, by rw [hsites_pre q hidq, hsiq],
               hposq, hltq, hinsq⟩
           have hq_lt : wit.blkAddr q < 2^64 := by
+            have hqpos := hvb_q.2.2.1
             have hqins := hvb_q.2.2.2.2
-            simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hqins; omega
+            simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hqins hcStop hcurStop; omega
           have hv_nat : (v.eval (entrySp ctx.e) w env).toNat = wit.blkAddr q := by
             rw [hv_ev, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hq_lt]
           refine ⟨size, hvb_u', hd_ne, hd_mod, hdk_le, hvb_q', ?_⟩
           rw [hm'_def]
-          have hfw := fieldAt_write m (span := ⟨wit.blkAddr id, size⟩)
-            (p := wit.blkAddr id + (d1 + 1)) (k := 8) (v := v.eval (entrySp ctx.e) w env)
-            hins_blk (Or.inr rfl)
-          rwa [hv_nat] at hfw
+          exact fieldAt_eq_val
+            (fieldAt_write m (span := ⟨wit.blkAddr id, size⟩)
+              (p := wit.blkAddr id + (d1 + 1)) (k := 8) (v := v.eval (entrySp ctx.e) w env)
+              hins_blk (Or.inr rfl))
+            hv_nat
         · -- `.scalar expr`
           have hsc_v : scalar s v = some expr := by
             cases hsg : s.get v with
             | none =>
-              rw [hsg] at hwc
-              simpa [Option.map_eq_some'] using hwc
+              try rw [hsg] at hwc
+              dsimp only at hwc
+              obtain ⟨e', hsc, hce⟩ := map_scalar_eq_some hwc
+              cases hce; exact hsc
             | some cv =>
-              rw [hsg] at hwc
+              try rw [hsg] at hwc
               cases cv with
               | block _ _ | result => cases hwc
-              | scalar e0 =>
-                dsimp only at hwc
-                simp only [Option.map_eq_some', Cell.scalar.injEq, exists_eq_right] at hwc
-                exact hwc
               | _ =>
                 dsimp only at hwc
-                simpa [Option.map_eq_some'] using hwc
+                obtain ⟨e', hsc, hce⟩ := map_scalar_eq_some hwc
+                cases hce; exact hsc
           obtain ⟨hbel_e, hv_ev⟩ := scalar_sound hinv hsc_v
           refine ⟨size, hvb_u', hd_ne, hd_mod, hdk_le, hbel_e, ?_⟩
           rw [hm'_def]
-          have hfw := fieldAt_write m (span := ⟨wit.blkAddr id, size⟩)
-            (p := wit.blkAddr id + (d1 + 1)) (k := 8) (v := v.eval (entrySp ctx.e) w env)
-            hins_blk (Or.inr rfl)
-          rwa [hv_ev] at hfw
+          exact fieldAt_eq_val
+            (fieldAt_write m (span := ⟨wit.blkAddr id, size⟩)
+              (p := wit.blkAddr id + (d1 + 1)) (k := 8) (v := v.eval (entrySp ctx.e) w env)
+              hins_blk (Or.inr rfl))
+            (congrArg BitVec.toNat hv_ev)
   refine ⟨hk, hcov_cal, hfit64', ?_⟩
+  change FrameInv ctx u' wit env (site + 1) (fun j => if j = site then 8 else w j) ast m'
   refine {
     sitesLen := by rw [hu'_sites]; simp [hinv.sitesLen]
     curLo := hinv.curLo
-    localBound := by simp [u', hu0_eq, hinv.localBound]
-    selfBound := by simp [u', hu0_eq, hinv.selfBound]
-    copyBound := by simp [u', hu0_eq, hinv.copyBound]
+    localBound := by simp [u', hinv.localBound]
+    selfBound := by simp [u', hinv.selfBound]
+    copyBound := by simp [u', hinv.copyBound]
     curHi := hinv.curHi
     curStop := hinv.curStop
     memPres := by rw [hm'_def]; exact hinv.memPres.store _ hpk_cur
     xsLen := fun hmw => by
-      have hw1 : wordCount u' = wordCount s := wordCount_eq_of_args_eq (by simp [u', hu0_eq])
-      have ht1 : u'.temporaries = s.temporaries := by simp [u', hu0_eq]
+      have hw1 : wordCount u' = wordCount s := wordCount_eq_of_args_eq rfl
+      have ht1 : u'.temporaries = s.temporaries := rfl
       rw [hw1, ht1]
       exact hinv.xsLen hmw
     xsBase := hinv.xsBase
-    argsOk := fun r c hr => by
-      have hr' : s.args.lookup r = some c := by simpa [u', hu0_eq] using hr
-      exact lift_cellMeaning (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-        ⟨[], by simp⟩ (fun h => ⟨by simp [u', hu0_eq, h], rfl⟩)
-        (fun h => ⟨by simp [u', hu0_eq, h], rfl⟩) (hinv.argsOk r c hr')
+    argsOk := fun r c hr =>
+      lift_cellMeaning (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
+        ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) (hinv.argsOk r c hr)
     sitesOk := ?_
     blocksDisj := ?_
     writesOk := ?_
-    childArgs := by simpa [u', hu0_eq] using hinv.childArgs
+    childArgs := hinv.childArgs
     childRes := ?_
     copiedRes := ?_
     scopesEq := hinv.scopesEq
@@ -5290,11 +5382,9 @@ theorem step_store_sound {capacity : Nat} {ctx : FrameCtx capacity}
       have ⟨hm1, hm2⟩ := hinv.sitesOk i c hi
       simp only [hne, ite_false]
       exact ⟨lift_cellMeaning (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-          ⟨[], by simp⟩ (fun h => ⟨by simp [u', hu0_eq, h], rfl⟩)
-          (fun h => ⟨by simp [u', hu0_eq, h], rfl⟩) hm1,
+          ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm1,
         lift_cellMeaning (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-          ⟨[], by simp⟩ (fun h => ⟨by simp [u', hu0_eq, h], rfl⟩)
-          (fun h => ⟨by simp [u', hu0_eq, h], rfl⟩) hm2⟩
+          ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm2⟩
     · cases hd_sub : i - s.sites.length with
       | succ _ => rw [hd_sub] at hi; simp at hi
       | zero => rw [hd_sub] at hi; simp at hi
@@ -5312,7 +5402,7 @@ theorem step_store_sound {capacity : Nat} {ctx : FrameCtx capacity}
     exact hinv.blocksDisj id₁ sz₁ id₂ sz₂ h1 h2 hne
   · intro ent hent
     have hent' : ent = ((id, d), wc) ∨ ent ∈ s.writes := by
-      simpa [u', hu0_eq] using hent
+      simpa [u'] using hent
     rcases hent' with rfl | hold
     · exact hnew_write
     · rcases ent with ⟨⟨id', d'⟩, c'⟩
@@ -5341,8 +5431,10 @@ theorem step_store_sound {capacity : Nat} {ctx : FrameCtx capacity}
         cases Option.some.inj (Option.some.inj h1); rfl
       cases d' with
       | zero =>
-        cases c' <;> try exact hbody'
-        · rename_i q qsz
+        cases c' with
+        | arena | scratch | wrapper | payload | child | copied => exact hbody'
+        | result => exact absurd rfl hbody'.1
+        | block q qsz =>
           obtain ⟨hsz8', hvbq, hf'⟩ := hbody'
           have hvbq' : ValidBlock u' wit.blkAddr ctx.cur₀ ast.cur q qsz :=
             ⟨Nat.lt_of_lt_of_le hvbq.1 hlen_le, by rw [hsites_pre q hvbq.1, hvbq.2.1],
@@ -5361,20 +5453,23 @@ theorem step_store_sound {capacity : Nat} {ctx : FrameCtx capacity}
           rw [hm'_def]
           exact fieldAt_frame _ (hdisj_blk hne_id (wit.blkAddr id') 8
             (by subst hsz8'; simp [HaleMemory.Span.inside, HaleMemory.Span.stop])) hf'
-        · rename_i expr; cases expr <;> try exact hbody'
-          obtain ⟨h4', htg', hf'⟩ := hbody'
-          refine ⟨h4', htg', ?_⟩
-          rw [hm'_def]
-          by_cases heq_id : id' = id
-          · subst heq_id
-            have hne_d : d ≠ 0 := fun hd0 => hne_key (Prod.ext rfl hd0.symm)
-            have hm4 : d % 8 = 4 := hd_align.resolve_left hne_d
-            have hdisj : (HaleMemory.Span.mk (wit.blkAddr id') 4).disjoint
-                ⟨wit.blkAddr id' + d, k⟩ := by
-              simp only [HaleMemory.Span.disjoint, HaleMemory.Span.stop]; omega
-            exact fieldAt_frame _ hdisj hf'
-          · exact fieldAt_frame _ (hdisj_blk heq_id (wit.blkAddr id') 4
-              (by simp only [HaleMemory.Span.inside, HaleMemory.Span.stop]; omega)) hf'
+        | scalar expr =>
+          cases expr with
+          | lit tg =>
+            obtain ⟨h4', htg', hf'⟩ := hbody'
+            refine ⟨h4', htg', ?_⟩
+            rw [hm'_def]
+            by_cases heq_id : id' = id
+            · subst heq_id
+              have hne_d : d ≠ 0 := fun hd0 => hne_key (Prod.ext rfl hd0.symm)
+              have hm4 : d % 8 = 4 := hd_align.resolve_left hne_d
+              have hdisj : (HaleMemory.Span.mk (wit.blkAddr id') 4).disjoint
+                  ⟨wit.blkAddr id' + d, k⟩ := by
+                simp only [HaleMemory.Span.disjoint, HaleMemory.Span.stop]; omega
+              exact fieldAt_frame _ hdisj hf'
+            · exact fieldAt_frame _ (hdisj_blk heq_id (wit.blkAddr id') 4
+                (by simp only [HaleMemory.Span.inside, HaleMemory.Span.stop]; omega)) hf'
+          | _ => exact absurd rfl hbody'.1
       | succ d1' =>
         have hdisj_d1 : d1' + 1 ≠ 0 → (d1' + 1) % 8 = 4 → d1' + 1 + 8 ≤ sz' →
             (HaleMemory.Span.mk (wit.blkAddr id' + (d1' + 1)) 8).disjoint
@@ -5398,12 +5493,14 @@ theorem step_store_sound {capacity : Nat} {ctx : FrameCtx capacity}
             · simp only [HaleMemory.Span.disjoint, HaleMemory.Span.stop]; omega
           · exact hdisj_blk heq_id (wit.blkAddr id' + (d1' + 1)) 8
               (by simp only [HaleMemory.Span.inside, HaleMemory.Span.stop]; omega)
-        cases c' <;> try exact hbody'
-        · obtain ⟨hne', hm4', hfit', hch', hf'⟩ := hbody'
-          refine ⟨hne', hm4', hfit', by simp [u', hu0_eq, hch'], ?_⟩
+        cases c' with
+        | arena | scratch | wrapper | payload | child | copied => exact hbody'
+        | result =>
+          obtain ⟨hne', hm4', hfit', hch', hf'⟩ := hbody'
+          refine ⟨hne', hm4', hfit', hch', ?_⟩
           rw [hm'_def]
           exact fieldAt_frame _ (hdisj_d1 hne' hm4' hfit') hf'
-        · rename_i q qsz
+        | block q qsz =>
           obtain ⟨hne', hm4', hfit', hvbq, hf'⟩ := hbody'
           have hvbq' : ValidBlock u' wit.blkAddr ctx.cur₀ ast.cur q qsz :=
             ⟨Nat.lt_of_lt_of_le hvbq.1 hlen_le, by rw [hsites_pre q hvbq.1, hvbq.2.1],
@@ -5411,14 +5508,13 @@ theorem step_store_sound {capacity : Nat} {ctx : FrameCtx capacity}
           refine ⟨hne', hm4', hfit', hvbq', ?_⟩
           rw [hm'_def]
           exact fieldAt_frame _ (hdisj_d1 hne' hm4' hfit') hf'
-        · rename_i expr
+        | scalar expr =>
           obtain ⟨hne', hm4', hfit', hbel', hf'⟩ := hbody'
           refine ⟨hne', hm4', hfit', hbel', ?_⟩
           rw [hm'_def]
           exact fieldAt_frame _ (hdisj_d1 hne' hm4' hfit') hf'
   · intro hch
-    have hch_s : s.child = true := by simpa [u', hu0_eq] using hch
-    obtain ⟨hhas, hins, hst_img, hdisj⟩ := hinv.childRes hch_s
+    obtain ⟨hhas, hins, hst_img, hdisj⟩ := hinv.childRes hch
     have hdisj_id := hdisj id size hvb_id.2.1
     have hdisj_pk : wit.resSpan.disjoint ⟨wit.blkAddr id + d, k⟩ := by
       have hsym := hdisj_id.symm
@@ -5430,21 +5526,18 @@ theorem step_store_sound {capacity : Nat} {ctx : FrameCtx capacity}
       · exact hdisj id1 sz1 hid1
       · cases hd1 : id1 - s.sites.length <;> rw [hd1] at hid1 <;> simp at hid1
   · intro res hres
-    have hres_s : s.result = some res := by simpa [u', hu0_eq] using hres
-    obtain ⟨hmw, hrem, hins, hst_img, hdisj⟩ := hinv.copiedRes res hres_s
+    obtain ⟨hmw, hrem, hins, hst_img, hdisj⟩ := hinv.copiedRes res hres
     have hdisj_id := hdisj id size hvb_id.2.1
     have hdisj_pk : wit.cpSpan.disjoint ⟨wit.blkAddr id + d, k⟩ := by
       have hsym := hdisj_id.symm
       simp only [HaleMemory.Span.disjoint, HaleMemory.Span.stop] at hsym ⊢; omega
-    refine ⟨hmw, by simpa [u', hu0_eq] using hrem, hins, ?_, fun id1 sz1 hid1 => ?_⟩
+    refine ⟨hmw, hrem, hins, ?_, fun id1 sz1 hid1 => ?_⟩
     · rw [hm'_def]; exact storedImage_frame _ hdisj_pk hst_img
     · rw [hu'_sites, List.getElem?_append] at hid1
       split at hid1
       · exact hdisj id1 sz1 hid1
       · cases hd1 : id1 - s.sites.length <;> rw [hd1] at hid1 <;> simp at hid1
-  · have hsc_eq : u'.scopes = s.scopes := by simp [u', hu0_eq]
-    rw [hsc_eq]
-    refine hinv.scopesRel.imp ?_
+  · refine hinv.scopesRel.imp ?_
     intro sc rt ⟨hlt, hsi, hor⟩
     have hlt_s : sc.1 < s.sites.length := by rwa [hinv.sitesLen]
     exact ⟨by omega, by rw [hsites_pre sc.1 hlt_s, hsi], hor⟩
@@ -5456,7 +5549,7 @@ private theorem mapM_get_sound {capacity : Nat} {ctx : FrameCtx capacity}
     ∀ {ts : List Term} {cs : List Cell},
       ts.mapM s.get = some cs →
       ts.length = cs.length ∧
-      List.Forall₂
+      Forall2
         (fun t c => CellMeaning ctx s wit ast.cur (t.eval (entrySp ctx.e) w env) c)
         ts cs
   | [], cs, h => by
@@ -5529,6 +5622,7 @@ theorem call_role_sound {capacity : Nat} {ctx : FrameCtx capacity}
       | _, _ => none) = some (optC, u))
     (hu_alloc : u.allocated ≤ ctx.allocBound)
     (hcont : ∀ env' ast' m' wit',
+      wit'.xs = wit.xs →
       FrameInv ctx { u with sites := u.sites ++ [optC] } wit' env' (site + 1)
         (fun j => if j = site then 8 else w j) ast' m' →
       ExecProg ctx.L ctx.e ctx.entryScopes nextCtrl env' (site + 1)
@@ -5538,25 +5632,31 @@ theorem call_role_sound {capacity : Nat} {ctx : FrameCtx capacity}
   simp only [Option.bind_eq_bind, Option.pure_def] at hbranch
   obtain ⟨vs, hvs, hb1⟩ := bind_some_eq hbranch
   obtain ⟨harg_len, harg_rel⟩ := mapM_get_sound hinv hvs
+  clear hvs
   cases role with
   | alloc =>
-    cases vs with | nil => cases hb1 | cons v0 tl0 =>
-    cases v0 <;> try cases hb1
-    cases tl0 with | nil => cases hb1 | cons v1 tl1 =>
-    cases v1 <;> try cases hb1
-    rename_i e1; cases e1 <;> try cases hb1
+    dsimp only [HaleNative.Spine.Role.arity] at harg_len harg_rel hb1
+    cases vs with | nil => try dsimp only at hb1; cases hb1 | cons v0 tl0 =>
+    cases v0 <;> try dsimp only at hb1 <;> try (cases hb1; done)
+    cases tl0 with | nil => try dsimp only at hb1; cases hb1 | cons v1 tl1 =>
+    cases v1 <;> try dsimp only at hb1 <;> try (cases hb1; done)
+    rename_i e1; cases e1 <;> try dsimp only at hb1 <;> try (cases hb1; done)
     rename_i n
-    cases tl1 with | nil => cases hb1 | cons v2 tl2 =>
-    cases v2 <;> try cases hb1
-    rename_i e2; cases e2 <;> try cases hb1
+    cases tl1 with | nil => try dsimp only at hb1; cases hb1 | cons v2 tl2 =>
+    cases v2 <;> try dsimp only at hb1 <;> try (cases hb1; done)
+    rename_i e2; cases e2 <;> try dsimp only at hb1 <;> try (cases hb1; done)
     rename_i align
-    cases tl2 with | cons _ _ => cases hb1 | nil =>
-    dsimp only at hb1
+    cases tl2 with | cons _ _ => try dsimp only at hb1; cases hb1 | nil =>
+    try dsimp only at hb1
     obtain ⟨_, hgn, hb2⟩ := bind_some_eq hb1
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hb2)
     have hn_bounds : (align = 16 ∧ 0 < n) ∧ n < 2^32 := by
       simpa [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] using guard_eq_some hgn
     rcases hn_bounds with ⟨⟨rfl, hn_pos⟩, hn_lt⟩
+    cases all with | nil => simp at harg_len | cons t0 all1 =>
+    cases all1 with | nil => simp at harg_len | cons t1 all2 =>
+    cases all2 with | nil => simp at harg_len | cons t2 restAll =>
+    dsimp only [List.take] at harg_rel
     cases harg_rel with
     | cons hm0 hrel1 =>
       cases hrel1 with
@@ -5564,24 +5664,10 @@ theorem call_role_sound {capacity : Nat} {ctx : FrameCtx capacity}
         cases hrel2 with
         | cons hm2 hrel3 =>
           cases hrel3
-          rename_i t0 t1 t2
-          have hlen3 : 3 ≤ all.length := by
-            have : (all.take 3).length = 3 := harg_len
-            rw [List.length_take] at this; omega
-          have htake3 : all.take 3 = [t0, t1, t2] := rfl
-          have ha0 : all[0]! = t0 := by
-            cases all with | nil => simp at hlen3 | cons x _ =>
-              injection htake3 with hx; exact hx
-          have ha1 : all[1]! = t1 := by
-            cases all with | nil => simp at hlen3 | cons _ xs =>
-            cases xs with | nil => simp at hlen3 | cons y _ =>
-              injection htake3 with _ hy; injection hy with hy'; exact hy'
-          have ha2 : all[2]! = t2 := by
-            cases all with | nil => simp at hlen3 | cons _ xs =>
-            cases xs with | nil => simp at hlen3 | cons _ ys =>
-            cases ys with | nil => simp at hlen3 | cons z _ =>
-              injection htake3 with _ hy; injection hy with _ hz
-              injection hz with hz'; exact hz'
+          have hlen3 : 3 ≤ (t0 :: t1 :: t2 :: restAll).length := by simp
+          have ha0 : (t0 :: t1 :: t2 :: restAll)[0]! = t0 := rfl
+          have ha1 : (t0 :: t1 :: t2 :: restAll)[1]! = t1 := rfl
+          have ha2 : (t0 :: t1 :: t2 :: restAll)[2]! = t2 := rfl
           have ht0_ev : t0.eval (entrySp ctx.e) w env = ctx.L.callerHandle := hm0
           have ht1_ev : (t1.eval (entrySp ctx.e) w env).toNat = n := by
             rw [hm1.2]; simp only [Term.eval, BitVec.toNat_ofNat]
@@ -5591,18 +5677,29 @@ theorem call_role_sound {capacity : Nat} {ctx : FrameCtx capacity}
             have := hinv.selfBound; split at this <;> omega
           have hcopy_le : wit.subCopyUsed ≤ ctx.subCopyCap := by
             have := hinv.copyBound; split at this <;> omega
-          have hfit_stop : ast.cur + 15 + (all[1]!.eval (entrySp ctx.e) w env).toNat ≤
+          have hfit_stop : ast.cur + 15 +
+              ((t0 :: t1 :: t2 :: restAll)[1]!.eval (entrySp ctx.e) w env).toNat ≤
               ctx.L.callerSpan.stop := by
-            rw [ha1, ht1_ev]
+            change ast.cur + 15 + (t1.eval (entrySp ctx.e) w env).toNat ≤ ctx.L.callerSpan.stop
+            rw [ht1_ev]
             have h1 := hctx.curFit
             have h2 := hinv.localBound
             have h3 := hinv.curHi
             dsimp only at hu_alloc
             omega
-          refine .onAlloc hrole hlen3 (by rwa [ha0]) (by rw [ha1, ht1_ev]; exact hn_pos)
-            (by rw [ha1, ht1_ev]; exact hn_lt) (by rwa [ha2]) hfit_stop ?_
+          refine .onAlloc hrole hlen3 ht0_ev
+            (by change 0 < (t1.eval (entrySp ctx.e) w env).toNat; rw [ht1_ev]; exact hn_pos)
+            (by change (t1.eval (entrySp ctx.e) w env).toNat < 2^32; rw [ht1_ev]; exact hn_lt)
+            ht2_ev hfit_stop ?_
           intro p cur' hp_lo hp_al hp_hi hcur'_hi
-          rw [ha1, ht1_ev] at hp_hi hcur'_hi
+          change p + (t1.eval (entrySp ctx.e) w env).toNat ≤ cur' at hp_hi
+          change cur' ≤ ast.cur + 15 + (t1.eval (entrySp ctx.e) w env).toNat at hcur'_hi
+          rw [ht1_ev] at hp_hi hcur'_hi
+          have hfit_n : ast.cur + 15 + n ≤ ctx.L.callerSpan.stop := by
+            change ast.cur + 15 + (t1.eval (entrySp ctx.e) w env).toNat ≤
+              ctx.L.callerSpan.stop at hfit_stop
+            rwa [ht1_ev] at hfit_stop
+          have hlo := hinv.curLo
           let wit' : FrameWit :=
             { wit with
                 blkAddr := fun id => if id = s.sites.length then p else wit.blkAddr id
@@ -5621,28 +5718,27 @@ theorem call_role_sound {capacity : Nat} {ctx : FrameCtx capacity}
             · change (s.sites ++ [some (.block s.sites.length n)])[s.sites.length]? = _
               rw [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]; rfl
             · dsimp only [wit']; rw [ite_eq_left rfl]
-              have hlo := hinv.curLo
               simp only [HaleMemory.Span.inside, HaleMemory.Span.stop]; omega
-          apply hcont _ _ _ wit'
+          apply hcont _ _ _ wit' rfl
           refine {
             sitesLen := by simp [u', hinv.sitesLen]
-            curLo := Nat.le_trans hinv.curLo hcur_le
+            curLo := by dsimp only; exact Nat.le_trans hinv.curLo hcur_le
             localBound := by dsimp only [wit', u']; have := hinv.localBound; omega
             selfBound := hinv.selfBound
             copyBound := hinv.copyBound
             curHi := by dsimp only [wit']; have := hinv.curHi; omega
-            curStop := by omega
+            curStop := by dsimp only; omega
             memPres := hinv.memPres.trans_sub (PreservedOutside.refl m ast.cur cur')
               ⟨Nat.le_refl _, hcur_le, hinv.curLo, Nat.le_refl _⟩
             xsLen := hinv.xsLen
             xsBase := hinv.xsBase
             argsOk := fun r c hr =>
-              lift_cellMeaning hcur_le hsites_pre hlen_le hblk_pre ⟨[], by simp⟩
+              lift_cellMeaning hcur_le hsites_pre hlen_le hblk_pre ⟨[], (List.append_nil _).symm⟩
                 (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) (hinv.argsOk r c hr)
             sitesOk := ?_
             blocksDisj := ?_
             writesOk := fun ent hent =>
-              lift_writeHolds hcur_le hsites_pre hlen_le hblk_pre ⟨[], by simp⟩
+              lift_writeHolds hcur_le hsites_pre hlen_le hblk_pre ⟨[], (List.append_nil _).symm⟩
                 (fun h => ⟨h, rfl⟩) (fun _ _ _ _ _ => rfl) (hinv.writesOk ent hent)
             childArgs := hinv.childArgs
             childRes := ?_
@@ -5658,9 +5754,9 @@ theorem call_role_sound {capacity : Nat} {ctx : FrameCtx capacity}
               have hne : i ≠ site := by rw [← hinv.sitesLen]; omega
               have ⟨hm1, hm2⟩ := hinv.sitesOk i c hi
               simp only [HaleTrace.Output.stepEnv, hne, ite_false]
-              exact ⟨lift_cellMeaning hcur_le hsites_pre hlen_le hblk_pre ⟨[], by simp⟩
+              exact ⟨lift_cellMeaning hcur_le hsites_pre hlen_le hblk_pre ⟨[], (List.append_nil _).symm⟩
                   (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm1,
-                lift_cellMeaning hcur_le hsites_pre hlen_le hblk_pre ⟨[], by simp⟩
+                lift_cellMeaning hcur_le hsites_pre hlen_le hblk_pre ⟨[], (List.append_nil _).symm⟩
                   (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm2⟩
             · cases hd_sub : i - s.sites.length with
               | succ _ => rw [hd_sub] at hi; simp at hi
@@ -5726,11 +5822,12 @@ theorem call_role_sound {capacity : Nat} {ctx : FrameCtx capacity}
           · intro hch
             obtain ⟨hhas, hins, hst_img, hdisj⟩ := hinv.childRes hch
             refine ⟨hhas, ?_, hst_img, fun id sz hid => ?_⟩
-            · simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hins ⊢; omega
+            · dsimp only [wit']
+              simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hins ⊢; omega
             · change (s.sites ++ [some (.block s.sites.length n)])[id]? = _ at hid
               rw [List.getElem?_append] at hid
               split at hid
-              · rename_i hlt; rw [hblk_pre id hlt]; exact hdisj id sz hid
+              · rename_i hlt; rw [hblk_pre id hlt]; dsimp only [wit']; exact hdisj id sz hid
               · cases hd : id - s.sites.length with
                 | succ _ => rw [hd] at hid; simp at hid
                 | zero =>
@@ -5746,11 +5843,12 @@ theorem call_role_sound {capacity : Nat} {ctx : FrameCtx capacity}
           · intro res hres
             obtain ⟨hmw, hrem, hins, hst_img, hdisj⟩ := hinv.copiedRes res hres
             refine ⟨hmw, hrem, ?_, hst_img, fun id sz hid => ?_⟩
-            · simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hins ⊢; omega
+            · dsimp only [wit']
+              simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hins ⊢; omega
             · change (s.sites ++ [some (.block s.sites.length n)])[id]? = _ at hid
               rw [List.getElem?_append] at hid
               split at hid
-              · rename_i hlt; rw [hblk_pre id hlt]; exact hdisj id sz hid
+              · rename_i hlt; rw [hblk_pre id hlt]; dsimp only [wit']; exact hdisj id sz hid
               · cases hd : id - s.sites.length with
                 | succ _ => rw [hd] at hid; simp at hid
                 | zero =>
@@ -5770,21 +5868,18 @@ theorem call_role_sound {capacity : Nat} {ctx : FrameCtx capacity}
             exact ⟨by omega, by rw [hsites_pre sc.1 hlt_s, hsi],
               by simp [HaleTrace.Output.stepEnv, hne, hor]⟩
   | create =>
-    cases vs with | nil => cases hb1 | cons v0 tl0 =>
-    cases tl0 with | cons _ _ => cases hb1 | nil =>
-    have hlen1 : 1 ≤ all.length := by
-      have : (all.take 1).length = 1 := harg_len
-      rw [List.length_take] at this; omega
-    cases harg_rel with
-    | cons hm0 hrel1 =>
-      cases hrel1
-      rename_i t0
-      have ha0 : all[0]! = t0 := by
-        cases all with | nil => simp at hlen1 | cons x _ =>
-          have htk : [x] = [t0] := rfl
-          injection htk
-      cases v0 <;> try cases hb1
-      · -- `.arena`
+    dsimp only [HaleNative.Spine.Role.arity] at harg_len harg_rel hb1
+    cases vs with | nil => try dsimp only at hb1; cases hb1 | cons v0 tl0 =>
+    cases all with | nil => simp at harg_len | cons t0 restAll =>
+    dsimp only [List.take] at harg_rel hb1
+    have hlen1 : 1 ≤ (t0 :: restAll).length := by simp
+    have ha0 : (t0 :: restAll)[0]! = t0 := rfl
+    cases v0 <;> try dsimp only at hb1 <;> try (cases hb1; done)
+    · -- `.arena`
+      cases tl0 with | cons _ _ => try dsimp only at hb1; cases hb1 | nil =>
+      cases harg_rel with
+      | cons hm0 hrel1 =>
+        cases hrel1
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hb1)
         refine .onCreate hrole hlen1 (Or.inl (by rwa [ha0])) ?_
         intro subH
@@ -5795,7 +5890,7 @@ theorem call_role_sound {capacity : Nat} {ctx : FrameCtx capacity}
         have hsites_pre : ∀ i < s.sites.length, u'.sites[i]? = s.sites[i]? :=
           fun i hi => List.getElem?_append_left hi
         have hlen_le : s.sites.length ≤ u'.sites.length := by simp [u']
-        apply hcont _ _ _ wit'
+        apply hcont _ _ _ wit' rfl
         refine {
           sitesLen := by simp [u', hinv.sitesLen]
           curLo := hinv.curLo
@@ -5808,13 +5903,13 @@ theorem call_role_sound {capacity : Nat} {ctx : FrameCtx capacity}
           xsLen := hinv.xsLen
           xsBase := hinv.xsBase
           argsOk := fun r c hr =>
-            lift_cellMeaning (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-              ⟨[], by simp⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) (hinv.argsOk r c hr)
+            lift_cellMeaning (wit := wit) (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
+              ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) (hinv.argsOk r c hr)
           sitesOk := ?_
           blocksDisj := ?_
           writesOk := fun ent hent =>
-            lift_writeHolds (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-              ⟨[], by simp⟩ (fun h => ⟨h, rfl⟩) (fun _ _ _ _ _ => rfl) (hinv.writesOk ent hent)
+            lift_writeHolds (wit := wit) (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
+              ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩) (fun _ _ _ _ _ => rfl) (hinv.writesOk ent hent)
           childArgs := hinv.childArgs
           childRes := ?_
           copiedRes := ?_
@@ -5829,10 +5924,10 @@ theorem call_role_sound {capacity : Nat} {ctx : FrameCtx capacity}
             have hne : i ≠ site := by rw [← hinv.sitesLen]; omega
             have ⟨hm1, hm2⟩ := hinv.sitesOk i c hi
             simp only [HaleTrace.Output.stepEnv, hne, ite_false]
-            exact ⟨lift_cellMeaning (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-                ⟨[], by simp⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm1,
-              lift_cellMeaning (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-                ⟨[], by simp⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm2⟩
+            exact ⟨lift_cellMeaning (wit := wit) (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
+                ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm1,
+              lift_cellMeaning (wit := wit) (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
+                ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm2⟩
           · cases hd_sub : i - s.sites.length with
             | succ _ => rw [hd_sub] at hi; simp at hi
             | zero =>
@@ -5879,149 +5974,147 @@ theorem call_role_sound {capacity : Nat} {ctx : FrameCtx capacity}
             have hne : sc.1 ≠ site := by omega
             exact ⟨by omega, by rw [hsites_pre sc.1 hlt_s, hsi],
               by simp [HaleTrace.Output.stepEnv, hne, hor]⟩
-      · -- `.scratch`
-        dsimp only at hb1
-        cases t0 <;> try cases hb1
+    · -- `.scratch`
+      cases tl0 with | cons _ _ => try dsimp only at hb1; cases hb1 | nil =>
+      cases harg_rel with
+      | cons hm0 hrel1 =>
+        cases hrel1
+        cases t0 <;> try dsimp only at hb1 <;> try (cases hb1; done)
         rename_i j
         cases hsc : s.scopes with
-        | nil => rw [hsc] at hb1; cases hb1
+        | nil => try rw [hsc] at hb1; try dsimp only at hb1; cases hb1
         | cons topSc restSc =>
-          rw [hsc] at hb1
+          try rw [hsc] at hb1
           rcases topSc with ⟨k, act⟩
           cases act with
-          | false => cases hb1
+          | false => try dsimp only at hb1; cases hb1
           | true =>
-            dsimp only at hb1
+            try dsimp only at hb1
             obtain ⟨_, hgjk, hb2⟩ := bind_some_eq hb1
             have hjk : j = k := by simpa [beq_iff_eq] using guard_eq_some hgjk
             subst hjk
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hb2)
             have hrel_sc := hinv.scopesRel
             rw [hsc] at hrel_sc
-            cases hrel_sc with
-            | cons hhead htail =>
-              rename_i topRt restRt
-              rcases topRt with ⟨topId, topH⟩
-              refine .onCreate hrole hlen1 (Or.inr ⟨topId, topH, restRt ++ ctx.entryScopes,
-                by simpa using hinv.scopesEq, by rw [ha0]; exact hhead.2.2⟩) ?_
-              intro subH
-              let wit' : FrameWit :=
-                { wit with localScopes := (ast.nextId, subH) :: (topId, topH) :: restRt }
-              let u' : Frame :=
-                { s with scopes := (s.sites.length, true) :: (j, true) :: restSc,
-                         sites := s.sites ++ [some .scratch] }
-              have hsites_pre : ∀ i < s.sites.length, u'.sites[i]? = s.sites[i]? :=
-                fun i hi => List.getElem?_append_left hi
-              have hlen_le : s.sites.length ≤ u'.sites.length := by simp [u']
-              apply hcont _ _ _ wit'
-              refine {
-                sitesLen := by simp [u', hinv.sitesLen]
-                curLo := hinv.curLo
-                localBound := hinv.localBound
-                selfBound := hinv.selfBound
-                copyBound := hinv.copyBound
-                curHi := hinv.curHi
-                curStop := hinv.curStop
-                memPres := hinv.memPres
-                xsLen := hinv.xsLen
-                xsBase := hinv.xsBase
-                argsOk := fun r c hr =>
-                  lift_cellMeaning (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-                    ⟨[], by simp⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) (hinv.argsOk r c hr)
-                sitesOk := ?_
-                blocksDisj := ?_
-                writesOk := fun ent hent =>
-                  lift_writeHolds (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-                    ⟨[], by simp⟩ (fun h => ⟨h, rfl⟩) (fun _ _ _ _ _ => rfl)
-                    (hinv.writesOk ent hent)
-                childArgs := hinv.childArgs
-                childRes := ?_
-                copiedRes := ?_
-                scopesEq := by simp [wit', hinv.scopesEq]
-                scopesRel := ?_
-              }
-              · intro i c hi
-                change (s.sites ++ [some .scratch])[i]? = some (some c) at hi
-                rw [List.getElem?_append] at hi
-                split at hi
-                · rename_i hlt
-                  have hne : i ≠ site := by rw [← hinv.sitesLen]; omega
-                  have ⟨hm1, hm2⟩ := hinv.sitesOk i c hi
-                  simp only [HaleTrace.Output.stepEnv, hne, ite_false]
-                  exact ⟨lift_cellMeaning (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-                      ⟨[], by simp⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm1,
-                    lift_cellMeaning (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-                      ⟨[], by simp⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm2⟩
-                · cases hd_sub : i - s.sites.length with
-                  | succ _ => rw [hd_sub] at hi; simp at hi
-                  | zero =>
-                    rw [hd_sub] at hi
-                    simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
-                    subst hi
-                    exact ⟨trivial, trivial⟩
-              · intro id₁ sz₁ id₂ sz₂ h1 h2 hne
-                change (s.sites ++ [some .scratch])[id₁]? = _ at h1
-                change (s.sites ++ [some .scratch])[id₂]? = _ at h2
-                rw [List.getElem?_append] at h1 h2
-                have hlt1 : id₁ < s.sites.length := by
-                  split at h1
-                  · assumption
-                  · cases hd1 : id₁ - s.sites.length <;> rw [hd1] at h1 <;> simp at h1
-                have hlt2 : id₂ < s.sites.length := by
-                  split at h2
-                  · assumption
-                  · cases hd2 : id₂ - s.sites.length <;> rw [hd2] at h2 <;> simp at h2
-                simp only [hlt1, hlt2, ite_true] at h1 h2
-                exact hinv.blocksDisj id₁ sz₁ id₂ sz₂ h1 h2 hne
-              · intro hch
-                obtain ⟨hhas, hins, hst_img, hdisj⟩ := hinv.childRes hch
-                refine ⟨hhas, hins, hst_img, fun id sz hid => ?_⟩
-                change (s.sites ++ [some .scratch])[id]? = _ at hid
-                rw [List.getElem?_append] at hid
-                split at hid
-                · exact hdisj id sz hid
-                · cases hd : id - s.sites.length <;> rw [hd] at hid <;> simp at hid
-              · intro res hres
-                obtain ⟨hmw, hrem, hins, hst_img, hdisj⟩ := hinv.copiedRes res hres
-                refine ⟨hmw, hrem, hins, hst_img, fun id sz hid => ?_⟩
-                change (s.sites ++ [some .scratch])[id]? = _ at hid
-                rw [List.getElem?_append] at hid
-                split at hid
-                · exact hdisj id sz hid
-                · cases hd : id - s.sites.length <;> rw [hd] at hid <;> simp at hid
-              · refine .cons ⟨by rw [hinv.sitesLen]; omega, ?_, ?_⟩
-                  ((List.Forall₂.cons hhead htail).imp ?_)
-                · change (s.sites ++ [some .scratch])[s.sites.length]? = _
-                  rw [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]; rfl
-                · simp [HaleTrace.Output.stepEnv, hinv.sitesLen]
-                · intro sc rt ⟨hlt, hsi, hor⟩
-                  have hlt_s : sc.1 < s.sites.length := by rwa [hinv.sitesLen]
-                  have hne : sc.1 ≠ site := by omega
-                  exact ⟨by omega, by rw [hsites_pre sc.1 hlt_s, hsi],
-                    by simp [HaleTrace.Output.stepEnv, hne, hor]⟩
+            obtain ⟨⟨topId, topH⟩, restRt, hls_eq, hhead, htail⟩ := forall2_cons_inv hrel_sc
+            refine .onCreate hrole hlen1 (Or.inr ⟨topId, topH, restRt ++ ctx.entryScopes,
+              by simpa [hls_eq] using hinv.scopesEq, by rw [ha0]; exact hhead.2.2⟩) ?_
+            intro subH
+            let wit' : FrameWit :=
+              { wit with localScopes := (ast.nextId, subH) :: (topId, topH) :: restRt }
+            let u' : Frame :=
+              { s with scopes := (s.sites.length, true) :: (j, true) :: restSc,
+                       sites := s.sites ++ [some .scratch] }
+            have hsites_pre : ∀ i < s.sites.length, u'.sites[i]? = s.sites[i]? :=
+              fun i hi => List.getElem?_append_left hi
+            have hlen_le : s.sites.length ≤ u'.sites.length := by simp [u']
+            apply hcont _ _ _ wit' rfl
+            refine {
+              sitesLen := by simp [u', hinv.sitesLen]
+              curLo := hinv.curLo
+              localBound := hinv.localBound
+              selfBound := hinv.selfBound
+              copyBound := hinv.copyBound
+              curHi := hinv.curHi
+              curStop := hinv.curStop
+              memPres := hinv.memPres
+              xsLen := hinv.xsLen
+              xsBase := hinv.xsBase
+              argsOk := fun r c hr =>
+                lift_cellMeaning (wit := wit) (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
+                  ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) (hinv.argsOk r c hr)
+              sitesOk := ?_
+              blocksDisj := ?_
+              writesOk := fun ent hent =>
+                lift_writeHolds (wit := wit) (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
+                  ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩) (fun _ _ _ _ _ => rfl)
+                  (hinv.writesOk ent hent)
+              childArgs := hinv.childArgs
+              childRes := ?_
+              copiedRes := ?_
+              scopesEq := by simp [wit', hinv.scopesEq, hls_eq]
+              scopesRel := ?_
+            }
+            · intro i c hi
+              change (s.sites ++ [some .scratch])[i]? = some (some c) at hi
+              rw [List.getElem?_append] at hi
+              split at hi
+              · rename_i hlt
+                have hne : i ≠ site := by rw [← hinv.sitesLen]; omega
+                have ⟨hm1, hm2⟩ := hinv.sitesOk i c hi
+                simp only [HaleTrace.Output.stepEnv, hne, ite_false]
+                exact ⟨lift_cellMeaning (wit := wit) (Nat.le_refl _) hsites_pre hlen_le
+                    (fun _ _ => rfl) ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm1,
+                  lift_cellMeaning (wit := wit) (Nat.le_refl _) hsites_pre hlen_le
+                    (fun _ _ => rfl) ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm2⟩
+              · cases hd_sub : i - s.sites.length with
+                | succ _ => rw [hd_sub] at hi; simp at hi
+                | zero =>
+                  rw [hd_sub] at hi
+                  simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
+                  subst hi
+                  exact ⟨trivial, trivial⟩
+            · intro id₁ sz₁ id₂ sz₂ h1 h2 hne
+              change (s.sites ++ [some .scratch])[id₁]? = _ at h1
+              change (s.sites ++ [some .scratch])[id₂]? = _ at h2
+              rw [List.getElem?_append] at h1 h2
+              have hlt1 : id₁ < s.sites.length := by
+                split at h1
+                · assumption
+                · cases hd1 : id₁ - s.sites.length <;> rw [hd1] at h1 <;> simp at h1
+              have hlt2 : id₂ < s.sites.length := by
+                split at h2
+                · assumption
+                · cases hd2 : id₂ - s.sites.length <;> rw [hd2] at h2 <;> simp at h2
+              simp only [hlt1, hlt2, ite_true] at h1 h2
+              exact hinv.blocksDisj id₁ sz₁ id₂ sz₂ h1 h2 hne
+            · intro hch
+              obtain ⟨hhas, hins, hst_img, hdisj⟩ := hinv.childRes hch
+              refine ⟨hhas, hins, hst_img, fun id sz hid => ?_⟩
+              change (s.sites ++ [some .scratch])[id]? = _ at hid
+              rw [List.getElem?_append] at hid
+              split at hid
+              · exact hdisj id sz hid
+              · cases hd : id - s.sites.length <;> rw [hd] at hid <;> simp at hid
+            · intro res hres
+              obtain ⟨hmw, hrem, hins, hst_img, hdisj⟩ := hinv.copiedRes res hres
+              refine ⟨hmw, hrem, hins, hst_img, fun id sz hid => ?_⟩
+              change (s.sites ++ [some .scratch])[id]? = _ at hid
+              rw [List.getElem?_append] at hid
+              split at hid
+              · exact hdisj id sz hid
+              · cases hd : id - s.sites.length <;> rw [hd] at hid <;> simp at hid
+            · refine .cons ⟨by rw [hinv.sitesLen]; omega, ?_, ?_⟩
+                ((hls_eq ▸ hrel_sc).imp ?_)
+              · change (s.sites ++ [some .scratch])[s.sites.length]? = _
+                rw [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]; rfl
+              · simp [HaleTrace.Output.stepEnv, hinv.sitesLen]
+              · intro sc rt ⟨hlt, hsi, hor⟩
+                have hlt_s : sc.1 < s.sites.length := by rwa [hinv.sitesLen]
+                have hne : sc.1 ≠ site := by omega
+                exact ⟨by omega, by rw [hsites_pre sc.1 hlt_s, hsi],
+                  by simp [HaleTrace.Output.stepEnv, hne, hor]⟩
   | set =>
-    cases vs with | nil => cases hb1 | cons v0 tl0 =>
-    cases v0 <;> try cases hb1
-    cases tl0 with | cons _ _ => cases hb1 | nil =>
+    dsimp only [HaleNative.Spine.Role.arity] at harg_len harg_rel hb1
+    cases vs with | nil => try dsimp only at hb1; cases hb1 | cons v0 tl0 =>
+    cases v0 <;> try dsimp only at hb1 <;> try (cases hb1; done)
+    cases tl0 with | cons _ _ => try dsimp only at hb1; cases hb1 | nil =>
     cases hsc : s.scopes with
-    | nil => rw [hsc] at hb1; cases hb1
+    | nil => try rw [hsc] at hb1; try dsimp only at hb1; cases hb1
     | cons topSc restSc =>
-      rw [hsc] at hb1
+      try rw [hsc] at hb1
       rcases topSc with ⟨j, act⟩
       cases act with
-      | true => cases hb1
+      | true => try dsimp only at hb1; cases hb1
       | false =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hb1)
-        have hlen1 : 1 ≤ all.length := by
-          have : (all.take 1).length = 1 := harg_len
-          rw [List.length_take] at this; omega
+        cases all with | nil => simp at harg_len | cons t0 restAll =>
+        dsimp only [List.take] at harg_rel
+        have hlen1 : 1 ≤ (t0 :: restAll).length := by simp
+        have ha0 : (t0 :: restAll)[0]! = t0 := rfl
         cases harg_rel with
         | cons hm0 hrel1 =>
           cases hrel1
-          rename_i t0
-          have ha0 : all[0]! = t0 := by
-            cases all with | nil => simp at hlen1 | cons x _ =>
-              have htk : [x] = [t0] := rfl; injection htk
           refine .onSet hrole hlen1 (by rwa [ha0]) ?_
           intro retDummy
           let u' : Frame :=
@@ -6029,7 +6122,7 @@ theorem call_role_sound {capacity : Nat} {ctx : FrameCtx capacity}
           have hsites_pre : ∀ i < s.sites.length, u'.sites[i]? = s.sites[i]? :=
             fun i hi => List.getElem?_append_left hi
           have hlen_le : s.sites.length ≤ u'.sites.length := by simp [u']
-          apply hcont _ _ _ wit
+          apply hcont _ _ _ wit rfl
           refine {
             sitesLen := by simp [u', hinv.sitesLen]
             curLo := hinv.curLo
@@ -6043,12 +6136,12 @@ theorem call_role_sound {capacity : Nat} {ctx : FrameCtx capacity}
             xsBase := hinv.xsBase
             argsOk := fun r c hr =>
               lift_cellMeaning (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-                ⟨[], by simp⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) (hinv.argsOk r c hr)
+                ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) (hinv.argsOk r c hr)
             sitesOk := ?_
             blocksDisj := ?_
             writesOk := fun ent hent =>
               lift_writeHolds (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-                ⟨[], by simp⟩ (fun h => ⟨h, rfl⟩) (fun _ _ _ _ _ => rfl) (hinv.writesOk ent hent)
+                ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩) (fun _ _ _ _ _ => rfl) (hinv.writesOk ent hent)
             childArgs := hinv.childArgs
             childRes := ?_
             copiedRes := ?_
@@ -6064,9 +6157,9 @@ theorem call_role_sound {capacity : Nat} {ctx : FrameCtx capacity}
               have ⟨hm1, hm2⟩ := hinv.sitesOk i c hi
               simp only [HaleTrace.Output.stepEnv, hne, ite_false]
               exact ⟨lift_cellMeaning (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-                  ⟨[], by simp⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm1,
+                  ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm1,
                 lift_cellMeaning (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-                  ⟨[], by simp⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm2⟩
+                  ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm2⟩
             · cases hd : i - s.sites.length <;> rw [hd] at hi <;> simp at hi
           · intro id₁ sz₁ id₂ sz₂ h1 h2 hne
             change (s.sites ++ [none])[id₁]? = _ at h1
@@ -6100,37 +6193,37 @@ theorem call_role_sound {capacity : Nat} {ctx : FrameCtx capacity}
             · cases hd : id - s.sites.length <;> rw [hd] at hid <;> simp at hid
           · have hrel_sc := hinv.scopesRel
             rw [hsc] at hrel_sc
-            cases hrel_sc with
-            | cons hhead htail =>
-              refine (.cons (a := (j, true)) hhead htail).imp ?_
-              intro sc rt ⟨hlt, hsi, hor⟩
-              have hlt_s : sc.1 < s.sites.length := by rwa [hinv.sitesLen]
-              have hne : sc.1 ≠ site := by omega
-              exact ⟨by omega, by rw [hsites_pre sc.1 hlt_s, hsi],
-                by simp [HaleTrace.Output.stepEnv, hne, hor]⟩
+            obtain ⟨bRt, restRt, hls_eq, hhead, htail⟩ := forall2_cons_inv hrel_sc
+            rw [hls_eq]
+            refine (Forall2.cons
+              (R := fun (sc : Nat × Bool) (rt : Nat × W) =>
+                sc.1 < site ∧ s.sites[sc.1]? = some (some .scratch) ∧ env.oracle sc.1 = rt.2)
+              (a := (j, true)) hhead htail).imp ?_
+            intro sc rt ⟨hlt, hsi, hor⟩
+            have hlt_s : sc.1 < s.sites.length := by rwa [hinv.sitesLen]
+            have hne : sc.1 ≠ site := by omega
+            exact ⟨by omega, by rw [hsites_pre sc.1 hlt_s, hsi],
+              by simp [HaleTrace.Output.stepEnv, hne, hor]⟩
   | release =>
-    cases vs with | nil => cases hb1 | cons v0 tl0 =>
-    cases v0 <;> try cases hb1
-    cases tl0 with | cons _ _ => cases hb1 | nil =>
-    have hlen1 : 1 ≤ all.length := by
-      have : (all.take 1).length = 1 := harg_len
-      rw [List.length_take] at this; omega
+    dsimp only [HaleNative.Spine.Role.arity] at harg_len harg_rel hb1
+    cases vs with | nil => try dsimp only at hb1; cases hb1 | cons v0 tl0 =>
+    cases v0 <;> try dsimp only at hb1 <;> try (cases hb1; done)
+    cases tl0 with | cons _ _ => try dsimp only at hb1; cases hb1 | nil =>
+    cases all with | nil => simp at harg_len | cons t0 restAll =>
+    dsimp only [List.take] at harg_rel hb1
+    have hlen1 : 1 ≤ (t0 :: restAll).length := by simp
+    have ha0 : (t0 :: restAll)[0]! = t0 := rfl
     cases harg_rel with
     | cons hm0 hrel1 =>
       cases hrel1
-      rename_i t0
-      have ha0 : all[0]! = t0 := by
-        cases all with | nil => simp at hlen1 | cons x _ =>
-          have htk : [x] = [t0] := rfl; injection htk
-      dsimp only at hb1
-      cases t0 <;> try cases hb1
+      cases t0 <;> try dsimp only at hb1 <;> try (cases hb1; done)
       rename_i j
       cases hsc : s.scopes with
-      | nil => rw [hsc] at hb1; cases hb1
+      | nil => try rw [hsc] at hb1; try dsimp only at hb1; cases hb1
       | cons topSc restSc =>
-        rw [hsc] at hb1
+        try rw [hsc] at hb1
         rcases topSc with ⟨k, active⟩
-        dsimp only at hb1
+        try dsimp only at hb1
         obtain ⟨_, hgjk, hb2⟩ := bind_some_eq hb1
         have hjk : j = k := by simpa [beq_iff_eq] using guard_eq_some hgjk
         subst hjk
@@ -6138,118 +6231,119 @@ theorem call_role_sound {capacity : Nat} {ctx : FrameCtx capacity}
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hb3)
         have hrel_sc := hinv.scopesRel
         rw [hsc] at hrel_sc
-        cases hrel_sc with
-        | cons hhead htail =>
-          rename_i topRt restRt
-          rcases topRt with ⟨subId, subH⟩
-          refine .onRelease hrole hlen1 (by simpa using hinv.scopesEq)
-            (by rw [ha0]; exact hhead.2.2) ?_
-          intro retDummy m' hsame_scr
-          let wit' : FrameWit := { wit with localScopes := restRt }
-          let u' : Frame := { s with scopes := restSc, sites := s.sites ++ [none] }
-          have hsites_pre : ∀ i < s.sites.length, u'.sites[i]? = s.sites[i]? :=
-            fun i hi => List.getElem?_append_left hi
-          have hlen_le : s.sites.length ≤ u'.sites.length := by simp [u']
-          have hcal_same : ∀ q, ctx.L.callerSpan.contains q → m' q = m q := by
-            intro q hq
-            have hd := hctx.layoutValid.scratchDisjCaller subId
-            have hnot : ¬ (ctx.L.scratchSpan subId).contains q := by
-              simp only [HaleMemory.Span.disjoint, HaleMemory.Span.contains,
-                HaleMemory.Span.stop] at hd hq ⊢
-              omega
-            exact hsame_scr q hnot
-          have hcStart := hctx.curStart
-          have hcStop := hinv.curStop
-          apply hcont _ _ _ wit'
-          refine {
-            sitesLen := by simp [u', hinv.sitesLen]
-            curLo := hinv.curLo
-            localBound := hinv.localBound
-            selfBound := hinv.selfBound
-            copyBound := hinv.copyBound
-            curHi := hinv.curHi
-            curStop := hinv.curStop
-            memPres := hinv.memPres.release hsame_scr
-            xsLen := hinv.xsLen
-            xsBase := hinv.xsBase
-            argsOk := fun r c hr =>
-              lift_cellMeaning (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-                ⟨[], by simp⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) (hinv.argsOk r c hr)
-            sitesOk := ?_
-            blocksDisj := ?_
-            writesOk := fun ent hent =>
-              lift_writeHolds (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-                ⟨[], by simp⟩ (fun h => ⟨h, rfl⟩)
-                (fun id sz hvb q hq => by
-                  have hins := hvb.2.2.2.2
-                  apply hcal_same
-                  simp only [HaleMemory.Span.inside, HaleMemory.Span.contains,
-                    HaleMemory.Span.stop] at hins hq ⊢
-                  omega)
-                (hinv.writesOk ent hent)
-            childArgs := hinv.childArgs
-            childRes := ?_
-            copiedRes := ?_
-            scopesEq := rfl
-            scopesRel := ?_
-          }
-          · intro i c hi
-            change (s.sites ++ [none])[i]? = some (some c) at hi
-            rw [List.getElem?_append] at hi
-            split at hi
-            · rename_i hlt
-              have hne : i ≠ site := by rw [← hinv.sitesLen]; omega
-              have ⟨hm1, hm2⟩ := hinv.sitesOk i c hi
-              simp only [HaleTrace.Output.stepEnv, hne, ite_false]
-              exact ⟨lift_cellMeaning (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-                  ⟨[], by simp⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm1,
-                lift_cellMeaning (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
-                  ⟨[], by simp⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm2⟩
-            · cases hd : i - s.sites.length <;> rw [hd] at hi <;> simp at hi
-          · intro id₁ sz₁ id₂ sz₂ h1 h2 hne
-            change (s.sites ++ [none])[id₁]? = _ at h1
-            change (s.sites ++ [none])[id₂]? = _ at h2
-            rw [List.getElem?_append] at h1 h2
-            have hlt1 : id₁ < s.sites.length := by
-              split at h1
-              · assumption
-              · cases hd1 : id₁ - s.sites.length <;> rw [hd1] at h1 <;> simp at h1
-            have hlt2 : id₂ < s.sites.length := by
-              split at h2
-              · assumption
-              · cases hd2 : id₂ - s.sites.length <;> rw [hd2] at h2 <;> simp at h2
-            simp only [hlt1, hlt2, ite_true] at h1 h2
-            exact hinv.blocksDisj id₁ sz₁ id₂ sz₂ h1 h2 hne
-          · intro hch
-            obtain ⟨hhas, hins, hst_img, hdisj⟩ := hinv.childRes hch
-            refine ⟨hhas, hins, hst_img.congr (fun q hq => (hcal_same q (by
-              simp only [HaleMemory.Span.inside, HaleMemory.Span.contains,
-                HaleMemory.Span.stop] at hins hq ⊢; omega)).symm), fun id sz hid => ?_⟩
-            change (s.sites ++ [none])[id]? = _ at hid
-            rw [List.getElem?_append] at hid
-            split at hid
-            · exact hdisj id sz hid
-            · cases hd : id - s.sites.length <;> rw [hd] at hid <;> simp at hid
-          · intro res hres
-            obtain ⟨hmw, hrem, hins, hst_img, hdisj⟩ := hinv.copiedRes res hres
-            refine ⟨hmw, hrem, hins, hst_img.congr (fun q hq => (hcal_same q (by
-              simp only [HaleMemory.Span.inside, HaleMemory.Span.contains,
-                HaleMemory.Span.stop] at hins hq ⊢; omega)).symm), fun id sz hid => ?_⟩
-            change (s.sites ++ [none])[id]? = _ at hid
-            rw [List.getElem?_append] at hid
-            split at hid
-            · exact hdisj id sz hid
-            · cases hd : id - s.sites.length <;> rw [hd] at hid <;> simp at hid
-          · refine htail.imp ?_
-            intro sc rt ⟨hlt, hsi, hor⟩
-            have hlt_s : sc.1 < s.sites.length := by rwa [hinv.sitesLen]
-            have hne : sc.1 ≠ site := by omega
-            exact ⟨by omega, by rw [hsites_pre sc.1 hlt_s, hsi],
-              by simp [HaleTrace.Output.stepEnv, hne, hor]⟩
+        obtain ⟨⟨subId, subH⟩, restRt, hls_eq, hhead, htail⟩ := forall2_cons_inv hrel_sc
+        refine .onRelease hrole hlen1 (by simpa [hls_eq] using hinv.scopesEq)
+          (by rw [ha0]; exact hhead.2.2) ?_
+        intro retDummy m' hsame_scr
+        let wit' : FrameWit := { wit with localScopes := restRt }
+        let u' : Frame := { s with scopes := restSc, sites := s.sites ++ [none] }
+        have hsites_pre : ∀ i < s.sites.length, u'.sites[i]? = s.sites[i]? :=
+          fun i hi => List.getElem?_append_left hi
+        have hlen_le : s.sites.length ≤ u'.sites.length := by simp [u']
+        have hcal_same : ∀ q, ctx.L.callerSpan.contains q → m' q = m q := by
+          intro q hq
+          have hd := hctx.layoutValid.scratchDisjCaller subId
+          have hnot : ¬ (ctx.L.scratchSpan subId).contains q := by
+            simp only [HaleMemory.Span.disjoint, HaleMemory.Span.contains,
+              HaleMemory.Span.stop] at hd hq ⊢
+            omega
+          exact hsame_scr q hnot
+        have hcurLo := hinv.curLo
+        have hcStart := hctx.curStart
+        have hcStop := hinv.curStop
+        apply hcont _ _ _ wit' rfl
+        refine {
+          sitesLen := by simp [u', hinv.sitesLen]
+          curLo := hinv.curLo
+          localBound := hinv.localBound
+          selfBound := hinv.selfBound
+          copyBound := hinv.copyBound
+          curHi := hinv.curHi
+          curStop := hinv.curStop
+          memPres := hinv.memPres.release hsame_scr
+          xsLen := hinv.xsLen
+          xsBase := hinv.xsBase
+          argsOk := fun r c hr =>
+            lift_cellMeaning (wit := wit) (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
+              ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) (hinv.argsOk r c hr)
+          sitesOk := ?_
+          blocksDisj := ?_
+          writesOk := fun ent hent =>
+            lift_writeHolds (wit := wit) (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
+              ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩)
+              (fun id sz hvb q hq => by
+                have hins := hvb.2.2.2.2
+                apply hcal_same
+                simp only [HaleMemory.Span.inside, HaleMemory.Span.contains,
+                  HaleMemory.Span.stop] at hins hq hcStart hcStop ⊢
+                omega)
+              (hinv.writesOk ent hent)
+          childArgs := hinv.childArgs
+          childRes := ?_
+          copiedRes := ?_
+          scopesEq := rfl
+          scopesRel := ?_
+        }
+        · intro i c hi
+          change (s.sites ++ [none])[i]? = some (some c) at hi
+          rw [List.getElem?_append] at hi
+          split at hi
+          · rename_i hlt
+            have hne : i ≠ site := by rw [← hinv.sitesLen]; omega
+            have ⟨hm1, hm2⟩ := hinv.sitesOk i c hi
+            simp only [HaleTrace.Output.stepEnv, hne, ite_false]
+            exact ⟨lift_cellMeaning (wit := wit) (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
+                ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm1,
+              lift_cellMeaning (wit := wit) (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
+                ⟨[], (List.append_nil _).symm⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm2⟩
+          · cases hd : i - s.sites.length <;> rw [hd] at hi <;> simp at hi
+        · intro id₁ sz₁ id₂ sz₂ h1 h2 hne
+          change (s.sites ++ [none])[id₁]? = _ at h1
+          change (s.sites ++ [none])[id₂]? = _ at h2
+          rw [List.getElem?_append] at h1 h2
+          have hlt1 : id₁ < s.sites.length := by
+            split at h1
+            · assumption
+            · cases hd1 : id₁ - s.sites.length <;> rw [hd1] at h1 <;> simp at h1
+          have hlt2 : id₂ < s.sites.length := by
+            split at h2
+            · assumption
+            · cases hd2 : id₂ - s.sites.length <;> rw [hd2] at h2 <;> simp at h2
+          simp only [hlt1, hlt2, ite_true] at h1 h2
+          exact hinv.blocksDisj id₁ sz₁ id₂ sz₂ h1 h2 hne
+        · intro hch
+          obtain ⟨hhas, hins, hst_img, hdisj⟩ := hinv.childRes hch
+          refine ⟨hhas, hins, hst_img.congr (fun q hq => (hcal_same q (by
+            dsimp only [wit'] at hq
+            simp only [HaleMemory.Span.inside, HaleMemory.Span.contains,
+              HaleMemory.Span.stop] at hins hq hcStart hcStop ⊢; omega)).symm), fun id sz hid => ?_⟩
+          change (s.sites ++ [none])[id]? = _ at hid
+          rw [List.getElem?_append] at hid
+          split at hid
+          · exact hdisj id sz hid
+          · cases hd : id - s.sites.length <;> rw [hd] at hid <;> simp at hid
+        · intro res hres
+          obtain ⟨hmw, hrem, hins, hst_img, hdisj⟩ := hinv.copiedRes res hres
+          refine ⟨hmw, hrem, hins, hst_img.congr (fun q hq => (hcal_same q (by
+            dsimp only [wit'] at hq
+            simp only [HaleMemory.Span.inside, HaleMemory.Span.contains,
+              HaleMemory.Span.stop] at hins hq hcStart hcStop ⊢; omega)).symm), fun id sz hid => ?_⟩
+          change (s.sites ++ [none])[id]? = _ at hid
+          rw [List.getElem?_append] at hid
+          split at hid
+          · exact hdisj id sz hid
+          · cases hd : id - s.sites.length <;> rw [hd] at hid <;> simp at hid
+        · refine htail.imp ?_
+          intro sc rt ⟨hlt, hsi, hor⟩
+          have hlt_s : sc.1 < s.sites.length := by rwa [hinv.sitesLen]
+          have hne : sc.1 ≠ site := by omega
+          exact ⟨by omega, by rw [hsites_pre sc.1 hlt_s, hsi],
+            by simp [HaleTrace.Output.stepEnv, hne, hor]⟩
 
 private theorem preserved_before_cur {capacity : Nat} {L : ProducerLayout capacity}
     (hL : L.Valid) {m mMid : HaleMemory.Bytes} {cur₀ cur curMid : Nat}
-    (hcStart : L.callerSpan.start ≤ cur₀) (hcStop : curMid ≤ L.callerSpan.stop)
+    (hcStart : L.callerSpan.start ≤ cur₀) (hcurLo : cur₀ ≤ cur)
+    (hcurMid : cur ≤ curMid) (hcStop : curMid ≤ L.callerSpan.stop)
     (hpres : PreservedOutside L m mMid cur curMid)
     {span : HaleMemory.Span} (hins : span.inside ⟨cur₀, cur - cur₀⟩) :
     ∀ q, span.contains q → mMid q = m q := by
@@ -6260,7 +6354,7 @@ private theorem preserved_before_cur {capacity : Nat} {L : ProducerLayout capaci
   · intro d
     have hd := (hL.scratchDisjCaller d).symm
     simp only [HaleMemory.Span.disjoint, HaleMemory.Span.inside, HaleMemory.Span.stop]
-      at hd hins ⊢
+      at hd hins hcStart hcStop ⊢
     omega
 
 theorem call_self_sound {capacity : Nat} {ctx : FrameCtx capacity}
@@ -6287,6 +6381,7 @@ theorem call_self_sound {capacity : Nat} {ctx : FrameCtx capacity}
       (∀ res, u.result = some res → ∃ em, res = .resume u.arguments em) →
       planNoStop kPlan = true ∧ planResumeArgsEq u.arguments kPlan = true)
     (hcont : ∀ env' ast' m' wit',
+      wit'.xs = wit.xs →
       FrameInv ctx { u with sites := u.sites ++ [optC] } wit' env' (site + 1)
         (fun j => if j = site then 8 else w j) ast' m' →
       ExecProg ctx.L ctx.e ctx.entryScopes nextCtrl env' (site + 1)
@@ -6297,12 +6392,12 @@ theorem call_self_sound {capacity : Nat} {ctx : FrameCtx capacity}
   rcases hself with ⟨⟨hfn_eq, hch_f⟩, hres_n⟩
   simp only [Option.bind_eq_bind, Option.pure_def] at hbranch
   cases htk : all.take s.args.length with
-  | nil => rw [htk] at hbranch; cases hbranch
+  | nil => try rw [htk] at hbranch; cases hbranch
   | cons a tl1 =>
     cases tl1 with
-    | nil => rw [htk] at hbranch; cases hbranch
+    | nil => try rw [htk] at hbranch; cases hbranch
     | cons x rest =>
-      rw [htk] at hbranch
+      try rw [htk] at hbranch
       dsimp only at hbranch
       have hsub_zero : wit.subSelfUsed = 0 ∧ wit.subCopyUsed = 0 := by
         have h1 := hinv.selfBound; rw [hch_f] at h1
@@ -6314,19 +6409,19 @@ theorem call_self_sound {capacity : Nat} {ctx : FrameCtx capacity}
           simp [FrameCtx.code, hmode]
         have hfn_cp : fn = (ctx.e.copier : Int) := by rw [hfn_eq, hcode_eq]
         subst hfn_cp
-        rw [hcode_eq] at hbranch
+        try rw [hcode_eq] at hbranch
         dsimp only at hbranch
         cases hgx : s.get x with
-        | none => rw [hgx] at hbranch; cases hbranch
+        | none => try rw [hgx] at hbranch; dsimp only at hbranch; cases hbranch
         | some cx =>
-          rw [hgx] at hbranch
-          cases cx <;> try cases hbranch
+          try rw [hgx] at hbranch
+          cases cx <;> dsimp only at hbranch <;> try (cases hbranch; done)
           cases hga : s.get a with
-          | none => rw [hga] at hbranch; cases hbranch
+          | none => try rw [hga] at hbranch; dsimp only at hbranch; cases hbranch
           | some ca =>
-            rw [hga] at hbranch
-            cases ca <;> try cases hbranch
-            dsimp only [Option.isSome, Bool.false_eq_true, ite_false] at hbranch
+            try rw [hga] at hbranch
+            cases ca <;> dsimp only at hbranch <;> try (cases hbranch; done)
+            simp only [Option.isSome, Bool.false_eq_true, ite_false] at hbranch
             obtain ⟨_, hg_emp, hb1⟩ := bind_some_eq hbranch
             have hrest_nil : rest = [] := by
               simpa [List.isEmpty_iff] using guard_eq_some hg_emp
@@ -6374,8 +6469,9 @@ theorem call_self_sound {capacity : Nat} {ctx : FrameCtx capacity}
             have hcurMid_stop : astMid.cur ≤ ctx.L.callerSpan.stop := by omega
             have hsame_pre := fun {sp : HaleMemory.Span}
                 (hsp : sp.inside ⟨ctx.cur₀, ast.cur - ctx.cur₀⟩) =>
-              preserved_before_cur hctx.layoutValid hctx.curStart hcurMid_stop hpres_mid hsp
-            apply hcont _ _ _ wit'
+              preserved_before_cur hctx.layoutValid hctx.curStart hinv.curLo hcur_le hcurMid_stop
+                hpres_mid hsp
+            apply hcont _ _ _ wit' rfl
             refine {
               sitesLen := by simp [u', hinv.sitesLen]
               curLo := Nat.le_trans hinv.curLo hcur_le
@@ -6389,20 +6485,24 @@ theorem call_self_sound {capacity : Nat} {ctx : FrameCtx capacity}
               xsLen := fun hmw => by rw [hmode] at hmw; cases hmw
               xsBase := hinv.xsBase
               argsOk := fun r c hr =>
-                lift_cellMeaning hcur_le hsites_pre hlen_le (fun _ _ => rfl) ⟨[], by simp⟩
+                lift_cellMeaning (wit := wit) hcur_le hsites_pre hlen_le (fun _ _ => rfl)
+                  ⟨[], (List.append_nil _).symm⟩
                   (fun h => by rw [hch_f] at h; cases h)
                   (fun h => by rw [hres_n] at h; cases h)
                   (hinv.argsOk r c hr)
               sitesOk := ?_
               blocksDisj := ?_
               writesOk := fun ent hent =>
-                lift_writeHolds hcur_le hsites_pre hlen_le (fun _ _ => rfl) ⟨[], by simp⟩
+                lift_writeHolds (wit := wit) hcur_le hsites_pre hlen_le (fun _ _ => rfl)
+                  ⟨[], (List.append_nil _).symm⟩
                   (fun h => by rw [hch_f] at h; cases h)
                   (fun id sz hvb q hq => hsame_pre hvb.2.2.2.2 q hq)
                   (hinv.writesOk ent hent)
-              childArgs := ⟨fun h => by simp [u'] at h,
-                fun hmw => by rw [hmode] at hmw; cases hmw,
-                fun _ => rfl⟩
+              childArgs := by
+                refine ⟨fun _ => rfl, ?_, fun _ => rfl⟩
+                intro hmw _
+                rw [hmode] at hmw
+                cases hmw
               childRes := ?_
               copiedRes := fun res hr => by change s.result = some res at hr; rw [hres_n] at hr; cases hr
               scopesEq := hsc_mid.trans hinv.scopesEq
@@ -6416,10 +6516,12 @@ theorem call_self_sound {capacity : Nat} {ctx : FrameCtx capacity}
                 have hne : i ≠ site := by rw [← hinv.sitesLen]; omega
                 have ⟨hm1, hm2⟩ := hinv.sitesOk i c hi
                 simp only [HaleTrace.Output.stepEnv, hne, ite_false]
-                exact ⟨lift_cellMeaning hcur_le hsites_pre hlen_le (fun _ _ => rfl) ⟨[], by simp⟩
+                exact ⟨lift_cellMeaning (wit := wit) hcur_le hsites_pre hlen_le (fun _ _ => rfl)
+                    ⟨[], (List.append_nil _).symm⟩
                     (fun h => by rw [hch_f] at h; cases h)
                     (fun h => by rw [hres_n] at h; cases h) hm1,
-                  lift_cellMeaning hcur_le hsites_pre hlen_le (fun _ _ => rfl) ⟨[], by simp⟩
+                  lift_cellMeaning (wit := wit) hcur_le hsites_pre hlen_le (fun _ _ => rfl)
+                    ⟨[], (List.append_nil _).symm⟩
                     (fun h => by rw [hch_f] at h; cases h)
                     (fun h => by rw [hres_n] at h; cases h) hm2⟩
               · cases hd : i - s.sites.length with
@@ -6448,9 +6550,9 @@ theorem call_self_sound {capacity : Nat} {ctx : FrameCtx capacity}
               simp only [hlt1, hlt2, ite_true] at h1 h2
               exact hinv.blocksDisj id₁ sz₁ id₂ sz₂ h1 h2 hne
             · intro _
+              have hlo := hinv.curLo
               refine ⟨hhas_none, ?_, hst_mid, fun id sz hid => ?_⟩
               · dsimp only [wit']
-                have := hinv.curLo
                 simp only [HaleMemory.Span.inside, HaleMemory.Span.stop]; omega
               · change (s.sites ++ [some .result])[id]? = _ at hid
                 rw [List.getElem?_append] at hid
@@ -6474,19 +6576,19 @@ theorem call_self_sound {capacity : Nat} {ctx : FrameCtx capacity}
           simp [FrameCtx.code, hmode]
         have hfn_wk : fn = (ctx.e.worker : Int) := by rw [hfn_eq, hcode_eq]
         subst hfn_wk
-        rw [hcode_eq] at hbranch
+        try rw [hcode_eq] at hbranch
         dsimp only at hbranch
         cases hga : s.get a with
-        | none => rw [hga] at hbranch; cases hbranch
+        | none => try rw [hga] at hbranch; dsimp only at hbranch; cases hbranch
         | some ca =>
-          rw [hga] at hbranch
-          cases ca <;> try cases hbranch
+          try rw [hga] at hbranch
+          cases ca <;> dsimp only at hbranch <;> try (cases hbranch; done)
           cases hgx : s.get x with
-          | none => rw [hgx] at hbranch; cases hbranch
+          | none => try rw [hgx] at hbranch; dsimp only at hbranch; cases hbranch
           | some cx =>
-            rw [hgx] at hbranch
-            cases cx <;> try cases hbranch
-            dsimp only [Option.isSome, ite_true] at hbranch
+            try rw [hgx] at hbranch
+            cases cx <;> dsimp only at hbranch <;> try (cases hbranch; done)
+            simp only [Option.isSome, ite_true] at hbranch
             obtain ⟨_, hg_ne, hb1⟩ := bind_some_eq hbranch
             obtain ⟨argTerms, hsc_rest, hb2⟩ := bind_some_eq hb1
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hb2)
@@ -6516,7 +6618,7 @@ theorem call_self_sound {capacity : Nat} {ctx : FrameCtx capacity}
               obtain ⟨hhas_none, hx_ev⟩ := get_sound hinv hgx
               have hlen_call1 : 2 ≤ 2 + more.length := by omega
               have htk_len : (all.take s.args.length).length = 2 + more.length := by
-                rw [htk]; simp [hmore_len]
+                rw [htk]; simp [hmore_len]; omega
               have hlen_call2 : 2 + more.length ≤ all.length := by
                 have := List.length_take (l := all) (i := s.args.length)
                 omega
@@ -6559,8 +6661,9 @@ theorem call_self_sound {capacity : Nat} {ctx : FrameCtx capacity}
               have hcurMid_stop : astMid.cur ≤ ctx.L.callerSpan.stop := by omega
               have hsame_pre := fun {sp : HaleMemory.Span}
                   (hsp : sp.inside ⟨ctx.cur₀, ast.cur - ctx.cur₀⟩) =>
-                preserved_before_cur hctx.layoutValid hctx.curStart hcurMid_stop hpres_mid hsp
-              apply hcont _ _ _ wit'
+                preserved_before_cur hctx.layoutValid hctx.curStart hinv.curLo hcur_le hcurMid_stop
+                  hpres_mid hsp
+              apply hcont _ _ _ wit' rfl
               refine {
                 sitesLen := by simp [u', hinv.sitesLen]
                 curLo := Nat.le_trans hinv.curLo hcur_le
@@ -6574,20 +6677,23 @@ theorem call_self_sound {capacity : Nat} {ctx : FrameCtx capacity}
                 xsLen := hinv.xsLen
                 xsBase := hinv.xsBase
                 argsOk := fun r c hr =>
-                  lift_cellMeaning hcur_le hsites_pre hlen_le (fun _ _ => rfl) ⟨[], by simp⟩
+                  lift_cellMeaning (wit := wit) hcur_le hsites_pre hlen_le (fun _ _ => rfl)
+                    ⟨[], (List.append_nil _).symm⟩
                     (fun h => by rw [hch_f] at h; cases h)
                     (fun h => by rw [hres_n] at h; cases h)
                     (hinv.argsOk r c hr)
                 sitesOk := ?_
                 blocksDisj := ?_
                 writesOk := fun ent hent =>
-                  lift_writeHolds hcur_le hsites_pre hlen_le (fun _ _ => rfl) ⟨[], by simp⟩
+                  lift_writeHolds (wit := wit) hcur_le hsites_pre hlen_le (fun _ _ => rfl)
+                    ⟨[], (List.append_nil _).symm⟩
                     (fun h => by rw [hch_f] at h; cases h)
                     (fun id sz hvb q hq => hsame_pre hvb.2.2.2.2 q hq)
                     (hinv.writesOk ent hent)
-                childArgs := ⟨fun h => by simp [u'] at h,
-                  fun _ _ => ⟨hargTerms_ne, hbel_args⟩,
-                  fun hmc => by rw [hmode] at hmc; cases hmc⟩
+                childArgs := by
+                  refine ⟨?_, fun _ _ => ⟨hargTerms_ne, hbel_args⟩, ?_⟩
+                  · intro h; dsimp only [u'] at h; cases h
+                  · intro hmc; rw [hmode] at hmc; cases hmc
                 childRes := ?_
                 copiedRes := fun res hr => by
                   change s.result = some res at hr; rw [hres_n] at hr; cases hr
@@ -6602,10 +6708,12 @@ theorem call_self_sound {capacity : Nat} {ctx : FrameCtx capacity}
                   have hne : i ≠ site := by rw [← hinv.sitesLen]; omega
                   have ⟨hm1, hm2⟩ := hinv.sitesOk i c hi
                   simp only [HaleTrace.Output.stepEnv, hne, ite_false]
-                  exact ⟨lift_cellMeaning hcur_le hsites_pre hlen_le (fun _ _ => rfl) ⟨[], by simp⟩
+                  exact ⟨lift_cellMeaning (wit := wit) hcur_le hsites_pre hlen_le (fun _ _ => rfl)
+                      ⟨[], (List.append_nil _).symm⟩
                       (fun h => by rw [hch_f] at h; cases h)
                       (fun h => by rw [hres_n] at h; cases h) hm1,
-                    lift_cellMeaning hcur_le hsites_pre hlen_le (fun _ _ => rfl) ⟨[], by simp⟩
+                    lift_cellMeaning (wit := wit) hcur_le hsites_pre hlen_le (fun _ _ => rfl)
+                      ⟨[], (List.append_nil _).symm⟩
                       (fun h => by rw [hch_f] at h; cases h)
                       (fun h => by rw [hres_n] at h; cases h) hm2⟩
                 · cases hd : i - s.sites.length with
@@ -6634,9 +6742,9 @@ theorem call_self_sound {capacity : Nat} {ctx : FrameCtx capacity}
                 simp only [hlt1, hlt2, ite_true] at h1 h2
                 exact hinv.blocksDisj id₁ sz₁ id₂ sz₂ h1 h2 hne
               · intro _
+                have hlo := hinv.curLo
                 refine ⟨hhas_none, ?_, hst_mid, fun id sz hid => ?_⟩
                 · dsimp only [wit']
-                  have := hinv.curLo
                   simp only [HaleMemory.Span.inside, HaleMemory.Span.stop]; omega
                 · change (s.sites ++ [some .result])[id]? = _ at hid
                   rw [List.getElem?_append] at hid
@@ -6677,6 +6785,7 @@ theorem call_copier_sound {capacity : Nat} {ctx : FrameCtx capacity}
     (hk_res : ∀ res, u.result = some res → isLeafPlan res = true → ctx.code.copy.isSome = true →
       planIsResult res kPlan = true)
     (hcont : ∀ env' ast' m' wit',
+      wit'.xs = wit.xs →
       FrameInv ctx { u with sites := u.sites ++ [optC] } wit' env' (site + 1)
         (fun j => if j = site then 8 else w j) ast' m' →
       ExecProg ctx.L ctx.e ctx.entryScopes nextCtrl env' (site + 1)
@@ -6698,20 +6807,21 @@ theorem call_copier_sound {capacity : Nat} {ctx : FrameCtx capacity}
     subst hfn_eq
     obtain ⟨cvs, hcvs, hb2⟩ := bind_some_eq hb1
     obtain ⟨hlen_c, hrel_c⟩ := mapM_get_sound hinv hcvs
-    cases cvs with | nil => cases hb2 | cons v tl1 =>
-    cases tl1 with | nil => cases hb2 | cons ar tl2 =>
-    cases ar <;> try cases hb2
-    cases tl2 with | cons _ _ => cases hb2 | nil =>
+    clear hcvs
+    cases cvs with | nil => try dsimp only at hb2; cases hb2 | cons v tl1 =>
+    cases tl1 with | nil => try dsimp only at hb2; cases hb2 | cons ar tl2 =>
+    cases ar <;> try dsimp only at hb2 <;> try (cases hb2; done)
+    cases tl2 with | cons _ _ => try dsimp only at hb2; cases hb2 | nil =>
+    cases all with | nil => simp at hlen_c | cons t0 all1 =>
+    cases all1 with | nil => simp at hlen_c | cons t1 restAll =>
+    dsimp only [List.take] at hrel_c
     cases hrel_c with
     | cons hmv hrel1 =>
       cases hrel1 with
       | cons hmar hrel2 =>
         cases hrel2
-        rename_i t0 t1
-        have hlen2 : 2 ≤ all.length := by
-          have : (all.take 2).length = 2 := hlen_c
-          rw [List.length_take] at this; omega
-        have htake2 : all.take 2 = [t0, t1] := rfl
+        have hlen2 : 2 ≤ (t0 :: t1 :: restAll).length := by simp
+        have htake2 : (t0 :: t1 :: restAll).take 2 = [t0, t1] := rfl
         have ht1_ev : t1.eval (entrySp ctx.e) w env = ctx.L.callerHandle := hmar
         have hcopy_zero : wit.subCopyUsed = 0 := by
           have h2 := hinv.copyBound; rw [hres_n] at h2; simpa using h2
@@ -6744,7 +6854,7 @@ theorem call_copier_sound {capacity : Nat} {ctx : FrameCtx capacity}
             have hbel_args : s.arguments.all (termBelowArg wit.xs.length) = true :=
               List.all_eq_true.mpr (hinv.childArgs.2.1 hmode hch_t).2
             have his_res := hk_res (.resume s.arguments none) rfl rfl (by simp [hcode_eq])
-            have hact_res := act_of_planIsResult (res := .resume s.arguments none) rfl
+            have hact_res := act_of_planIsResult (xs := wit.xs) (res := .resume s.arguments none) rfl
               (by simp [planBelowArg, hbel_args]) [] his_res (by simpa using hact)
             simp only [HaleNative.Spine.act] at hact_res
             have hca_eq : ctx.currentAction =
@@ -6752,80 +6862,83 @@ theorem call_copier_sound {capacity : Nat} {ctx : FrameCtx capacity}
                   (HaleNative.Spine.environment wit.xs))) none :=
               (Option.some.inj hact_res).symm
             obtain ⟨_, hres_ins, hres_st, _⟩ := hinv.childRes hch_t
+            have hcurLo := hinv.curLo
             have hcStart := hctx.curStart
             have hcStop := hinv.curStop
             refine ⟨.resume s.arguments none, ctx.childOut, wit.resSpan, wit.resPtr,
               rfl, rfl, fun _ => ⟨none, rfl⟩, hmv.2, ?_, ?_, hres_st,
               Or.inr (Or.inl ⟨_, hca_eq, rfl⟩)⟩
+            · simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hres_ins hcStop ⊢; omega
             · simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hres_ins ⊢; omega
-            · simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hres_ins; omega
-          · have hnot : (match v with | .result => true | _ => false) = false := by
-              cases v <;> simp_all
-            cases v <;> try (exfalso; exact hvr rfl)
-            all_goals
-              dsimp only at hb2
-              obtain ⟨rowPlan, hfin, hb3⟩ := bind_some_eq hb2
-              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hb3)
-              obtain ⟨hleaf_rp, hbel_rp⟩ := finish_belowArg hinv hfin
-              have his_res := hk_res rowPlan rfl hleaf_rp (by simp [hcode_eq])
-              have hact_rp := act_of_planIsResult hleaf_rp hbel_rp [] his_res
-                (by simpa using hact)
-              unfold finish at hfin
-              simp only [Option.bind_eq_bind, Option.pure_def] at hfin
-              obtain ⟨rBuilt, hinsp, hf1⟩ := bind_some_eq hfin
-              obtain ⟨p, hv_blk, hvbp, _, _, _, _, hpack_none, hpack_res⟩ :=
-                inspect_pack_sound hinv hinsp
-              cases hv_blk
-              have ht0_ev : t0.eval (entrySp ctx.e) w env = BitVec.ofNat 64 (wit.blkAddr p) :=
-                hmv.2
-              have hcStart := hctx.curStart
-              have hcStop := hinv.curStop
-              have hcurSpan_ins : (HaleMemory.Span.mk ctx.cur₀ (ast.cur - ctx.cur₀)).inside
-                  ctx.L.callerSpan := by
-                have := hinv.curLo
-                simp only [HaleMemory.Span.inside, HaleMemory.Span.stop]; omega
-              have hcurSpan_stop :
-                  (HaleMemory.Span.mk ctx.cur₀ (ast.cur - ctx.cur₀)).stop ≤ ast.cur := by
-                have := hinv.curLo
-                simp only [HaleMemory.Span.stop]; omega
-              cases hlk : rBuilt.link with
-              | none =>
-                rw [hlk] at hf1
-                obtain ⟨_, hgn_ch, hf2⟩ := bind_some_eq hf1
-                have hch_false : s.child = false := by
-                  simpa [Bool.not_eq_true'] using guard_eq_some hgn_ch
-                obtain ⟨_, _, hf3⟩ := bind_some_eq hf2
-                rw [hinv.childArgs.1 hch_false] at hf3
-                simp only [List.isEmpty_nil, ite_true, Option.some.injEq] at hf3
-                subst hf3
-                obtain ⟨hall_s, hst_leaf⟩ := hpack_none hlk
-                simp only [HaleNative.Spine.act, HaleNative.Spine.Plan.eval,
-                  Option.map_some, Option.some.injEq] at hact_rp
-                exact ⟨.done rBuilt.tag rBuilt.fields, _, ⟨ctx.cur₀, ast.cur - ctx.cur₀⟩,
-                  wit.blkAddr p, rfl, rfl,
-                  fun hct => by rw [hch_false] at hct; cases hct,
-                  ht0_ev, hcurSpan_ins, hcurSpan_stop, hst_leaf,
-                  Or.inl ⟨_, hact_rp.symm, hall_s, rfl⟩⟩
-              | some lk =>
-                rw [hlk] at hf1
-                cases lk <;> try cases hf1
-                obtain ⟨_, hg_ch, hf2⟩ := bind_some_eq hf1
-                have hch_true : s.child = true := guard_eq_some hg_ch
-                obtain ⟨_, _, hf3⟩ := bind_some_eq hf2
-                have hne_args : s.arguments.isEmpty = false := by
-                  cases ha_eq : s.arguments with
-                  | nil => exact absurd ha_eq (hinv.childArgs.2.1 hmode hch_true).1
-                  | cons _ _ => rfl
-                rw [hne_args] at hf3
-                simp only [Bool.false_eq_true, ite_false, Option.some.injEq] at hf3
-                subst hf3
-                obtain ⟨_, hhas_s, hst_emit⟩ := hpack_res hlk
-                simp only [HaleNative.Spine.act, Option.map_some, Option.some.injEq] at hact_rp
-                exact ⟨.resume s.arguments (some (rBuilt.tag, rBuilt.fields)), _,
-                  ⟨ctx.cur₀, ast.cur - ctx.cur₀⟩, wit.blkAddr p, rfl, rfl,
-                  fun _ => ⟨some (rBuilt.tag, rBuilt.fields), rfl⟩,
-                  ht0_ev, hcurSpan_ins, hcurSpan_stop, hst_emit,
-                  Or.inr (Or.inr ⟨_, _, hact_rp.symm, hhas_s, rfl⟩)⟩
+          · have hb2_fin :
+                ((finish ctx.e.output s v).bind fun row =>
+                  some (some Cell.copied, { s with result := some row })) =
+                some (optC, u) := by
+              cases v <;> (try exact absurd rfl hvr) <;> simpa using hb2
+            obtain ⟨rowPlan, hfin, hb3⟩ := bind_some_eq hb2_fin
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hb3)
+            obtain ⟨hleaf_rp, hbel_rp⟩ := finish_belowArg hinv hfin
+            have his_res := hk_res rowPlan rfl hleaf_rp (by simp [hcode_eq])
+            have hact_rp := act_of_planIsResult (xs := wit.xs) hleaf_rp hbel_rp [] his_res
+              (by simpa using hact)
+            unfold finish at hfin
+            simp only [Option.bind_eq_bind, Option.pure_def] at hfin
+            obtain ⟨rBuilt, hinsp, hf1⟩ := bind_some_eq hfin
+            obtain ⟨p, hv_blk, hvbp, _, _, _, _, hpack_none, hpack_res⟩ :=
+              inspect_pack_sound hinv hinsp
+            subst hv_blk
+            have ht0_ev : t0.eval (entrySp ctx.e) w env = BitVec.ofNat 64 (wit.blkAddr p) :=
+              hmv.2
+            have hcStart := hctx.curStart
+            have hcStop := hinv.curStop
+            have hcurSpan_ins : (HaleMemory.Span.mk ctx.cur₀ (ast.cur - ctx.cur₀)).inside
+                ctx.L.callerSpan := by
+              have := hinv.curLo
+              simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hcStop ⊢; omega
+            have hcurSpan_stop :
+                (HaleMemory.Span.mk ctx.cur₀ (ast.cur - ctx.cur₀)).stop ≤ ast.cur := by
+              have := hinv.curLo
+              simp only [HaleMemory.Span.stop]; omega
+            cases hlk : rBuilt.link with
+            | none =>
+              rw [hlk] at hf1
+              obtain ⟨_, hgn_ch, hf2⟩ := bind_some_eq hf1
+              have hch_false : s.child = false := by
+                simpa [Bool.not_eq_true'] using guard_eq_some hgn_ch
+              obtain ⟨_, _, hf3⟩ := bind_some_eq hf2
+              rw [hinv.childArgs.1 hch_false] at hf3
+              simp only [List.isEmpty_nil, ite_true, Option.some.injEq] at hf3
+              subst hf3
+              obtain ⟨hall_s, hst_leaf⟩ := hpack_none hlk
+              simp only [HaleNative.Spine.act, HaleNative.Spine.Plan.eval,
+                Option.map_some, Option.some.injEq] at hact_rp
+              refine ⟨.done rBuilt.tag rBuilt.fields, _, ⟨ctx.cur₀, ast.cur - ctx.cur₀⟩,
+                wit.blkAddr p, rfl, rfl, ?_,
+                ht0_ev, hcurSpan_ins, hcurSpan_stop, hst_leaf,
+                Or.inl ⟨_, hact_rp.symm, hall_s, rfl⟩⟩
+              intro hct
+              rw [hch_false] at hct
+              cases hct
+            | some lk =>
+              try rw [hlk] at hf1
+              cases lk <;> try dsimp only at hf1 <;> try (cases hf1; done)
+              obtain ⟨_, hg_ch, hf2⟩ := bind_some_eq hf1
+              have hch_true : s.child = true := guard_eq_some hg_ch
+              obtain ⟨_, _, hf3⟩ := bind_some_eq hf2
+              have hne_args : s.arguments.isEmpty = false := by
+                cases ha_eq : s.arguments with
+                | nil => exact absurd ha_eq (hinv.childArgs.2.1 hmode hch_true).1
+                | cons _ _ => rfl
+              rw [hne_args] at hf3
+              simp only [Bool.false_eq_true, ite_false, Option.some.injEq] at hf3
+              subst hf3
+              obtain ⟨_, hhas_s, hst_emit⟩ := hpack_res hlk
+              simp only [HaleNative.Spine.act, Option.map_some, Option.some.injEq] at hact_rp
+              exact ⟨.resume s.arguments (some (rBuilt.tag, rBuilt.fields)), _,
+                ⟨ctx.cur₀, ast.cur - ctx.cur₀⟩, wit.blkAddr p, rfl, rfl,
+                fun _ => ⟨some (rBuilt.tag, rBuilt.fields), rfl⟩,
+                ht0_ev, hcurSpan_ins, hcurSpan_stop, hst_emit,
+                Or.inr (Or.inr ⟨_, _, hact_rp.symm, hhas_s, rfl⟩)⟩
         obtain ⟨rowPlan, rawImg, rawSpan, rawPtr, rfl, rfl, hrem_rp, ht0_ev,
           hraw_ins, hraw_stop, hraw_st, hcases⟩ := hcopy_spec
         have hu_al : s.allocated ≤ ctx.allocBound := Nat.le_trans hk_alloc hk_bound
@@ -6861,8 +6974,9 @@ theorem call_copier_sound {capacity : Nat} {ctx : FrameCtx capacity}
         have hcurMid_stop : astMid.cur ≤ ctx.L.callerSpan.stop := by omega
         have hsame_pre := fun {sp : HaleMemory.Span}
             (hsp : sp.inside ⟨ctx.cur₀, ast.cur - ctx.cur₀⟩) =>
-          preserved_before_cur hctx.layoutValid hctx.curStart hcurMid_stop hpres_mid hsp
-        apply hcont _ _ _ wit'
+          preserved_before_cur hctx.layoutValid hctx.curStart hinv.curLo hcur_le hcurMid_stop
+            hpres_mid hsp
+        apply hcont _ _ _ wit' rfl
         refine {
           sitesLen := by simp [u', hinv.sitesLen]
           curLo := Nat.le_trans hinv.curLo hcur_le
@@ -6876,14 +6990,16 @@ theorem call_copier_sound {capacity : Nat} {ctx : FrameCtx capacity}
           xsLen := hinv.xsLen
           xsBase := hinv.xsBase
           argsOk := fun r c hr =>
-            lift_cellMeaning hcur_le hsites_pre hlen_le (fun _ _ => rfl) ⟨[], by simp⟩
+            lift_cellMeaning (wit := wit) hcur_le hsites_pre hlen_le (fun _ _ => rfl)
+              ⟨[], (List.append_nil _).symm⟩
               (fun h => ⟨h, rfl⟩)
               (fun h => by rw [hres_n] at h; cases h)
               (hinv.argsOk r c hr)
           sitesOk := ?_
           blocksDisj := ?_
           writesOk := fun ent hent =>
-            lift_writeHolds hcur_le hsites_pre hlen_le (fun _ _ => rfl) ⟨[], by simp⟩
+            lift_writeHolds (wit := wit) hcur_le hsites_pre hlen_le (fun _ _ => rfl)
+              ⟨[], (List.append_nil _).symm⟩
               (fun h => ⟨h, rfl⟩)
               (fun id sz hvb q hq => hsame_pre hvb.2.2.2.2 q hq)
               (hinv.writesOk ent hent)
@@ -6901,9 +7017,11 @@ theorem call_copier_sound {capacity : Nat} {ctx : FrameCtx capacity}
             have hne : i ≠ site := by rw [← hinv.sitesLen]; omega
             have ⟨hm1, hm2⟩ := hinv.sitesOk i c hi
             simp only [HaleTrace.Output.stepEnv, hne, ite_false]
-            exact ⟨lift_cellMeaning hcur_le hsites_pre hlen_le (fun _ _ => rfl) ⟨[], by simp⟩
+            exact ⟨lift_cellMeaning (wit := wit) hcur_le hsites_pre hlen_le (fun _ _ => rfl)
+                ⟨[], (List.append_nil _).symm⟩
                 (fun h => ⟨h, rfl⟩) (fun h => by rw [hres_n] at h; cases h) hm1,
-              lift_cellMeaning hcur_le hsites_pre hlen_le (fun _ _ => rfl) ⟨[], by simp⟩
+              lift_cellMeaning (wit := wit) hcur_le hsites_pre hlen_le (fun _ _ => rfl)
+                ⟨[], (List.append_nil _).symm⟩
                 (fun h => ⟨h, rfl⟩) (fun h => by rw [hres_n] at h; cases h) hm2⟩
           · cases hd : i - s.sites.length with
             | succ _ => rw [hd] at hi; simp at hi
@@ -6932,19 +7050,21 @@ theorem call_copier_sound {capacity : Nat} {ctx : FrameCtx capacity}
           exact hinv.blocksDisj id₁ sz₁ id₂ sz₂ h1 h2 hne
         · intro hch
           obtain ⟨hhas, hins, hst_img, hdisj⟩ := hinv.childRes hch
+          have hlo := hinv.curLo
           refine ⟨hhas, ?_, hst_img.congr (fun q hq => (hsame_pre hins q hq).symm),
             fun id sz hid => ?_⟩
-          · simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hins ⊢; omega
+          · dsimp only [wit']
+            simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hins ⊢; omega
           · change (s.sites ++ [some .copied])[id]? = _ at hid
             rw [List.getElem?_append] at hid
             split at hid
-            · exact hdisj id sz hid
+            · dsimp only [wit']; exact hdisj id sz hid
             · cases hd : id - s.sites.length <;> rw [hd] at hid <;> simp at hid
         · intro res hres
           obtain rfl := Option.some.inj hres
+          have hlo := hinv.curLo
           refine ⟨hmode, hrem_rp, ?_, hst_mid, fun id sz hid => ?_⟩
           · dsimp only [wit']
-            have := hinv.curLo
             simp only [HaleMemory.Span.inside, HaleMemory.Span.stop]; omega
           · change (s.sites ++ [some .copied])[id]? = _ at hid
             rw [List.getElem?_append] at hid
@@ -7009,6 +7129,7 @@ theorem onEvent_sound {capacity : Nat} {ctx : FrameCtx capacity}
     | some pair =>
       rw [hst] at hnorej hnomulh hbound hact
       rcases pair with ⟨optC, u⟩
+      try dsimp only at hnorej hnomulh hbound hact
       have hu_args : ({ u with sites := u.sites ++ [optC] } : Frame).args = s.args := by
         cases ev with
         | load a kl =>
@@ -7029,50 +7150,53 @@ theorem onEvent_sound {capacity : Nat} {ctx : FrameCtx capacity}
           unfold call at hst
           cases hself_b : (fn == ctx.code.self && !s.child && s.result.isNone) with
           | true =>
-            rw [hself_b, ite_true] at hst
-            simp only [Option.bind_eq_bind, Option.pure_def] at hst
+            simp only [hself_b, ite_true, Option.bind_eq_bind, Option.pure_def] at hst
             cases htk : all.take s.args.length with
-            | nil => rw [htk] at hst; cases hst
+            | nil => try rw [htk] at hst; try dsimp only at hst; cases hst
             | cons a tl1 =>
               cases tl1 with
-              | nil => rw [htk] at hst; cases hst
+              | nil => try rw [htk] at hst; try dsimp only at hst; cases hst
               | cons x rest =>
-                rw [htk] at hst
-                dsimp only at hst
+                try rw [htk] at hst
+                try dsimp only at hst
                 cases h1 : s.get (match ctx.code.copy with | some _ => a | none => x) with
-                | none => rw [h1] at hst; cases hst
+                | none => try rw [h1] at hst; try dsimp only at hst; cases hst
                 | some ca =>
-                  rw [h1] at hst
-                  cases ca <;> try cases hst
+                  try rw [h1] at hst
+                  cases ca <;> try dsimp only at hst <;> try (cases hst; done)
                   cases h2 : s.get (match ctx.code.copy with | some _ => x | none => a) with
-                  | none => rw [h2] at hst; cases hst
+                  | none => try rw [h2] at hst; try dsimp only at hst; cases hst
                   | some cx =>
-                    rw [h2] at hst
-                    cases cx <;> try cases hst
-                    dsimp only at hst
+                    try rw [h2] at hst
+                    cases cx <;> try dsimp only at hst <;> try (cases hst; done)
+                    try dsimp only at hst
                     obtain ⟨_, _, hs1⟩ := bind_some_eq hst
                     obtain ⟨_, _, hs2⟩ := bind_some_eq hs1
                     obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hs2); rfl
           | false =>
-            rw [hself_b, Bool.false_eq_true, ite_false] at hst
+            simp only [hself_b, Bool.false_eq_true, ite_false] at hst
             cases hr_lk : ctx.code.roles.lookup fn with
             | some role =>
-              rw [hr_lk] at hst
+              try rw [hr_lk] at hst
               exact (role_call_props hst).1
             | none =>
-              rw [hr_lk] at hst
-              dsimp only [Option.bind_eq_bind, Option.pure_def] at hst
-              obtain ⟨_, _, hc1⟩ := bind_some_eq hst
-              obtain ⟨_, _, hc2⟩ := bind_some_eq hc1
-              obtain ⟨cvs, _, hc3⟩ := bind_some_eq hc2
-              cases cvs with | nil => cases hc3 | cons v tl1 =>
-              cases tl1 with | nil => cases hc3 | cons ar tl2 =>
-              cases tl2 with | cons _ _ => cases hc3 | nil =>
-              cases ar <;> try cases hc3
-              cases v <;> (
-                dsimp only at hc3
-                obtain ⟨_, _, hc4⟩ := bind_some_eq hc3
-                obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hc4); rfl)
+              try rw [hr_lk] at hst
+              cases hcp_b : ctx.code.copy with
+              | none => try rw [hcp_b] at hst; try dsimp only at hst; cases hst
+              | some copier =>
+                try rw [hcp_b] at hst
+                dsimp only [Option.bind_eq_bind, Option.pure_def] at hst
+                obtain ⟨_, _, hc2⟩ := bind_some_eq hst
+                obtain ⟨cvs, hcvs, hc3⟩ := bind_some_eq hc2
+                clear hcvs
+                cases cvs with | nil => try dsimp only at hc3; cases hc3 | cons v tl1 =>
+                cases tl1 with | nil => try dsimp only at hc3; cases hc3 | cons ar tl2 =>
+                cases ar <;> try dsimp only at hc3 <;> try (cases hc3; done)
+                cases tl2 with | cons _ _ => try dsimp only at hc3; cases hc3 | nil =>
+                cases v <;> (
+                  try dsimp only at hc3
+                  obtain ⟨_, _, hc4⟩ := bind_some_eq hc3
+                  obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hc4); rfl)
       cases ev with
       | load a kl =>
         obtain ⟨hkl, hcov, hinv'⟩ := step_load_sound hctx hinv hst
@@ -7092,30 +7216,33 @@ theorem onEvent_sound {capacity : Nat} {ctx : FrameCtx capacity}
             hk_alloc { u with sites := u.sites ++ [optC] } hnorej
           cases hself : (fn == ctx.code.self && !s.child && s.result.isNone) with
           | true =>
-            rw [hself, ite_true] at hst
+            simp only [hself, ite_true] at hst
             exact call_self_sound hctx hinv hs_args_len hself hst hact hu_alloc hbound
               (fun hc1 hc2 hc3 hc4 =>
                 hk_child { u with sites := u.sites ++ [optC] } hc1 hc2 hc3 hc4)
-              (fun env' ast' m' wit' hinv' =>
-                hk_exec _ wit' env' _ ast' m' hu_args hinv' hnorej hnomulh hbound hact)
+              (fun env' ast' m' wit' hwit_xs hinv' =>
+                hk_exec _ wit' env' _ ast' m' hu_args hinv' hnorej hnomulh hbound
+                  (hwit_xs.symm ▸ hact))
           | false =>
-            rw [hself, Bool.false_eq_true, ite_false] at hst
+            simp only [hself, Bool.false_eq_true, ite_false] at hst
             have hroles_eq : ctx.code.roles = ctx.e.roles := by
-              cases ctx.mode <;> rfl
+              unfold FrameCtx.code; cases ctx.mode <;> rfl
             rw [hroles_eq] at hst
             cases hrole : ctx.e.roles.lookup fn with
             | some role =>
-              rw [hrole] at hst
+              try rw [hrole] at hst
               exact call_role_sound hctx hinv hrole hst (Nat.le_trans hu_alloc hbound)
-                (fun env' ast' m' wit' hinv' =>
-                  hk_exec _ wit' env' _ ast' m' hu_args hinv' hnorej hnomulh hbound hact)
+                (fun env' ast' m' wit' hwit_xs hinv' =>
+                  hk_exec _ wit' env' _ ast' m' hu_args hinv' hnorej hnomulh hbound
+                    (hwit_xs.symm ▸ hact))
             | none =>
-              rw [hrole] at hst
+              try rw [hrole] at hst
               exact call_copier_sound hctx hinv hst hact hu_alloc hbound
                 (fun res hr hleaf hc =>
                   hk_res { u with sites := u.sites ++ [optC] } res hr hleaf hc)
-                (fun env' ast' m' wit' hinv' =>
-                  hk_exec _ wit' env' _ ast' m' hu_args hinv' hnorej hnomulh hbound hact)
+                (fun env' ast' m' wit' hwit_xs hinv' =>
+                  hk_exec _ wit' env' _ ast' m' hu_args hinv' hnorej hnomulh hbound
+                    (hwit_xs.symm ▸ hact))
   cases ev with
   | load a kl => exact step_case (.load a kl) rfl rfl
   | store a ks v => exact step_case (.store a ks v) rfl rfl
@@ -7142,23 +7269,33 @@ theorem onEvent_sound {capacity : Nat} {ctx : FrameCtx capacity}
               cases hmode : ctx.mode with
               | copy =>
                 have hnm := hnomulh hmode
-                cases scalar s a <;> cases scalar s b
-                all_goals simp [noMulh, planNoReject] at hnm hnorej
+                cases ha_c : scalar s a with
+                | none => try rw [ha_c] at hnorej; simp [planNoReject] at hnorej
+                | some _ =>
+                  cases hb_c : scalar s b with
+                  | none =>
+                    try rw [ha_c] at hnorej; try rw [hb_c] at hnorej
+                    simp [planNoReject] at hnorej
+                  | some _ =>
+                    try rw [ha_c] at hnm; try rw [hb_c] at hnm
+                    simp [noMulh] at hnm
               | worker =>
                 cases ha_sc : scalar s a with
-                | none => rw [ha_sc] at hnorej; simp [planNoReject] at hnorej
+                | none => try rw [ha_sc] at hnorej; simp [planNoReject] at hnorej
                 | some x =>
                   cases hb_sc : scalar s b with
-                  | none => rw [ha_sc, hb_sc] at hnorej; simp [planNoReject] at hnorej
+                  | none => try rw [ha_sc] at hnorej; try rw [hb_sc] at hnorej; simp [planNoReject] at hnorej
                   | some y =>
-                    rw [ha_sc, hb_sc] at hnorej hbound hact
-                    dsimp only at hnorej hbound hact
+                    try rw [ha_sc] at hnorej; try rw [ha_sc] at hbound; try rw [ha_sc] at hact
+                    try rw [hb_sc] at hnorej; try rw [hb_sc] at hbound; try rw [hb_sc] at hact
+                    try dsimp only at hnorej hbound hact
                     obtain ⟨hbx, hex⟩ := scalar_sound hinv ha_sc
                     obtain ⟨hby, hey⟩ := scalar_sound hinv hb_sc
-                    set i := wordCount s + 1 + s.temporaries
-                    have hxs_i : wit.xs.length = i := hinv.xsLen hmode
+                    let i := wordCount s + 1 + s.temporaries
+                    have hxs_i : wit.xs.length = wordCount s + 1 + s.temporaries := hinv.xsLen hmode
                     simp only [HaleNative.Spine.act, hxs_i, ite_true, ← hex, ← hey] at hact
-                    set prodVal := HaleNative.Arith.smulh
+                    change wit.xs.length = i at hxs_i
+                    let prodVal := HaleNative.Arith.smulh
                       (a.eval (entrySp ctx.e) w env) (b.eval (entrySp ctx.e) w env)
                     let wit' : FrameWit := { wit with xs := wit.xs ++ [prodVal] }
                     let u : Frame :=
@@ -7171,7 +7308,7 @@ theorem onEvent_sound {capacity : Nat} {ctx : FrameCtx capacity}
                     refine hk_exec u wit'
                       (HaleTrace.Output.stepEnv env site prodVal)
                       (fun j => if j = site then 8 else w j) ast m rfl ?_
-                      hnorej (fun hmc => by rw [hmode] at hmc; cases hmc) hbound hact
+                      hnorej (fun hmc => nomatch hmode.symm.trans hmc) hbound hact
                     refine {
                       sitesLen := by simp [u, hinv.sitesLen]
                       curLo := hinv.curLo
@@ -7181,25 +7318,29 @@ theorem onEvent_sound {capacity : Nat} {ctx : FrameCtx capacity}
                       curHi := hinv.curHi
                       curStop := hinv.curStop
                       memPres := hinv.memPres
-                      xsLen := fun _ => by simp [wit', u, hxs_i]; omega
+                      xsLen := fun _ => by
+                        have hw_eq : wordCount u = wordCount s := wordCount_eq_of_args_eq rfl
+                        simp [wit', u, hw_eq, hxs_i, i]
+                        omega
                       xsBase := fun j hj => by
-                        have hj_lt : j < wit.xs.length := by
-                          by_contra hge
-                          have hb := hinv.xsBase j hj
-                          rw [List.getElem?_eq_none (by omega)] at hb
-                          have : ctx.baseXs[j]?.isSome := List.getElem?_isSome.mpr hj
-                          rw [← hb] at this; simp at this
+                        have hj_lt : j < wit.xs.length :=
+                          Nat.lt_of_not_le fun hge => by
+                            have hb := hinv.xsBase j hj
+                            rw [List.getElem?_eq_none hge, List.getElem?_eq_getElem hj] at hb
+                            cases hb
                         dsimp only [wit']
                         rw [List.getElem?_append_left hj_lt]
                         exact hinv.xsBase j hj
                       argsOk := fun r c hr =>
-                        lift_cellMeaning (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
+                        lift_cellMeaning (wit := wit) (Nat.le_refl _) hsites_pre hlen_le
+                          (fun _ _ => rfl)
                           ⟨[prodVal], rfl⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩)
                           (hinv.argsOk r c hr)
                       sitesOk := ?_
                       blocksDisj := ?_
                       writesOk := fun ent hent =>
-                        lift_writeHolds (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
+                        lift_writeHolds (wit := wit) (Nat.le_refl _) hsites_pre hlen_le
+                          (fun _ _ => rfl)
                           ⟨[prodVal], rfl⟩ (fun h => ⟨h, rfl⟩) (fun _ _ _ _ _ => rfl)
                           (hinv.writesOk ent hent)
                       childArgs := ⟨hinv.childArgs.1,
@@ -7222,9 +7363,11 @@ theorem onEvent_sound {capacity : Nat} {ctx : FrameCtx capacity}
                         have hne : idx ≠ site := by rw [← hinv.sitesLen]; omega
                         have ⟨hm1, hm2⟩ := hinv.sitesOk idx c hidx
                         simp only [HaleTrace.Output.stepEnv, hne, ite_false]
-                        exact ⟨lift_cellMeaning (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
+                        exact ⟨lift_cellMeaning (wit := wit) (Nat.le_refl _) hsites_pre hlen_le
+                            (fun _ _ => rfl)
                             ⟨[prodVal], rfl⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm1,
-                          lift_cellMeaning (Nat.le_refl _) hsites_pre hlen_le (fun _ _ => rfl)
+                          lift_cellMeaning (wit := wit) (Nat.le_refl _) hsites_pre hlen_le
+                            (fun _ _ => rfl)
                             ⟨[prodVal], rfl⟩ (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm2⟩
                       · cases hd : idx - s.sites.length with
                         | succ _ => rw [hd] at hidx; simp at hidx
@@ -7335,7 +7478,7 @@ theorem onEvents_sound {capacity : Nat} {ctx : FrameCtx capacity}
           hk_alloc hk_child hk_res
           (fun u2 wit2 env2 w2 ast2 m2 hu2 hinv2 hnr2 hnm2 hb2 ha2 => by
             have hadd : site + 1 + es.length = site + (ev :: es).length := by simp; omega
-            rw [hadd] at hinv2
+            rw [hadd] at hinv2 ⊢
             exact hk_exec u2 wit2 env2 w2 ast2 m2 (hu2.trans hu_args) hinv2 hnr2 hnm2 hb2 ha2))
 
 theorem followTree_sound {capacity : Nat} {ctx : FrameCtx capacity}
@@ -7357,16 +7500,16 @@ theorem followTree_sound {capacity : Nat} {ctx : FrameCtx capacity}
   | .ret v, s, wit, env, site, w, ast, m, hinv, _, hnr, _, hbound, hact => by
     dsimp only [followTree] at hnr hbound hact
     cases hlive : s.live with
-    | true => rw [hlive, ite_true] at hnr; simp [planNoReject] at hnr
+    | true => simp [hlive, planNoReject] at hnr
     | false =>
-      rw [hlive, Bool.false_eq_true, ite_false] at hnr hbound hact
+      simp only [hlive, Bool.false_eq_true, ite_false] at hnr hbound hact
       have hsc_nil : s.scopes = [] := by
         unfold Frame.live at hlive
         simpa [Bool.not_eq_false', List.isEmpty_iff] using hlive
       have hloc_nil : wit.localScopes = [] := by
         have hrel := hinv.scopesRel
         rw [hsc_nil] at hrel
-        cases hrel; rfl
+        exact forall2_nil_inv hrel
       have hast_scopes : ast.scopes = ctx.entryScopes := by
         rw [hinv.scopesEq, hloc_nil, List.nil_append]
       have hself_le : wit.subSelfUsed ≤ ctx.subSelfCap := by
@@ -7378,24 +7521,29 @@ theorem followTree_sound {capacity : Nat} {ctx : FrameCtx capacity}
         have hcode_eq :
             ctx.code = ⟨ctx.e.worker, some (ctx.e.copier : Int), ctx.e.roles, ctx.e.output⟩ := by
           simp [FrameCtx.code, hmode]
-        rw [hcode_eq] at hnr hbound hact
-        dsimp only at hnr hbound hact
+        try rw [hcode_eq] at hnr; try rw [hcode_eq] at hbound; try rw [hcode_eq] at hact
+        try dsimp only at hnr hbound hact
         cases hgv : s.get v with
-        | none => rw [hgv] at hnr; simp [planNoReject] at hnr
+        | none => try rw [hgv] at hnr; simp [planNoReject] at hnr
         | some cv =>
-          rw [hgv] at hnr hbound hact
-          cases cv <;> try (simp [planNoReject] at hnr)
+          try rw [hgv] at hnr; try rw [hgv] at hbound; try rw [hgv] at hact
+          cases cv <;> try (simp [planNoReject] at hnr; done)
           cases hrs : s.result with
-          | none => rw [hrs] at hnr; simp [planNoReject] at hnr
+          | none => try rw [hrs] at hnr; simp [planNoReject] at hnr
           | some res =>
-            rw [hrs] at hnr hbound
+            try rw [hrs] at hnr; try rw [hrs] at hbound
+            try dsimp only at hbound
             obtain ⟨_, hv_ev⟩ := get_sound hinv hgv
             obtain ⟨_, _, hcp_ins, hcp_st, _⟩ := hinv.copiedRes res hrs
+            have hcurLo := hinv.curLo
             have hcStart := hctx.curStart
             have hcStop := hinv.curStop
+            have hcs := hctx.layoutValid.callerStop
             have hcp_lt : wit.cpPtr < 2^64 :=
               hcp_st.ptr_lt (by decide) (by
-                simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hcp_ins ⊢; omega)
+                simp only [HaleMemory.Span.inside, HaleMemory.Span.stop]
+                  at hcp_ins hcStop hcs ⊢
+                omega)
             have hv_nat : (v.eval (entrySp ctx.e) w env).toNat = wit.cpPtr := by
               rw [hv_ev, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hcp_lt]
             refine .treeRet hast_scopes ⟨hinv.curLo, ?_, hast_scopes, ?_, hinv.memPres⟩
@@ -7404,23 +7552,24 @@ theorem followTree_sound {capacity : Nat} {ctx : FrameCtx capacity}
       | copy =>
         have hcode_eq : ctx.code = ⟨ctx.e.copier, none, ctx.e.roles, ctx.e.output⟩ := by
           simp [FrameCtx.code, hmode]
-        rw [hcode_eq] at hnr hbound hact
-        dsimp only at hnr hbound hact
+        try rw [hcode_eq] at hnr; try rw [hcode_eq] at hbound; try rw [hcode_eq] at hact
+        try dsimp only at hnr hbound hact
         cases hgv : s.get v with
-        | none => rw [hgv] at hnr; simp [planNoReject] at hnr
+        | none => try rw [hgv] at hnr; simp [planNoReject] at hnr
         | some cv =>
-          rw [hgv] at hnr hbound hact
+          try rw [hgv] at hnr; try rw [hgv] at hbound; try rw [hgv] at hact
           cases hrs : s.result with
-          | some _ => rw [hrs] at hnr; simp [planNoReject] at hnr
+          | some _ => try rw [hrs] at hnr; simp [planNoReject] at hnr
           | none =>
-            rw [hrs] at hnr hbound hact
+            try rw [hrs] at hnr; try rw [hrs] at hbound; try rw [hrs] at hact
+            try dsimp only at hnr hbound hact
             cases hfin : finish ctx.e.output s cv with
-            | none => rw [hfin] at hnr; simp [planNoReject] at hnr
+            | none => try rw [hfin] at hnr; simp [planNoReject] at hnr
             | some fp =>
-              rw [hfin] at hnr hbound hact
-              cases fp <;> try (simp [planNoReject] at hnr)
+              try rw [hfin] at hnr; try rw [hfin] at hbound; try rw [hfin] at hact
+              cases fp <;> try (simp [planNoReject] at hnr; done)
               rename_i t fTerms
-              dsimp only at hbound hact
+              try dsimp only at hbound hact
               obtain ⟨hca_eq, _, hout_leaf, hout_child⟩ := hctx.copySpec hmode
               rw [hca_eq] at hact
               simp only [HaleNative.Spine.act, HaleNative.Spine.Plan.eval,
@@ -7434,15 +7583,16 @@ theorem followTree_sound {capacity : Nat} {ctx : FrameCtx capacity}
               obtain ⟨_, hv_ev⟩ := get_sound hinv hgv
               have hcStart := hctx.curStart
               have hcStop := hinv.curStop
+              have hcs := hctx.layoutValid.callerStop
               have hp_lt : wit.blkAddr p < 2^64 := by
                 have hins := hvbp.2.2.2.2
-                simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hins; omega
+                simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hins hcStop hcs; omega
               have hv_nat : (v.eval (entrySp ctx.e) w env).toNat = wit.blkAddr p := by
                 rw [hv_ev, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hp_lt]
               rw [hinv.childArgs.2.2 hmode] at hf1
               cases hlk : rBuilt.link with
               | none =>
-                rw [hlk] at hf1
+                try rw [hlk] at hf1
                 obtain ⟨_, hgn_ch, hf2⟩ := bind_some_eq hf1
                 have hch_false : s.child = false := by
                   simpa [Bool.not_eq_true'] using guard_eq_some hgn_ch
@@ -7453,13 +7603,12 @@ theorem followTree_sound {capacity : Nat} {ctx : FrameCtx capacity}
                 obtain ⟨hall_s, hst_leaf⟩ := hpack_none hlk
                 have hall_in : ctx.inRow.fields.all Option.isSome = true := by
                   rwa [← hact]
-                rw [← hact] at hout_leaf
                 refine .treeRet hast_scopes ⟨hinv.curLo, ?_, hast_scopes, ?_, hinv.memPres⟩
                 · have := hinv.localBound; have := hinv.curHi; omega
-                · rw [hv_nat, hout_leaf hall_in]; exact hst_leaf
+                · rw [hv_nat, hout_leaf hall_in, ← hact]; exact hst_leaf
               | some lk =>
-                rw [hlk] at hf1
-                cases lk <;> try cases hf1
+                try rw [hlk] at hf1
+                cases lk <;> try dsimp only at hf1 <;> try (cases hf1; done)
                 obtain ⟨_, hg_ch, hf2⟩ := bind_some_eq hf1
                 have hch_true : s.child = true := guard_eq_some hg_ch
                 obtain ⟨_, _, hf3⟩ := bind_some_eq hf2
@@ -7485,26 +7634,26 @@ theorem followTree_sound {capacity : Nat} {ctx : FrameCtx capacity}
   | .branch b yes no, s, wit, env, site, w, ast, m, hinv, hs_len, hnr, hnm, hbound, hact => by
     dsimp only [followTree] at hnr hnm hbound hact
     cases htest : test s b with
-    | none => rw [htest] at hnr; simp [planNoReject] at hnr
+    | none => try rw [htest] at hnr; simp [planNoReject] at hnr
     | some tt =>
-      rw [htest] at hnr hnm hbound hact
-      dsimp only at hnr hnm hbound hact
+      try rw [htest] at hnr; try rw [htest] at hnm; try rw [htest] at hbound; try rw [htest] at hact
+      try dsimp only at hnr hnm hbound hact
       obtain ⟨_, _, hholds, hfixed_holds⟩ := test_sound hinv htest
       cases hfx : (fixed tt.a && fixed tt.b) with
       | true =>
-        rw [hfx, ite_true] at hnr hnm hbound hact
+        simp only [hfx, ite_true] at hnr hnm hbound hact
         have heq_f := hfixed_holds hfx
         cases hh : tt.holds 128 (fun _ => 8) (HaleNative.Spine.environment []) with
         | true =>
-          rw [hh, ite_true] at hnr hnm hbound hact
+          simp only [hh, ite_true] at hnr hnm hbound hact
           exact .treeBranchYes (heq_f.trans hh)
             (followTree_sound hctx yes hinv hs_len hnr hnm hbound hact)
         | false =>
-          rw [hh, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
+          simp only [hh, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
           exact .treeBranchNo (heq_f.trans hh)
             (followTree_sound hctx no hinv hs_len hnr hnm hbound hact)
       | false =>
-        rw [hfx, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
+        simp only [hfx, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
         simp only [planNoReject, Bool.and_eq_true] at hnr
         have hay : (followTree ctx.code ctx.inRow.tag ctx.fields yes s).2 ≤ ctx.allocBound :=
           Nat.le_trans (Nat.le_max_left _ _) hbound
@@ -7513,13 +7662,13 @@ theorem followTree_sound {capacity : Nat} {ctx : FrameCtx capacity}
         dsimp only [HaleNative.Spine.act] at hact
         cases hh : tt.holds 128 (fun _ => 8) (HaleNative.Spine.environment wit.xs) with
         | true =>
-          rw [hh, ite_true] at hact
+          simp only [hh, ite_true] at hact
           exact .treeBranchYes (hholds.trans hh)
             (followTree_sound hctx yes hinv hs_len hnr.1
               (fun hc => by have := hnm hc; simp only [noMulh, Bool.and_eq_true] at this; exact this.1)
               hay hact)
         | false =>
-          rw [hh, Bool.false_eq_true, ite_false] at hact
+          simp only [hh, Bool.false_eq_true, ite_false] at hact
           exact .treeBranchNo (hholds.trans hh)
             (followTree_sound hctx no hinv hs_len hnr.2
               (fun hc => by have := hnm hc; simp only [noMulh, Bool.and_eq_true] at this; exact this.2)
@@ -7544,42 +7693,44 @@ theorem walkArms_sound {capacity : Nat} {ctx : FrameCtx capacity}
       (ctx.mode = .copy → noMulh (walkArms s k fallback arms st').1 = true) →
       (walkArms s k fallback arms st').2 ≤ ctx.allocBound →
       HaleNative.Spine.act wit.xs (walkArms s k fallback arms st').1 = some ctx.currentAction →
-      let (target, st'') := resolveTable (entrySp ctx.e) w env arms fallback st'
-      ExecProg ctx.L ctx.e ctx.entryScopes (.window base size bytes target st'')
+      ExecProg ctx.L ctx.e ctx.entryScopes
+        (.window base size bytes
+          (resolveTable (entrySp ctx.e) w env arms fallback st').1
+          (resolveTable (entrySp ctx.e) w env arms fallback st').2)
         env site w ast m (FramePost ctx)
   | [], st', hst_site, hnr, hnm, hbound, hact =>
     hk fallback st' hst_site hnr hnm hbound hact
   | (t, target) :: rest, st', hst_site, hnr, hnm, hbound, hact => by
     dsimp only [walkArms] at hnr hnm hbound hact
     cases hnm_t : t.hasMarker with
-    | true => rw [hnm_t, ite_true] at hnr; simp [planNoReject] at hnr
+    | true => simp [hnm_t, planNoReject] at hnr
     | false =>
-      rw [hnm_t, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
+      simp only [hnm_t, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
       cases htest : test s t with
-      | none => rw [htest] at hnr; simp [planNoReject] at hnr
+      | none => try rw [htest] at hnr; simp [planNoReject] at hnr
       | some tt =>
-        rw [htest] at hnr hnm hbound hact
-        dsimp only at hnr hnm hbound hact
+        try rw [htest] at hnr; try rw [htest] at hnm; try rw [htest] at hbound; try rw [htest] at hact
+        try dsimp only at hnr hnm hbound hact
         obtain ⟨_, _, hholds, hfixed_holds⟩ := test_sound hinv htest
         cases hfx : (fixed tt.a && fixed tt.b) with
         | true =>
-          rw [hfx, ite_true] at hnr hnm hbound hact
+          simp only [hfx, ite_true] at hnr hnm hbound hact
           have heq_f := hfixed_holds hfx
           cases hh : tt.holds 128 (fun _ => 8) (HaleNative.Spine.environment []) with
           | true =>
-            rw [hh, ite_true] at hnr hnm hbound hact
+            simp only [hh, ite_true] at hnr hnm hbound hact
             have ht_true := heq_f.trans hh
-            dsimp only [resolveTable]; rw [ht_true, ite_true]
+            dsimp only [resolveTable]; simp only [ht_true, ite_true]
             exact hk target { st' with facts := (t, true) :: st'.facts }
               hst_site hnr hnm hbound hact
           | false =>
-            rw [hh, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
+            simp only [hh, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
             have ht_false := heq_f.trans hh
-            dsimp only [resolveTable]; rw [ht_false, Bool.false_eq_true, ite_false]
+            dsimp only [resolveTable]; simp only [ht_false, Bool.false_eq_true, ite_false]
             exact walkArms_sound hinv k hk rest { st' with facts := (t, false) :: st'.facts }
               hst_site hnr hnm hbound hact
         | false =>
-          rw [hfx, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
+          simp only [hfx, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
           simp only [planNoReject, Bool.and_eq_true] at hnr
           have hay : (k target { st' with facts := (t, true) :: st'.facts }).2 ≤ ctx.allocBound :=
             Nat.le_trans (Nat.le_max_left _ _) hbound
@@ -7589,16 +7740,16 @@ theorem walkArms_sound {capacity : Nat} {ctx : FrameCtx capacity}
           dsimp only [HaleNative.Spine.act] at hact
           cases hh : tt.holds 128 (fun _ => 8) (HaleNative.Spine.environment wit.xs) with
           | true =>
-            rw [hh, ite_true] at hact
+            simp only [hh, ite_true] at hact
             have ht_true := hholds.trans hh
-            dsimp only [resolveTable]; rw [ht_true, ite_true]
+            dsimp only [resolveTable]; simp only [ht_true, ite_true]
             exact hk target { st' with facts := (t, true) :: st'.facts } hst_site hnr.1
               (fun hc => by have := hnm hc; simp only [noMulh, Bool.and_eq_true] at this; exact this.1)
               hay hact
           | false =>
-            rw [hh, Bool.false_eq_true, ite_false] at hact
+            simp only [hh, Bool.false_eq_true, ite_false] at hact
             have ht_false := hholds.trans hh
-            dsimp only [resolveTable]; rw [ht_false, Bool.false_eq_true, ite_false]
+            dsimp only [resolveTable]; simp only [ht_false, Bool.false_eq_true, ite_false]
             exact walkArms_sound hinv k hk rest { st' with facts := (t, false) :: st'.facts }
               hst_site hnr.2
               (fun hc => by have := hnm hc; simp only [noMulh, Bool.and_eq_true] at this; exact this.2)
@@ -7630,29 +7781,29 @@ theorem walkWindow_sound {capacity : Nat} {ctx : FrameCtx capacity}
       hinv, hs_len, hnr, hnm, hbound, hact => by
     dsimp only [walkWindow] at hnr hnm hbound hact
     cases hsite_ne : (s.sites.length != st.site) with
-    | true => rw [hsite_ne, ite_true] at hnr; simp [planNoReject] at hnr
+    | true => simp [hsite_ne, planNoReject] at hnr
     | false =>
-      rw [hsite_ne, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
+      simp only [hsite_ne, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
       cases hstep :
           stepEntryWindow ctx.e.arm base size bytes ctx.e.tables ctx.e.quiet pc st with
-      | none => rw [hstep] at hnr; simp [planNoReject] at hnr
+      | none => try rw [hstep] at hnr; simp [planNoReject] at hnr
       | some stp =>
-        rw [hstep] at hnr hnm hbound hact
+        try rw [hstep] at hnr; try rw [hstep] at hnm; try rw [hstep] at hbound; try rw [hstep] at hact
         cases stp with
         | go pc' st' =>
-          dsimp only at hnr hnm hbound hact
+          try dsimp only at hnr hnm hbound hact
           cases hst'_ne : (st'.site != s.sites.length) with
-          | true => rw [hst'_ne, ite_true] at hnr; simp [planNoReject] at hnr
+          | true => simp [hst'_ne, planNoReject] at hnr
           | false =>
-            rw [hst'_ne, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
+            simp only [hst'_ne, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
             exact .winGo hstep
               (walkWindow_sound hctx fuel pc' st' hinv hs_len hnr hnm hbound hact)
         | events es pc' st' =>
-          dsimp only at hnr hnm hbound hact
+          try dsimp only at hnr hnm hbound hact
           cases hes_ok : (es.any Event.hasMarker || st'.site != s.sites.length + es.length) with
-          | true => rw [hes_ok, ite_true] at hnr; simp [planNoReject] at hnr
+          | true => simp [hes_ok, planNoReject] at hnr
           | false =>
-            rw [hes_ok, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
+            simp only [hes_ok, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
             exact .winEvents hstep
               (onEvents_sound hctx es hinv hs_len hnr hnm hbound hact
                 (fun u hu =>
@@ -7668,41 +7819,41 @@ theorem walkWindow_sound {capacity : Nat} {ctx : FrameCtx capacity}
                   walkWindow_sound hctx fuel pc' st' hinv' (hu_args ▸ hs_len)
                     hnr' hnm' hb' ha'))
         | fork t yes no st' =>
-          dsimp only at hnr hnm hbound hact
+          try dsimp only at hnr hnm hbound hact
           cases hfk_ok : (t.hasMarker || st'.site != s.sites.length) with
-          | true => rw [hfk_ok, ite_true] at hnr; simp [planNoReject] at hnr
+          | true => simp [hfk_ok, planNoReject] at hnr
           | false =>
-            rw [hfk_ok, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
+            simp only [hfk_ok, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
             cases htest : test s t with
-            | none => rw [htest] at hnr; simp [planNoReject] at hnr
+            | none => try rw [htest] at hnr; simp [planNoReject] at hnr
             | some tt =>
-              rw [htest] at hnr hnm hbound hact
-              dsimp only at hnr hnm hbound hact
+              try rw [htest] at hnr; try rw [htest] at hnm; try rw [htest] at hbound; try rw [htest] at hact
+              try dsimp only at hnr hnm hbound hact
               obtain ⟨_, _, hholds, hfixed_holds⟩ := test_sound hinv htest
               cases hfx : (fixed tt.a && fixed tt.b) with
               | true =>
-                rw [hfx, ite_true] at hnr hnm hbound hact
+                simp only [hfx, ite_true] at hnr hnm hbound hact
                 have heq_f := hfixed_holds hfx
                 cases hh : tt.holds 128 (fun _ => 8) (HaleNative.Spine.environment []) with
                 | true =>
-                  rw [hh, ite_true] at hnr hnm hbound hact
+                  simp only [hh, ite_true] at hnr hnm hbound hact
                   exact .winForkYes hstep (heq_f.trans hh)
                     (walkWindow_sound hctx fuel yes { st' with facts := (t, true) :: st'.facts }
                       hinv hs_len hnr hnm hbound hact)
                 | false =>
-                  rw [hh, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
+                  simp only [hh, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
                   exact .winForkNo hstep (heq_f.trans hh)
                     (walkWindow_sound hctx fuel no { st' with facts := (t, false) :: st'.facts }
                       hinv hs_len hnr hnm hbound hact)
               | false =>
-                rw [hfx, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
+                simp only [hfx, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
                 simp only [planNoReject, Bool.and_eq_true] at hnr
                 have hay := Nat.le_trans (Nat.le_max_left _ _) hbound
                 have han := Nat.le_trans (Nat.le_max_right _ _) hbound
                 dsimp only [HaleNative.Spine.act] at hact
                 cases hh : tt.holds 128 (fun _ => 8) (HaleNative.Spine.environment wit.xs) with
                 | true =>
-                  rw [hh, ite_true] at hact
+                  simp only [hh, ite_true] at hact
                   exact .winForkYes hstep (hholds.trans hh)
                     (walkWindow_sound hctx fuel yes { st' with facts := (t, true) :: st'.facts }
                       hinv hs_len hnr.1
@@ -7711,7 +7862,7 @@ theorem walkWindow_sound {capacity : Nat} {ctx : FrameCtx capacity}
                         simp only [noMulh, Bool.and_eq_true] at this; exact this.1)
                       hay hact)
                 | false =>
-                  rw [hh, Bool.false_eq_true, ite_false] at hact
+                  simp only [hh, Bool.false_eq_true, ite_false] at hact
                   exact .winForkNo hstep (hholds.trans hh)
                     (walkWindow_sound hctx fuel no { st' with facts := (t, false) :: st'.facts }
                       hinv hs_len hnr.2
@@ -7720,11 +7871,11 @@ theorem walkWindow_sound {capacity : Nat} {ctx : FrameCtx capacity}
                         simp only [noMulh, Bool.and_eq_true] at this; exact this.2)
                       han hact)
         | table arms fallback st' =>
-          dsimp only at hnr hnm hbound hact
+          try dsimp only at hnr hnm hbound hact
           cases htb_ok : (st'.site != s.sites.length) with
-          | true => rw [htb_ok, ite_true] at hnr; simp [planNoReject] at hnr
+          | true => simp [htb_ok, planNoReject] at hnr
           | false =>
-            rw [htb_ok, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
+            simp only [htb_ok, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
             have hst'_site : st'.site = site := by
               rw [hinv.sitesLen] at htb_ok
               simpa [bne_eq_false_iff_eq] using htb_ok
@@ -7735,13 +7886,13 @@ theorem walkWindow_sound {capacity : Nat} {ctx : FrameCtx capacity}
                     ctx.e.tables ctx.e.quiet fuel pc' st'' s)
                 (fun pc' st'' _ hnr' hnm' hb' ha' =>
                   walkWindow_sound hctx fuel pc' st'' hinv hs_len hnr' hnm' hb' ha')
-                fallback arms st' hst'_site hnr hnm hbound hact)
+                arms st' hst'_site hnr hnm hbound hact)
         | done tr =>
-          dsimp only at hnr hnm hbound hact
+          try dsimp only at hnr hnm hbound hact
           cases hdn_ok : tr.hasMarker with
-          | true => rw [hdn_ok, ite_true] at hnr; simp [planNoReject] at hnr
+          | true => simp [hdn_ok, planNoReject] at hnr
           | false =>
-            rw [hdn_ok, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
+            simp only [hdn_ok, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
             exact .winDone hstep
               (followTree_sound hctx tr hinv hs_len hnr hnm hbound hact)
 
@@ -7773,7 +7924,7 @@ private theorem exec_copy_runs_aux {capacity : Nat} {L : ProducerLayout capacity
     {mode : HaleNative.Spine.Mode} {rawImg outImg : HaleNative.Spine.Image}
     (hruns : HaleNative.Spine.Runs e mode rawImg outImg) :
     mode = .copy →
-    ∀ (entryScopes : List (Nat × W)) (srcSpan : HaleMemory.Span)
+    ∀ (srcSpan : HaleMemory.Span)
       (fuel inPtr : Nat) (env : Env) (ast : ArenaState) (m : HaleMemory.Bytes),
       (srcSpan.inside L.inSpan ∨ (srcSpan.inside L.callerSpan ∧ srcSpan.stop ≤ ast.cur)) →
       L.callerSpan.start ≤ ast.cur →
@@ -7781,18 +7932,18 @@ private theorem exec_copy_runs_aux {capacity : Nat} {L : ProducerLayout capacity
       HaleTrace.Output.StoredImage 8 m srcSpan fuel (toOutputImage rawImg) inPtr →
       HaleTrace.Output.PlacedArgs (e.params.take 2)
         [BitVec.ofNat 64 inPtr, L.callerHandle] env.reg →
-      ExecCopy L e entryScopes env ast m
+      ExecCopy L e ast.scopes env ast m
         (fun rv ast' m' =>
           ast.cur ≤ ast'.cur ∧
           ast'.cur ≤ ast.cur + copyCap * imageNodes outImg ∧
-          ast'.scopes = entryScopes ∧
+          ast'.scopes = ast.scopes ∧
           outImg = rawImg ∧
           HaleTrace.Output.StoredImage 8 m' ⟨ast.cur, ast'.cur - ast.cur⟩
             (imageNodes outImg) (toOutputImage outImg) rv.toNat ∧
           PreservedOutside L m m' ast.cur ast'.cur) := by
   induction hruns with
   | @leaf m0 r s v hfits heval hall_r _ hcopy_eq _ =>
-    intro rfl entryScopes srcSpan fuel inPtr env ast m hsrc hcur hfit hstored hplaced
+    intro rfl srcSpan fuel inPtr env ast m hsrc hcur hfit hstored hplaced
     have hv_eq : v = r.image (.word 0) := copy_runs_eq hchk
       (.leaf hfits heval hall_r ‹_› hcopy_eq ‹_›)
     obtain ⟨hwne, hrw, hrc, alloc, hrp, halloc_le, hplan⟩ := checkCopy_tag_props hchk hfits
@@ -7800,7 +7951,7 @@ private theorem exec_copy_runs_aux {capacity : Nat} {L : ProducerLayout capacity
         some (.stop r) := by
       rw [hplan] at heval
       have hsr : s = r := by
-        dsimp only [HaleNative.Spine.Plan.eval, ExecRead.copySlots] at heval
+        dsimp only [HaleNative.Spine.Plan.eval, HaleNative.Spine.Row.words, ExecRead.copySlots] at heval
         have hev := copySlots_zipIdx_eval [] r.fields
         simp only [List.length_nil, List.nil_append] at hev
         change some ⟨r.tag, _⟩ = some s at heval
@@ -7813,16 +7964,17 @@ private theorem exec_copy_runs_aux {capacity : Nat} {L : ProducerLayout capacity
     simp only [Option.bind_eq_bind, Option.pure_def] at hrp
     obtain ⟨_, _, hrp1⟩ := ExecRead.bind_some_eq hrp
     obtain ⟨_, _, hrp2⟩ := ExecRead.bind_some_eq hrp1
-    dsimp only at hrp2
+    try dsimp only at hrp2
     rw [hfits] at hrp2
-    dsimp only at hrp2
-    obtain ⟨_, hcnt_g, hrp3⟩ := ExecRead.bind_some_eq hrp2
+    obtain ⟨_, hfs_eq, hrp2'⟩ := ExecRead.bind_some_eq hrp2
+    obtain rfl := Option.some.inj hfs_eq
+    obtain ⟨_, hcnt_g, hrp3⟩ := ExecRead.bind_some_eq hrp2'
     have hcnt : (r.fields.map Option.isNone).count true ≤ 1 := by
       simpa [decide_eq_true_eq] using ExecRead.guard_eq_some hcnt_g
     obtain ⟨childPtr, hrefs⟩ := unpack_single_child hcnt hrefs_ex
     have hwalk := Option.some.inj hrp3
     let ctx : ExecRead.FrameCtx capacity := {
-      L := L, e := e, mode := .copy, entryScopes := entryScopes, m₀ := m,
+      L := L, e := e, mode := .copy, entryScopes := ast.scopes, m₀ := m,
       srcSpan := srcSpan, cur₀ := ast.cur, allocBound := copyCap,
       subSelfCap := 0, subCopyCap := 0,
       inRow := r, inChild := .word 0, childOut := .word 0, outImg := r.image (.word 0),
@@ -7852,8 +8004,8 @@ private theorem exec_copy_runs_aux {capacity : Nat} {L : ProducerLayout capacity
         have hmem := List.contains_iff_mem.mp hhas
         have hsome := (List.all_eq_true.mp hall_r) none hmem
         simp [Option.isSome] at hsome
-      runWorkerSelf := fun hmw => by cases hmw
-      runWorkerCopy := fun hmw => by cases hmw
+      runWorkerSelf := fun hmw => by dsimp only [ctx] at hmw; cases hmw
+      runWorkerCopy := fun hmw => by dsimp only [ctx] at hmw; cases hmw
     }
     let s₀ : ExecRead.Frame := { args := e.params.zip [ExecRead.Cell.wrapper, .arena] }
     let wit₀ : ExecRead.FrameWit := {
@@ -7862,7 +8014,8 @@ private theorem exec_copy_runs_aux {capacity : Nat} {L : ProducerLayout capacity
       resPtr := 0, resSpan := ⟨0, 0⟩, cpPtr := 0, cpSpan := ⟨0, 0⟩,
       localScopes := []
     }
-    have hlen_p : 2 ≤ e.params.length := by rw [entry_params_len]; decide
+    have hlen_p : ([ExecRead.Cell.wrapper, .arena] : List ExecRead.Cell).length ≤ e.params.length := by
+      rw [entry_params_len]; decide
     have hinv₀ : ExecRead.FrameInv ctx s₀ wit₀ env 0 (fun _ => 8) ast m := {
       sitesLen := rfl
       curLo := Nat.le_refl _
@@ -7870,13 +8023,15 @@ private theorem exec_copy_runs_aux {capacity : Nat} {L : ProducerLayout capacity
       selfBound := Nat.zero_le _
       copyBound := Nat.zero_le _
       curHi := by simp [ctx, wit₀]
-      curStop := by rw [hnodes1, Nat.mul_one] at hfit; omega
+      curStop := by dsimp only [ctx]; rw [hnodes1, Nat.mul_one] at hfit; omega
       memPres := PreservedOutside.refl m ast.cur ast.cur
-      xsLen := fun hmw => by cases hmw
+      xsLen := fun hmw => by dsimp only [ctx] at hmw; cases hmw
       xsBase := fun _ _ => rfl
       argsOk := fun reg cell hlk => by
+        dsimp only [s₀] at hlk
         obtain ⟨idx, hk, hv, hreg_eq, hcell_eq⟩ :=
           zip_lookup_of_nodup (entry_params_nodup e) hlen_p hlk
+        dsimp only [List.length_cons, List.length_nil] at hreg_eq
         have hval := hplaced.2 idx hk (by simpa using hv)
         rw [← hreg_eq, hval, ← hcell_eq]
         cases idx with
@@ -7884,22 +8039,32 @@ private theorem exec_copy_runs_aux {capacity : Nat} {L : ProducerLayout capacity
         | succ idx1 =>
           cases idx1 with
           | zero => rfl
-          | succ _ => simp at hv
+          | succ _ => simp at hv; omega
       sitesOk := fun _ _ h => by simp [s₀] at h
       blocksDisj := fun _ _ _ _ h => by simp [s₀] at h
       writesOk := fun _ h => by simp [s₀] at h
-      childArgs := ⟨fun _ => rfl, fun hmw => by cases hmw, fun _ => rfl⟩
+      childArgs := by
+        refine ⟨fun _ => rfl, ?_, fun _ => rfl⟩
+        intro hmw _
+        dsimp only [ctx] at hmw
+        cases hmw
       childRes := fun h => by simp [s₀] at h
       copiedRes := fun _ h => by simp [s₀] at h
-      scopesEq := (List.nil_append _).symm
+      scopesEq := rfl
       scopesRel := .nil
     }
     have hexec := ExecRead.walkWindow_sound hctx_val
       (base := e.copier) (size := e.copyCode.length) (bytes := HaleNative.Spine.image e.copyCode)
       256 0 (entryInitState e) hinv₀ (by simp [s₀, entry_params_len])
-      (by rw [hwalk]; rfl) (fun _ => by rw [hwalk]; rfl)
-      (by rw [hwalk]; exact halloc_le)
-      (by rw [hwalk]; exact hact_r)
+      (by dsimp only [ctx, s₀, ExecRead.FrameCtx.code, ExecRead.FrameCtx.fields]; rw [hwalk]; rfl)
+      (fun _ => by
+        dsimp only [ctx, s₀, ExecRead.FrameCtx.code, ExecRead.FrameCtx.fields]; rw [hwalk]; rfl)
+      (by
+        dsimp only [ctx, s₀, ExecRead.FrameCtx.code, ExecRead.FrameCtx.fields]
+        rw [hwalk]; exact halloc_le)
+      (by
+        dsimp only [ctx, s₀, wit₀, ExecRead.FrameCtx.code, ExecRead.FrameCtx.fields]
+        rw [hwalk]; exact hact_r)
     refine hexec.mono ?_
     intro rv ast' m' ⟨h1, h2, h3, h4, h5⟩
     subst hv_eq
@@ -7907,8 +8072,8 @@ private theorem exec_copy_runs_aux {capacity : Nat} {L : ProducerLayout capacity
     dsimp only [ctx] at h2
     rw [hnodes1, Nat.mul_one]
     omega
-  | @next m0 r s x y v hfits heval hhas_r _ hchild_runs ih hcopy_eq _ =>
-    intro rfl entryScopes srcSpan fuel inPtr env ast m hsrc hcur hfit hstored hplaced
+  | @next m0 r s x y v hfits heval hhas_r _ hchild_runs hcopy_eq _ ih =>
+    intro rfl srcSpan fuel inPtr env ast m hsrc hcur hfit hstored hplaced
     have hy_eq : y = x := copy_runs_eq hchk hchild_runs
     have hv_eq : v = r.image x := copy_runs_eq hchk
       (.next hfits heval hhas_r ‹_› hchild_runs hcopy_eq ‹_›)
@@ -7917,7 +8082,7 @@ private theorem exec_copy_runs_aux {capacity : Nat} {L : ProducerLayout capacity
         some (.stop r) := by
       rw [hplan] at heval
       have hsr : s = r := by
-        dsimp only [HaleNative.Spine.Plan.eval, ExecRead.copySlots] at heval
+        dsimp only [HaleNative.Spine.Plan.eval, HaleNative.Spine.Row.words, ExecRead.copySlots] at heval
         have hev := copySlots_zipIdx_eval [] r.fields
         simp only [List.length_nil, List.nil_append] at hev
         change some ⟨r.tag, _⟩ = some s at heval
@@ -7930,10 +8095,11 @@ private theorem exec_copy_runs_aux {capacity : Nat} {L : ProducerLayout capacity
     simp only [Option.bind_eq_bind, Option.pure_def] at hrp
     obtain ⟨_, _, hrp1⟩ := ExecRead.bind_some_eq hrp
     obtain ⟨_, _, hrp2⟩ := ExecRead.bind_some_eq hrp1
-    dsimp only at hrp2
+    try dsimp only at hrp2
     rw [hfits] at hrp2
-    dsimp only at hrp2
-    obtain ⟨_, hcnt_g, hrp3⟩ := ExecRead.bind_some_eq hrp2
+    obtain ⟨_, hfs_eq, hrp2'⟩ := ExecRead.bind_some_eq hrp2
+    obtain rfl := Option.some.inj hfs_eq
+    obtain ⟨_, hcnt_g, hrp3⟩ := ExecRead.bind_some_eq hrp2'
     have hcnt : (r.fields.map Option.isNone).count true ≤ 1 := by
       simpa [decide_eq_true_eq] using ExecRead.guard_eq_some hcnt_g
     obtain ⟨childPtr, hrefs⟩ := unpack_single_child hcnt hrefs_ex
@@ -7941,10 +8107,10 @@ private theorem exec_copy_runs_aux {capacity : Nat} {L : ProducerLayout capacity
     have hnodes_next : imageNodes (r.image x) = 1 + imageNodes x :=
       imageNodes_one_child hhas_r hcnt x
     have hchild_st_m₀ : HaleTrace.Output.StoredImage 8 m srcSpan fuel' (toOutputImage x) childPtr := by
-      obtain ⟨j0, hj0⟩ := List.getElem_of_mem (List.contains_iff_mem.mp hhas_r)
-      exact (hrefs j0 (by simp [← hj0])).2
+      obtain ⟨j0, hj0_lt, hj0⟩ := List.getElem_of_mem (List.contains_iff_mem.mp hhas_r)
+      exact (hrefs j0 ((List.getElem?_eq_getElem hj0_lt).trans (congrArg some hj0))).2
     let ctx : ExecRead.FrameCtx capacity := {
-      L := L, e := e, mode := .copy, entryScopes := entryScopes, m₀ := m,
+      L := L, e := e, mode := .copy, entryScopes := ast.scopes, m₀ := m,
       srcSpan := srcSpan, cur₀ := ast.cur, allocBound := copyCap,
       subSelfCap := copyCap * imageNodes x, subCopyCap := 0,
       inRow := r, inChild := x, childOut := x, outImg := r.image x,
@@ -7973,6 +8139,7 @@ private theorem exec_copy_runs_aux {capacity : Nat} {L : ProducerLayout capacity
         have hsome := (List.all_eq_true.mp hall) none hmem
         simp [Option.isSome] at hsome, fun _ => ⟨rfl, rfl⟩⟩
       runCopySelf := fun _ _ ast1 m1 hcur1 hfit1 hpres1 eChild hpl1 => by
+        dsimp only [ctx] at hcur1 hfit1 hpres1
         have hsrc1 : srcSpan.inside L.inSpan ∨ (srcSpan.inside L.callerSpan ∧ srcSpan.stop ≤ ast1.cur) :=
           hsrc.elim Or.inl (fun ⟨hc, hs⟩ => Or.inr ⟨hc, Nat.le_trans hs hcur1⟩)
         have hsame_src : ∀ q1, srcSpan.contains q1 → m1 q1 = m q1 := by
@@ -7980,7 +8147,7 @@ private theorem exec_copy_runs_aux {capacity : Nat} {L : ProducerLayout capacity
           · rcases hsrc with hin | ⟨_, hbef⟩
             · have hd := hL.inDisjCaller
               simp only [HaleMemory.Span.disjoint, HaleMemory.Span.inside,
-                HaleMemory.Span.stop] at hd hin ⊢
+                HaleMemory.Span.stop] at hd hin hfit1 ⊢
               omega
             · simp only [HaleMemory.Span.disjoint, HaleMemory.Span.stop] at hbef ⊢; omega
           · intro d
@@ -7994,14 +8161,14 @@ private theorem exec_copy_runs_aux {capacity : Nat} {L : ProducerLayout capacity
                 HaleMemory.Span.stop] at hd hcal ⊢
               omega
         have hst1 := hchild_st_m₀.congr (fun q1 hq1 => (hsame_src q1 hq1).symm)
-        have hih := ih rfl ast1.scopes srcSpan fuel' childPtr eChild ast1 m1
+        have hih := ih rfl srcSpan fuel' childPtr eChild ast1 m1
           hsrc1 (Nat.le_trans hcur hcur1) hfit1 hst1 hpl1
         refine hih.mono ?_
         intro rv am mm ⟨hc1, hc2, hsc1, _, hst_m, hpr_m⟩
         subst hy_eq
         exact ⟨hc1, hc2, hsc1, hst_m, hpr_m⟩
-      runWorkerSelf := fun hmw => by cases hmw
-      runWorkerCopy := fun hmw => by cases hmw
+      runWorkerSelf := fun hmw => by dsimp only [ctx] at hmw; cases hmw
+      runWorkerCopy := fun hmw => by dsimp only [ctx] at hmw; cases hmw
     }
     let s₀ : ExecRead.Frame := { args := e.params.zip [ExecRead.Cell.wrapper, .arena] }
     let wit₀ : ExecRead.FrameWit := {
@@ -8010,7 +8177,8 @@ private theorem exec_copy_runs_aux {capacity : Nat} {L : ProducerLayout capacity
       resPtr := 0, resSpan := ⟨0, 0⟩, cpPtr := 0, cpSpan := ⟨0, 0⟩,
       localScopes := []
     }
-    have hlen_p : 2 ≤ e.params.length := by rw [entry_params_len]; decide
+    have hlen_p : ([ExecRead.Cell.wrapper, .arena] : List ExecRead.Cell).length ≤ e.params.length := by
+      rw [entry_params_len]; decide
     have hinv₀ : ExecRead.FrameInv ctx s₀ wit₀ env 0 (fun _ => 8) ast m := {
       sitesLen := rfl
       curLo := Nat.le_refl _
@@ -8018,13 +8186,15 @@ private theorem exec_copy_runs_aux {capacity : Nat} {L : ProducerLayout capacity
       selfBound := Nat.zero_le _
       copyBound := Nat.zero_le _
       curHi := by simp [ctx, wit₀]
-      curStop := by omega
+      curStop := by dsimp only [ctx]; omega
       memPres := PreservedOutside.refl m ast.cur ast.cur
-      xsLen := fun hmw => by cases hmw
+      xsLen := fun hmw => by dsimp only [ctx] at hmw; cases hmw
       xsBase := fun _ _ => rfl
       argsOk := fun reg cell hlk => by
+        dsimp only [s₀] at hlk
         obtain ⟨idx, hk, hv, hreg_eq, hcell_eq⟩ :=
           zip_lookup_of_nodup (entry_params_nodup e) hlen_p hlk
+        dsimp only [List.length_cons, List.length_nil] at hreg_eq
         have hval := hplaced.2 idx hk (by simpa using hv)
         rw [← hreg_eq, hval, ← hcell_eq]
         cases idx with
@@ -8032,22 +8202,32 @@ private theorem exec_copy_runs_aux {capacity : Nat} {L : ProducerLayout capacity
         | succ idx1 =>
           cases idx1 with
           | zero => rfl
-          | succ _ => simp at hv
+          | succ _ => simp at hv; omega
       sitesOk := fun _ _ h => by simp [s₀] at h
       blocksDisj := fun _ _ _ _ h => by simp [s₀] at h
       writesOk := fun _ h => by simp [s₀] at h
-      childArgs := ⟨fun _ => rfl, fun hmw => by cases hmw, fun _ => rfl⟩
+      childArgs := by
+        refine ⟨fun _ => rfl, ?_, fun _ => rfl⟩
+        intro hmw _
+        dsimp only [ctx] at hmw
+        cases hmw
       childRes := fun h => by simp [s₀] at h
       copiedRes := fun _ h => by simp [s₀] at h
-      scopesEq := (List.nil_append _).symm
+      scopesEq := rfl
       scopesRel := .nil
     }
     have hexec := ExecRead.walkWindow_sound hctx_val
       (base := e.copier) (size := e.copyCode.length) (bytes := HaleNative.Spine.image e.copyCode)
       256 0 (entryInitState e) hinv₀ (by simp [s₀, entry_params_len])
-      (by rw [hwalk]; rfl) (fun _ => by rw [hwalk]; rfl)
-      (by rw [hwalk]; exact halloc_le)
-      (by rw [hwalk]; exact hact_r)
+      (by dsimp only [ctx, s₀, ExecRead.FrameCtx.code, ExecRead.FrameCtx.fields]; rw [hwalk]; rfl)
+      (fun _ => by
+        dsimp only [ctx, s₀, ExecRead.FrameCtx.code, ExecRead.FrameCtx.fields]; rw [hwalk]; rfl)
+      (by
+        dsimp only [ctx, s₀, ExecRead.FrameCtx.code, ExecRead.FrameCtx.fields]
+        rw [hwalk]; exact halloc_le)
+      (by
+        dsimp only [ctx, s₀, wit₀, ExecRead.FrameCtx.code, ExecRead.FrameCtx.fields]
+        rw [hwalk]; exact hact_r)
     refine hexec.mono ?_
     intro rv ast' m' ⟨h1, h2, h3, h4, h5⟩
     subst hv_eq
@@ -8064,7 +8244,7 @@ theorem exec_copy_sound {capacity : Nat} {L : ProducerLayout capacity}
     (hchk : checkCopy e copyCap = true)
     {rawImg outImg : HaleNative.Spine.Image}
     (hruns : HaleNative.Spine.Runs e .copy rawImg outImg)
-    (entryScopes : List (Nat × W)) (srcSpan : HaleMemory.Span)
+    (srcSpan : HaleMemory.Span)
     (fuel inPtr : Nat) (env : Env) (ast : ArenaState) (m : HaleMemory.Bytes)
     (hsrc : srcSpan.inside L.inSpan ∨ (srcSpan.inside L.callerSpan ∧ srcSpan.stop ≤ ast.cur))
     (hcur : L.callerSpan.start ≤ ast.cur)
@@ -8072,16 +8252,16 @@ theorem exec_copy_sound {capacity : Nat} {L : ProducerLayout capacity}
     (hstored : HaleTrace.Output.StoredImage 8 m srcSpan fuel (toOutputImage rawImg) inPtr)
     (hplaced : HaleTrace.Output.PlacedArgs (e.params.take 2)
       [BitVec.ofNat 64 inPtr, L.callerHandle] env.reg) :
-    ExecCopy L e entryScopes env ast m
+    ExecCopy L e ast.scopes env ast m
       (fun rv ast' m' =>
         ast.cur ≤ ast'.cur ∧
         ast'.cur ≤ ast.cur + copyCap * imageNodes outImg ∧
-        ast'.scopes = entryScopes ∧
+        ast'.scopes = ast.scopes ∧
         outImg = rawImg ∧
         HaleTrace.Output.StoredImage 8 m' ⟨ast.cur, ast'.cur - ast.cur⟩
           (imageNodes outImg) (toOutputImage outImg) rv.toNat ∧
         PreservedOutside L m m' ast.cur ast'.cur) :=
-  exec_copy_runs_aux hL hchk hruns rfl entryScopes srcSpan fuel inPtr env ast m
+  exec_copy_runs_aux hL hchk hruns rfl srcSpan fuel inPtr env ast m
     hsrc hcur hfit hstored hplaced
 
 theorem checkWorkerPhases_append {e : HaleNative.Spine.Entry} {allPhases c₁ c₂ : List W}
@@ -8090,7 +8270,11 @@ theorem checkWorkerPhases_append {e : HaleNative.Spine.Entry} {allPhases c₁ c�
     (h₂ : checkWorkerPhases e allPhases c₂ arity stepCap = true) :
     checkWorkerPhases e allPhases (c₁ ++ c₂) arity stepCap = true := by
   unfold checkWorkerPhases at *
-  exact List.all_append.mpr ⟨h₁, h₂⟩
+  rw [List.all_eq_true] at *
+  intro x hx
+  rcases List.mem_append.mp hx with h | h
+  · exact h₁ x h
+  · exact h₂ x h
 
 private theorem act_nextPhase_mem {phases : List W} {forwarded arity : Nat} :
     ∀ {p : HaleNative.Spine.Plan} {xs more : List W} {optEmit : Option HaleNative.Spine.Row},
@@ -8099,7 +8283,6 @@ private theorem act_nextPhase_mem {phases : List W} {forwarded arity : Nat} :
       more.length = arity + 1 ∧ ∃ ph' ∈ phases, more[forwarded]? = some ph'
   | .done _ _, _, _, _, _, hact => by
     simp [HaleNative.Spine.act] at hact
-    obtain ⟨_, _, h⟩ := hact; cases h
   | .fork t y n, xs, more, optEmit, hpn, hact => by
     simp only [ExecRead.planNextPhaseIn, Bool.and_eq_true] at hpn
     dsimp only [HaleNative.Spine.act] at hact
@@ -8120,14 +8303,14 @@ private theorem act_nextPhase_mem {phases : List W} {forwarded arity : Nat} :
     subst hmore_eq
     refine ⟨by simp [hlen], ?_⟩
     cases hget : argTerms[forwarded]? with
-    | none => rw [hget] at hph_chk; simp at hph_chk
+    | none => try rw [hget] at hph_chk; simp at hph_chk
     | some nextTerm =>
-      rw [hget] at hph_chk
+      try rw [hget] at hph_chk
       dsimp only at hph_chk
       cases hcv : ExecRead.closedValues 8 nextTerm with
-      | none => rw [hcv] at hph_chk; simp at hph_chk
+      | none => try rw [hcv] at hph_chk; simp at hph_chk
       | some vals =>
-        rw [hcv] at hph_chk
+        try rw [hcv] at hph_chk
         have hmem_vals := ExecRead.closedValues_mem 128 (fun _ => 8)
           (HaleNative.Spine.environment xs) hcv
         have hmem_phases :
@@ -8156,12 +8339,11 @@ private theorem checkWorkerPhase_tag_props {e : HaleNative.Spine.Entry}
   simp only [Bool.and_eq_true, bne_iff_ne, beq_iff_eq, decide_eq_true_eq,
     List.all_eq_true, List.mem_range] at hchk
   rcases hchk with ⟨⟨⟨⟨⟨⟨⟨_, _⟩, hfw⟩, hpar⟩, hwne⟩, hrw⟩, hrc⟩, hall⟩
-  have hlt : tag < e.input.length := by
-    by_contra hge
-    rw [List.getElem?_eq_none (by omega)] at htag
-    cases htag
+  have hlt : tag < e.input.length :=
+    Nat.lt_of_not_le fun hge => by
+      rw [List.getElem?_eq_none hge] at htag
+      cases htag
   have hrow := hall tag hlt
-  dsimp only at hrow
   rcases hrow with ⟨⟨⟨_, halloc⟩, hst_eq⟩, hnext_in⟩
   exact ⟨hfw, hpar, hwne, hrw, hrc,
     (ExecRead.readWorkerStage e tag phase arity).1,
@@ -8178,7 +8360,7 @@ private theorem advance_worker_shape {e : HaleNative.Spine.Entry}
     (hadv : HaleNative.Spine.advance e r args = some action) :
     let regVals := args.take e.forwarded ++ args.drop (e.forwarded + 1)
     regVals.length = arity ∧
-    (∀ j wv, r.fields[j]? = some (some wv) → ((r.words.headD 0) :: regVals)[j]? = some wv) ∧
+    (∀ (j : Nat) wv, r.fields[j]? = some (some wv) → ((r.words.headD 0) :: regVals)[j]? = some wv) ∧
     (r.fields.contains none = true → (r.fields.map Option.isNone).count true ≤ 1) ∧
     HaleNative.Spine.act ((r.words.headD 0) :: regVals)
       (HaleNative.Spine.stage e r.tag phase arity) = some action := by
@@ -8188,8 +8370,8 @@ private theorem advance_worker_shape {e : HaleNative.Spine.Entry}
   have hg := ExecRead.guard_eq_some hgg
   have hne_fw : (args.length == e.forwarded) = false := by
     simp only [beq_eq_false_iff_ne, ne_eq]; omega
-  rw [hne_fw, Bool.false_eq_true, ite_false, hph] at ha1
-  dsimp only at ha1
+  simp only [hne_fw, Bool.false_eq_true, ite_false, hph] at ha1
+  try dsimp only at ha1
   have hreg_len : (args.take e.forwarded ++ args.drop (e.forwarded + 1)).length = arity := by
     simp [List.length_take, List.length_drop, hlen]; omega
   rw [hreg_len] at ha1
@@ -8239,11 +8421,11 @@ private theorem advance_worker_shape {e : HaleNative.Spine.Entry}
         | none => simp [Option.join] at hw0
         | some _ =>
           cases tl with
-          | nil => decide
+          | nil => simp [Option.isNone]
           | cons f1 tl2 =>
             cases tl2 with
             | cons _ _ => simp at hlen2
-            | nil => cases f1 <;> decide
+            | nil => cases f1 <;> simp [Option.isNone]
 
 private theorem worker_entry_argsOk {capacity : Nat}
     {ctx : ExecRead.FrameCtx capacity} {s₀ : ExecRead.Frame} {wit₀ : ExecRead.FrameWit}
@@ -8255,7 +8437,7 @@ private theorem worker_entry_argsOk {capacity : Nat}
     (hs₀ : s₀ = {
       args := ctx.e.params.zip ([ExecRead.Cell.arena, .wrapper] ++
         (((List.range arity).map fun j => Term.arg (j + 1)).take ctx.e.forwarded ++
-          [.lit phase.toNat] ++
+          [Term.lit phase.toNat] ++
           ((List.range arity).map fun j => Term.arg (j + 1)).drop ctx.e.forwarded).map
             ExecRead.Cell.scalar) })
     (hwit₀ : wit₀.xs = (ctx.inRow.words.headD 0) ::
@@ -8266,20 +8448,28 @@ private theorem worker_entry_argsOk {capacity : Nat}
     ExecRead.wordCount s₀ = arity ∧
     (∀ r cell, s₀.args.lookup r = some cell →
       ExecRead.CellMeaning ctx s₀ wit₀ ast.cur (env.reg r) cell) := by
-  set regs := (List.range arity).map fun j => Term.arg (j + 1)
-  set extra := regs.take ctx.e.forwarded ++ [.lit phase.toNat] ++ regs.drop ctx.e.forwarded
-  set cells := [ExecRead.Cell.arena, .wrapper] ++ extra.map ExecRead.Cell.scalar
+  let regs := (List.range arity).map fun j => Term.arg (j + 1)
+  let extra := regs.take ctx.e.forwarded ++ [Term.lit phase.toNat] ++ regs.drop ctx.e.forwarded
+  let cells := [ExecRead.Cell.arena, .wrapper] ++ extra.map ExecRead.Cell.scalar
   have hextra_len : extra.length = arity + 1 := by
     simp [extra, regs, List.length_take, List.length_drop]; omega
   have hcells_len : cells.length = arity + 3 := by simp [cells, hextra_len]
   have hcells_le : cells.length ≤ ctx.e.params.length := by omega
-  subst hs₀
+  have hs₀' : s₀ = { args := ctx.e.params.zip cells } := hs₀
+  clear hs₀
+  subst hs₀'
   refine ⟨by simp [List.length_zip, hcells_len]; omega, ?_, ?_⟩
   · unfold ExecRead.wordCount
     dsimp only
-    rw [countP_zip_snd _ hcells_le]
     let isArgCell : ExecRead.Cell → Bool := fun | .scalar (.arg _) => true | _ => false
-    change cells.countP isArgCell = arity
+    have hpred : (fun x : Nat × ExecRead.Cell =>
+        match x with | (_, .scalar (.arg _)) => true | _ => false) =
+        (fun x => isArgCell x.2) := by
+      funext ⟨_, c⟩
+      cases c with
+      | scalar e => cases e <;> rfl
+      | _ => rfl
+    rw [hpred, countP_zip_snd isArgCell hcells_le]
     have hmap_cnt : ∀ ts : List Term,
         (ts.map ExecRead.Cell.scalar).countP isArgCell =
           ts.countP (fun | .arg _ => true | _ => false) := by
@@ -8289,7 +8479,8 @@ private theorem worker_entry_argsOk {capacity : Nat}
       | cons t tl ih => cases t <;> simp [isArgCell, List.countP_cons, ih]
     simp only [cells, List.cons_append, List.nil_append, List.countP_cons, isArgCell]
     rw [hmap_cnt]
-    simp only [extra, List.countP_append, List.countP_cons, List.countP_nil]
+    simp only [extra, List.countP_append, List.countP_cons, List.countP_nil,
+      Bool.false_eq_true, ite_false]
     have hrejoin : (regs.take ctx.e.forwarded).countP (fun | .arg _ => true | _ => false) +
         (regs.drop ctx.e.forwarded).countP (fun | .arg _ => true | _ => false) =
         regs.countP (fun | .arg _ => true | _ => false) := by
@@ -8307,9 +8498,11 @@ private theorem worker_entry_argsOk {capacity : Nat}
     obtain ⟨idx, hk, hv, hreg_eq, hcell_eq⟩ :=
       zip_lookup_of_nodup (entry_params_nodup ctx.e) hcells_le hlk
     have h2len : 2 + args.length = cells.length := by omega
-    have hval := hplaced.2 idx (by rwa [h2len]) (by simp; omega)
-    rw [← hreg_eq, show (ctx.e.params.take (2 + args.length))[idx]'_ =
-      (ctx.e.params.take cells.length)[idx]'hk by congr 1, hval, ← hcell_eq]
+    have hpl' : HaleTrace.Output.PlacedArgs (ctx.e.params.take cells.length)
+        ([ctx.L.callerHandle, BitVec.ofNat 64 ctx.inPtr] ++ args) env.reg :=
+      h2len ▸ hplaced
+    have hval := hpl'.2 idx hk (by simp; omega)
+    rw [← hreg_eq, hval, ← hcell_eq]
     cases idx with
     | zero => rfl
     | succ idx1 =>
@@ -8322,20 +8515,21 @@ private theorem worker_entry_argsOk {capacity : Nat}
         have hval_k : ([ctx.L.callerHandle, BitVec.ofNat 64 ctx.inPtr] ++ args)[k + 2]'(by simp; omega) =
             args[k]'(by omega) := by simp
         rw [hcell_k, hval_k]
-        set regVals := args.take ctx.e.forwarded ++ args.drop (ctx.e.forwarded + 1)
+        let regVals := args.take ctx.e.forwarded ++ args.drop (ctx.e.forwarded + 1)
+        have hwit₀_rv : wit₀.xs = (ctx.inRow.words.headD 0) :: regVals := hwit₀
         have hxs_len : wit₀.xs.length = arity + 1 := by
-          rw [hwit₀]; simp [regVals, List.length_take, List.length_drop, hlen]; omega
+          rw [hwit₀_rv]; simp [regVals, List.length_take, List.length_drop, hlen]; omega
         by_cases hk_fw : k < ctx.e.forwarded
         · have hex_k : extra[k]'(by omega) = Term.arg (k + 1) := by
             have h1 : k < (regs.take ctx.e.forwarded).length := by simp [regs]; omega
-            have h2 : k < (regs.take ctx.e.forwarded ++ [.lit phase.toNat]).length := by
+            have h2 : k < (regs.take ctx.e.forwarded ++ [Term.lit phase.toNat]).length := by
               simp [regs]; omega
             simp only [extra]
             rw [List.getElem_append_left h2, List.getElem_append_left h1, List.getElem_take]
             simp [regs]
           rw [hex_k]
           refine ⟨by simp [ExecRead.termBelowArg, hxs_len]; omega, ?_⟩
-          simp only [Term.eval, HaleNative.Spine.environment, hwit₀,
+          simp only [Term.eval, HaleNative.Spine.environment, hwit₀_rv,
             List.getElem?_cons_succ]
           have hrv_k : regVals[k]? = some (args[k]'(by omega)) := by
             have h1 : k < (args.take ctx.e.forwarded).length := by simp [hlen]; omega
@@ -8345,8 +8539,8 @@ private theorem worker_entry_argsOk {capacity : Nat}
           · subst hk_eq
             have h1 : (regs.take ctx.e.forwarded).length = ctx.e.forwarded := by
               simp [regs]; omega
-            have hex_k : extra[ctx.e.forwarded]'(by omega) = .lit phase.toNat := by
-              have h2 : ctx.e.forwarded < (regs.take ctx.e.forwarded ++ [.lit phase.toNat]).length := by
+            have hex_k : extra[ctx.e.forwarded]'(by omega) = Term.lit phase.toNat := by
+              have h2 : ctx.e.forwarded < (regs.take ctx.e.forwarded ++ [Term.lit phase.toNat]).length := by
                 simp [h1]
               simp only [extra]
               rw [List.getElem_append_left h2, List.getElem_append_right (by omega)]
@@ -8358,7 +8552,7 @@ private theorem worker_entry_argsOk {capacity : Nat}
               exact Option.some.inj this
             simp [Term.eval, harg_ph, BitVec.ofNat_toNat, BitVec.setWidth_eq]
           · have hk_gt : ctx.e.forwarded < k := by omega
-            have hpre_len : (regs.take ctx.e.forwarded ++ [.lit phase.toNat]).length =
+            have hpre_len : (regs.take ctx.e.forwarded ++ [Term.lit phase.toNat]).length =
                 ctx.e.forwarded + 1 := by simp [regs]; omega
             have hex_k : extra[k]'(by omega) = Term.arg k := by
               simp only [extra]
@@ -8370,7 +8564,7 @@ private theorem worker_entry_argsOk {capacity : Nat}
             cases k with
             | zero => omega
             | succ k1 =>
-              simp only [Term.eval, HaleNative.Spine.environment, hwit₀,
+              simp only [Term.eval, HaleNative.Spine.environment, hwit₀_rv,
                 List.getElem?_cons_succ]
               have htk_len : (args.take ctx.e.forwarded).length = ctx.e.forwarded := by
                 simp [hlen]; omega
@@ -8390,24 +8584,24 @@ theorem exec_processes_sound {capacity : Nat} {L : ProducerLayout capacity}
     (hproc : HaleNative.Spine.Processes e args inImg outImg) :
     args.length = arity + 1 →
     (∃ ph ∈ allPhases, args[e.forwarded]? = some ph) →
-    ∀ (entryScopes : List (Nat × W)) (inFuel inPtr : Nat)
+    ∀ (inFuel inPtr : Nat)
       (env : Env) (ast : ArenaState) (m : HaleMemory.Bytes),
       L.callerSpan.start ≤ ast.cur →
       ast.cur + workerBudget stepCap copyCap inImg outImg ≤ L.callerSpan.stop →
       HaleTrace.Output.StoredImage 8 m L.inSpan inFuel (toOutputImage inImg) inPtr →
       HaleTrace.Output.PlacedArgs (e.params.take (2 + args.length))
         ([L.callerHandle, BitVec.ofNat 64 inPtr] ++ args) env.reg →
-      ExecWorker L e entryScopes env ast m
+      ExecWorker L e ast.scopes env ast m
         (fun rv ast' m' =>
           ast.cur ≤ ast'.cur ∧
           ast'.cur ≤ ast.cur + workerBudget stepCap copyCap inImg outImg ∧
-          ast'.scopes = entryScopes ∧
+          ast'.scopes = ast.scopes ∧
           HaleTrace.Output.StoredImage 8 m' ⟨ast.cur, ast'.cur - ast.cur⟩
             (imageNodes outImg) (toOutputImage outImg) rv.toNat ∧
           PreservedOutside L m m' ast.cur ast'.cur) := by
   induction hproc with
   | @stop args r s x v hfits hadv hall_s hc_runs =>
-    intro hlen ⟨ph, hph_mem, hph_get⟩ entryScopes inFuel inPtr env ast m
+    intro hlen ⟨ph, hph_mem, hph_get⟩ inFuel inPtr env ast m
       hcur hfit hstored hplaced
     have hchk_ph : checkWorkerPhase e allPhases arity stepCap ph = true :=
       (List.all_eq_true.mp hworker) ph hph_mem
@@ -8417,36 +8611,29 @@ theorem exec_processes_sound {capacity : Nat} {L : ProducerLayout capacity}
       advance_worker_shape hfw hlen hph_get hadv
     rw [hst_eq] at hact
     obtain ⟨fuel', q, _, htag_lt, hwrap, htag, hwords, hrefs_ex⟩ := storedImage_row_unpack hstored
-    unfold ExecRead.readWorkerStage ExecRead.readExecPlan at hrws
-    cases hrp_opt : (do
-        guard (e.worker != e.copier && (e.roles.lookup (e.worker : Int)).isNone &&
-          (e.roles.lookup (e.copier : Int)).isNone)
-        let regs := (List.range arity).map fun j => Term.arg (j + 1)
-        let extra := regs.take e.forwarded ++ [.lit ph.toNat] ++ regs.drop e.forwarded
-        guard (extra.length + 2 ≤ e.params.length)
-        let argsCells := e.params.zip ([ExecRead.Cell.arena, .wrapper] ++
-          extra.map ExecRead.Cell.scalar)
-        let fields ← e.input[r.tag]?
-        guard (fields.count true ≤ 1)
-        let c : ExecRead.Code := ⟨e.worker, some (e.copier : Int), e.roles, e.output⟩
-        return ExecRead.walkWindow e.arm c r.tag fields e.worker e.code.length
-          (HaleNative.Spine.image e.code) e.tables e.quiet 256 0
-          (entryInitState e) { args := argsCells }) with
+    let regs := (List.range arity).map fun j => Term.arg (j + 1)
+    let extra := regs.take e.forwarded ++ [Term.lit ph.toNat] ++ regs.drop e.forwarded
+    unfold ExecRead.readWorkerStage at hrws
+    dsimp only at hrws
+    cases hrp_opt : ExecRead.readExecPlan e .worker r.tag extra with
     | none =>
-      change Option.getD _ (.reject, 0) = (p, alloc) at hrws
       rw [hrp_opt] at hrws
+      dsimp only [Option.getD] at hrws
       rcases Prod.mk.inj hrws with ⟨rfl, _⟩
       simp [ExecRead.planNoReject] at hnr
     | some pair =>
-      have hrws' : pair = (p, alloc) := by
-        change Option.getD _ (.reject, 0) = (p, alloc) at hrws
-        rwa [hrp_opt] at hrws
-      subst hrws'
+      rw [hrp_opt] at hrws
+      dsimp only [Option.getD] at hrws
+      subst hrws
+      unfold ExecRead.readExecPlan at hrp_opt
       simp only [Option.bind_eq_bind, Option.pure_def] at hrp_opt
       obtain ⟨_, _, hrp1⟩ := ExecRead.bind_some_eq hrp_opt
       obtain ⟨_, _, hrp2⟩ := ExecRead.bind_some_eq hrp1
-      rw [hfits] at hrp2; dsimp only at hrp2
-      obtain ⟨_, hg_cnt, hrp3⟩ := ExecRead.bind_some_eq hrp2
+      try dsimp only at hrp2
+      rw [hfits] at hrp2
+      obtain ⟨_, hfs_eq, hrp2'⟩ := ExecRead.bind_some_eq hrp2
+      obtain rfl := Option.some.inj hfs_eq
+      obtain ⟨_, hg_cnt, hrp3⟩ := ExecRead.bind_some_eq hrp2'
       have hcnt : (r.fields.map Option.isNone).count true ≤ 1 := by
         simpa [decide_eq_true_eq] using ExecRead.guard_eq_some hg_cnt
       have hwalk := Option.some.inj hrp3
@@ -8455,6 +8642,7 @@ theorem exec_processes_sound {capacity : Nat} {L : ProducerLayout capacity}
       have hbud_le : stepCap + 0 + copyCap * imageNodes v ≤
           workerBudget stepCap copyCap (r.image x) v := by
         unfold workerBudget
+        dsimp only
         have hpos := imageNodes_pos_of_row r x
         have : 1 * (stepCap + copyCap * imageNodes v) ≤
             imageNodes (r.image x) * (stepCap + copyCap * imageNodes v) :=
@@ -8462,7 +8650,7 @@ theorem exec_processes_sound {capacity : Nat} {L : ProducerLayout capacity}
         omega
       let regVals := args.take e.forwarded ++ args.drop (e.forwarded + 1)
       let ctx : ExecRead.FrameCtx capacity := {
-        L := L, e := e, mode := .worker, entryScopes := entryScopes, m₀ := m,
+        L := L, e := e, mode := .worker, entryScopes := ast.scopes, m₀ := m,
         srcSpan := L.inSpan, cur₀ := ast.cur, allocBound := stepCap,
         subSelfCap := 0, subCopyCap := copyCap * imageNodes v,
         inRow := r, inChild := x, childOut := .word 0, outImg := v,
@@ -8483,24 +8671,23 @@ theorem exec_processes_sound {capacity : Nat} {L : ProducerLayout capacity}
         tagField := htag
         wordFields := fun j wv hj => ⟨hwords j wv hj, hbase_words j wv hj⟩
         refFields := hrefs
-        copySpec := fun hmc => by cases hmc
-        runCopySelf := fun hmc => by cases hmc
-        runWorkerSelf := fun _ _ _ _ hca => by cases hca
+        copySpec := fun hmc => by dsimp only [ctx] at hmc; cases hmc
+        runCopySelf := fun hmc => by dsimp only [ctx] at hmc; cases hmc
+        runWorkerSelf := fun _ _ _ _ hca => by dsimp only [ctx] at hca; cases hca
         runWorkerCopy := fun _ rawImg hcases rawSpan rawPtr ast1 m1
             hraw_ins hraw_stop hcur1 hfit1 hraw_st eChild hpl1 => by
+          dsimp only [ctx] at hcases hcur1 hfit1 ⊢
           rcases hcases with ⟨sOut, hca_eq, _, rfl⟩ | ⟨_, hca_eq, _⟩ | ⟨_, _, hca_eq, _⟩
           · injection hca_eq with hs_eq
             subst hs_eq
             have hfit_raw : ast1.cur + copyCap * imageNodes (s.image (.word 0)) ≤ L.callerSpan.stop := by
               rw [← hv_eq]; exact hfit1
-            exact exec_copy_sound hL hcopy hc_runs ast1.scopes rawSpan
+            exact exec_copy_sound hL hcopy hc_runs rawSpan
               (imageNodes (s.image (.word 0))) rawPtr eChild ast1 m1
               (Or.inr ⟨hraw_ins, hraw_stop⟩) (Nat.le_trans hcur hcur1) hfit_raw hraw_st hpl1
           · cases hca_eq
           · cases hca_eq
       }
-      let regs := (List.range arity).map fun j => Term.arg (j + 1)
-      let extra := regs.take e.forwarded ++ [.lit ph.toNat] ++ regs.drop e.forwarded
       let s₀ : ExecRead.Frame :=
         { args := e.params.zip ([ExecRead.Cell.arena, .wrapper] ++ extra.map ExecRead.Cell.scalar) }
       let wit₀ : ExecRead.FrameWit := {
@@ -8519,31 +8706,42 @@ theorem exec_processes_sound {capacity : Nat} {L : ProducerLayout capacity}
         selfBound := Nat.zero_le _
         copyBound := Nat.zero_le _
         curHi := by simp [ctx, wit₀]
-        curStop := by omega
+        curStop := by dsimp only [ctx]; omega
         memPres := PreservedOutside.refl m ast.cur ast.cur
-        xsLen := fun _ => by simp [wit₀, s₀, hwc₀, regVals, hreg_len]
+        xsLen := fun _ => by dsimp only [wit₀]; rw [hwc₀, List.length_cons, hreg_len]; simp [s₀]
         xsBase := fun _ _ => rfl
         argsOk := hargs₀
         sitesOk := fun _ _ h => by simp [s₀] at h
         blocksDisj := fun _ _ _ _ h => by simp [s₀] at h
         writesOk := fun _ h => by simp [s₀] at h
-        childArgs := ⟨fun _ => rfl, fun _ h => by simp [s₀] at h, fun hmc => by cases hmc⟩
+        childArgs := by
+          refine ⟨fun _ => rfl, fun _ h => by simp [s₀] at h, ?_⟩
+          intro hmc
+          dsimp only [ctx] at hmc
+          cases hmc
         childRes := fun h => by simp [s₀] at h
         copiedRes := fun _ h => by simp [s₀] at h
-        scopesEq := (List.nil_append _).symm
+        scopesEq := rfl
         scopesRel := .nil
       }
       have hexec := ExecRead.walkWindow_sound hctx_val
         (base := e.worker) (size := e.code.length) (bytes := HaleNative.Spine.image e.code)
         256 0 (entryInitState e) hinv₀ hs₀_len
-        (by rw [hwalk]; exact hnr) (fun hmc => by cases hmc)
-        (by rw [hwalk]; exact halloc_le)
-        (by rw [hwalk]; exact hact)
+        (by
+          dsimp only [ctx, s₀, ExecRead.FrameCtx.code, ExecRead.FrameCtx.fields]
+          rw [hwalk]; exact hnr)
+        (fun hmc => by dsimp only [ctx] at hmc; cases hmc)
+        (by
+          dsimp only [ctx, s₀, ExecRead.FrameCtx.code, ExecRead.FrameCtx.fields]
+          rw [hwalk]; exact halloc_le)
+        (by
+          dsimp only [ctx, s₀, wit₀, ExecRead.FrameCtx.code, ExecRead.FrameCtx.fields]
+          rw [hwalk]; exact hact)
       refine hexec.mono ?_
       intro rv ast' m' ⟨h1, h2, h3, h4, h5⟩
       exact ⟨h1, by dsimp only [ctx] at h2; omega, h3, h4, h5⟩
-  | @skip args r more x y v hfits hadv hhas_r _ ih hc_runs =>
-    intro hlen ⟨ph, hph_mem, hph_get⟩ entryScopes inFuel inPtr env ast m
+  | @skip args r more x y v hfits hadv hhas_r _ hc_runs ih =>
+    intro hlen ⟨ph, hph_mem, hph_get⟩ inFuel inPtr env ast m
       hcur hfit hstored hplaced
     have hchk_ph : checkWorkerPhase e allPhases arity stepCap ph = true :=
       (List.all_eq_true.mp hworker) ph hph_mem
@@ -8557,50 +8755,44 @@ theorem exec_processes_sound {capacity : Nat} {L : ProducerLayout capacity}
     have hcnt := hcnt_adv hhas_r
     obtain ⟨childPtr, hrefs⟩ := unpack_single_child hcnt hrefs_ex
     have hchild_st_m₀ : HaleTrace.Output.StoredImage 8 m L.inSpan fuel' (toOutputImage x) childPtr := by
-      obtain ⟨j0, hj0⟩ := List.getElem_of_mem (List.contains_iff_mem.mp hhas_r)
-      exact (hrefs j0 (by simp [← hj0])).2
+      obtain ⟨j0, hj0_lt, hj0⟩ := List.getElem_of_mem (List.contains_iff_mem.mp hhas_r)
+      exact (hrefs j0 ((List.getElem?_eq_getElem hj0_lt).trans (congrArg some hj0))).2
     have hv_eq : v = y := copy_runs_eq hcopy hc_runs
     have hnodes_in : imageNodes (r.image x) = 1 + imageNodes x :=
       imageNodes_one_child hhas_r hcnt x
     have hbud_eq : stepCap + workerBudget stepCap copyCap x y + copyCap * imageNodes v =
         workerBudget stepCap copyCap (r.image x) v := by
       unfold workerBudget
+      dsimp only
       rw [hnodes_in, hv_eq, Nat.add_mul, Nat.one_mul]
       omega
-    unfold ExecRead.readWorkerStage ExecRead.readExecPlan at hrws
-    cases hrp_opt : (do
-        guard (e.worker != e.copier && (e.roles.lookup (e.worker : Int)).isNone &&
-          (e.roles.lookup (e.copier : Int)).isNone)
-        let regs := (List.range arity).map fun j => Term.arg (j + 1)
-        let extra := regs.take e.forwarded ++ [.lit ph.toNat] ++ regs.drop e.forwarded
-        guard (extra.length + 2 ≤ e.params.length)
-        let argsCells := e.params.zip ([ExecRead.Cell.arena, .wrapper] ++
-          extra.map ExecRead.Cell.scalar)
-        let fields ← e.input[r.tag]?
-        guard (fields.count true ≤ 1)
-        let c : ExecRead.Code := ⟨e.worker, some (e.copier : Int), e.roles, e.output⟩
-        return ExecRead.walkWindow e.arm c r.tag fields e.worker e.code.length
-          (HaleNative.Spine.image e.code) e.tables e.quiet 256 0
-          (entryInitState e) { args := argsCells }) with
+    let regs := (List.range arity).map fun j => Term.arg (j + 1)
+    let extra := regs.take e.forwarded ++ [Term.lit ph.toNat] ++ regs.drop e.forwarded
+    unfold ExecRead.readWorkerStage at hrws
+    dsimp only at hrws
+    cases hrp_opt : ExecRead.readExecPlan e .worker r.tag extra with
     | none =>
-      change Option.getD _ (.reject, 0) = (p, alloc) at hrws
       rw [hrp_opt] at hrws
+      dsimp only [Option.getD] at hrws
       rcases Prod.mk.inj hrws with ⟨rfl, _⟩
       simp [ExecRead.planNoReject] at hnr
     | some pair =>
-      have hrws' : pair = (p, alloc) := by
-        change Option.getD _ (.reject, 0) = (p, alloc) at hrws
-        rwa [hrp_opt] at hrws
-      subst hrws'
+      rw [hrp_opt] at hrws
+      dsimp only [Option.getD] at hrws
+      subst hrws
+      unfold ExecRead.readExecPlan at hrp_opt
       simp only [Option.bind_eq_bind, Option.pure_def] at hrp_opt
       obtain ⟨_, _, hrp1⟩ := ExecRead.bind_some_eq hrp_opt
       obtain ⟨_, _, hrp2⟩ := ExecRead.bind_some_eq hrp1
-      rw [hfits] at hrp2; dsimp only at hrp2
-      obtain ⟨_, _, hrp3⟩ := ExecRead.bind_some_eq hrp2
+      try dsimp only at hrp2
+      rw [hfits] at hrp2
+      obtain ⟨_, hfs_eq, hrp2'⟩ := ExecRead.bind_some_eq hrp2
+      obtain rfl := Option.some.inj hfs_eq
+      obtain ⟨_, _, hrp3⟩ := ExecRead.bind_some_eq hrp2'
       have hwalk := Option.some.inj hrp3
       let regVals := args.take e.forwarded ++ args.drop (e.forwarded + 1)
       let ctx : ExecRead.FrameCtx capacity := {
-        L := L, e := e, mode := .worker, entryScopes := entryScopes, m₀ := m,
+        L := L, e := e, mode := .worker, entryScopes := ast.scopes, m₀ := m,
         srcSpan := L.inSpan, cur₀ := ast.cur, allocBound := stepCap,
         subSelfCap := workerBudget stepCap copyCap x y,
         subCopyCap := copyCap * imageNodes v,
@@ -8622,33 +8814,34 @@ theorem exec_processes_sound {capacity : Nat} {L : ProducerLayout capacity}
         tagField := htag
         wordFields := fun j wv hj => ⟨hwords j wv hj, hbase_words j wv hj⟩
         refFields := hrefs
-        copySpec := fun hmc => by cases hmc
-        runCopySelf := fun hmc => by cases hmc
+        copySpec := fun hmc => by dsimp only [ctx] at hmc; cases hmc
+        runCopySelf := fun hmc => by dsimp only [ctx] at hmc; cases hmc
         runWorkerSelf := fun _ _ more1 optEmit1 hca1 _ ast1 m1 hcur1 hfit1 hpres1 eChild hpl1 => by
+          dsimp only [ctx] at hca1 hcur1 hfit1 hpres1
           injection hca1 with hm_eq _
           subst hm_eq
           have hfit1_stop : ast1.cur ≤ L.callerSpan.stop := by omega
           have hsame_in : ∀ q1, L.inSpan.contains q1 → m1 q1 = m q1 := by
             apply hpres1.eq_on_disjoint
             · have hd := hL.inDisjCaller
-              simp only [HaleMemory.Span.disjoint, HaleMemory.Span.stop] at hd ⊢; omega
+              simp only [HaleMemory.Span.disjoint, HaleMemory.Span.stop] at hd hfit1_stop ⊢; omega
             · exact fun d => (hL.scratchDisjIn d).symm
           have hst1 := hchild_st_m₀.congr (fun q1 hq1 => (hsame_in q1 hq1).symm)
-          exact ih hmore_len hmore_ph ast1.scopes fuel' childPtr eChild ast1 m1
+          exact ih hmore_len hmore_ph fuel' childPtr eChild ast1 m1
             (Nat.le_trans hcur hcur1) hfit1 hst1 hpl1
         runWorkerCopy := fun _ rawImg hcases rawSpan rawPtr ast1 m1
             hraw_ins hraw_stop hcur1 hfit1 hraw_st eChild hpl1 => by
-          rcases hcases with ⟨_, hca_eq, _⟩ | ⟨_, _, rfl⟩ | ⟨_, _, hca_eq, _⟩
+          dsimp only [ctx] at hcases hcur1 hfit1 ⊢
+          rcases hcases with ⟨_, hca_eq, _⟩ | ⟨_, _, hraw_eq⟩ | ⟨_, _, hca_eq, _⟩
           · cases hca_eq
-          · have hfit_raw : ast1.cur + copyCap * imageNodes y ≤ L.callerSpan.stop := by
+          · rw [hraw_eq] at hraw_st ⊢
+            have hfit_raw : ast1.cur + copyCap * imageNodes y ≤ L.callerSpan.stop := by
               rw [← hv_eq]; exact hfit1
-            exact exec_copy_sound hL hcopy hc_runs ast1.scopes rawSpan
+            exact exec_copy_sound hL hcopy hc_runs rawSpan
               (imageNodes y) rawPtr eChild ast1 m1
               (Or.inr ⟨hraw_ins, hraw_stop⟩) (Nat.le_trans hcur hcur1) hfit_raw hraw_st hpl1
           · cases hca_eq
       }
-      let regs := (List.range arity).map fun j => Term.arg (j + 1)
-      let extra := regs.take e.forwarded ++ [.lit ph.toNat] ++ regs.drop e.forwarded
       let s₀ : ExecRead.Frame :=
         { args := e.params.zip ([ExecRead.Cell.arena, .wrapper] ++ extra.map ExecRead.Cell.scalar) }
       let wit₀ : ExecRead.FrameWit := {
@@ -8667,31 +8860,42 @@ theorem exec_processes_sound {capacity : Nat} {L : ProducerLayout capacity}
         selfBound := Nat.zero_le _
         copyBound := Nat.zero_le _
         curHi := by simp [ctx, wit₀]
-        curStop := by omega
+        curStop := by dsimp only [ctx]; omega
         memPres := PreservedOutside.refl m ast.cur ast.cur
-        xsLen := fun _ => by simp [wit₀, s₀, hwc₀, regVals, hreg_len]
+        xsLen := fun _ => by dsimp only [wit₀]; rw [hwc₀, List.length_cons, hreg_len]; simp [s₀]
         xsBase := fun _ _ => rfl
         argsOk := hargs₀
         sitesOk := fun _ _ h => by simp [s₀] at h
         blocksDisj := fun _ _ _ _ h => by simp [s₀] at h
         writesOk := fun _ h => by simp [s₀] at h
-        childArgs := ⟨fun _ => rfl, fun _ h => by simp [s₀] at h, fun hmc => by cases hmc⟩
+        childArgs := by
+          refine ⟨fun _ => rfl, fun _ h => by simp [s₀] at h, ?_⟩
+          intro hmc
+          dsimp only [ctx] at hmc
+          cases hmc
         childRes := fun h => by simp [s₀] at h
         copiedRes := fun _ h => by simp [s₀] at h
-        scopesEq := (List.nil_append _).symm
+        scopesEq := rfl
         scopesRel := .nil
       }
       have hexec := ExecRead.walkWindow_sound hctx_val
         (base := e.worker) (size := e.code.length) (bytes := HaleNative.Spine.image e.code)
         256 0 (entryInitState e) hinv₀ hs₀_len
-        (by rw [hwalk]; exact hnr) (fun hmc => by cases hmc)
-        (by rw [hwalk]; exact halloc_le)
-        (by rw [hwalk]; exact hact)
+        (by
+          dsimp only [ctx, s₀, ExecRead.FrameCtx.code, ExecRead.FrameCtx.fields]
+          rw [hwalk]; exact hnr)
+        (fun hmc => by dsimp only [ctx] at hmc; cases hmc)
+        (by
+          dsimp only [ctx, s₀, ExecRead.FrameCtx.code, ExecRead.FrameCtx.fields]
+          rw [hwalk]; exact halloc_le)
+        (by
+          dsimp only [ctx, s₀, wit₀, ExecRead.FrameCtx.code, ExecRead.FrameCtx.fields]
+          rw [hwalk]; exact hact)
       refine hexec.mono ?_
       intro rv ast' m' ⟨h1, h2, h3, h4, h5⟩
       exact ⟨h1, by dsimp only [ctx] at h2; omega, h3, h4, h5⟩
-  | @emit args r more s x y v hfits hadv hhas_r hhas_s _ ih hc_runs =>
-    intro hlen ⟨ph, hph_mem, hph_get⟩ entryScopes inFuel inPtr env ast m
+  | @emit args r more s x y v hfits hadv hhas_r hhas_s _ hc_runs ih =>
+    intro hlen ⟨ph, hph_mem, hph_get⟩ inFuel inPtr env ast m
       hcur hfit hstored hplaced
     have hchk_ph : checkWorkerPhase e allPhases arity stepCap ph = true :=
       (List.all_eq_true.mp hworker) ph hph_mem
@@ -8705,8 +8909,8 @@ theorem exec_processes_sound {capacity : Nat} {L : ProducerLayout capacity}
     have hcnt := hcnt_adv hhas_r
     obtain ⟨childPtr, hrefs⟩ := unpack_single_child hcnt hrefs_ex
     have hchild_st_m₀ : HaleTrace.Output.StoredImage 8 m L.inSpan fuel' (toOutputImage x) childPtr := by
-      obtain ⟨j0, hj0⟩ := List.getElem_of_mem (List.contains_iff_mem.mp hhas_r)
-      exact (hrefs j0 (by simp [← hj0])).2
+      obtain ⟨j0, hj0_lt, hj0⟩ := List.getElem_of_mem (List.contains_iff_mem.mp hhas_r)
+      exact (hrefs j0 ((List.getElem?_eq_getElem hj0_lt).trans (congrArg some hj0))).2
     have hv_eq : v = s.image y := copy_runs_eq hcopy hc_runs
     have hnodes_in : imageNodes (r.image x) = 1 + imageNodes x :=
       imageNodes_one_child hhas_r hcnt x
@@ -8717,6 +8921,7 @@ theorem exec_processes_sound {capacity : Nat} {L : ProducerLayout capacity}
     have hbud_le : stepCap + workerBudget stepCap copyCap x y + copyCap * imageNodes v ≤
         workerBudget stepCap copyCap (r.image x) v := by
       unfold workerBudget
+      dsimp only
       have hmul1 : copyCap * imageNodes y ≤ copyCap * imageNodes v :=
         Nat.mul_le_mul_left _ hy_le_v
       have hmul2 : imageNodes x * (stepCap + copyCap * imageNodes y) ≤
@@ -8724,40 +8929,33 @@ theorem exec_processes_sound {capacity : Nat} {L : ProducerLayout capacity}
         Nat.mul_le_mul_left _ (by omega)
       rw [hnodes_in, Nat.add_mul, Nat.one_mul]
       omega
-    unfold ExecRead.readWorkerStage ExecRead.readExecPlan at hrws
-    cases hrp_opt : (do
-        guard (e.worker != e.copier && (e.roles.lookup (e.worker : Int)).isNone &&
-          (e.roles.lookup (e.copier : Int)).isNone)
-        let regs := (List.range arity).map fun j => Term.arg (j + 1)
-        let extra := regs.take e.forwarded ++ [.lit ph.toNat] ++ regs.drop e.forwarded
-        guard (extra.length + 2 ≤ e.params.length)
-        let argsCells := e.params.zip ([ExecRead.Cell.arena, .wrapper] ++
-          extra.map ExecRead.Cell.scalar)
-        let fields ← e.input[r.tag]?
-        guard (fields.count true ≤ 1)
-        let c : ExecRead.Code := ⟨e.worker, some (e.copier : Int), e.roles, e.output⟩
-        return ExecRead.walkWindow e.arm c r.tag fields e.worker e.code.length
-          (HaleNative.Spine.image e.code) e.tables e.quiet 256 0
-          (entryInitState e) { args := argsCells }) with
+    let regs := (List.range arity).map fun j => Term.arg (j + 1)
+    let extra := regs.take e.forwarded ++ [Term.lit ph.toNat] ++ regs.drop e.forwarded
+    unfold ExecRead.readWorkerStage at hrws
+    dsimp only at hrws
+    cases hrp_opt : ExecRead.readExecPlan e .worker r.tag extra with
     | none =>
-      change Option.getD _ (.reject, 0) = (p, alloc) at hrws
       rw [hrp_opt] at hrws
+      dsimp only [Option.getD] at hrws
       rcases Prod.mk.inj hrws with ⟨rfl, _⟩
       simp [ExecRead.planNoReject] at hnr
     | some pair =>
-      have hrws' : pair = (p, alloc) := by
-        change Option.getD _ (.reject, 0) = (p, alloc) at hrws
-        rwa [hrp_opt] at hrws
-      subst hrws'
+      rw [hrp_opt] at hrws
+      dsimp only [Option.getD] at hrws
+      subst hrws
+      unfold ExecRead.readExecPlan at hrp_opt
       simp only [Option.bind_eq_bind, Option.pure_def] at hrp_opt
       obtain ⟨_, _, hrp1⟩ := ExecRead.bind_some_eq hrp_opt
       obtain ⟨_, _, hrp2⟩ := ExecRead.bind_some_eq hrp1
-      rw [hfits] at hrp2; dsimp only at hrp2
-      obtain ⟨_, _, hrp3⟩ := ExecRead.bind_some_eq hrp2
+      try dsimp only at hrp2
+      rw [hfits] at hrp2
+      obtain ⟨_, hfs_eq, hrp2'⟩ := ExecRead.bind_some_eq hrp2
+      obtain rfl := Option.some.inj hfs_eq
+      obtain ⟨_, _, hrp3⟩ := ExecRead.bind_some_eq hrp2'
       have hwalk := Option.some.inj hrp3
       let regVals := args.take e.forwarded ++ args.drop (e.forwarded + 1)
       let ctx : ExecRead.FrameCtx capacity := {
-        L := L, e := e, mode := .worker, entryScopes := entryScopes, m₀ := m,
+        L := L, e := e, mode := .worker, entryScopes := ast.scopes, m₀ := m,
         srcSpan := L.inSpan, cur₀ := ast.cur, allocBound := stepCap,
         subSelfCap := workerBudget stepCap copyCap x y,
         subCopyCap := copyCap * imageNodes v,
@@ -8779,21 +8977,23 @@ theorem exec_processes_sound {capacity : Nat} {L : ProducerLayout capacity}
         tagField := htag
         wordFields := fun j wv hj => ⟨hwords j wv hj, hbase_words j wv hj⟩
         refFields := hrefs
-        copySpec := fun hmc => by cases hmc
-        runCopySelf := fun hmc => by cases hmc
+        copySpec := fun hmc => by dsimp only [ctx] at hmc; cases hmc
+        runCopySelf := fun hmc => by dsimp only [ctx] at hmc; cases hmc
         runWorkerSelf := fun _ _ more1 optEmit1 hca1 _ ast1 m1 hcur1 hfit1 hpres1 eChild hpl1 => by
+          dsimp only [ctx] at hca1 hcur1 hfit1 hpres1
           injection hca1 with hm_eq _
           subst hm_eq
           have hsame_in : ∀ q1, L.inSpan.contains q1 → m1 q1 = m q1 := by
             apply hpres1.eq_on_disjoint
             · have hd := hL.inDisjCaller
-              simp only [HaleMemory.Span.disjoint, HaleMemory.Span.stop] at hd ⊢; omega
+              simp only [HaleMemory.Span.disjoint, HaleMemory.Span.stop] at hd hfit1 ⊢; omega
             · exact fun d => (hL.scratchDisjIn d).symm
           have hst1 := hchild_st_m₀.congr (fun q1 hq1 => (hsame_in q1 hq1).symm)
-          exact ih hmore_len hmore_ph ast1.scopes fuel' childPtr eChild ast1 m1
+          exact ih hmore_len hmore_ph fuel' childPtr eChild ast1 m1
             (Nat.le_trans hcur hcur1) hfit1 hst1 hpl1
         runWorkerCopy := fun _ rawImg hcases rawSpan rawPtr ast1 m1
             hraw_ins hraw_stop hcur1 hfit1 hraw_st eChild hpl1 => by
+          dsimp only [ctx] at hcases hcur1 hfit1 ⊢
           rcases hcases with ⟨_, hca_eq, _⟩ | ⟨_, hca_eq, _⟩ | ⟨_, sOut, hca_eq, _, rfl⟩
           · cases hca_eq
           · cases hca_eq
@@ -8802,12 +9002,10 @@ theorem exec_processes_sound {capacity : Nat} {L : ProducerLayout capacity}
             subst hs_eq'
             have hfit_raw : ast1.cur + copyCap * imageNodes (s.image y) ≤ L.callerSpan.stop := by
               rw [← hv_eq]; exact hfit1
-            exact exec_copy_sound hL hcopy hc_runs ast1.scopes rawSpan
+            exact exec_copy_sound hL hcopy hc_runs rawSpan
               (imageNodes (s.image y)) rawPtr eChild ast1 m1
               (Or.inr ⟨hraw_ins, hraw_stop⟩) (Nat.le_trans hcur hcur1) hfit_raw hraw_st hpl1
       }
-      let regs := (List.range arity).map fun j => Term.arg (j + 1)
-      let extra := regs.take e.forwarded ++ [.lit ph.toNat] ++ regs.drop e.forwarded
       let s₀ : ExecRead.Frame :=
         { args := e.params.zip ([ExecRead.Cell.arena, .wrapper] ++ extra.map ExecRead.Cell.scalar) }
       let wit₀ : ExecRead.FrameWit := {
@@ -8826,26 +9024,37 @@ theorem exec_processes_sound {capacity : Nat} {L : ProducerLayout capacity}
         selfBound := Nat.zero_le _
         copyBound := Nat.zero_le _
         curHi := by simp [ctx, wit₀]
-        curStop := by omega
+        curStop := by dsimp only [ctx]; omega
         memPres := PreservedOutside.refl m ast.cur ast.cur
-        xsLen := fun _ => by simp [wit₀, s₀, hwc₀, regVals, hreg_len]
+        xsLen := fun _ => by dsimp only [wit₀]; rw [hwc₀, List.length_cons, hreg_len]; simp [s₀]
         xsBase := fun _ _ => rfl
         argsOk := hargs₀
         sitesOk := fun _ _ h => by simp [s₀] at h
         blocksDisj := fun _ _ _ _ h => by simp [s₀] at h
         writesOk := fun _ h => by simp [s₀] at h
-        childArgs := ⟨fun _ => rfl, fun _ h => by simp [s₀] at h, fun hmc => by cases hmc⟩
+        childArgs := by
+          refine ⟨fun _ => rfl, fun _ h => by simp [s₀] at h, ?_⟩
+          intro hmc
+          dsimp only [ctx] at hmc
+          cases hmc
         childRes := fun h => by simp [s₀] at h
         copiedRes := fun _ h => by simp [s₀] at h
-        scopesEq := (List.nil_append _).symm
+        scopesEq := rfl
         scopesRel := .nil
       }
       have hexec := ExecRead.walkWindow_sound hctx_val
         (base := e.worker) (size := e.code.length) (bytes := HaleNative.Spine.image e.code)
         256 0 (entryInitState e) hinv₀ hs₀_len
-        (by rw [hwalk]; exact hnr) (fun hmc => by cases hmc)
-        (by rw [hwalk]; exact halloc_le)
-        (by rw [hwalk]; exact hact)
+        (by
+          dsimp only [ctx, s₀, ExecRead.FrameCtx.code, ExecRead.FrameCtx.fields]
+          rw [hwalk]; exact hnr)
+        (fun hmc => by dsimp only [ctx] at hmc; cases hmc)
+        (by
+          dsimp only [ctx, s₀, ExecRead.FrameCtx.code, ExecRead.FrameCtx.fields]
+          rw [hwalk]; exact halloc_le)
+        (by
+          dsimp only [ctx, s₀, wit₀, ExecRead.FrameCtx.code, ExecRead.FrameCtx.fields]
+          rw [hwalk]; exact hact)
       refine hexec.mono ?_
       intro rv ast' m' ⟨h1, h2, h3, h4, h5⟩
       exact ⟨h1, by dsimp only [ctx] at h2; omega, h3, h4, h5⟩
@@ -8861,7 +9070,7 @@ def CallerWord.eval (scalarParams : List W) : CallerWord → Option W
 
 private theorem matchCallerWords_eval {e : HaleNative.Spine.Entry}
     {callerVals scalarParams : List W} {env : Env} (w : Nat → Nat)
-    (hvals : callerVals = [W.ofNat 0, W.ofNat 0] ++ scalarParams ∨
+    (hvals : callerVals = [0#64, 0#64] ++ scalarParams ∨
       ∃ a0 a1, callerVals = [a0, a1] ++ scalarParams)
     (hpar : callerVals.length ≤ e.params.length)
     (hpl : HaleTrace.Output.PlacedArgs (e.params.take callerVals.length) callerVals env.reg) :
@@ -8893,18 +9102,19 @@ private theorem matchCallerWords_eval {e : HaleNative.Spine.Entry}
     | param slot =>
       dsimp only [CallerWord.eval] at hw0
       cases hsl0 : (slot == 0) with
-      | true => rw [hsl0, ite_true] at hw0; cases hw0
+      | true => simp [hsl0] at hw0
       | false =>
-        rw [hsl0, Bool.false_eq_true, ite_false] at hw0
+        simp only [hsl0, Bool.false_eq_true, ite_false] at hw0
         have hpos : 1 ≤ slot := by simp at hsl0; omega
-        have hlt_sp : slot - 1 < scalarParams.length := by
-          by_contra hge
-          rw [List.getElem?_eq_none (by omega)] at hw0; cases hw0
+        have hlt_sp : slot - 1 < scalarParams.length :=
+          Nat.lt_of_not_le fun hge => by
+            rw [List.getElem?_eq_none hge] at hw0; cases hw0
         obtain ⟨a0, a1, hcv_eq⟩ : ∃ a0 a1, callerVals = [a0, a1] ++ scalarParams := by
           rcases hvals with h | h
           · exact ⟨_, _, h⟩
           · exact h
-        have hcv_len : callerVals.length = 2 + scalarParams.length := by simp [hcv_eq]
+        have hcv_len : callerVals.length = 2 + scalarParams.length := by
+          simp [hcv_eq]; omega
         have hidx_lt : 1 + slot < callerVals.length := by omega
         have hpar_get : e.params[1 + slot]? = some (e.params[1 + slot]'(by omega)) :=
           List.getElem?_eq_getElem (by omega)
@@ -8913,11 +9123,11 @@ private theorem matchCallerWords_eval {e : HaleNative.Spine.Entry}
         rw [hpar_get] at hm1'
         dsimp only at hm1'
         have ht_eq : t = .arg (e.params[1 + slot]'(by omega)) := eq_of_beq hm1'
-        subst ht_eq
+        rw [ht_eq]
         have hreg_val := hpl.2 (1 + slot) (by simp [List.length_take]; omega) hidx_lt
         simp only [List.getElem_take] at hreg_val
         simp only [Term.eval, hreg_val, hcv_eq]
-        have hget_sp : ([a0, a1] ++ scalarParams)[1 + slot]'hidx_lt = w0 := by
+        have hget_sp : ([a0, a1] ++ scalarParams)[1 + slot]'(by simp; omega) = w0 := by
           have : ([a0, a1] ++ scalarParams)[1 + slot]? = some w0 := by
             rw [List.getElem?_append_right (by simp; omega)]
             simpa [show 1 + slot - 2 = slot - 1 by omega] using hw0
@@ -8931,7 +9141,7 @@ private structure CallerInv {capacity : Nat} (L : ProducerLayout capacity)
   curLo : cur₀ ≤ ast.cur
   curStop : ast.cur ≤ L.callerSpan.stop
   memPres : PreservedOutside L m₀ m cur₀ ast.cur
-  scopesRel : List.Forall₂
+  scopesRel : Forall2
     (fun (sc : Nat × Bool) (rt : Nat × W) => sc.1 < cs.site ∧ env.oracle sc.1 = rt.2)
     cs.scopes ast.scopes
   progSpec : match cs.progress with
@@ -8952,9 +9162,9 @@ private theorem stepCallerEvent_sound {capacity : Nat} {L : ProducerLayout capac
     {allPhases : List W} {arity stepCap copyCap : Nat}
     (hcopy : checkCopy e copyCap = true)
     (hworker : checkWorkerPhases e allPhases allPhases arity stepCap = true)
-    (hwne : e.worker ≠ e.copier)
-    (hrw : (e.roles.lookup (e.worker : Int)).isNone = true)
-    (hrc : (e.roles.lookup (e.copier : Int)).isNone = true)
+    (_hwne : e.worker ≠ e.copier)
+    (_hrw : (e.roles.lookup (e.worker : Int)).isNone = true)
+    (_hrc : (e.roles.lookup (e.copier : Int)).isNone = true)
     {expectedWords : List CallerWord} {scalarParams initWords : List W}
     (heval : expectedWords.mapM (CallerWord.eval scalarParams) = some initWords)
     {inImg outImg : HaleNative.Spine.Image}
@@ -8986,20 +9196,20 @@ private theorem stepCallerEvent_sound {capacity : Nat} {L : ProducerLayout capac
     | nil =>
       unfold ExecRead.stepCallerEvent at hstep
       have hplen8 : e.params.length = 8 := entry_params_len e
-      have hp0_eq : e.params[0]? = some (e.params[0]'(by omega)) :=
-        List.getElem?_eq_getElem (by omega)
-      have hp1_eq : e.params[1]? = some (e.params[1]'(by omega)) :=
-        List.getElem?_eq_getElem (by omega)
+      let arenaReg := e.params[0]'(by omega)
+      let inReg := e.params[1]'(by omega)
+      have hp0_eq : e.params[0]? = some arenaReg := List.getElem?_eq_getElem (by omega)
+      have hp1_eq : e.params[1]? = some inReg := List.getElem?_eq_getElem (by omega)
       rw [hp0_eq, hp1_eq] at hstep
-      dsimp only [Option.bind_eq_bind, Option.pure_def] at hstep
-      set arenaReg := e.params[0]'(by omega)
-      set inReg := e.params[1]'(by omega)
+      dsimp only [Option.bind_eq_bind, Option.bind, Option.pure_def] at hstep
       have hreg_arena : env.reg arenaReg = L.callerHandle := by
-        simpa [arenaReg, List.getElem_take] using
-          hpl.2 0 (by simp [List.length_take]; omega) (by simp)
+        have h0 := hpl.2 0 (by simp [List.length_take]; omega) (by simp)
+        simp only [List.getElem_take] at h0
+        exact h0
       have hreg_in : env.reg inReg = BitVec.ofNat 64 inPtr := by
-        simpa [inReg, List.getElem_take] using
-          hpl.2 1 (by simp [List.length_take]; omega) (by simp)
+        have h1 := hpl.2 1 (by simp [List.length_take]; omega) (by simp)
+        simp only [List.getElem_take] at h1
+        exact h1
       by_cases hfn_w : (fn == (e.worker : Int)) = true
       · rw [ite_eq_left hfn_w] at hstep
         have hfn_eq : fn = (e.worker : Int) := eq_of_beq hfn_w
@@ -9014,12 +9224,15 @@ private theorem stepCallerEvent_sound {capacity : Nat} {L : ProducerLayout capac
         have hg_01' := ExecRead.guard_eq_some hg_01
         have hg_mw' := ExecRead.guard_eq_some hg_mw
         simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hg_ar' hg_01'
-        set arCall := 2 + expectedWords.length
+        let arCall := 2 + expectedWords.length
         have hew_len : expectedWords.length = initWords.length := by
           have : ∀ (cws : List CallerWord) (ws : List W),
               cws.mapM (CallerWord.eval scalarParams) = some ws → cws.length = ws.length := by
             intro cws; induction cws with
-            | nil => intro ws h; have : ws = [] := by simpa using h.symm; subst this; rfl
+            | nil =>
+              intro ws h
+              simp only [List.mapM_nil, pure, Option.pure_def, Option.some.injEq] at h
+              subst h; rfl
             | cons c tl ih =>
               intro ws h
               simp only [List.mapM_cons, bind, Option.bind_eq_bind, pure, Option.pure_def] at h
@@ -9031,32 +9244,46 @@ private theorem stepCallerEvent_sound {capacity : Nat} {L : ProducerLayout capac
         have harCall_eq : arCall = 2 + initWords.length := by simp [arCall, hew_len]
         have hcur_eq0 : ast.cur = cur₀ := by
           have hp := hinv.progSpec; rw [hpr_st] at hp; exact hp
+        have hcStop := hinv.curStop
         have hsame_in : ∀ q, L.inSpan.contains q → m q = m₀ q := by
           apply hinv.memPres.eq_on_disjoint
           · have hd := hL.inDisjCaller
-            simp only [HaleMemory.Span.disjoint, HaleMemory.Span.stop] at hd ⊢; omega
+            simp only [HaleMemory.Span.disjoint, HaleMemory.Span.stop] at hd hcStop ⊢; omega
           · exact fun d => (hL.scratchDisjIn d).symm
         have hstored_m := hstored₀.congr (fun q hq => (hsame_in q hq).symm)
         have hfit_w : ast.cur + workerBudget stepCap copyCap inImg outImg ≤ L.callerSpan.stop := by
-          unfold producerBudget workerBudget at hfit₀ ⊢; omega
+          unfold producerBudget at hfit₀
+          unfold workerBudget
+          dsimp only at hfit₀ ⊢
+          omega
         have hargs_ev : (args.take arCall).map (Term.eval (entrySp e) w env) =
             [L.callerHandle, BitVec.ofNat 64 inPtr] ++ initWords := by
-          cases args with | nil => simp at hg_ar' | cons a0 tl0 =>
-          cases tl0 with | nil => simp at hg_ar' | cons a1 restArgs =>
+          cases args with | nil => simp at hg_ar'; try omega | cons a0 tl0 =>
+          cases tl0 with | nil => simp at hg_ar'; try omega | cons a1 restArgs =>
           simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.some.injEq] at hg_01'
           rcases hg_01' with ⟨rfl, rfl⟩
+          have harCall_add : arCall = expectedWords.length + 2 := by dsimp only [arCall]; omega
           have htk_eq : (Term.arg arenaReg :: Term.arg inReg :: restArgs).take arCall =
-              Term.arg arenaReg :: Term.arg inReg :: restArgs.take expectedWords.length := rfl
+              Term.arg arenaReg :: Term.arg inReg :: restArgs.take expectedWords.length := by
+            rw [harCall_add]; rfl
           rw [htk_eq] at hg_mw' ⊢
           simp only [List.drop_succ_cons, List.drop_zero] at hg_mw'
           have hrest_len : expectedWords.length = (restArgs.take expectedWords.length).length := by
+            have har1 : 2 + expectedWords.length ≤ restArgs.length + 2 := by
+              simpa [arCall] using hg_ar'.1
             rw [List.length_take]
-            have : 2 + expectedWords.length ≤ 2 + restArgs.length := hg_ar'.1
             omega
-          have htail_ev := matchCallerWords_eval w (Or.inr ⟨L.callerHandle, BitVec.ofNat 64 inPtr, rfl⟩)
-            (by simpa using hparamLen) (by simpa using hpl) hrest_len hg_mw' heval
+          have hcv_len :
+              ([L.callerHandle, BitVec.ofNat 64 inPtr] ++ scalarParams).length =
+                2 + scalarParams.length := by
+            simp; omega
+          have htail_ev := matchCallerWords_eval w
+            (Or.inr ⟨L.callerHandle, BitVec.ofNat 64 inPtr, rfl⟩)
+            (by rw [hcv_len]; exact hparamLen)
+            (by rw [hcv_len]; exact hpl)
+            hrest_len hg_mw' heval
           simp [Term.eval, hreg_arena, hreg_in, htail_ev]
-        refine .onCallWorker (arity := arCall) (by omega) hg_ar'.1 hg_ar'.2
+        refine .onCallWorker (arity := arCall) (by dsimp only [arCall]; omega) hg_ar'.1 hg_ar'.2
           (mid := fun rv astMid mMid =>
             ast.cur ≤ astMid.cur ∧
             astMid.cur ≤ ast.cur + workerBudget stepCap copyCap inImg outImg ∧
@@ -9066,16 +9293,17 @@ private theorem stepCallerEvent_sound {capacity : Nat} {L : ProducerLayout capac
             PreservedOutside L m mMid ast.cur astMid.cur)
           (fun eChild hpl_c => by
             rw [hargs_ev, harCall_eq] at hpl_c
-            exact exec_processes_sound hL hcopy hworker hproc hlen hph ast.scopes
+            exact exec_processes_sound hL hcopy hworker hproc hlen hph
               inFuel inPtr eChild ast m (hcur_eq0 ▸ hcur₀) hfit_w hstored_m hpl_c)
           ?_
         intro rv astMid mMid ⟨hc_lo, hc_hi, hsc_eq, hst_mid, hpr_mid⟩
-        apply hcont _ _ _ _ rfl
+        refine hcont _ _ _ _ rfl ?_
         refine {
           curLo := by omega
           curStop := by omega
           memPres := hinv.memPres.trans_sub hpr_mid ⟨Nat.le_refl _, hc_lo, by omega, Nat.le_refl _⟩
           scopesRel := by
+            dsimp only
             rw [hsc_eq]
             refine hinv.scopesRel.imp ?_
             intro sc rt ⟨hlt, hor⟩
@@ -9114,12 +9342,13 @@ private theorem stepCallerEvent_sound {capacity : Nat} {L : ProducerLayout capac
               simp [Term.eval, hreg_arena, BitVec.ofNat_toNat, BitVec.setWidth_eq]
             have hruns_out := processes_out_runs_copy hcopy hproc
             have hsrc_ins : (HaleMemory.Span.mk cur₀ (ast.cur - cur₀)).inside L.callerSpan := by
-              have := hinv.curLo; have := hinv.curStop
-              simp only [HaleMemory.Span.inside, HaleMemory.Span.stop]; omega
+              have := hinv.curLo; have hcStop := hinv.curStop
+              simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hcStop ⊢; omega
             have hsrc_stop : (HaleMemory.Span.mk cur₀ (ast.cur - cur₀)).stop ≤ ast.cur := by
               have := hinv.curLo; simp only [HaleMemory.Span.stop]; omega
             have hfit_c : ast.cur + copyCap * imageNodes outImg ≤ L.callerSpan.stop := by
-              unfold producerBudget at hfit₀; unfold workerBudget at hcur_wb; omega
+              unfold producerBudget at hfit₀; unfold workerBudget at hcur_wb
+              dsimp only at hfit₀ hcur_wb; omega
             refine .onCallCopy hlen2
               (mid := fun rv astMid mMid =>
                 ast.cur ≤ astMid.cur ∧
@@ -9131,19 +9360,20 @@ private theorem stepCallerEvent_sound {capacity : Nat} {L : ProducerLayout capac
                 PreservedOutside L m mMid ast.cur astMid.cur)
               (fun eChild hpl_c => by
                 rw [hargs_ev] at hpl_c
-                exact exec_copy_sound hL hcopy hruns_out ast.scopes ⟨cur₀, ast.cur - cur₀⟩
+                exact exec_copy_sound hL hcopy hruns_out ⟨cur₀, ast.cur - cur₀⟩
                   (imageNodes outImg) (env.oracle wSite).toNat eChild ast m
                   (Or.inr ⟨hsrc_ins, hsrc_stop⟩) (Nat.le_trans hcur₀ hinv.curLo)
                   hfit_c hst_w hpl_c)
               ?_
             intro rv astMid mMid ⟨hc_lo, hc_hi, hsc_eq, _, hst_mid, hpr_mid⟩
-            apply hcont _ _ _ _ rfl
+            refine hcont _ _ _ _ rfl ?_
             refine {
               curLo := Nat.le_trans hinv.curLo hc_lo
               curStop := by omega
               memPres := hinv.memPres.trans_sub hpr_mid
                 ⟨Nat.le_refl _, hc_lo, hinv.curLo, Nat.le_refl _⟩
               scopesRel := by
+                dsimp only
                 rw [hsc_eq]
                 refine hinv.scopesRel.imp ?_
                 intro sc rt ⟨hlt, hor⟩
@@ -9155,9 +9385,10 @@ private theorem stepCallerEvent_sound {capacity : Nat} {L : ProducerLayout capac
                 have hcal_ins : (HaleMemory.Span.mk ast.cur (astMid.cur - ast.cur)).inside
                     L.callerSpan := by
                   have := hinv.curLo
-                  simp only [HaleMemory.Span.inside, HaleMemory.Span.stop]; omega
+                  simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hfit_c ⊢; omega
                 refine ⟨by omega, ?_, storedImage_widen hcal_ins hst_mid⟩
-                unfold producerBudget; unfold workerBudget at hcur_wb; omega
+                unfold producerBudget; unfold workerBudget at hcur_wb
+                dsimp only at hcur_wb ⊢; omega
             }
         · rw [ite_eq_right hfn_c] at hstep
           cases hrole : e.roles.lookup fn with
@@ -9178,15 +9409,21 @@ private theorem stepCallerEvent_sound {capacity : Nat} {L : ProducerLayout capac
               refine .onCreate hrole hg_cr'.1
                 (Or.inl (by rw [ha0]; exact hreg_arena)) ?_
               intro subH
-              apply hcont _ _ _ _ rfl
+              refine hcont _ _ _ _ rfl ?_
               refine {
                 curLo := hinv.curLo
                 curStop := hinv.curStop
                 memPres := hinv.memPres
-                scopesRel := .cons ⟨by omega, by simp [HaleTrace.Output.stepEnv]⟩
-                  (hinv.scopesRel.imp fun sc rt ⟨hlt, hor⟩ => by
-                    have hne : sc.1 ≠ cs.site := by omega
-                    exact ⟨by omega, by simp [HaleTrace.Output.stepEnv, hne, hor]⟩)
+                scopesRel := by
+                  dsimp only
+                  exact Forall2.cons
+                    (R := fun (sc : Nat × Bool) (rt : Nat × W) =>
+                      sc.1 < cs.site + 1 ∧
+                        (HaleTrace.Output.stepEnv env cs.site subH).oracle sc.1 = rt.2)
+                    ⟨by omega, by simp [HaleTrace.Output.stepEnv]⟩
+                    (hinv.scopesRel.imp fun sc rt ⟨hlt, hor⟩ => by
+                      have hne : sc.1 ≠ cs.site := by omega
+                      exact ⟨by omega, by simp [HaleTrace.Output.stepEnv, hne, hor]⟩)
                 progSpec := by
                   have hps := hinv.progSpec
                   cases hpr : cs.progress <;> rw [hpr] at hps <;> dsimp only
@@ -9211,29 +9448,39 @@ private theorem stepCallerEvent_sound {capacity : Nat} {L : ProducerLayout capac
                   simpa using hg_st'.2
               refine .onSet hrole hg_st'.1 (by rw [ha0]; exact hreg_arena) ?_
               intro retDummy
-              apply hcont _ _ _ _ rfl
+              refine hcont _ _ _ _ rfl ?_
               refine {
                 curLo := hinv.curLo
                 curStop := hinv.curStop
                 memPres := hinv.memPres
                 scopesRel := by
+                  dsimp only
                   have hrel := hinv.scopesRel
                   cases hsc : cs.scopes with
-                  | nil => rw [hsc] at hrel ⊢; exact hrel
+                  | nil =>
+                    rw [hsc] at hrel
+                    rw [forall2_nil_inv hrel]
+                    exact .nil
                   | cons hd tl =>
-                    rw [hsc] at hrel ⊢
+                    rw [hsc] at hrel
                     rcases hd with ⟨k, act⟩
-                    cases hrel with
-                    | cons hhead htail =>
-                      cases act
-                      · refine (.cons (a := (k, true)) hhead htail).imp ?_
-                        intro sc rt ⟨hlt, hor⟩
-                        have hne : sc.1 ≠ cs.site := by omega
-                        exact ⟨by omega, by simp [HaleTrace.Output.stepEnv, hne, hor]⟩
-                      · refine (.cons (a := (k, true)) hhead htail).imp ?_
-                        intro sc rt ⟨hlt, hor⟩
-                        have hne : sc.1 ≠ cs.site := by omega
-                        exact ⟨by omega, by simp [HaleTrace.Output.stepEnv, hne, hor]⟩
+                    obtain ⟨bRt, restRt, has_eq, hhead, htail⟩ := forall2_cons_inv hrel
+                    rw [has_eq]
+                    cases act
+                    · refine (Forall2.cons
+                        (R := fun (sc : Nat × Bool) (rt : Nat × W) =>
+                          sc.1 < cs.site ∧ env.oracle sc.1 = rt.2)
+                        (a := (k, true)) hhead htail).imp ?_
+                      intro sc rt ⟨hlt, hor⟩
+                      have hne : sc.1 ≠ cs.site := by omega
+                      exact ⟨by omega, by simp [HaleTrace.Output.stepEnv, hne, hor]⟩
+                    · refine (Forall2.cons
+                        (R := fun (sc : Nat × Bool) (rt : Nat × W) =>
+                          sc.1 < cs.site ∧ env.oracle sc.1 = rt.2)
+                        (a := (k, true)) hhead htail).imp ?_
+                      intro sc rt ⟨hlt, hor⟩
+                      have hne : sc.1 ≠ cs.site := by omega
+                      exact ⟨by omega, by simp [HaleTrace.Output.stepEnv, hne, hor]⟩
                 progSpec := by
                   have hps := hinv.progSpec
                   cases hpr : cs.progress <;> rw [hpr] at hps <;> dsimp only
@@ -9264,46 +9511,45 @@ private theorem stepCallerEvent_sound {capacity : Nat} {L : ProducerLayout capac
                     simpa using hg_rl'.2
                 have hrel := hinv.scopesRel
                 rw [hsc] at hrel
-                cases hrel with
-                | cons hhead htail =>
-                  rename_i topRt restRt
-                  rcases topRt with ⟨subId, subH⟩
-                  refine .onRelease hrole hg_rl'.1 rfl
-                    (by rw [ha0]; exact hhead.2) ?_
-                  intro retDummy m' hsame_scr
-                  have hcal_same : ∀ q, L.callerSpan.contains q → m' q = m q := by
-                    intro q hq
-                    have hd := hL.scratchDisjCaller subId
-                    have hnot : ¬ (L.scratchSpan subId).contains q := by
-                      simp only [HaleMemory.Span.disjoint, HaleMemory.Span.contains,
-                        HaleMemory.Span.stop] at hd hq ⊢
-                      omega
-                    exact hsame_scr q hnot
-                  apply hcont _ _ _ _ rfl
-                  refine {
-                    curLo := hinv.curLo
-                    curStop := hinv.curStop
-                    memPres := hinv.memPres.release hsame_scr
-                    scopesRel := htail.imp fun sc rt ⟨hlt, hor⟩ => by
+                obtain ⟨⟨subId, subH⟩, restRt, has_eq, hhead, htail⟩ := forall2_cons_inv hrel
+                refine .onRelease hrole hg_rl'.1 has_eq
+                  (by rw [ha0]; exact hhead.2) ?_
+                intro retDummy m' hsame_scr
+                have hcal_same : ∀ q, L.callerSpan.contains q → m' q = m q := by
+                  intro q hq
+                  have hd := hL.scratchDisjCaller subId
+                  have hnot : ¬ (L.scratchSpan subId).contains q := by
+                    simp only [HaleMemory.Span.disjoint, HaleMemory.Span.contains,
+                      HaleMemory.Span.stop] at hd hq ⊢
+                    omega
+                  exact hsame_scr q hnot
+                refine hcont _ _ _ _ rfl ?_
+                refine {
+                  curLo := hinv.curLo
+                  curStop := hinv.curStop
+                  memPres := hinv.memPres.release hsame_scr
+                  scopesRel := by
+                    dsimp only
+                    exact htail.imp fun sc rt ⟨hlt, hor⟩ => by
                       have hne : sc.1 ≠ cs.site := by omega
                       exact ⟨by omega, by simp [HaleTrace.Output.stepEnv, hne, hor]⟩
-                    progSpec := by
-                      have hps := hinv.progSpec
-                      cases hpr : cs.progress <;> rw [hpr] at hps <;> dsimp only
-                      · exact hps
-                      · rename_i wSite
-                        have hne : wSite ≠ cs.site := by omega
-                        simp only [HaleTrace.Output.stepEnv, hne, ite_false]
-                        have hlo := hinv.curLo; have hhi := hinv.curStop
-                        refine ⟨by omega, hps.2.1, hps.2.2.congr fun q hq => (hcal_same q ?_).symm⟩
-                        simp only [HaleMemory.Span.contains, HaleMemory.Span.stop] at hq ⊢
-                        omega
-                      · rename_i cSite
-                        have hne : cSite ≠ cs.site := by omega
-                        simp only [HaleTrace.Output.stepEnv, hne, ite_false]
-                        exact ⟨by omega, hps.2.1,
-                          hps.2.2.congr fun q hq => (hcal_same q hq).symm⟩
-                  }
+                  progSpec := by
+                    have hps := hinv.progSpec
+                    cases hpr : cs.progress <;> rw [hpr] at hps <;> dsimp only
+                    · exact hps
+                    · rename_i wSite
+                      have hne : wSite ≠ cs.site := by omega
+                      simp only [HaleTrace.Output.stepEnv, hne, ite_false]
+                      have hlo := hinv.curLo; have hhi := hinv.curStop
+                      refine ⟨by omega, hps.2.1, hps.2.2.congr fun q hq => (hcal_same q ?_).symm⟩
+                      simp only [HaleMemory.Span.contains, HaleMemory.Span.stop] at hq hhi ⊢
+                      omega
+                    · rename_i cSite
+                      have hne : cSite ≠ cs.site := by omega
+                      simp only [HaleTrace.Output.stepEnv, hne, ite_false]
+                      exact ⟨by omega, hps.2.1,
+                        hps.2.2.congr fun q hq => (hcal_same q hq).symm⟩
+                }
 
 /-- Operational byte-memory soundness of a linked producer caller
     (`checkCaller` -> `ExecCaller`), deriving `StoredImage` of `outImg` in
@@ -9340,7 +9586,7 @@ theorem exec_caller_sound {capacity : Nat} {L : ProducerLayout capacity}
   unfold checkCaller at hcaller
   simp only [Bool.and_eq_true, bne_iff_ne] at hcaller
   rcases hcaller with ⟨⟨⟨⟨⟨⟨_, _⟩, _⟩, hwne⟩, hrw⟩, hrc⟩, hwalk⟩
-  set post : W → ArenaState → HaleMemory.Bytes → Prop := fun rv ast' m' =>
+  let post : W → ArenaState → HaleMemory.Bytes → Prop := fun rv ast' m' =>
     ast.cur ≤ ast'.cur ∧
     ast'.cur ≤ ast.cur + producerBudget stepCap copyCap inImg outImg ∧
     ast'.scopes = [] ∧
@@ -9364,11 +9610,11 @@ theorem exec_caller_sound {capacity : Nat} {L : ProducerLayout capacity}
       rcases htr with ⟨hsc_nil, hpr_chk⟩
       have hrel := hinv1.scopesRel
       rw [hsc_nil] at hrel
-      have hast_nil : ast1.scopes = [] := by cases hrel; rfl
+      have hast_nil : ast1.scopes = [] := forall2_nil_inv hrel
       cases hpr : cs.progress with
-      | start | ranWorker _ => rw [hpr] at hpr_chk; simp at hpr_chk
+      | start | ranWorker _ => try rw [hpr] at hpr_chk; simp at hpr_chk
       | ranCopy cSite =>
-        rw [hpr] at hpr_chk
+        try rw [hpr] at hpr_chk
         have hv_eq : v = .result cSite := eq_of_beq hpr_chk
         subst hv_eq
         have hps := hinv1.progSpec; rw [hpr] at hps
@@ -9377,9 +9623,9 @@ theorem exec_caller_sound {capacity : Nat} {L : ProducerLayout capacity}
       intro cs env1 w1 ast1 m1 hreg1 hinv1 htr
       dsimp only [ExecRead.checkCallerTree] at htr
       cases hst : ExecRead.stepCallerEvent e expectedWords cs ev with
-      | none => rw [hst] at htr; simp at htr
+      | none => try rw [hst] at htr; simp at htr
       | some cs' =>
-        rw [hst] at htr
+        try rw [hst] at htr
         have hpl1 : HaleTrace.Output.PlacedArgs (e.params.take (2 + scalarParams.length))
             ([L.callerHandle, BitVec.ofNat 64 inPtr] ++ scalarParams) env1.reg := by
           rwa [hreg1]
@@ -9439,9 +9685,9 @@ theorem exec_caller_sound {capacity : Nat} {L : ProducerLayout capacity}
       · cases hw
       · cases hstp : stepEntryWindow e.arm caller.address caller.code.length
             (HaleNative.Spine.image caller.code) e.tables e.quiet pc st with
-        | none => rw [hstp] at hw; simp at hw
+        | none => try rw [hstp] at hw; simp at hw
         | some stp =>
-          rw [hstp] at hw
+          try rw [hstp] at hw
           cases stp with
           | fork _ _ _ _ | table _ _ _ => simp at hw
           | go pc' st' =>
@@ -9450,9 +9696,9 @@ theorem exec_caller_sound {capacity : Nat} {L : ProducerLayout capacity}
           | events es pc' st' =>
             simp only [Bool.and_eq_true] at hw
             cases hes : ExecRead.stepCallerEvents e expectedWords cs es with
-            | none => rw [hes] at hw; simp at hw
+            | none => try rw [hes] at hw; simp at hw
             | some cs' =>
-              rw [hes] at hw
+              try rw [hes] at hw
               exact .winEvents hstp (events_sound es cs cs' pc' st' env1 w1 ast1 m1
                 hreg1 hinv1 hes (fun env2 w2 ast2 m2 hreg2 hinv2 =>
                   ih pc' st' cs' env2 w2 ast2 m2 hreg2 hinv2 hw.2))
@@ -9544,7 +9790,7 @@ def ProducedAndPublished {capacity : Nat} {A : Type}
 private theorem publish_congr_on_dst {A : Type}
     (view : HaleIR.Structural.Output.View A) (spec : A)
     {m₀ m₁ : HaleMemory.Bytes} {dst capacity off room : Nat}
-    (hsame : ∀ q, (HaleMemory.Span.mk dst capacity).contains q → m₁ q = m₀ q)
+    (_hsame : ∀ q, (HaleMemory.Span.mk dst capacity).contains q → m₁ q = m₀ q)
     (hfit : HaleIR.Structural.Output.Fits 64 ⟨dst, capacity⟩ off room)
     {after₁ : HaleMemory.Bytes}
     (hpub₁ : HaleIR.Structural.Output.publish view spec m₁ 64 ⟨dst, capacity⟩ off room =
@@ -9555,7 +9801,9 @@ private theorem publish_congr_on_dst {A : Type}
   unfold HaleIR.Structural.Output.publish at hpub₁ ⊢
   split at hpub₁
   · rename_i hok
-    injection hpub₁ with ha1 hs1 ht1
+    injection hpub₁ with hp1
+    rcases Prod.mk.inj hp1 with ⟨_, hp2⟩
+    rcases Prod.mk.inj hp2 with ⟨hs1, ht1⟩
     rw [ite_eq_left ⟨hfit, hok.2⟩]
     exact ⟨_, congrArg some (Prod.ext rfl (Prod.ext hs1 ht1))⟩
   · cases hpub₁
@@ -9599,15 +9847,15 @@ theorem produce_and_publish {capacity : Nat} {A : Type}
   have hdst_same : ∀ q, (HaleMemory.Span.mk L.dst capacity).contains q → mProd q = m₀ q := by
     apply hpres.eq_on_disjoint
     · have hd := hL.callerDisjDst.symm
-      simp only [HaleMemory.Span.disjoint, HaleMemory.Span.stop] at hd ⊢; omega
+      simp only [HaleMemory.Span.disjoint, HaleMemory.Span.stop] at hd hfit ⊢; omega
     · exact fun d => (hL.scratchDisjDst d).symm
   have houtside_same : ∀ q, ¬ L.callerSpan.contains q →
       (∀ d, ¬ (L.scratchSpan d).contains q) → mProd q = m₀ q := by
     intro q hnc hns
-    apply hpres q _ hns
+    refine hpres q ?_ hns
     intro hc
     apply hnc
-    simp only [HaleMemory.Span.contains, HaleMemory.Span.stop] at hc ⊢
+    simp only [HaleMemory.Span.contains, HaleMemory.Span.stop] at hc hfit ⊢
     omega
   refine ⟨hlo, hhi, hsc_nil, retWord.isLt, hst_out, hst_out.terminal writer.stream, hpres, ?_⟩
   intro wCtx Keep hwReady hkeep
@@ -9669,11 +9917,11 @@ def WorkerProducedAndPublished {capacity : Nat} {A : Type}
       (fun y => toOutputImage (nativeOut y)))
     (workerEnv : Env) (ast₀ : ArenaState) (m₀ : HaleMemory.Bytes)
     (off room : W) (spec : A) : Prop :=
-  ExecWorker L e [] workerEnv ast₀ m₀
+  ExecWorker L e ast₀.scopes workerEnv ast₀ m₀
     (fun retWord astProd mProd =>
       ast₀.cur ≤ astProd.cur ∧
       astProd.cur ≤ ast₀.cur + workerBudget stepCap copyCap inImg (nativeOut spec) ∧
-      astProd.scopes = [] ∧
+      astProd.scopes = ast₀.scopes ∧
       retWord.toNat < 2^64 ∧
       HaleTrace.Output.StoredImage 8 mProd L.callerSpan
         (imageNodes (nativeOut spec)) (toOutputImage (nativeOut spec)) retWord.toNat ∧
@@ -9715,12 +9963,12 @@ theorem produce_worker_and_publish {capacity : Nat} {A : Type}
       ([L.callerHandle, BitVec.ofNat 64 inPtr] ++ initWords) workerEnv.reg) :
     WorkerProducedAndPublished L e stepCap copyCap inImg nativeOut view writer
       workerEnv ast₀ m₀ off room spec := by
-  have hexec := exec_processes_sound hL hcopy hworker hproc hlen hph []
+  have hexec := exec_processes_sound hL hcopy hworker hproc hlen hph
     inFuel inPtr workerEnv ast₀ m₀ hcur hfit hstored hplaced
   refine hexec.mono ?_
   intro retWord astProd mProd ⟨hlo, hhi, hsc_nil, hst_raw, hpres⟩
   have hcal_ins : (HaleMemory.Span.mk ast₀.cur (astProd.cur - ast₀.cur)).inside L.callerSpan := by
-    simp only [HaleMemory.Span.inside, HaleMemory.Span.stop]; omega
+    simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hfit ⊢; omega
   have hst_out := storedImage_widen hcal_ins hst_raw
   refine ⟨hlo, hhi, hsc_nil, retWord.isLt, hst_out, hst_out.terminal writer.stream, hpres, ?_⟩
   intro wCtx Keep hwReady hkeep

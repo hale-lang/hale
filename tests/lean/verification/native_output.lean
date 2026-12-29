@@ -5,8 +5,6 @@
 namespace NativeOutputTests
 open HaleTrace HaleTrace.Output HaleNative.Output
 
-set_option maxHeartbeats 2000000
-
 inductive NativeOut where
   | end_
   | more (b : W) (rest : NativeOut)
@@ -434,7 +432,7 @@ def storedExpectedWords : List CallerWord :=
   [.lit 0#64, .lit 0#64, .lit 0#64, .lit 1#64, .lit 0#64, .param 1]
 
 /-- Real compiled macOS ARM64 `stream` worker window (`stored.hl`). -/
-def armStreamCode : List Nat := [
+@[irreducible] def armStreamCode : List Nat := [
   252, 111, 186, 169, 250, 103, 1, 169, 248, 95, 2, 169, 246, 87, 3, 169,
   244, 79, 4, 169, 253, 123, 5, 169, 245, 3, 7, 170, 246, 3, 6, 170,
   247, 3, 5, 170, 249, 3, 4, 170, 248, 3, 3, 170, 250, 3, 2, 170,
@@ -521,7 +519,7 @@ def armStreamCode : List Nat := [
 ]
 
 /-- Real compiled macOS ARM64 `__hale_deep_copy.Output.shared` window (`stored.hl`). -/
-def armOutputCopierCode : List Nat := [
+@[irreducible] def armOutputCopierCode : List Nat := [
   246, 87, 189, 169, 244, 79, 1, 169, 253, 123, 2, 169, 244, 3, 1, 170,
   245, 3, 0, 170, 224, 3, 1, 170, 1, 1, 128, 82, 2, 2, 128, 82,
   171, 36, 0, 148, 170, 2, 64, 249, 243, 3, 0, 170, 232, 3, 31, 170,
@@ -577,43 +575,55 @@ def armStreamEntry : HaleNative.Spine.Entry := {
   forwarded := 0
 }
 
+@[irreducible] def armStreamingCallerCode : List Nat := [
+  246, 87, 189, 169, 244, 79, 1, 169, 253, 123, 2, 169, 243, 3, 2, 170,
+  244, 3, 1, 170, 245, 3, 0, 170, 223, 13, 0, 148, 246, 3, 0, 170,
+  224, 3, 21, 170, 137, 210, 0, 148, 224, 3, 21, 170, 225, 3, 20, 170,
+  226, 3, 31, 170, 227, 3, 31, 170, 228, 3, 31, 170, 37, 0, 128, 82,
+  230, 3, 31, 170, 231, 3, 19, 170, 163, 254, 255, 151, 225, 3, 21, 170,
+  121, 1, 0, 148, 243, 3, 0, 170, 224, 3, 22, 170, 222, 14, 0, 148,
+  224, 3, 19, 170, 253, 123, 66, 169, 244, 79, 65, 169, 246, 87, 195, 168,
+  192, 3, 95, 214
+]
+
 def armStreamingCaller : ProducerCaller := {
   address := 4294974956
-  code := [
-    246, 87, 189, 169, 244, 79, 1, 169, 253, 123, 2, 169, 243, 3, 2, 170,
-    244, 3, 1, 170, 245, 3, 0, 170, 223, 13, 0, 148, 246, 3, 0, 170,
-    224, 3, 21, 170, 137, 210, 0, 148, 224, 3, 21, 170, 225, 3, 20, 170,
-    226, 3, 31, 170, 227, 3, 31, 170, 228, 3, 31, 170, 37, 0, 128, 82,
-    230, 3, 31, 170, 231, 3, 19, 170, 163, 254, 255, 151, 225, 3, 21, 170,
-    121, 1, 0, 148, 243, 3, 0, 170, 224, 3, 22, 170, 222, 14, 0, 148,
-    224, 3, 19, 170, 253, 123, 66, 169, 244, 79, 65, 169, 246, 87, 195, 168,
-    192, 3, 95, 214
-  ]
+  code := armStreamingCallerCode
 }
 
-theorem armStream_copy_ok : checkCopy armStreamEntry 48 = true := by decide +kernel
+theorem armStream_copy_ok : checkCopy armStreamEntry 64 = true := by decide +kernel
 
 theorem armStream_worker_0 :
-    checkWorkerPhases armStreamEntry storedPhases [0#64, 1#64, 2#64, 3#64] 5 64 = true := by
+    checkWorkerPhases armStreamEntry storedPhases [0#64, 1#64] 5 128 = true := by
   decide +kernel
 
 theorem armStream_worker_1 :
-    checkWorkerPhases armStreamEntry storedPhases [4#64, 5#64, 6#64, 7#64] 5 64 = true := by
+    checkWorkerPhases armStreamEntry storedPhases [2#64, 3#64] 5 128 = true := by
   decide +kernel
 
 theorem armStream_worker_2 :
-    checkWorkerPhases armStreamEntry storedPhases [8#64, 9#64, 10#64, 11#64] 5 64 = true := by
+    checkWorkerPhases armStreamEntry storedPhases [4#64, 5#64] 5 128 = true := by
   decide +kernel
 
 theorem armStream_worker_3 :
-    checkWorkerPhases armStreamEntry storedPhases [12#64] 5 64 = true := by
+    checkWorkerPhases armStreamEntry storedPhases [6#64, 7#64] 5 128 = true := by
+  decide +kernel
+
+theorem armStream_worker_4 :
+    checkWorkerPhases armStreamEntry storedPhases [8#64, 9#64] 5 128 = true := by
+  decide +kernel
+
+theorem armStream_worker_5 :
+    checkWorkerPhases armStreamEntry storedPhases [10#64, 11#64, 12#64] 5 128 = true := by
   decide +kernel
 
 theorem armStream_worker_ok :
-    checkWorkerPhases armStreamEntry storedPhases storedPhases 5 64 = true :=
+    checkWorkerPhases armStreamEntry storedPhases storedPhases 5 128 = true :=
   checkWorkerPhases_append armStream_worker_0
     (checkWorkerPhases_append armStream_worker_1
-      (checkWorkerPhases_append armStream_worker_2 armStream_worker_3))
+      (checkWorkerPhases_append armStream_worker_2
+        (checkWorkerPhases_append armStream_worker_3
+          (checkWorkerPhases_append armStream_worker_4 armStream_worker_5))))
 
 theorem armStreaming_caller_ok :
     checkCaller armStreamEntry armStreamingCaller storedExpectedWords = true := by
@@ -632,21 +642,22 @@ theorem armStreaming_produce_and_publish
     (inFuel inPtr : Nat) (callerEnv : Env) (ast₀ : ArenaState) (m₀ : HaleMemory.Bytes)
     (hscopes : ast₀.scopes = [])
     (hcur : L.callerSpan.start ≤ ast₀.cur)
-    (hfit : ast₀.cur + producerBudget 64 48 inImg spec.nativeImage ≤ L.callerSpan.stop)
+    (hfit : ast₀.cur + producerBudget 128 64 inImg spec.nativeImage ≤ L.callerSpan.stop)
     (hstored : StoredImage 8 m₀ L.inSpan inFuel (toOutputImage inImg) inPtr)
     (hplaced : PlacedArgs (armStreamEntry.params.take 3)
       [L.callerHandle, BitVec.ofNat 64 inPtr, room] callerEnv.reg) :
-    ProducedAndPublished L armStreamEntry armStreamingCaller 64 48
+    ProducedAndPublished L armStreamEntry armStreamingCaller 128 64
       inImg StoredOut.nativeImage StoredOut.view armStoredWriter
       callerEnv ast₀ m₀ off room spec :=
-  produce_and_publish hL armStream_copy_ok armStream_worker_ok armStreaming_caller_ok rfl
+  produce_and_publish (scalarParams := [room]) hL armStream_copy_ok armStream_worker_ok
+    armStreaming_caller_ok rfl
     armStoredWriter
     (nativeLinkedWriter_spec (w := armStoredWriter) (e := armRealEntry) rfl).2.1
-    hproc rfl ⟨0#64, by decide, rfl⟩ (by decide) hready hcall hsame
+    hproc rfl ⟨0#64, by decide, rfl⟩ (by rw [entry_params_len]; simp) hready hcall hsame
     inFuel inPtr callerEnv ast₀ m₀ hscopes hcur hfit hstored hplaced
 
 /-- Real compiled Linux SysV x86-64 `stream` worker window (`stored.hl`). -/
-def x86StreamCode : List Nat := [
+@[irreducible] def x86StreamCode : List Nat := [
   85, 65, 87, 65, 86, 65, 85, 65, 84, 83, 72, 131, 236, 24, 77, 137,
   205, 76, 137, 197, 72, 137, 203, 73, 137, 212, 73, 137, 247, 73, 137, 254,
   232, 155, 61, 0, 0, 72, 137, 68, 36, 8, 76, 137, 247, 232, 46, 123,
@@ -733,7 +744,7 @@ def x86StreamCode : List Nat := [
 ]
 
 /-- Real compiled Linux SysV x86-64 `__hale_deep_copy.Output.shared` window (`stored.hl`). -/
-def x86OutputCopierCode : List Nat := [
+@[irreducible] def x86OutputCopierCode : List Nat := [
   65, 87, 65, 86, 65, 84, 83, 80, 73, 137, 246, 73, 137, 255, 190, 8,
   0, 0, 0, 186, 16, 0, 0, 0, 76, 137, 247, 232, 0, 158, 0, 0,
   72, 137, 195, 73, 139, 7, 139, 8, 72, 131, 249, 10, 15, 135, 91, 1,
@@ -784,42 +795,54 @@ def x86StreamEntry : HaleNative.Spine.Entry := {
   ]
 }
 
+@[irreducible] def x86StreamingCallerCode : List Nat := [
+  65, 87, 65, 86, 65, 84, 83, 80, 73, 137, 215, 73, 137, 244, 72, 137,
+  251, 232, 122, 56, 0, 0, 73, 137, 198, 72, 137, 223, 232, 15, 118, 3,
+  0, 65, 185, 1, 0, 0, 0, 72, 137, 223, 76, 137, 230, 49, 210, 49,
+  201, 69, 49, 192, 65, 87, 106, 0, 232, 147, 250, 255, 255, 72, 131, 196,
+  16, 72, 137, 199, 72, 137, 222, 232, 244, 4, 0, 0, 72, 137, 195, 76,
+  137, 247, 232, 249, 60, 0, 0, 72, 137, 216, 72, 131, 196, 8, 91, 65,
+  92, 65, 94, 65, 95, 195
+]
+
 def x86StreamingCaller : ProducerCaller := {
   address := 18139184
-  code := [
-    65, 87, 65, 86, 65, 84, 83, 80, 73, 137, 215, 73, 137, 244, 72, 137,
-    251, 232, 122, 56, 0, 0, 73, 137, 198, 72, 137, 223, 232, 15, 118, 3,
-    0, 65, 185, 1, 0, 0, 0, 72, 137, 223, 76, 137, 230, 49, 210, 49,
-    201, 69, 49, 192, 65, 87, 106, 0, 232, 147, 250, 255, 255, 72, 131, 196,
-    16, 72, 137, 199, 72, 137, 222, 232, 244, 4, 0, 0, 72, 137, 195, 76,
-    137, 247, 232, 249, 60, 0, 0, 72, 137, 216, 72, 131, 196, 8, 91, 65,
-    92, 65, 94, 65, 95, 195
-  ]
+  code := x86StreamingCallerCode
 }
 
-theorem x86Stream_copy_ok : checkCopy x86StreamEntry 48 = true := by decide +kernel
+theorem x86Stream_copy_ok : checkCopy x86StreamEntry 64 = true := by decide +kernel
 
 theorem x86Stream_worker_0 :
-    checkWorkerPhases x86StreamEntry storedPhases [0#64, 1#64, 2#64, 3#64] 5 64 = true := by
+    checkWorkerPhases x86StreamEntry storedPhases [0#64, 1#64] 5 128 = true := by
   decide +kernel
 
 theorem x86Stream_worker_1 :
-    checkWorkerPhases x86StreamEntry storedPhases [4#64, 5#64, 6#64, 7#64] 5 64 = true := by
+    checkWorkerPhases x86StreamEntry storedPhases [2#64, 3#64] 5 128 = true := by
   decide +kernel
 
 theorem x86Stream_worker_2 :
-    checkWorkerPhases x86StreamEntry storedPhases [8#64, 9#64, 10#64, 11#64] 5 64 = true := by
+    checkWorkerPhases x86StreamEntry storedPhases [4#64, 5#64] 5 128 = true := by
   decide +kernel
 
 theorem x86Stream_worker_3 :
-    checkWorkerPhases x86StreamEntry storedPhases [12#64] 5 64 = true := by
+    checkWorkerPhases x86StreamEntry storedPhases [6#64, 7#64] 5 128 = true := by
+  decide +kernel
+
+theorem x86Stream_worker_4 :
+    checkWorkerPhases x86StreamEntry storedPhases [8#64, 9#64] 5 128 = true := by
+  decide +kernel
+
+theorem x86Stream_worker_5 :
+    checkWorkerPhases x86StreamEntry storedPhases [10#64, 11#64, 12#64] 5 128 = true := by
   decide +kernel
 
 theorem x86Stream_worker_ok :
-    checkWorkerPhases x86StreamEntry storedPhases storedPhases 5 64 = true :=
+    checkWorkerPhases x86StreamEntry storedPhases storedPhases 5 128 = true :=
   checkWorkerPhases_append x86Stream_worker_0
     (checkWorkerPhases_append x86Stream_worker_1
-      (checkWorkerPhases_append x86Stream_worker_2 x86Stream_worker_3))
+      (checkWorkerPhases_append x86Stream_worker_2
+        (checkWorkerPhases_append x86Stream_worker_3
+          (checkWorkerPhases_append x86Stream_worker_4 x86Stream_worker_5))))
 
 theorem x86Streaming_caller_ok :
     checkCaller x86StreamEntry x86StreamingCaller storedExpectedWords = true := by
@@ -838,17 +861,18 @@ theorem x86Streaming_produce_and_publish
     (inFuel inPtr : Nat) (callerEnv : Env) (ast₀ : ArenaState) (m₀ : HaleMemory.Bytes)
     (hscopes : ast₀.scopes = [])
     (hcur : L.callerSpan.start ≤ ast₀.cur)
-    (hfit : ast₀.cur + producerBudget 64 48 inImg spec.nativeImage ≤ L.callerSpan.stop)
+    (hfit : ast₀.cur + producerBudget 128 64 inImg spec.nativeImage ≤ L.callerSpan.stop)
     (hstored : StoredImage 8 m₀ L.inSpan inFuel (toOutputImage inImg) inPtr)
     (hplaced : PlacedArgs (x86StreamEntry.params.take 3)
       [L.callerHandle, BitVec.ofNat 64 inPtr, room] callerEnv.reg) :
-    ProducedAndPublished L x86StreamEntry x86StreamingCaller 64 48
+    ProducedAndPublished L x86StreamEntry x86StreamingCaller 128 64
       inImg StoredOut.nativeImage StoredOut.view x86StoredWriter
       callerEnv ast₀ m₀ off room spec :=
-  produce_and_publish hL x86Stream_copy_ok x86Stream_worker_ok x86Streaming_caller_ok rfl
+  produce_and_publish (scalarParams := [room]) hL x86Stream_copy_ok x86Stream_worker_ok
+    x86Streaming_caller_ok rfl
     x86StoredWriter
     (nativeLinkedWriter_spec (w := x86StoredWriter) (e := x86RealEntry) rfl).2.1
-    hproc rfl ⟨0#64, by decide, rfl⟩ (by decide) hready hcall hsame
+    hproc rfl ⟨0#64, by decide, rfl⟩ (by rw [entry_params_len]; simp) hready hcall hsame
     inFuel inPtr callerEnv ast₀ m₀ hscopes hcur hfit hstored hplaced
 
 theorem x86Stream_produce_worker_and_publish
@@ -863,12 +887,12 @@ theorem x86Stream_produce_worker_and_publish
     (hsame : y = spec)
     (inFuel inPtr : Nat) (workerEnv : Env) (ast₀ : ArenaState) (m₀ : HaleMemory.Bytes)
     (hcur : L.callerSpan.start ≤ ast₀.cur)
-    (hfit : ast₀.cur + workerBudget 64 48 inImg spec.nativeImage ≤ L.callerSpan.stop)
+    (hfit : ast₀.cur + workerBudget 128 64 inImg spec.nativeImage ≤ L.callerSpan.stop)
     (hstored : StoredImage 8 m₀ L.inSpan inFuel (toOutputImage inImg) inPtr)
     (hplaced : PlacedArgs (x86StreamEntry.params.take 8)
       [L.callerHandle, BitVec.ofNat 64 inPtr, 0#64, 0#64, 0#64, 1#64, 0#64, room]
       workerEnv.reg) :
-    WorkerProducedAndPublished L x86StreamEntry 64 48
+    WorkerProducedAndPublished L x86StreamEntry 128 64
       inImg StoredOut.nativeImage StoredOut.view x86StoredWriter
       workerEnv ast₀ m₀ off room spec :=
   produce_worker_and_publish hL x86Stream_copy_ok x86Stream_worker_ok
@@ -879,10 +903,11 @@ theorem x86Stream_produce_worker_and_publish
 
 /-- Negative control 6a (ARM64 producer caller): retargeting `bl Output.shared` (`4294976544`)
     at offset 80..84 to `bl Octets.shared` (`4294976332`) is rejected by `checkCaller`. -/
+@[irreducible] def armCallerForeignCopierCode : List Nat :=
+  armStreamingCallerCode.take 80 ++ [68, 1, 0, 148] ++ armStreamingCallerCode.drop 84
+
 def armCallerForeignCopier : ProducerCaller :=
-  { armStreamingCaller with
-    code := armStreamingCaller.code.take 80 ++ [68, 1, 0, 148] ++
-      armStreamingCaller.code.drop 84 }
+  { armStreamingCaller with code := armCallerForeignCopierCode }
 
 theorem armCallerForeignCopier_rejected :
     checkCaller armStreamEntry armCallerForeignCopier storedExpectedWords = false := by
@@ -890,10 +915,11 @@ theorem armCallerForeignCopier_rejected :
 
 /-- Negative control 6b (SysV x86-64 producer caller): retargeting `callq Output.shared` (`18140528`)
     at offset 71..76 to `callq Octets.shared` (`18140368`) is rejected by `checkCaller`. -/
+@[irreducible] def x86CallerForeignCopierCode : List Nat :=
+  x86StreamingCallerCode.take 71 ++ [232, 84, 4, 0, 0] ++ x86StreamingCallerCode.drop 76
+
 def x86CallerForeignCopier : ProducerCaller :=
-  { x86StreamingCaller with
-    code := x86StreamingCaller.code.take 71 ++ [232, 84, 4, 0, 0] ++
-      x86StreamingCaller.code.drop 76 }
+  { x86StreamingCaller with code := x86CallerForeignCopierCode }
 
 theorem x86CallerForeignCopier_rejected :
     checkCaller x86StreamEntry x86CallerForeignCopier storedExpectedWords = false := by
@@ -901,8 +927,11 @@ theorem x86CallerForeignCopier_rejected :
 
 /-- Negative control 7a (ARM64 producer caller): mutating `mov w5, #1` (`0x52800025`, byte 60 = `37`)
     to `mov w5, #0` (`0x52800005`, byte 60 = `5`) corrupts the initial Adler-A word and is rejected. -/
+@[irreducible] def armCallerBadAdlerWordCode : List Nat :=
+  armStreamingCallerCode.set 60 5
+
 def armCallerBadAdlerWord : ProducerCaller :=
-  { armStreamingCaller with code := armStreamingCaller.code.set 60 5 }
+  { armStreamingCaller with code := armCallerBadAdlerWordCode }
 
 theorem armCallerBadAdlerWord_rejected :
     checkCaller armStreamEntry armCallerBadAdlerWord storedExpectedWords = false := by
@@ -910,8 +939,11 @@ theorem armCallerBadAdlerWord_rejected :
 
 /-- Negative control 7b (SysV x86-64 producer caller): mutating `movl $1, %r9d` (byte 35 = `1`)
     to `movl $0, %r9d` (byte 35 = `0`) corrupts the initial Adler-A word and is rejected. -/
+@[irreducible] def x86CallerBadAdlerWordCode : List Nat :=
+  x86StreamingCallerCode.set 35 0
+
 def x86CallerBadAdlerWord : ProducerCaller :=
-  { x86StreamingCaller with code := x86StreamingCaller.code.set 35 0 }
+  { x86StreamingCaller with code := x86CallerBadAdlerWordCode }
 
 theorem x86CallerBadAdlerWord_rejected :
     checkCaller x86StreamEntry x86CallerBadAdlerWord storedExpectedWords = false := by
@@ -920,29 +952,38 @@ theorem x86CallerBadAdlerWord_rejected :
 /-- Negative control 8 (SysV x86-64 stack discipline): mutating `addq $16, %rsp` (byte 63 = `16`)
     after the 2-stack-word `callq <stream>` to `addq $8, %rsp` (byte 63 = `8`) leaves the stack
     misaligned/corrupted across epilogue `pop`s and is rejected by `checkCaller`. -/
+@[irreducible] def x86CallerBadStackPopCode : List Nat :=
+  x86StreamingCallerCode.set 63 8
+
 def x86CallerBadStackPop : ProducerCaller :=
-  { x86StreamingCaller with code := x86StreamingCaller.code.set 63 8 }
+  { x86StreamingCaller with code := x86CallerBadStackPopCode }
 
 theorem x86CallerBadStackPop_rejected :
     checkCaller x86StreamEntry x86CallerBadStackPop storedExpectedWords = false := by
   decide +kernel
 
 /-- Negative control 9a (ARM64 output copier budget): mutating wrapper `mov w1, #8` (byte 25 = `1`)
-    to `mov w1, #64` (byte 25 = `8`) exceeds `copyCap = 48` (`64 + 32 = 96 > 48`) and is rejected. -/
+    to `mov w1, #64` (byte 25 = `8`) exceeds `copyCap = 64` (`79 + 35 = 114 > 64`) and is rejected. -/
+@[irreducible] def armCopierOverCapCode : List Nat :=
+  armOutputCopierCode.set 25 8
+
 def armCopierOverCapEntry : HaleNative.Spine.Entry :=
-  { armStreamEntry with copyCode := armOutputCopierCode.set 25 8 }
+  { armStreamEntry with copyCode := armCopierOverCapCode }
 
 theorem armCopierOverCap_rejected :
-    checkCopy armCopierOverCapEntry 48 = false := by
+    checkCopy armCopierOverCapEntry 64 = false := by
   decide +kernel
 
 /-- Negative control 9b (SysV x86-64 output copier budget): mutating wrapper `movl $8, %esi`
-    (byte 15 = `8`) to `movl $64, %esi` (byte 15 = `64`) exceeds `copyCap = 48` and is rejected. -/
+    (byte 15 = `8`) to `movl $64, %esi` (byte 15 = `64`) exceeds `copyCap = 64` and is rejected. -/
+@[irreducible] def x86CopierOverCapCode : List Nat :=
+  x86OutputCopierCode.set 15 64
+
 def x86CopierOverCapEntry : HaleNative.Spine.Entry :=
-  { x86StreamEntry with copyCode := x86OutputCopierCode.set 15 64 }
+  { x86StreamEntry with copyCode := x86CopierOverCapCode }
 
 theorem x86CopierOverCap_rejected :
-    checkCopy x86CopierOverCapEntry 48 = false := by
+    checkCopy x86CopierOverCapEntry 64 = false := by
   decide +kernel
 
 end NativeOutputTests

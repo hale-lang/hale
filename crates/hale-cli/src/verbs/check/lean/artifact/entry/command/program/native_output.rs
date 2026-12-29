@@ -32,6 +32,7 @@ struct ProducerSetup {
     init0_u64: u64,
     forwarded: usize,
     init_words_count: usize,
+    scalar_vars_lean: String,
     placed_caller_vals: String,
     placed_worker_vals: String,
 }
@@ -355,7 +356,7 @@ theorem {label}_copy_exec :
                 )
                 .unwrap();
 
-                let chunks: Vec<&[String]> = phases_lean_items.chunks(4).collect();
+                let chunks: Vec<&[String]> = phases_lean_items.chunks(2).collect();
                 for (c_idx, chunk) in chunks.iter().enumerate() {
                     let chunk_lean = lean_list(chunk);
                     writeln!(
@@ -387,6 +388,7 @@ theorem {label}_worker_exec :
                 let scalar_vars = (1..=m.forwarded)
                     .map(|j| format!("x{j}"))
                     .collect::<Vec<_>>();
+                let scalar_vars_lean = lean_list(&scalar_vars);
                 let mut init_terms = scalar_vars.clone();
                 init_terms.splice(
                     m.control..m.control,
@@ -450,7 +452,7 @@ theorem {label}_worker_exec :
                     writeln!(
                         text,
                         "
-def {caller_code_def} : List Nat := {c_code_lean}
+@[irreducible] def {caller_code_def} : List Nat := {c_code_lean}
 
 def {caller_ev} : HaleNative.Output.ProducerCaller := {{
   address := {}
@@ -480,6 +482,7 @@ theorem {label}_caller_exec :
                     init0_u64,
                     forwarded: m.forwarded,
                     init_words_count,
+                    scalar_vars_lean,
                     placed_caller_vals,
                     placed_worker_vals,
                 })
@@ -597,7 +600,7 @@ theorem {label}_caller_exec :
                 writeln!(
                     text,
                     "
-def {code_def} : List Nat := {w_code}
+@[irreducible] def {code_def} : List Nat := {w_code}
 
 def {evidence_label} : HaleNative.Output.OutputEntry := {{
   arm := {arm}
@@ -723,6 +726,7 @@ theorem {write_root}{bind} :
                     if let Some((caller_entry_def, _)) = &ps.mode_caller {
                         let caller_arity = 2 + ps.forwarded;
                         let placed_vals = &ps.placed_caller_vals;
+                        let scalar_vars_lean = &ps.scalar_vars_lean;
                         let init0 = ps.init0_u64;
                         writeln!(
                             text,
@@ -754,9 +758,10 @@ theorem {produce_root}{bind} :
   have hmap : {run_rel} ({map_ns}.Input.image x) ({map_ns}.Output.image (f{reference} {args})) := by
     rw [← same]; exact {label}_map {args}
   have ready := {ready}{member}.1 {args}{hypotheses}
-  exact HaleNative.Output.produce_and_publish hL
+  exact HaleNative.Output.produce_and_publish (scalarParams := {scalar_vars_lean}) hL
     {label}_copy_exec {label}_worker_exec {label}_caller_exec rfl
-    {writer_def} rfl hmap rfl ⟨({init0}#64), by decide, rfl⟩ (by decide)
+    {writer_def} rfl hmap rfl ⟨({init0}#64), by decide, rfl⟩
+    (by rw [HaleNative.Output.entry_params_len]; simp)
     ready (run_{i} {args}) same
     inFuel inPtr callerEnv ast₀ m₀ hsc hcur hfit hstored hplaced"
                         )
