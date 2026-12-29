@@ -566,6 +566,29 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         .as_array()
         .cloned()
         .unwrap_or_default();
+    // A native composed binding links its claim only with its member's
+    // caller row and that row's composed worker theorem: the loop below
+    // holds the row to the binding, and `input` its window to the file.
+    // A Wasm32 composed binding reads its member in its own proof.
+    let native = !m["artifact"]["target"]
+        .as_str()
+        .is_some_and(|t| t.starts_with("wasm32"));
+    for b in m["artifact"]["bindings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|b| native && b["observation"] == "composed-recursive-image")
+    {
+        let (n, i) = (nat(b, "ordinal")?, nat(b, "structural_member")?);
+        if !rows
+            .iter()
+            .any(|r| r["ordinal"] == n && r["function"] == i && r["worker"].get("frame").is_some())
+        {
+            return Err(format!(
+                "native composed binding for claim {n} has no caller worker"
+            ));
+        }
+    }
     if rows.is_empty() {
         return Ok(String::new());
     }

@@ -556,7 +556,140 @@ fn pipes(dir: &Path, caller: &str, flip: u64) {
         assert_ne!(code, 0, "{caller} {name}: {text}");
         assert!(text.contains(expected), "{caller} {name}: {text}");
     }
+    // The binding links its claim only through this row's composed worker
+    // theorem: without the row, or with the row but no worker, the package
+    // is refused, not a linked claim.
+    let refusal = format!(
+        "native composed binding for claim {} has no caller worker",
+        row["ordinal"]
+    );
+    let mut dropped = m.clone();
+    dropped["artifact"]["callers"]
+        .as_array_mut()
+        .unwrap()
+        .remove(k);
+    let mut unworked = m.clone();
+    unworked["artifact"]["callers"][k]["worker"] = serde_json::Value::Null;
+    for (name, bad) in [("no_caller", dropped), ("no_worker", unworked)] {
+        fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
+        let (code, out, err) = audit(dir, &format!("{caller}_{name}"), false);
+        let text = format!("{out}{err}");
+        assert_ne!(code, 0, "{caller} {name}: {text}");
+        assert!(text.contains(&refusal), "{caller} {name}: {text}");
+    }
     fs::write(&path, original).unwrap();
+}
+
+/// `corrupt`'s own code is what tells its claim from `direct`'s: the
+/// header it builds and the flip it passes `blocks`. A linked `corrupt`
+/// with either instruction changed is refused, though both workers and
+/// their windows are the same.
+#[test]
+fn a_composed_caller_with_a_changed_header_or_writer_word_is_refused() {
+    if lake().is_none() || !ARM {
+        return;
+    }
+    let dir = fixture("stored.hl", "native-frame-composed-mutations");
+    let (code, out, err) = run(&["build", "main.hl", "--lean-derive", "-o", "app"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    // The package's rows, without checking it: where `corrupt` is.
+    let (code, out, err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--lean-derive",
+            "--lean",
+            "pkg",
+            "--lean-artifact",
+            "app",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let changes: [(&str, &[(&[u8], &[u8])]); 2] = [
+        // MOV W8,#120 as #121: the zlib header's first byte.
+        (
+            "app_header",
+            &[(&[0x08, 0x0f, 0x80, 0x52], &[0x28, 0x0f, 0x80, 0x52])],
+        ),
+        // MOV W4,#1 as #0: the flip `corrupt` passes `blocks`.
+        (
+            "app_writer_word",
+            &[(&[0x24, 0x00, 0x80, 0x52], &[0x04, 0x00, 0x80, 0x52])],
+        ),
+    ];
+    for (name, change) in changes {
+        refused(&dir, &mutated(&dir, "corrupt", change, name), "corrupt");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A member whose header the caller reading cannot follow leaves its
+/// claim model-only: `corrupt` with its first header byte written as
+/// `low(376)`, which the compiler folds to the same 120. Its claim has
+/// no binding, and `direct`'s claim stays composed through its own row.
+#[test]
+fn a_composed_member_without_a_caller_worker_stays_model_only() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = fixture("stored.hl", "native-frame-composed-unread");
+    let path = dir.join("main.hl");
+    let original = fs::read_to_string(&path).unwrap();
+    let header = "return read(put(120, put(1, blocks(xs, 1, 0, 1))));";
+    assert_eq!(original.matches(header).count(), 1);
+    fs::write(
+        &path,
+        original.replace(
+            header,
+            "return read(put(low(376), put(1, blocks(xs, 1, 0, 1))));",
+        ),
+    )
+    .unwrap();
+    let mut build = vec!["build", "main.hl", "--lean-derive", "-o", "app"];
+    build.extend(tuning(true));
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--lean-derive",
+            "--lean",
+            "pkg",
+            "--lean-artifact",
+            "app",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    let bound = |n: u64| {
+        a["bindings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["ordinal"] == n)
+            .cloned()
+    };
+    assert!(bound(0).is_none(), "{m}");
+    assert!(
+        a["coverage"]["model_only_ordinals"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!(0)),
+        "{m}"
+    );
+    let callers = a["callers"].as_array().unwrap();
+    assert!(callers.iter().all(|r| r["name"] != "corrupt"), "{m}");
+    if ARM {
+        let direct = bound(1).unwrap_or_else(|| panic!("{m}"));
+        assert_eq!(direct["observation"], "composed-recursive-image", "{m}");
+        let row = callers.iter().find(|r| r["name"] == "direct").unwrap();
+        assert!(row["worker"]["frame"].is_object(), "{row}");
+    }
+    fs::remove_dir_all(dir).unwrap();
 }
 
 /// Change the last word of every call of `blocks` with four arguments

@@ -385,26 +385,21 @@ fn piped(
     bindings: &[serde_json::Value],
     entries: &[serde_json::Value],
 ) -> Option<Piped> {
-    if p.functions[i].inputs.is_empty() {
-        return None;
-    }
-    let term = unfold(p, defs, 64, v)?;
-    let Value::Apply(reader, args) = &term else {
-        return None;
-    };
-    let mut found = None;
-    if args.is_empty() || !frame_call(&args[0], &mut found) {
-        return None;
-    }
-    let (frame, frame_words) = found?;
+    let Shape {
+        reader,
+        reader_words,
+        frame,
+        frame_words,
+        term,
+    } = shape(p, defs, i, v)?;
     let b = bindings.iter().find(|b| {
         b["observation"] == "composed-recursive-image"
             && b["ordinal"] == n
             && b["structural_member"] == i
-            && b["structural_worker"] == *reader
+            && b["structural_worker"] == reader
             && b["prior"]["frame"]["worker"] == frame
     })?;
-    if args[1..] != words(b)?[..] || frame_words != literals(&b["prior"]["frame"]["initial_words"])?
+    if reader_words != words(b)? || frame_words != literals(&b["prior"]["frame"]["initial_words"])?
     {
         return None;
     }
@@ -414,7 +409,7 @@ fn piped(
     entries.iter().find(|e| e["invocation"] == map)?;
     let ns = format!("NativeMap{n}_{f}");
     Some(Piped {
-        reader: *reader,
+        reader,
         frame,
         map: format!("{ns}.{map}"),
         ns,
@@ -525,6 +520,153 @@ fn remaining(p: &Program, defs: &BTreeSet<usize>, v: &Value, out: &mut BTreeSet<
     }
 }
 
+/// The members of a claim this file writes caller rows for, each with
+/// its linked routine and source body: a function of the claim's
+/// equations that the file links, whose body calls only the equations'
+/// functions and is a term this file can write, every callee it keeps
+/// once the definitions unfold is recursive, and the compiler had no
+/// constant to specialize it for.
+fn followed<'p, 'r, 'a>(
+    proof: &Proof<'p>,
+    routines: &'r [Routine<'a>],
+    equations: &BTreeSet<usize>,
+    defs: &BTreeSet<usize>,
+) -> Vec<(usize, &'r Routine<'a>, &'p Value)> {
+    let program = proof.program;
+    let cycles = recursive(program);
+    proof
+        .entries
+        .iter()
+        .filter(|(_, i, _)| equations.contains(i))
+        .filter_map(|(_, i, _)| {
+            let r = routines.iter().find(|r| r.function == Some(*i))?;
+            Some((*i, r, body(program, *i)?))
+        })
+        .filter(|(i, _, v)| {
+            let mut open = BTreeSet::new();
+            remaining(program, defs, v, &mut open);
+            within(v, equations)
+                && term(v).is_some()
+                && open.is_subset(&cycles)
+                && !specialized(program, *i)
+        })
+        .collect()
+}
+
+/// A member's call of a reader on constructors over one call of a frame
+/// worker, once its one-term definitions unfold: the term, the reader and
+/// its words, and the frame worker and its words. No binding is needed
+/// to see it.
+fn shape(p: &Program, defs: &BTreeSet<usize>, i: usize, v: &Value) -> Option<Shape> {
+    if p.functions[i].inputs.is_empty() {
+        return None;
+    }
+    let term = unfold(p, defs, 64, v)?;
+    let Value::Apply(reader, args) = &term else {
+        return None;
+    };
+    let mut found = None;
+    if args.is_empty() || !frame_call(&args[0], &mut found) {
+        return None;
+    }
+    let (frame, frame_words) = found?;
+    Some(Shape {
+        reader: *reader,
+        reader_words: args[1..].to_vec(),
+        frame,
+        frame_words,
+        term: term.clone(),
+    })
+}
+
+struct Shape {
+    reader: usize,
+    reader_words: Vec<Value>,
+    frame: usize,
+    frame_words: Vec<Value>,
+    term: Value,
+}
+
+/// What a member that this file writes a caller row for passes, when it
+/// reads what it builds over one call of a frame worker: the reader and
+/// its words, the frame worker and its words, every word a literal.
+#[derive(Debug, PartialEq, Eq)]
+pub(in super::super::super) struct Piping {
+    pub reader: usize,
+    pub reader_words: Vec<i64>,
+    pub frame: usize,
+    pub frame_words: Vec<i64>,
+}
+
+/// The members, by claim ordinal and function, whose caller rows
+/// `emit` writes with a composed worker theorem once a
+/// `composed-recursive-image` binding names these workers and words. A
+/// composed binding links its claim only through that row: a member not
+/// in this map leaves its claim model-only.
+pub(in super::super::super) fn pipings(
+    checks: &hale_types::proof::Evaluation<'_, '_>,
+    table: &ClaimIrTable,
+    theorems: &[Theorem],
+    target: TargetSpec,
+    bytes: &[u8],
+) -> Result<BTreeMap<(u32, usize), Piping>, String> {
+    let mut out = BTreeMap::new();
+    if target.arch == TargetArch::Wasm32 {
+        return Ok(out);
+    }
+    let arm = target.arch == TargetArch::Aarch64;
+    let file = object::File::parse(bytes).map_err(|e| e.to_string())?;
+    let main = window_size(target, bytes, "main", true, WINDOW)?;
+    let literal = |xs: &[Value]| {
+        xs.iter()
+            .map(|x| match x {
+                Value::Lit(n) => Some(*n),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+    };
+    for t in theorems {
+        let n = t.ordinal;
+        let Some(ClaimIr::Proof(q)) = table.rows.iter().find(|r| r.ordinal == n).map(|r| &r.law)
+        else {
+            continue;
+        };
+        if !matches!(q.predicate, Predicate::Refines(_)) {
+            continue;
+        }
+        let Ok(evidence) = checks.evaluate(q) else {
+            continue;
+        };
+        let [Evidence::Structural(proof)] = evidence.as_slice() else {
+            continue;
+        };
+        let program = proof.program;
+        let routines = routines(proof, target, bytes, &file, &main, arm)?;
+        let equations = proof.order.iter().copied().collect::<BTreeSet<_>>();
+        let defs = unfolding(program, &equations);
+        for (i, _, v) in followed(proof, &routines, &equations, &defs) {
+            let Some(s) = shape(program, &defs, i, v) else {
+                continue;
+            };
+            let (Some(reader_words), Some(frame_words)) =
+                (literal(&s.reader_words), literal(&s.frame_words))
+            else {
+                continue;
+            };
+            out.insert(
+                (n, i),
+                Piping {
+                    reader: s.reader,
+                    reader_words,
+                    frame: s.frame,
+                    frame_words,
+                },
+            );
+        }
+    }
+    Ok(out)
+}
+
 /// Every linked member of every recursive claim that is a straight-line
 /// caller, checked against its source body. Rows for `artifact.callers`.
 pub(in super::super::super) fn emit(
@@ -562,28 +704,10 @@ pub(in super::super::super) fn emit(
         };
         let program = proof.program;
         let routines = routines(proof, target, bytes, &file, &main, arm)?;
-        let linked = |i: usize| routines.iter().find(|r| r.function == Some(i));
         // The functions the claim's equations define.
         let equations = proof.order.iter().copied().collect::<BTreeSet<_>>();
-        let members = proof
-            .entries
-            .iter()
-            .filter(|(_, i, _)| equations.contains(i))
-            .filter_map(|(_, i, _)| Some((*i, linked(*i)?, body(program, *i)?)))
-            .filter(|(_, _, v)| within(v, &equations))
-            .collect::<Vec<_>>();
-        // Only a member the reading can follow: every callee it keeps is
-        // recursive, and the compiler had no constant to specialize it for.
-        let cycles = recursive(program);
         let defs = unfolding(program, &equations);
-        let members = members
-            .into_iter()
-            .filter(|(i, _, v)| {
-                let mut open = BTreeSet::new();
-                remaining(program, &defs, v, &mut open);
-                open.is_subset(&cycles) && !specialized(program, *i)
-            })
-            .collect::<Vec<_>>();
+        let members = followed(proof, &routines, &equations, &defs);
         if members.is_empty() {
             continue;
         }
@@ -785,6 +909,24 @@ theorem {callee} :
                 "open": open.iter().map(|f| &program.functions[*f].name).collect::<Vec<_>>(),
                 "worker": worker,
             }));
+        }
+    }
+    // A composed binding links its claim only through its member's caller
+    // row with a composed worker theorem: one without it is an error, not
+    // a linked claim.
+    for b in bindings
+        .iter()
+        .filter(|b| b["observation"] == "composed-recursive-image")
+    {
+        if !rows.iter().any(|r| {
+            r["ordinal"] == b["ordinal"]
+                && r["function"] == b["structural_member"]
+                && r["worker"].get("frame").is_some()
+        }) {
+            return Err(format!(
+                "native composed binding for claim {} has no caller worker",
+                b["ordinal"]
+            ));
         }
     }
     Ok(rows)

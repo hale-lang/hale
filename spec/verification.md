@@ -9373,6 +9373,15 @@ parameters. The term holds for every value of the arguments.
   row's checked body through its checked definitions, requires that term
   and both word lists, and restates the theorem from it. The row stays
   `reduced`.
+* A native `composed-recursive-image` binding links its claim only through
+  this row. Its binding proves both workers but not the header and the
+  two calls, which are the member's own code, so a member whose caller
+  row would have no composed worker theorem (one the reading does not
+  follow, whose body is not a term it writes, or whose calls are not the
+  binding's) leaves its claim model-only, and the build refuses a
+  composed binding without such a row. Ingestion refuses a native
+  composed binding with no row for its member that carries a composed
+  `worker`; with `--artifact` that row's window is found again in the file.
 * Open, and not claimed: what the callees and the deep copies compute,
   that the routine at a callee's address is the source function the row
   maps it to, and the correspondence between the evaluated term and the
