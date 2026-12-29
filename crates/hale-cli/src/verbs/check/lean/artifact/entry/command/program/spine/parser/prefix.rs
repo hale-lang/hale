@@ -193,7 +193,7 @@ impl Route {
             } else {
                 "ite_eq_right"
             };
-            writeln!(source, "      rw [{law} h{n}]").unwrap();
+            write!(source, "\n      rw [{law} h{n}]").unwrap();
             guards.push(json!({"word":c.word,"equal":c.equal,"value":c.value}));
         }
         let plan = format!(
@@ -234,8 +234,8 @@ theorem _root_.{name} : ∀ (fuel : D{k}) {bind}, ParserResult.Runs artifactByte
   | c{} => exact {root} _ _ (by trivial)
   | c{} x0 x2 =>
     have answer : f{f} {tape} = {result} := by
-      change {equation} = {result}
-{source}      all_goals rfl
+      change {equation} = {result}{source}
+      all_goals rfl
     {checked}
     have actual : ParserResult.Executes artifactBytes group {id} [Input.image {tape}] [] (Output.image {result}) :=
       ParserResult.executePrefix (t := t{id}) {x} {y} {more} rfl ⟨rfl,Or.inr rfl⟩ {chain} rfl route (.done rfl) {copy}

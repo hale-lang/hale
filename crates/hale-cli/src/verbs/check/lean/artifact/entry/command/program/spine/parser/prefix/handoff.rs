@@ -408,13 +408,13 @@ impl Handoff {
             tests.push(json!({"word":g.word,"equal":g.equal,"value":g.value}));
             let w = &vars[g.word];
             if g.equal {
-                writeln!(specialize, "    subst {w}").unwrap();
+                write!(specialize, "\n    subst {w}").unwrap();
                 words[g.word] = term(&Lit(g.value));
             } else {
                 write!(nonzero, ", h{n}").unwrap();
-                writeln!(
+                write!(
                     source,
-                    "      change (if {w} = {} then _ else _) = _\n      rw [ite_eq_right h{n}]",
+                    "\n      change (if {w} = {} then _ else _) = _\n      rw [ite_eq_right h{n}]",
                     term(&Lit(g.value))
                 )
                 .unwrap();
@@ -473,9 +473,9 @@ theorem _root_.{name} : ∀ (fuel : D{k}) {bind}, ParserResult.Runs artifactByte
   intro fuel {intro} selected
   cases fuel with
   | c{} => exact {root} _ _ (by trivial)
-  | c{m} x0 x2 =>
-{specialize}    have answer : f{f} (.c{m} x0 x2) {concrete} = {result} := by
-{source}      change (if {fold} = {} then _ else _) = _
+  | c{m} x0 x2 =>{specialize}
+    have answer : f{f} (.c{m} x0 x2) {concrete} = {result} := by{source}
+      change (if {fold} = {} then _ else _) = _
       rw [ite_eq_left selected]
       all_goals rfl
     rw [answer]
