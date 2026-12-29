@@ -17,7 +17,7 @@ mod frame_reader;
 #[path = "wasm_structural/parser.rs"]
 mod parser;
 
-fn available() -> bool {
+pub(super) fn available() -> bool {
     // Match the compiler's lookup on distributions with only lld-18.
     lake().is_some()
         && ["wasm-ld", "wasm-ld-18"].iter().any(|tool| {
@@ -57,7 +57,7 @@ fn verify(dir: &Path) -> (i32, String, String) {
 
 // Observe the exported result itself. The usual Node launcher does
 // not translate this i32 into a process exit status.
-fn execute(dir: &Path, word: i64, status: i32) {
+pub(super) fn execute(dir: &Path, word: i64, status: i32) {
     check_export(dir, &format!("{word}\n{status}\n"));
 }
 
