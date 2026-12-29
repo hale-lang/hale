@@ -2,12 +2,14 @@
 //! comparison hands its remaining tape to a recursive terminal reader.
 //! The search proposes a specialization. The ABI, each reached request,
 //! the source equation and the ultimate returned image are kernel-checked.
+mod reader;
 use super::super::super::super::super::super::buffer::record_signature;
 use super::*;
 use hale_model::proof::structural::Op;
 
 pub(super) struct Handoff {
     prefix: Vec<Guard>,
+    flag: Option<usize>,
     start: usize,
     reader: usize,
     states: Vec<Vec<Value>>,
@@ -159,6 +161,11 @@ impl Handoff {
             equal: true,
             value: first,
         });
+        let mut flags = initial.iter().enumerate().filter(|(_, v)| **v == Slot(1));
+        let flag = flags
+            .next()
+            .map(|(n, _)| n)
+            .filter(|_| flags.next().is_none());
         let mut state = initial.to_vec();
         for v in &mut state {
             if let Slot(index) = v {
@@ -248,6 +255,7 @@ impl Handoff {
             let update = word(delta, &[Slot(1)])?;
             return Some(Self {
                 prefix,
+                flag,
                 start: width,
                 reader: *reader,
                 states,
@@ -368,7 +376,7 @@ impl Handoff {
 
 impl Handoff {
     pub(super) fn emit(
-        self,
+        &self,
         p: &mut Proofs<'_>,
         id: usize,
         root: &str,
