@@ -451,21 +451,31 @@ fn a_writer_with_six_words_links_on_arm64_with_its_sixth_in_x7() {
     refused(&dir, &mutated_instruction(&dir, &e["prior"]["worker"], add7, |x| x + (1 << 10), "app_sixth"));
 }
 
-/// One word more than the registers, and a word every recursive call
-/// passes on unchanged that every call seen passes the same literal, which
-/// the compiler may fold away: each claim stays model-only, on both
+/// One word more than the registers: the claim stays model-only, on both
 /// targets, rather than failing its proof.
 #[test]
 fn writers_past_the_registers_or_with_a_foldable_word_stay_model_only() {
     if lake().is_none() {
         return;
     }
-    for (tag, n, fixed) in [("native-prior-seven", 7, false), ("native-prior-fixed", 6, true)] {
-        let dir = written(tag, n, fixed);
-        let m = manifest(&dir);
-        assert_eq!(m["artifact"]["coverage"]["model_only_ordinals"], serde_json::json!([0]), "{tag}");
-        assert!(m["artifact"]["bindings"].as_array().unwrap().is_empty(), "{tag}");
-    }
+    let dir = written("native-prior-seven", 7, false);
+    let m = manifest(&dir);
+    assert_eq!(m["artifact"]["coverage"]["model_only_ordinals"], serde_json::json!([0]));
+    assert!(m["artifact"]["bindings"].as_array().unwrap().is_empty());
+    // A word every recursive call passes on unchanged and every call seen
+    // passes the same literal, which the compiler may fold away: neither
+    // the composition nor the member's caller row is written, so nothing
+    // of the claim is held to the file, and the verifier says so rather
+    // than failing a proof.
+    let dir = scratch("native-prior-fixed");
+    fs::write(dir.join("main.hl"), writer(6, true)).unwrap();
+    let mut build = vec!["build", "main.hl", "--lean-derive", "-o", "app"];
+    build.extend(tuning(true));
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = verify_with(&dir, "app", "pkg");
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(format!("{out}{err}").contains("no artifact proof profile for the selected native claims"), "{out} {err}");
 }
 
 /// The original journal's member reads `archive`'s result through
