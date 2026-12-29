@@ -907,7 +907,17 @@ fn inventory_with_origins<'a>(
                     if !roots.insert(origins.read(helper, root)?) {
                         return Err(format!("duplicate structural helper in {key}"));
                     }
-                    if key == "parser_results" && helper.get("prefixes").is_some() {
+                    if key == "parser_results" {
+                        if let Some(r) = helper.get("reader") {
+                            for entry in [r, &r["unit"], &r["unit"]["final"]] {
+                                if !roots.insert(origins.read(entry, root)?) {
+                                    return Err("duplicate parser reader".into());
+                                }
+                            }
+                        }
+                        if helper.get("prefixes").is_none() {
+                            continue;
+                        }
                         for prefix in rows(helper, "prefixes")? {
                             if !roots.insert(origins.read(prefix, root)?) {
                                 return Err("duplicate parser prefix".into());

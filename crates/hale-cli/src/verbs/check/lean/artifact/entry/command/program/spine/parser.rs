@@ -614,10 +614,16 @@ end Output\n"
         fact: None,
     };
     let proof = p.induction()?;
-    let (additional, prefixes) = if full {
-        (String::new(), vec![])
+    let (additional, prefixes, reader) = if full {
+        (String::new(), vec![], None)
     } else {
-        prefix::prove(&mut p, bytes, &root, j)
+        prefix::prove(
+            &mut p,
+            bytes,
+            &root,
+            j,
+            frame.get("continuation").map(|_| parent.as_str()),
+        )
     };
     let mut targets = vec![];
     for (id, f) in p.ids.iter().enumerate() {
@@ -679,6 +685,9 @@ end Output\n"
         "targets":targets,"input":k,"output":j,"cell":push});
     if !prefixes.is_empty() {
         row["prefixes"] = json!(prefixes);
+    }
+    if let Some(reader) = reader {
+        row["reader"] = reader;
     }
     Some((out, row))
 }
