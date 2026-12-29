@@ -227,4 +227,80 @@ example :
       (0x100000001#64 &&& 0x100000001#64) := by
   decide +kernel
 
+-- Positive: 32-bit `notl %eax` (`f7 d0`) complements the low 32 bits,
+-- zero-extends to 64 bits, and preserves `flags` and `carry` (matching
+-- x86-64 `NOT r/m`, which leaves EFLAGS unchanged); `notl %esp` (`f7 d4`)
+-- is refused.
+private def not32PreservesFlags : Option (Term × Option Test × Option Test) := do
+  let sentinel : Test := ⟨8, .arg 1, .lit 9, .eq⟩
+  let st0 : State :=
+    { (entered.put 0 (.arg 5)) with flags := some sentinel, carry := some sentinel }
+  let .go 2 st1 ← stepWindow 0xb000 2 (image [0xf7, 0xd0]) [] [] 0 st0 | none
+  return (st1.get 0, st1.flags, st1.carry)
+
+example :
+    not32PreservesFlags =
+      some (.bxor (.band (.arg 5) (.lit 4294967295)) (.lit 4294967295),
+        some ⟨8, .arg 1, .lit 9, .eq⟩,
+        some ⟨8, .arg 1, .lit 9, .eq⟩) := by
+  decide +kernel
+
+example : (stepWindow 0xb000 2 (image [0xf7, 0xd4]) [] [] 0 entered).isNone = true := by
+  decide +kernel
+
+-- Positive: `followWriterSysV` reads the 5th and 6th writer words from
+-- `[RSP+8]` (`.arg 500`) and `[RSP+16]` (`.arg 501`), pushes updated
+-- 7th and 8th C-ABI arguments onto an aligned stack for a recursive
+-- self-call, restores `RSP` and callee-saved registers, and returns the
+-- call's result:
+-- `55`                = `pushq %rbp`        (`sp = -8`, 16-byte aligned)
+-- `4c 8b 54 24 10`    = `movq 16(%rsp), %r10` (`-8 + 16 = +8` -> `.arg 500`)
+-- `49 83 c2 02`       = `addq $2, %r10`
+-- `48 8b 44 24 18`    = `movq 24(%rsp), %rax` (`-8 + 24 = +16` -> `.arg 501`)
+-- `48 83 c0 05`       = `addq $5, %rax`
+-- `50`                = `pushq %rax`        (8th arg `u + 5`)
+-- `41 52`             = `pushq %r10`        (7th arg `t + 2`)
+-- `e8 e5 ff ff ff`    = `callq 0xc000`      (`pc + 5 = 27`, `rel32 = -27`)
+-- `48 83 c4 10`       = `addq $16, %rsp`
+-- `5d`                = `popq %rbp`
+-- `c3`                = `retq`
+private def stackedSixWordWriter : Option (Event × Term) :=
+  let code :=
+    [0x55,
+     0x4c, 0x8b, 0x54, 0x24, 0x10,
+     0x49, 0x83, 0xc2, 0x02,
+     0x48, 0x8b, 0x44, 0x24, 0x18,
+     0x48, 0x83, 0xc0, 0x05,
+     0x50,
+     0x41, 0x52,
+     0xe8, 0xe5, 0xff, 0xff, 0xff,
+     0x48, 0x83, 0xc4, 0x10,
+     0x5d,
+     0xc3]
+  match followWriterSysV 0xc000 code [] [0xc000] with
+  | .step e (.ret v) => some (e, v)
+  | _ => none
+
+example :
+    stackedSixWordWriter =
+      some
+        (.call 0xc000
+          [.arg 7, .arg 6, .arg 2, .arg 1, .arg 8, .arg 9,
+           .plus (.arg 500) 2, .plus (.arg 501) 5]
+          [],
+         .result 0) := by
+  decide +kernel
+
+-- Fail-closed on `followWriterSysV`: calling out with a misaligned stack
+-- (two pushes -> `sp = -16`, `(sp - 8) % 16 != 0`) yields `.stuck 2`.
+private def writerStuckAt (t : Tree) : Option Nat :=
+  match t with
+  | .stuck pc => some pc
+  | _ => none
+
+example :
+    writerStuckAt (followWriterSysV 0xd000 [0x55, 0x50, 0xe8, 0xf9, 0xff, 0xff, 0xff] [] [0xd000]) =
+      some 2 := by
+  decide +kernel
+
 end NativeSpineX86Tests
