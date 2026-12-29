@@ -293,23 +293,88 @@ fn journal(member: &str) -> String {
     )
 }
 
-#[test]
-fn an_unrelated_framed_writer_and_reader_link_on_arm64() {
-    if lake().is_none() {
-        return;
-    }
-    let dir = scratch("native-prior-journal");
-    fs::write(
-        dir.join("main.hl"),
-        journal("fn posted(xs: Journal) -> Journal { return unseal(push(9, push(6, push(4, writeLines(xs, 11, 0, 7))))); }"),
-    )
-    .unwrap();
+/// A journal writer with `n` words, read back past a three-line header
+/// by a reader with one word, the member putting the header on itself.
+/// Every word changes on every line, unless `fixed` passes the third on as
+/// it is, as a fee would be.
+fn writer(n: usize, fixed: bool) -> String {
+    let words = ["b", "c", "f", "s", "t", "u", "v"];
+    let steps = ["b + x", "c + 1", if fixed { "f" } else { "f + 3" }, "s ^ x", "t + 2", "u + 5", "v + 7"];
+    let (words, steps) = (&words[..n], &steps[..n]);
+    let seal = words
+        .iter()
+        .rev()
+        .fold("Journal { node: Line::End }".to_owned(), |rest, w| format!("push({w}, {rest})"));
+    let initial = (0..n).map(|i| (i + 3).to_string()).collect::<Vec<_>>().join(", ");
+    r#"type Journal { node: Line = Line::End; }
+type Line = enum { End, Delta(Int, Journal) };
+
+fn push(x: Int, xs: Journal) -> Journal { return Journal { node: Line::Delta(x, xs) }; }
+fn seal(SIG) -> Journal { return SEAL; }
+fn writeLines(xs: Journal, SIG) -> Journal {
+    return match xs.node {
+        Line::End -> seal(NAMES),
+        Line::Delta(x, rest) -> push(x, writeLines(rest, STEPS)),
+    };
+}
+fn readLines(xs: Journal, phase: Int) -> Journal {
+    return match xs.node {
+        Line::End -> Journal { node: Line::End },
+        Line::Delta(x, rest) -> if phase == 0 { readLines(rest, 1) } else {
+            if phase == 1 { readLines(rest, 2) } else {
+                if phase == 2 { readLines(rest, 3) } else {
+                    Journal { node: Line::Delta(x, readLines(rest, 3)) }
+                }
+            }
+        },
+    };
+}
+fn unseal(xs: Journal) -> Journal { return readLines(xs, 0); }
+fn posted(xs: Journal) -> Journal { return unseal(push(9, push(6, push(4, writeLines(xs, INITIAL))))); }
+fn ledger(xs: Journal, SIG) -> Journal {
+    return match xs.node {
+        Line::End -> seal(NAMES),
+        Line::Delta(x, rest) -> push(x, ledger(rest, STEPS)),
+    };
+}
+fn reference(xs: Journal) -> Journal { return ledger(xs, INITIAL); }
+group entries = { posted };
+claims {
+    receipt: require refines(all entries, reference);
+}
+fn total(xs: Journal) -> Int {
+    return match xs.node {
+        Line::End -> 0,
+        Line::Delta(x, rest) -> x + total(rest),
+    };
+}
+fn main() {
+    let end = Journal { node: Line::End };
+    let sample = push(17, push(6, end));
+    std::test::assert(total(posted(end)) == total(reference(end)), "empty");
+    std::test::assert(total(posted(sample)) == total(reference(sample)), "two lines");
+    std::test::assert(total(posted(push(3, sample))) == total(reference(push(3, sample))), "three lines");
+}
+"#
+    .replace("SIG", &words.iter().map(|w| format!("{w}: Int")).collect::<Vec<_>>().join(", "))
+    .replace("SEAL", &seal)
+    .replace("NAMES", &words.join(", "))
+    .replace("STEPS", &steps.join(", "))
+    .replace("INITIAL", &initial)
+}
+
+/// `writer(n, fixed)` built and verified in its own scratch directory.
+fn written(tag: &str, n: usize, fixed: bool) -> PathBuf {
+    let dir = scratch(tag);
+    fs::write(dir.join("main.hl"), writer(n, fixed)).unwrap();
     built(&dir);
-    let m = manifest(&dir);
-    if !ARM {
-        assert_eq!(m["artifact"]["coverage"]["model_only_ordinals"], serde_json::json!([0]));
-        return;
-    }
+    dir
+}
+
+/// The composed binding of a `writer(n, false)` and its rows, audited with
+/// and without the file and replayed.
+fn writer_links(dir: &Path, n: usize) {
+    let m = manifest(dir);
     assert_eq!(m["artifact"]["coverage"]["model_only_ordinals"], serde_json::json!([]));
     let (b, e) = claim(&m, 0);
     assert_eq!(b["observation"], "composed-recursive-image");
@@ -318,15 +383,89 @@ fn an_unrelated_framed_writer_and_reader_link_on_arm64() {
     assert_eq!(b["prior"]["symbol"], "posted");
     assert_eq!(b["prior"]["frame"]["symbol"], "writeLines");
     assert_eq!(b["prior"]["frame"]["terminal_symbol"], "seal");
-    assert_eq!(b["prior"]["frame"]["initial_words"], serde_json::json!([11, 0, 7]));
-    assert_eq!(e["prior"]["forwarded"], 3);
+    let initial: Vec<u64> = (0..n as u64).map(|i| i + 3).collect();
+    assert_eq!(b["prior"]["frame"]["initial_words"], serde_json::json!(initial));
+    assert_eq!(e["prior"]["forwarded"], n);
     for (name, with_file) in [("graph", true), ("unbound", false)] {
-        let (code, out, err) = audit(&dir, name, with_file);
+        let (code, out, err) = audit(dir, name, with_file);
         assert_eq!(code, 0, "{out} {err}");
         assert!(format!("{out}{err}").contains("1 linked claims"), "{out} {err}");
         assert!(format!("{out}{err}").contains(" 0 flagged"), "{out} {err}");
     }
-    replay(&dir, &[b["theorem"].as_str().unwrap()]);
+    replay(dir, &[b["theorem"].as_str().unwrap()]);
+}
+
+/// A copy of the linked file with the one instruction of the window `w`
+/// that `matches` selects replaced by `change` of it.
+fn mutated_instruction(
+    dir: &Path,
+    w: &serde_json::Value,
+    matches: impl Fn(u32) -> bool,
+    change: impl Fn(u32) -> u32,
+    name: &str,
+) -> String {
+    let (start, len) = (w["offset"].as_u64().unwrap() as usize, w["window"].as_u64().unwrap() as usize);
+    let mut bytes = fs::read(dir.join("app")).unwrap();
+    let word = |b: &[u8], i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+    let found: Vec<usize> = (0..len / 4).map(|k| start + 4 * k).filter(|&i| matches(word(&bytes, i))).collect();
+    assert_eq!(found.len(), 1, "{}: {found:?}", w["symbol"]);
+    let changed = change(word(&bytes, found[0]));
+    bytes[found[0]..found[0] + 4].copy_from_slice(&changed.to_le_bytes());
+    fs::write(dir.join(name), bytes).unwrap();
+    name.to_owned()
+}
+
+/// An unrelated composition: a journal of one family throughout, a writer
+/// with three words and a reader with one.
+#[test]
+fn an_unrelated_framed_writer_and_reader_link_on_arm64() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = written("native-prior-journal", 3, false);
+    if !ARM {
+        assert_eq!(manifest(&dir)["artifact"]["coverage"]["model_only_ordinals"], serde_json::json!([0]));
+        return;
+    }
+    writer_links(&dir, 3);
+}
+
+/// The most words a writer takes on ARM64: six, the sixth in X7 at its
+/// call of itself, which the writer's reading lists after the shared
+/// reader's X0 to X6. Its plan names exactly the words the call passes.
+/// The instruction that computes the sixth word changed is refused.
+#[test]
+fn a_writer_with_six_words_links_on_arm64_with_its_sixth_in_x7() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = written("native-prior-six", 6, false);
+    if !ARM {
+        assert_eq!(manifest(&dir)["artifact"]["coverage"]["model_only_ordinals"], serde_json::json!([0]));
+        return;
+    }
+    writer_links(&dir, 6);
+    let (_, e) = claim(&manifest(&dir), 0);
+    // ADD X7,Xn,#5 (`u + 5`, the sixth word) as #6.
+    let add7 = |x: u32| x & 0xffff_fc1f == 0x9100_1407;
+    refused(&dir, &mutated_instruction(&dir, &e["prior"]["worker"], add7, |x| x + (1 << 10), "app_sixth"));
+}
+
+/// One word more than the registers, and a word every recursive call
+/// passes on unchanged that every call seen passes the same literal, which
+/// the compiler may fold away: each claim stays model-only, on both
+/// targets, rather than failing its proof.
+#[test]
+fn writers_past_the_registers_or_with_a_foldable_word_stay_model_only() {
+    if lake().is_none() {
+        return;
+    }
+    for (tag, n, fixed) in [("native-prior-seven", 7, false), ("native-prior-fixed", 6, true)] {
+        let dir = written(tag, n, fixed);
+        let m = manifest(&dir);
+        assert_eq!(m["artifact"]["coverage"]["model_only_ordinals"], serde_json::json!([0]), "{tag}");
+        assert!(m["artifact"]["bindings"].as_array().unwrap().is_empty(), "{tag}");
+    }
 }
 
 /// The original journal's member reads `archive`'s result through

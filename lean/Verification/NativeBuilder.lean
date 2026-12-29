@@ -151,9 +151,13 @@ private def suffixCall (c : Code) (endId : Int) (n : Nat) (mode : WriterFrame)
   if i == endId then
     let .fold _ [] := mode | none
     let a::vs := all.take (1+n) | none
+    -- Every word the terminal takes is passed: none is read from a
+    -- register the call does not list.
+    guard (vs.length == n)
     let some .arena := t.get a | none
     return .finish (← vs.mapM (scalar t)) ops
   let a::x::ws := all.take (2+n) | none
+  guard (ws.length == n)
   let some .arena := t.get a | none
   let .fold _ [false,true] := mode | none
   let some .child := t.get x | none
@@ -210,12 +214,31 @@ private def writerWalk (c : Code) (endId : Int) (n : Nat) (mode : WriterFrame) (
     | none => .reject
   | _,_ => .reject
 
+/-- The shared ARM64 reader lists X0 to X6 at a call. A writer with six
+    words passes its sixth in X7 when it calls itself, so a call also
+    lists X7 as the state before it holds it, as `walkArm` does for a
+    reader. The reserved call of a high product keeps its two operands. -/
+private def withX7 (st : State) : Event → Event
+  | .call t args passed =>
+    if t == mulHigh then .call t args passed else .call t (args ++ [st.get 7]) passed
+  | e => e
+
+private def armStepX7 (noreturn quiet : List Int) (b : Nat) (c : List Nat) (pc : Nat)
+    (st : State) : Option Next :=
+  match Arm.step b noreturn quiet c pc st with
+  | some (.emit e p s') => some (.emit (withX7 st e) p s')
+  | some (.emit2 e₁ e₂ p s') => some (.emit2 (withX7 st e₁) (withX7 st e₂) p s')
+  | some (.emits es p s') => some (.emits (es.map (withX7 st)) p s')
+  | some (.done (.step e rest)) => some (.done (.step (withX7 st e) rest))
+  | r => r
+
 /-- The tree of the writer's code (or of its terminal helper), with the
     worker, its copier and its helper among the routines that leave the
     caller's frame as it was. -/
 private def writerTree (e : Entry) (terminal : Helper) (base : Nat) (code : List Nat) : Tree :=
   let quiet := e.quiet ++ [(terminal.addr : Int)]
-  if e.arm then followARM base [] quiet code else followSysV base [] quiet code
+  if e.arm then explore (armStepX7 [] quiet) base code 256 0 {}
+  else followSysV base [] quiet code
 
 private def writerBody (e : Entry) (terminal : Helper) (mode : WriterFrame) :
     Option WriterPlan := do

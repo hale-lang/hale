@@ -40,6 +40,57 @@ enum Plan {
     Composed(spine::Composition),
 }
 
+/// The arguments of every call of `f` in `v`.
+fn sites<'a>(v: &'a Value, f: usize, out: &mut Vec<&'a [Value]>) {
+    match v {
+        Value::Apply(g, args) => {
+            if *g == f {
+                out.push(args);
+            }
+            args.iter().for_each(|a| sites(a, f, out));
+        }
+        Value::Construct(_, _, args) => args.iter().for_each(|a| sites(a, f, out)),
+        Value::Binary(_, a, b) => {
+            sites(a, f, out);
+            sites(b, f, out);
+        }
+        Value::Branch(_, test, a, b) => {
+            test.iter().for_each(|t| sites(t, f, out));
+            sites(a, f, out);
+            sites(b, f, out);
+        }
+        Value::Slot(_) | Value::Lit(_) => {}
+    }
+}
+
+/// Whether the compiler may have folded one of a writer's words away: a
+/// word every recursive call passes on unchanged (`fixed`) that every
+/// call of the writer outside it passes as the same literal. The linked
+/// writer then takes one word fewer than its source. A call from a `main`
+/// that is no source command is not seen here, so a word the calls seen
+/// all pass alike is refused even if `main` passes another.
+fn folded(p: &Program, w: &spine::Framed) -> bool {
+    let mut found = Vec::new();
+    for g in (0..p.functions.len()).filter(|&g| g != w.worker) {
+        let bodies: Vec<&Value> = match &p.functions[g].equations {
+            Ok(Equations::Return(v)) => vec![v],
+            Ok(Equations::Cases(arms)) => arms.iter().collect(),
+            Err(_) => Vec::new(),
+        };
+        bodies.into_iter().for_each(|v| sites(v, w.worker, &mut found));
+    }
+    if let Some(c) = &p.command {
+        for (a, b) in &c.equalities {
+            sites(a, w.worker, &mut found);
+            sites(b, w.worker, &mut found);
+        }
+        sites(&c.printed, w.worker, &mut found);
+    }
+    w.fixed.iter().enumerate().any(|(j, &fixed)| {
+        fixed && found.iter().all(|args| args.get(j + 1) == Some(&Value::Lit(w.initial[j])))
+    })
+}
+
 /// Whether a composition is one the native reading covers: a framed writer
 /// whose steps only push and copy, from the member's input, read by a
 /// worker with words over the writer's family, with the same guards as a
@@ -59,6 +110,8 @@ fn framed(p: &Program, c: &spine::Composition, arm: bool, k: usize) -> bool {
     arm && p.functions[w.worker].inputs.first() == Some(&Sort::Data(k))
         && p.functions[m.worker].inputs.first() == Some(&Sort::Data(c.middle))
         && w.initial.len() <= 6
+        && w.fixed.len() == w.initial.len()
+        && !folded(p, w)
         && m.forwarded == 0
         && m.initial.len() <= words(arm)
         && m.shifts.is_empty()
