@@ -1,6 +1,7 @@
 //! Recover the two-input consumer from the checked parser call. Project
 //! strict data calls in evaluation order, keeping repeated subexpressions
 //! as distinct calls. This is independent worker evidence, never a binding.
+mod prefix;
 use super::*;
 use hale_model::proof::{structural::Equations, Compare};
 use serde_json::Value as Json;
@@ -60,7 +61,7 @@ fn arm<'a>(p: &'a Program, f: usize, args: &mut Vec<Value>) -> Option<&'a Value>
 // Inline only projected equations. An opaque tail cannot be inspected.
 // Both this specialization and the resulting source value are independently
 // checked by reduction of the original equations in the emitted theorem.
-fn reduce(
+pub(super) fn reduce(
     p: &Program,
     v: &Value,
     args: &[Value],
@@ -100,7 +101,7 @@ fn reduce(
     })
 }
 
-fn target(p: &Program, i: usize) -> Option<String> {
+fn target(p: &Program, i: usize, erased: Option<usize>) -> Option<String> {
     let f = &p.functions[i];
     let (Sort::Data(k), Sort::Data(j)) = (*f.inputs.first()?, f.result) else {
         return None;
@@ -119,7 +120,7 @@ fn target(p: &Program, i: usize) -> Option<String> {
         lean_list(copier(p, j).as_bytes()),
         layout(p, k),
         layout(p, j),
-        words.len(),
+        words.len().checked_sub(usize::from(erased.is_some()))?,
         right
     ))
 }
@@ -151,16 +152,20 @@ fn collect(p: &Program, bytes: &[u8], v: &Value, ids: &mut Vec<usize>) {
     }
 }
 
+#[derive(Clone)]
 struct Proofs<'a> {
     p: &'a Program,
     ids: Vec<usize>,
     input: usize,
     end: usize,
     push: usize,
+    erased: BTreeMap<usize, usize>,
     plans: Vec<String>,
     paths: BTreeMap<(usize, String, String), String>,
     lemmas: String,
     copies: BTreeSet<(usize, usize)>,
+    // Execution of the selected subexpression in a prefix branch.
+    fact: Option<(usize, Value, Value)>,
 }
 
 fn focus(v: &Value) -> Option<(String, String, String)> {
@@ -175,9 +180,8 @@ fn focus(v: &Value) -> Option<(String, String, String)> {
                 return None;
             };
             let tail = match tail {
-                Slot(2) => "x2".into(),
-                Slot(3) => "x3".into(),
-                Construct(f, t, vs) if vs.is_empty() => format!("D{f}.c{t}"),
+                Slot(n) if *n >= 2 => term(tail),
+                Construct(..) => term(tail),
                 _ => return None,
             };
             Some((
@@ -197,6 +201,18 @@ struct Calls {
 }
 
 impl Proofs<'_> {
+    fn stage(&mut self, plan: &str) -> Option<usize> {
+        let index = self
+            .plans
+            .iter()
+            .position(|q| q == plan)
+            .unwrap_or_else(|| {
+                self.plans.push(plan.to_owned());
+                self.plans.len() - 1
+            });
+        (index < machine::STAGES_PER_PROOF).then_some(index)
+    }
+
     fn read(
         &mut self,
         id: usize,
@@ -208,17 +224,7 @@ impl Proofs<'_> {
         let (l, ls, a) = focus(x)?;
         let (r, rs, b) = focus(y)?;
         let plan = format!("ParserResult.read artifactBytes group {id} {ls} {rs}");
-        let slot = self
-            .plans
-            .iter()
-            .position(|q| q == &plan)
-            .unwrap_or_else(|| {
-                self.plans.push(plan.clone());
-                self.plans.len() - 1
-            });
-        if slot >= machine::STAGES_PER_PROOF {
-            return None;
-        }
+        let slot = self.stage(&plan)?;
         let registers = [vec![a, b], words.to_vec()].concat();
         let regs = lean_list(&registers);
         // Reuse the equation, not the call result. Two evaluations still
@@ -261,6 +267,11 @@ impl Proofs<'_> {
     // argument, if unused, remains opaque and can be any image.
     fn leaf(&mut self, id: usize, args: Vec<Value>) -> Option<(Value, String)> {
         let f = self.ids[id];
+        if let Some((index, arg, result)) = &self.fact {
+            if *index == id && args.as_slice() == std::slice::from_ref(arg) {
+                return Some((result.clone(), "actual".to_owned()));
+            }
+        }
         let mut slots = args.clone();
         let v = reduce(
             self.p,
@@ -443,9 +454,14 @@ impl Proofs<'_> {
             // compiler can hide a guard under the recursive match.
             let [left, right] = inputs.each_ref().map(term);
             let source = term(&v);
+            let rewrite = if self.fact.is_some() {
+                "\nrw [answer]"
+            } else {
+                ""
+            };
             Some(format!(
                 "have step := {step}
-change ParserResult.Runs artifactBytes group (Input.image {left}) (Input.image {right}) (Output.image {source})
+change ParserResult.Runs artifactBytes group (Input.image {left}) (Input.image {right}) (Output.image {source}){rewrite}
 by_cases choice : {cond}
 · rw [ite_eq_left choice] at step ⊢
   exact {exec} {positive}
@@ -505,6 +521,31 @@ fn literal(v: &Value) -> Option<String> {
 }
 use replay::structural_term as term;
 
+// Keep a separate equation for every reached entry and tag. Batching
+// their decisions lets the kernel share decoding the same linked bytes.
+fn terminal_copies(out: &mut String, copies: &BTreeSet<(usize, usize)>) {
+    let ordered = copies.iter().copied().collect::<Vec<_>>();
+    for (n, group) in ordered.chunks(machine::STAGES_PER_PROOF).enumerate() {
+        let checks = group
+            .iter()
+            .map(|(id, tag)| format!("plan artifactBytes t{id}.entry .copy {tag} = .done {tag} []"))
+            .collect::<Vec<_>>()
+            .join(" ∧\n  ");
+        writeln!(
+            out,
+            "private theorem copies{n} :\n  {checks} := by decide +kernel"
+        )
+        .unwrap();
+        let mut rest = format!("copies{n}");
+        for (at, (id, tag)) in group.iter().enumerate() {
+            let head = if at + 1 == group.len() { "" } else { ".1" };
+            writeln!(out, "theorem copy{id}_{tag} : Runs artifactBytes t{id}.entry .copy (.node {tag} []) (.node {tag} []) :=
+  ParserResult.terminal rfl {rest}{head}").unwrap();
+            rest.push_str(".2");
+        }
+    }
+}
+
 fn worker(
     ir: &Program,
     bytes: &[u8],
@@ -559,8 +600,33 @@ end Output\n"
     {
         return None;
     }
+    let mut p = Proofs {
+        p: ir,
+        ids,
+        input: k,
+        end,
+        push,
+        erased: BTreeMap::new(),
+        plans: vec![],
+        paths: BTreeMap::new(),
+        lemmas: String::new(),
+        copies: BTreeSet::new(),
+        fact: None,
+    };
+    let proof = p.induction()?;
+    let (additional, prefixes, reader) = if full {
+        (String::new(), vec![], None)
+    } else {
+        prefix::prove(
+            &mut p,
+            bytes,
+            &root,
+            j,
+            frame.get("continuation").map(|_| parent.as_str()),
+        )
+    };
     let mut targets = vec![];
-    for (id, f) in ids.iter().enumerate() {
+    for (id, f) in p.ids.iter().enumerate() {
         let Sort::Data(o) = ir.functions[*f].result else {
             return None;
         };
@@ -570,7 +636,7 @@ end Output\n"
         writeln!(
             out,
             "def t{id} : ParserResult.Target := {}",
-            target(ir, *f)?
+            target(ir, *f, p.erased.get(&id).copied())?
         )
         .unwrap();
         targets.push(format!("t{id}"));
@@ -581,24 +647,9 @@ end Output\n"
         lean_list(&targets[1..])
     )
     .unwrap();
-    let mut p = Proofs {
-        p: ir,
-        ids,
-        input: k,
-        end,
-        push,
-        plans: vec![],
-        paths: BTreeMap::new(),
-        lemmas: String::new(),
-        copies: BTreeSet::new(),
-    };
-    let proof = p.induction()?;
     machine::known_stages(&mut out, &p.plans);
     out.push_str(&p.lemmas);
-    for &(id, tag) in &p.copies {
-        writeln!(out,"theorem copy{id}_{tag} : Runs artifactBytes t{id}.entry .copy (.node {tag} []) (.node {tag} []) :=
-  ParserResult.terminal rfl (by decide +kernel)").unwrap();
-    }
+    terminal_copies(&mut out, &p.copies);
     writeln!(out, "abbrev entry := t0.entry").unwrap();
     let domain = if full {
         copy(&root, &mut out, ir, j);
@@ -621,7 +672,7 @@ end Output\n"
         out,
         "theorem _root_.{root} : ∀ fuel tape : D{k}, {domain}ParserResult.Runs artifactBytes group
     (Input.image fuel) (Input.image tape) (Output.image (f{i} fuel tape)) := by
-{proof}end {ns}"
+{proof}{additional}end {ns}"
     )
     .unwrap();
     let targets = p
@@ -629,10 +680,14 @@ end Output\n"
         .iter()
         .map(|&f| json!({"function":f,"symbol":ir.functions[f].name}))
         .collect::<Vec<_>>();
-    Some((
-        out,
-        json!({"parser_execution":root,"ordinal":n,"function":i,"frame":frame["theorem"],
+    let mut row = json!({"parser_execution":root,"ordinal":n,"function":i,"frame":frame["theorem"],
         "scope":"worker","domain":if full {"all"} else {"empty_first_or_short_second"},
-        "targets":targets,"input":k,"output":j,"cell":push}),
-    ))
+        "targets":targets,"input":k,"output":j,"cell":push});
+    if !prefixes.is_empty() {
+        row["prefixes"] = json!(prefixes);
+    }
+    if let Some(reader) = reader {
+        row["reader"] = reader;
+    }
+    Some((out, row))
 }

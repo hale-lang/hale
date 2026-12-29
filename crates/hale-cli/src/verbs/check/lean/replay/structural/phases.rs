@@ -2,13 +2,14 @@
 //! original definitions. Only an actual child supplies the conjunction.
 use super::*;
 
-// Retain just the last group of universally quantified bit equations
-// within this package. Reuse requires identical typed terms, arities,
+// Keep the last group of universally quantified bit equations for the
+// simultaneous induction (None) and each prefix position (Some). Position
+// only selects a candidate. Reuse requires identical typed terms, arities,
 // directions and disequality witnesses. No case hypotheses or program
-// definitions enter these lemmas. Each state induction is still local.
+// definitions enter these lemmas. Each induction is still local.
 #[derive(Default)]
 pub(in crate::verbs::check::lean) struct PhaseRoutes {
-    last: RefCell<Option<Routes>>,
+    last: RefCell<BTreeMap<Option<usize>, Routes>>,
     // Closed tables are independent of the current phase and its binders.
     pub(super) tables: guarded::Tables,
 }
@@ -20,7 +21,7 @@ struct Routes {
 
 impl PhaseRoutes {
     pub(in crate::verbs::check::lean::replay) fn next_module(&mut self) {
-        *self.last.get_mut() = None;
+        self.last.get_mut().clear();
     }
 
     pub(in crate::verbs::check::lean::replay) fn table_modifiers(
@@ -29,19 +30,20 @@ impl PhaseRoutes {
         self.tables.modifiers.borrow().clone()
     }
 
-    fn steps(
+    pub(super) fn steps(
         &self,
         out: &mut String,
         scope: &str,
         name: &str,
-        laws: Vec<BitLaw>,
+        prefix: Option<usize>,
+        laws: &[BitLaw],
         guards: &str,
     ) -> String {
         if laws.is_empty() {
             return String::new();
         }
         let mut last = self.last.borrow_mut();
-        if let Some(previous) = last.as_ref() {
+        if let Some(previous) = last.get(&prefix) {
             if previous.laws == laws {
                 return route_steps(previous.rules.clone(), guards);
             }
@@ -49,14 +51,17 @@ impl PhaseRoutes {
         let rules = scoped_routes(
             out,
             name,
-            &laws,
+            laws,
             "first | exact result | simpa [HaleIR.eval] using result",
             &format!("{scope}."),
         );
-        *last = Some(Routes {
-            laws,
-            rules: rules.clone(),
-        });
+        last.insert(
+            prefix,
+            Routes {
+                laws: laws.to_vec(),
+                rules: rules.clone(),
+            },
+        );
         route_steps(rules, guards)
     }
 }
@@ -90,7 +95,7 @@ pub(super) fn emit(
     }
     let bits = replay
         .phase_routes
-        .steps(out, scope, &name, laws, replay.guards);
+        .steps(out, scope, &name, None, &laws, replay.guards);
     let goals = vec!["?_"; lemmas.len()].join(", ");
     let ty = statements.join(" ∧\n    ");
     writeln!(
@@ -128,4 +133,38 @@ pub(super) fn emit(
         .map(|(_, x)| format!(" {}", term(x)))
         .collect::<String>();
     format!("simpa (config := {{ decide := true }}) only [{defs}] using ({name} x0).1{args}")
+}
+
+#[test]
+fn prefix_routes_require_identical_laws_in_one_module() {
+    use hale_model::proof::Term;
+
+    let law = |inputs, x, y, bit| BitLaw {
+        inputs,
+        left: Term::Lit(x),
+        right: Term::Lit(y),
+        different_at: Some(bit),
+    };
+    let emit = |cache: &PhaseRoutes, scope: &str, last| {
+        let laws = [law(1, 0, 1, 0), last];
+        cache.steps(&mut String::new(), scope, "pair", Some(1), &laws, "guards")
+    };
+    // Both bit 0 and bit 1 distinguish 0 and 3. Even a change of
+    // witness alone must cause the whole group to be checked afresh.
+    let original = law(1, 0, 3, 1);
+    for changed in [
+        law(2, 0, 3, 1),
+        law(1, 4, 3, 1),
+        law(1, 0, 2, 1),
+        law(1, 3, 0, 1),
+        law(1, 0, 3, 0),
+    ] {
+        let mut cache = PhaseRoutes::default();
+        let first = emit(&cache, "First", original.clone());
+        assert_eq!(emit(&cache, "Same", original.clone()), first);
+        cache.next_module();
+        let fresh = emit(&cache, "Fresh", original.clone());
+        assert!(fresh.contains("Fresh.route_pair_1"));
+        assert!(emit(&cache, "Changed", changed).contains("Changed.route_pair_1"));
+    }
 }
