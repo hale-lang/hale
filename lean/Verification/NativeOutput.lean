@@ -381,6 +381,9 @@ def imageNodesList : List HaleNative.Spine.Image → Nat
   | x :: xs => imageNodes x + imageNodesList xs
 end
 
+set_option linter.unusedSimpArgs false
+local instance : Inhabited Term := ⟨.lit 0⟩
+
 /-- Concrete upper bound on bytes reserved in `callerSpan` by a producer
     caller, its recursive worker (`stepCap` bytes of local allocations per
     input node plus one deep copy of the intermediate output), and the caller's
@@ -421,7 +424,7 @@ private theorem imageNodesList_row_fields (child : HaleNative.Spine.Image) :
     ∀ fs : List (Option W),
       imageNodesList (fs.map fun | some v => .word v | none => .ref child) =
         (fs.countP Option.isNone) * imageNodes child
-  | [] => rfl
+  | [] => by simp [imageNodesList]
   | some _ :: tl => by
     simp [imageNodesList, imageNodes, imageNodesList_row_fields child tl]
   | none :: tl => by
@@ -432,7 +435,8 @@ private theorem imageNodesList_row_fields (child : HaleNative.Spine.Image) :
 theorem imageNodes_row (r : HaleNative.Spine.Row) (child : HaleNative.Spine.Image) :
     imageNodes (r.image child) = 1 + (r.fields.countP Option.isNone) * imageNodes child := by
   unfold HaleNative.Spine.Row.image
-  simp [imageNodes, imageNodesList_row_fields]
+  dsimp only [imageNodes]
+  exact congrArg (1 + ·) (imageNodesList_row_fields child r.fields)
 
 theorem imageNodes_pos_of_row (r : HaleNative.Spine.Row) (child : HaleNative.Spine.Image) :
     1 ≤ imageNodes (r.image child) := by
@@ -455,9 +459,11 @@ private theorem countP_isNone_pos_of_contains_none :
     ∀ fs : List (Option W), fs.contains none = true → 1 ≤ fs.countP Option.isNone
   | [], h => by simp at h
   | some _ :: tl, h => by
-    have htl : tl.contains none = true := by simpa [List.contains] using h
-    have ih := countP_isNone_pos_of_contains_none tl htl
-    simpa [List.countP_cons, Option.isNone] using ih
+    rw [List.contains_cons] at h
+    simp only [Bool.or_eq_true, beq_iff_eq] at h
+    rcases h with h0 | htl
+    · cases h0
+    · simpa [List.countP_cons, Option.isNone] using countP_isNone_pos_of_contains_none tl htl
   | none :: tl, _ => by
     simp only [List.countP_cons, Option.isNone, ite_true]
     omega
@@ -500,23 +506,19 @@ theorem readLE_prefix {m : HaleMemory.Bytes} {p k n : Nat} (hkn : k ≤ n) :
     | succ n =>
       simp only [HaleMemory.readLE]
       rw [ih (by omega : k ≤ n)]
+      set X := HaleMemory.readLE m (p + 1) n
       have hbyte : (m p).toNat < 256 := (m p).isLt
-      have hrem : HaleMemory.readLE m (p + 1) n % 256^k < 256^k :=
-        Nat.mod_lt _ (Nat.pow_pos (by decide))
-      have hdiv := (Nat.div_add_mod (HaleMemory.readLE m (p + 1) n) (256^k)).symm
+      have hrem : X % 256^k < 256^k := Nat.mod_lt _ (Nat.pow_pos (by decide))
       have hpow : 256^(k + 1) = 256 * 256^k := Nat.pow_succ'
-      let q := HaleMemory.readLE m (p + 1) n / 256^k
-      let r := HaleMemory.readLE m (p + 1) n % 256^k
-      have hsplit : (m p).toNat + 256 * HaleMemory.readLE m (p + 1) n =
-          ((m p).toNat + 256 * r) + 256^(k + 1) * q := by
-        change (m p).toNat + 256 * HaleMemory.readLE m (p + 1) n = _
-        rw [hdiv, hpow]
-        have : 256 * (256^k * q + r) = 256 * r + (256 * 256^k) * q := by
-          rw [Nat.mul_add, ← Nat.mul_assoc, Nat.add_comm]
-        omega
-      rw [hsplit, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt]
-      rw [hpow]
-      omega
+      symm
+      calc ((m p).toNat + 256 * X) % 256^(k + 1)
+          = ((m p).toNat + 256 * (256^k * (X / 256^k) + X % 256^k)) % (256 * 256^k) := by
+              rw [Nat.div_add_mod, hpow]
+        _ = (((m p).toNat + 256 * (X % 256^k)) + (256 * 256^k) * (X / 256^k)) % (256 * 256^k) := by
+              congr 1
+              rw [Nat.mul_add, ← Nat.mul_assoc, Nat.add_comm (256 * 256^k * _), ← Nat.add_assoc]
+        _ = ((m p).toNat + 256 * (X % 256^k)) % (256 * 256^k) := Nat.add_mul_mod_self_left _ _ _
+        _ = (m p).toNat + 256 * (X % 256^k) := Nat.mod_eq_of_lt (by omega)
 
 theorem heap_store_at (m : HaleMemory.Bytes) {d k : Nat}
     (hfit : d + k ≤ 2^64) (v : W) :
@@ -525,8 +527,11 @@ theorem heap_store_at (m : HaleMemory.Bytes) {d k : Nat}
   cases k with
   | zero =>
     funext p
-    simp [HaleTrace.Output.Heap.store, HaleTrace.Output.heap, HaleMemory.replace,
-      HaleMemory.Span.contains, HaleMemory.Span.stop]
+    simp only [HaleTrace.Output.Heap.store, HaleTrace.Output.heap, HaleMemory.replace,
+      HaleMemory.Span.contains, HaleMemory.Span.stop, Nat.not_lt_zero, ite_false, Nat.add_zero]
+    split
+    · rename_i h; omega
+    · rfl
   | succ k' =>
     funext p
     unfold HaleTrace.Output.Heap.store HaleTrace.Output.heap HaleMemory.replace
@@ -622,7 +627,7 @@ theorem storedImage_row_unpack {m : HaleMemory.Bytes} {span : HaleMemory.Span}
       have hbound : ∀ (n p : Nat), HaleMemory.readLE m p n < 256^n := by
         intro n
         induction n with
-        | zero => intro _; decide
+        | zero => intro _; simp [HaleMemory.readLE]
         | succ n ih =>
           intro p
           simp only [HaleMemory.readLE, Nat.pow_succ']
@@ -633,14 +638,14 @@ theorem storedImage_row_unpack {m : HaleMemory.Bytes} {span : HaleMemory.Span}
       omega
     refine ⟨fuel', q, rfl, htag_lt, hwrap, htag, ?_, ?_⟩
     · intro j wv hj
-      have hmap : (r.fields.map fun | some v => HaleTrace.Output.Image.word v
-          | none => .ref (toOutputImage child))[j]? = some (.word wv) := by
+      have hmap : (r.fields.map (fun | some v => HaleTrace.Output.Image.word v
+          | none => .ref (toOutputImage child)))[j]? = some (.word wv) := by
         simp [hj]
       cases hchildren j (.word wv) hmap with
       | word hf => exact hf
     · intro j hj
-      have hmap : (r.fields.map fun | some v => HaleTrace.Output.Image.word v
-          | none => .ref (toOutputImage child))[j]? = some (.ref (toOutputImage child)) := by
+      have hmap : (r.fields.map (fun | some v => HaleTrace.Output.Image.word v
+          | none => .ref (toOutputImage child)))[j]? = some (.ref (toOutputImage child)) := by
         simp [hj]
       cases hchildren j (.ref (toOutputImage child)) hmap with
       | @ref _ _ _ cp hcp hchild => exact ⟨cp, hcp, hchild⟩
@@ -810,65 +815,65 @@ def entryInitState (e : HaleNative.Spine.Entry) : State :=
 /-- Operational byte-memory and arena-subregion execution of native producer
     callers, recursive workers, and deep copiers over `HaleMemory.Bytes`. -/
 inductive ExecProg {capacity : Nat} (L : ProducerLayout capacity)
-    (e : HaleNative.Spine.Entry) (entryScopes : List (Nat × W)) :
+    (e : HaleNative.Spine.Entry) : List (Nat × W) →
     Control → Env → Nat → (Nat → Nat) → ArenaState → HaleMemory.Bytes →
       (W → ArenaState → HaleMemory.Bytes → Prop) → Prop where
-  | winGo {base size bytes pc pc' st st' env site w ast m post} :
+  | winGo {entryScopes base size bytes pc pc' st st' env site w ast m post} :
       stepEntryWindow e.arm base size bytes e.tables e.quiet pc st = some (.go pc' st') →
       ExecProg L e entryScopes (.window base size bytes pc' st') env site w ast m post →
       ExecProg L e entryScopes (.window base size bytes pc st) env site w ast m post
-  | winForkYes {base size bytes pc c yes no st st' env site w ast m post} :
+  | winForkYes {entryScopes base size bytes pc c yes no st st' env site w ast m post} :
       stepEntryWindow e.arm base size bytes e.tables e.quiet pc st = some (.fork c yes no st') →
       c.holds (entrySp e) w env = true →
       ExecProg L e entryScopes
         (.window base size bytes yes { st' with facts := (c, true) :: st'.facts })
         env site w ast m post →
       ExecProg L e entryScopes (.window base size bytes pc st) env site w ast m post
-  | winForkNo {base size bytes pc c yes no st st' env site w ast m post} :
+  | winForkNo {entryScopes base size bytes pc c yes no st st' env site w ast m post} :
       stepEntryWindow e.arm base size bytes e.tables e.quiet pc st = some (.fork c yes no st') →
       c.holds (entrySp e) w env = false →
       ExecProg L e entryScopes
         (.window base size bytes no { st' with facts := (c, false) :: st'.facts })
         env site w ast m post →
       ExecProg L e entryScopes (.window base size bytes pc st) env site w ast m post
-  | winTable {base size bytes pc arms fallback st st' env site w ast m post} :
+  | winTable {entryScopes base size bytes pc arms fallback st st' env site w ast m post} :
       stepEntryWindow e.arm base size bytes e.tables e.quiet pc st =
         some (.table arms fallback st') →
       let (target, st'') := resolveTable (entrySp e) w env arms fallback st'
       ExecProg L e entryScopes (.window base size bytes target st'') env site w ast m post →
       ExecProg L e entryScopes (.window base size bytes pc st) env site w ast m post
-  | winEvents {base size bytes pc es pc' st st' env site w ast m post} :
+  | winEvents {entryScopes base size bytes pc es pc' st st' env site w ast m post} :
       stepEntryWindow e.arm base size bytes e.tables e.quiet pc st = some (.events es pc' st') →
       ExecProg L e entryScopes (.events es base size bytes pc' st') env site w ast m post →
       ExecProg L e entryScopes (.window base size bytes pc st) env site w ast m post
-  | winDone {base size bytes pc t st env site w ast m post} :
+  | winDone {entryScopes base size bytes pc t st env site w ast m post} :
       stepEntryWindow e.arm base size bytes e.tables e.quiet pc st = some (.done t) →
       ExecProg L e entryScopes (.tree t) env site w ast m post →
       ExecProg L e entryScopes (.window base size bytes pc st) env site w ast m post
-  | evNil {base size bytes nextPc st env site w ast m post} :
+  | evNil {entryScopes base size bytes nextPc st env site w ast m post} :
       ExecProg L e entryScopes (.window base size bytes nextPc st) env site w ast m post →
       ExecProg L e entryScopes (.events [] base size bytes nextPc st) env site w ast m post
-  | evCons {ev es base size bytes nextPc st env site w ast m post} :
+  | evCons {entryScopes ev es base size bytes nextPc st env site w ast m post} :
       ExecProg L e entryScopes (.onEvent ev (.events es base size bytes nextPc st))
         env site w ast m post →
       ExecProg L e entryScopes (.events (ev :: es) base size bytes nextPc st)
         env site w ast m post
-  | treeStep {ev rest env site w ast m post} :
+  | treeStep {entryScopes ev rest env site w ast m post} :
       ExecProg L e entryScopes (.onEvent ev (.tree rest)) env site w ast m post →
       ExecProg L e entryScopes (.tree (.step ev rest)) env site w ast m post
-  | treeBranchYes {c yes no env site w ast m post} :
+  | treeBranchYes {entryScopes c yes no env site w ast m post} :
       c.holds (entrySp e) w env = true →
       ExecProg L e entryScopes (.tree yes) env site w ast m post →
       ExecProg L e entryScopes (.tree (.branch c yes no)) env site w ast m post
-  | treeBranchNo {c yes no env site w ast m post} :
+  | treeBranchNo {entryScopes c yes no env site w ast m post} :
       c.holds (entrySp e) w env = false →
       ExecProg L e entryScopes (.tree no) env site w ast m post →
       ExecProg L e entryScopes (.tree (.branch c yes no)) env site w ast m post
-  | treeRet {v env site w ast m post} :
+  | treeRet {entryScopes v env site w ast m post} :
       ast.scopes = entryScopes →
       post (v.eval (entrySp e) w env) ast m →
       ExecProg L e entryScopes (.tree (.ret v)) env site w ast m post
-  | onLoad {a k next env site w ast m post} :
+  | onLoad {entryScopes a k next env site w ast m post} :
       k = 1 ∨ k = 2 ∨ k = 4 ∨ k = 8 →
       HaleTrace.Output.Covers (HaleTrace.Output.UnionSpan L.inSpan L.callerSpan)
         (a.eval (entrySp e) w env) k →
@@ -877,7 +882,7 @@ inductive ExecProg {capacity : Nat} (L : ProducerLayout capacity)
           ((HaleTrace.Output.heap m).load (a.eval (entrySp e) w env) k))
         (site + 1) (fun s => if s = site then k else w s) ast m post →
       ExecProg L e entryScopes (.onEvent (.load a k) next) env site w ast m post
-  | onStore {a k v next env site w ast m post} :
+  | onStore {entryScopes a k v next env site w ast m post} :
       k = 4 ∨ k = 8 →
       HaleTrace.Output.Covers (HaleTrace.Output.SpanSet L.callerSpan)
         (a.eval (entrySp e) w env) k →
@@ -887,13 +892,13 @@ inductive ExecProg {capacity : Nat} (L : ProducerLayout capacity)
         (HaleMemory.replace m ⟨(a.eval (entrySp e) w env).toNat, k⟩
           (HaleMemory.octets (v.eval (entrySp e) w env).toNat)) post →
       ExecProg L e entryScopes (.onEvent (.store a k v) next) env site w ast m post
-  | onMulHigh {a b next env site w ast m post} :
+  | onMulHigh {entryScopes a b next env site w ast m post} :
       ExecProg L e entryScopes next
         (HaleTrace.Output.stepEnv env site
           (HaleNative.Arith.smulh (a.eval (entrySp e) w env) (b.eval (entrySp e) w env)))
         (site + 1) (fun s => if s = site then 8 else w s) ast m post →
       ExecProg L e entryScopes (.onEvent (.call mulHigh [a, b] []) next) env site w ast m post
-  | onAlloc {fn args next env site w ast m post} :
+  | onAlloc {entryScopes fn args next env site w ast m post} :
       e.roles.lookup fn = some .alloc →
       3 ≤ args.length →
       args[0]!.eval (entrySp e) w env = L.callerHandle →
@@ -910,7 +915,7 @@ inductive ExecProg {capacity : Nat} (L : ProducerLayout capacity)
           (site + 1) (fun s => if s = site then 8 else w s)
           { ast with cur := cur' } m post) →
       ExecProg L e entryScopes (.onEvent (.call fn args []) next) env site w ast m post
-  | onCreate {fn args next env site w ast m post} :
+  | onCreate {entryScopes fn args next env site w ast m post} :
       e.roles.lookup fn = some .create →
       1 ≤ args.length →
       (args[0]!.eval (entrySp e) w env = L.callerHandle ∨
@@ -923,7 +928,7 @@ inductive ExecProg {capacity : Nat} (L : ProducerLayout capacity)
           { ast with nextId := ast.nextId + 1, scopes := (ast.nextId, subH) :: ast.scopes }
           m post) →
       ExecProg L e entryScopes (.onEvent (.call fn args []) next) env site w ast m post
-  | onSet {fn args next env site w ast m post} :
+  | onSet {entryScopes fn args next env site w ast m post} :
       e.roles.lookup fn = some .set →
       1 ≤ args.length →
       args[0]!.eval (entrySp e) w env = L.callerHandle →
@@ -932,7 +937,7 @@ inductive ExecProg {capacity : Nat} (L : ProducerLayout capacity)
           (HaleTrace.Output.stepEnv env site retDummy)
           (site + 1) (fun s => if s = site then 8 else w s) ast m post) →
       ExecProg L e entryScopes (.onEvent (.call fn args []) next) env site w ast m post
-  | onRelease {fn args subId subH restScopes next env site w ast m post} :
+  | onRelease {entryScopes fn args subId subH restScopes next env site w ast m post} :
       e.roles.lookup fn = some .release →
       1 ≤ args.length →
       ast.scopes = (subId, subH) :: restScopes →
@@ -944,7 +949,8 @@ inductive ExecProg {capacity : Nat} (L : ProducerLayout capacity)
           (site + 1) (fun s => if s = site then 8 else w s)
           { ast with scopes := restScopes } m' post) →
       ExecProg L e entryScopes (.onEvent (.call fn args []) next) env site w ast m post
-  | onCallCopy {args next env site w ast m post} {mid : W → ArenaState → HaleMemory.Bytes → Prop} :
+  | onCallCopy {entryScopes args next env site w ast m post}
+      {mid : W → ArenaState → HaleMemory.Bytes → Prop} :
       2 ≤ args.length →
       (∀ eChild : Env,
         HaleTrace.Output.PlacedArgs (e.params.take 2)
@@ -959,7 +965,7 @@ inductive ExecProg {capacity : Nat} (L : ProducerLayout capacity)
           (site + 1) (fun s => if s = site then 8 else w s) astMid mMid post) →
       ExecProg L e entryScopes (.onEvent (.call (e.copier : Int) args []) next)
         env site w ast m post
-  | onCallWorker {arity : Nat} {args next env site w ast m post}
+  | onCallWorker {entryScopes} {arity : Nat} {args next env site w ast m post}
       {mid : W → ArenaState → HaleMemory.Bytes → Prop} :
       2 ≤ arity → arity ≤ args.length → arity ≤ e.params.length →
       (∀ eChild : Env,
@@ -1123,21 +1129,25 @@ def readSlot (tag : Nat) (fields : List Bool) (k : Nat) :
     return .scalar (.arg j)
   | _ => none
 
+def putCell (s : Frame) (k : Nat) (v : Term) : Option Cell :=
+  match k with
+  | 4 => s.get v
+  | 8 => match s.get v with
+    | some c@(.block ..) | some c@.result => some c
+    | _ => (scalar s v).map Cell.scalar
+  | _ => none
+
 def put (s : Frame) (a : Term) (k : Nat) (v : Term) : Option Frame := do
   let (.block id size, d) ← address s a | none
   guard (d + k ≤ size && (d == 0 || d % 8 == 4) && (s.writes.lookup (id, d)).isNone)
   guard (k == 4 || d != 0 || size == 8)
-  let c : Cell ← match k with
-    | 4 => s.get v
-    | 8 => match s.get v with
-      | some c@(.block ..) | some c@.result => some c
-      | _ => (scalar s v).map Cell.scalar
-    | _ => none
-  match k, d, c with
-  | 4, 0, .scalar (.lit tag) => guard (tag < 2^32)
-  | 8, 0, .block .. => pure ()
-  | 8, _, .block .. | 8, _, .result | 8, _, .scalar _ => guard (d != 0)
-  | _, _, _ => none
+  let c ← putCell s k v
+  guard (match c with
+    | .scalar (.lit tag) => (k == 4 && d == 0 && decide (tag < 2^32)) || (k == 8 && d != 0)
+    | .scalar _ => k == 8 && d != 0
+    | .block .. => k == 8
+    | .result => k == 8 && d != 0
+    | _ => false)
   return { s with writes := ((id, d), c) :: s.writes }
 
 structure Built where
@@ -1200,8 +1210,8 @@ def call (c : Code) (s : Frame) (f : Int) (all : List Term) :
     let args := all.take role.arity
     let vs ← args.mapM s.get
     match role, vs with
-    | .alloc, [.arena, .scalar (.lit n), .scalar (.lit 16)] =>
-      guard (0 < n && n < 2^32)
+    | .alloc, [.arena, .scalar (.lit n), .scalar (.lit align)] =>
+      guard (align == 16 && 0 < n && n < 2^32)
       return (some (.block s.sites.length n), { s with allocated := s.allocated + (15 + n) })
     | .create, [.arena] =>
       return (some .scratch, { s with scopes := (s.sites.length, false) :: s.scopes })
@@ -1988,7 +1998,8 @@ theorem andLit_eval (sp : Nat) (w : Nat → Nat) (env : Env) :
       have heq : n &&& m = n := eq_of_beq hnm
       apply BitVec.eq_of_getLsbD_eq
       intro i hi
-      simp only [Term.eval, BitVec.getLsbD_and, BitVec.getLsbD_ofNat, hi, Bool.true_and]
+      simp only [Term.eval, BitVec.getLsbD_and, BitVec.getLsbD_ofNat, hi, decide_true,
+        Bool.true_and]
       have hbit : n.testBit i = (m.testBit i && n.testBit i) := by
         rw [Bool.and_comm, ← Nat.testBit_and, heq]
       rw [Bool.and_assoc, ← hbit]
@@ -1999,12 +2010,12 @@ theorem andLit_eval (sp : Nat) (w : Nat → Nat) (env : Env) :
     apply BitVec.eq_of_getLsbD_eq
     intro i hi
     simp only [BitVec.getLsbD_shiftLeft, BitVec.getLsbD_and, BitVec.getLsbD_ofNat, hi,
-      Bool.true_and]
+      decide_true, Bool.true_and]
     by_cases hik : i < k
     · simp [hik]
     · have hik' : i - k < 64 := by omega
-      simp only [hik, decide_false, Bool.not_false, Bool.true_and, hik', Nat.testBit_shiftRight,
-        show k + (i - k) = i by omega]
+      simp only [hik, decide_false, Bool.not_false, hik', decide_true, Bool.true_and,
+        Nat.testBit_shiftRight, show k + (i - k) = i by omega]
   | .arg _, _ | .lit _, _ | .frame _, _ | .image _, _ | .plus _ _, _ | .read _, _
   | .result _, _ | .fresh _, _ | .add _ _, _ | .sub _ _, _ | .mul _ _, _
   | .bor _ _, _ | .bxor _ _, _ | .shr _ _, _ | .pick _ _ _ _ _ _, _ => rfl
@@ -2053,9 +2064,13 @@ theorem planEval_belowArg_append (xs more : List W) :
       planEval_belowArg_append xs more h.2]
   | .resume _ _, _ | .mulh _ _ _ _, _ | .expand _, _ | .suffix _ _, _ | .reject, _ => rfl
 
+def isLeafPlan : HaleNative.Spine.Plan → Bool
+  | .done _ _ | .resume _ _ => true
+  | _ => false
+
 theorem act_belowArg_append (xs more : List W) :
     ∀ {p : HaleNative.Spine.Plan},
-      (match p with | .done _ _ | .resume _ _ => true | _ => false) = true →
+      isLeafPlan p = true →
       planBelowArg xs.length p = true →
       HaleNative.Spine.act (xs ++ more) p = HaleNative.Spine.act xs p
   | .done tag fs, _, h => by
@@ -2081,7 +2096,7 @@ theorem act_belowArg_append (xs more : List W) :
           have ht : termBelowArg xs.length t = true := by simpa using hfs (some t) hf
           exact congrArg some (termBelowArg_append xs more ht)
   | .fork _ _ _, hm, _ | .mulh _ _ _ _, hm, _ | .expand _, hm, _ | .suffix _ _, hm, _
-  | .reject, hm, _ => by simp at hm
+  | .reject, hm, _ => by simp [isLeafPlan] at hm
 
 def planResumeArgsEq (expected : List Term) : HaleNative.Spine.Plan → Bool
   | .resume args _ => args == expected
@@ -2128,7 +2143,7 @@ def planIsResult (res : HaleNative.Spine.Plan) : HaleNative.Spine.Plan → Bool
   | p => p == res
 
 theorem act_of_planIsResult {res : HaleNative.Spine.Plan} {xs : List W}
-    (hleaf : (match res with | .done _ _ | .resume _ _ => true | _ => false) = true)
+    (hleaf : isLeafPlan res = true)
     (hbelow : planBelowArg xs.length res = true) :
     ∀ {p : HaleNative.Spine.Plan} {action : HaleNative.Spine.Action} (suffix : List W),
       planIsResult res p = true →
@@ -2157,12 +2172,12 @@ theorem act_of_planIsResult {res : HaleNative.Spine.Plan} {xs : List W}
       simpa [planIsResult, beq_iff_eq] using his
     subst heq
     rwa [act_belowArg_append xs suffix hleaf hbelow] at hact
-  | .expand rows, _, _, his, hact => by
+  | .expand rows, _, _, his, _ => by
     have heq : HaleNative.Spine.Plan.expand rows = res := by simpa [planIsResult, beq_iff_eq] using his
-    subst heq; simp at hleaf
-  | .suffix hd tl, _, _, his, hact => by
+    subst heq; simp [isLeafPlan] at hleaf
+  | .suffix hd tl, _, _, his, _ => by
     have heq : HaleNative.Spine.Plan.suffix hd tl = res := by simpa [planIsResult, beq_iff_eq] using his
-    subst heq; simp at hleaf
+    subst heq; simp [isLeafPlan] at hleaf
 
 def planNoStop : HaleNative.Spine.Plan → Bool
   | .reject => true
@@ -2219,22 +2234,124 @@ theorem finish_is_resume_of_args_nonempty {layout : HaleNative.Spine.Layout}
     cases h : s.arguments with
     | nil => exact absurd h hne
     | cons _ _ => rfl
-  cases r.link with
+  cases hlk : r.link with
   | none =>
+    rw [hlk] at h1
     obtain ⟨_, _, h2⟩ := bind_some_eq h1
     obtain ⟨_, _, h3⟩ := bind_some_eq h2
     simp only [hne_b, Bool.false_eq_true, ite_false, Option.some.injEq] at h3
     exact ⟨some (r.tag, r.fields), h3.symm⟩
   | some lk =>
+    rw [hlk] at h1
     cases lk <;> try cases h1
     obtain ⟨_, _, h2⟩ := bind_some_eq h1
     obtain ⟨_, _, h3⟩ := bind_some_eq h2
     simp only [hne_b, Bool.false_eq_true, ite_false, Option.some.injEq] at h3
     exact ⟨some (r.tag, r.fields), h3.symm⟩
 
+private theorem put_props {s u : Frame} {a : Term} {k : Nat} {v : Term}
+    (hput : put s a k v = some u) :
+    u.args = s.args ∧ u.child = s.child ∧ u.arguments = s.arguments ∧
+    u.result = s.result ∧ u.allocated = s.allocated := by
+  unfold put at hput
+  simp only [Option.bind_eq_bind, Option.pure_def] at hput
+  obtain ⟨⟨bc, d⟩, _, hp1⟩ := bind_some_eq hput
+  cases bc <;> try cases hp1
+  obtain ⟨_, _, hp2⟩ := bind_some_eq hp1
+  obtain ⟨_, _, hp3⟩ := bind_some_eq hp2
+  obtain ⟨_, _, hp4⟩ := bind_some_eq hp3
+  obtain ⟨_, _, hp5⟩ := bind_some_eq hp4
+  obtain rfl := Option.some.inj hp5
+  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+private theorem role_call_props {role : HaleNative.Spine.Role} {s u : Frame}
+    {all : List Term} {cell : Option Cell}
+    (h : (do
+      let args := all.take role.arity
+      let vs ← args.mapM s.get
+      match role, vs with
+      | .alloc, [.arena, .scalar (.lit n), .scalar (.lit align)] =>
+        guard (align == 16 && 0 < n && n < 2^32)
+        return (some (.block s.sites.length n), { s with allocated := s.allocated + (15 + n) })
+      | .create, [.arena] =>
+        return (some .scratch, { s with scopes := (s.sites.length, false) :: s.scopes })
+      | .create, [.scratch] =>
+        let [.result j] := args | none
+        let (k, true) :: _ := s.scopes | none
+        guard (j == k)
+        return (some .scratch, { s with scopes := (s.sites.length, true) :: s.scopes })
+      | .set, [.arena] =>
+        let (j, false) :: rest := s.scopes | none
+        return (none, { s with scopes := (j, true) :: rest })
+      | .release, [.scratch] =>
+        let [.result j] := args | none
+        let (k, active) :: rest := s.scopes | none
+        guard (j == k)
+        guard (active || (k + 1 == s.sites.length && rest.head?.any Prod.snd))
+        return (none, { s with scopes := rest })
+      | _, _ => none) = some (cell, u)) :
+    u.args = s.args ∧ u.child = s.child ∧ u.arguments = s.arguments ∧
+    u.result = s.result ∧ s.allocated ≤ u.allocated := by
+  simp only [Option.bind_eq_bind, Option.pure_def] at h
+  obtain ⟨vs, _, hr1⟩ := bind_some_eq h
+  cases role with
+  | alloc =>
+    cases vs with | nil => cases hr1 | cons v0 tl0 =>
+    cases v0 <;> try cases hr1
+    cases tl0 with | nil => cases hr1 | cons v1 tl1 =>
+    cases v1 <;> try cases hr1
+    rename_i e1; cases e1 <;> try cases hr1
+    cases tl1 with | nil => cases hr1 | cons v2 tl2 =>
+    cases v2 <;> try cases hr1
+    rename_i e2; cases e2 <;> try cases hr1
+    cases tl2 with | cons _ _ => cases hr1 | nil =>
+    dsimp only at hr1
+    obtain ⟨_, _, hr2⟩ := bind_some_eq hr1
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hr2)
+    exact ⟨rfl, rfl, rfl, rfl, by omega⟩
+  | create =>
+    cases vs with | nil => cases hr1 | cons v0 tl0 =>
+    cases tl0 with | cons _ _ => cases hr1 | nil =>
+    cases v0 <;> try cases hr1
+    · obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hr1)
+      exact ⟨rfl, rfl, rfl, rfl, Nat.le_refl _⟩
+    · dsimp only at hr1
+      cases all.take 1 with | nil => cases hr1 | cons t0 restA =>
+      cases t0 <;> try cases hr1
+      cases restA with | cons _ _ => cases hr1 | nil =>
+      cases s.scopes with | nil => cases hr1 | cons sc restSc =>
+      rcases sc with ⟨k, act⟩
+      cases act <;> try cases hr1
+      obtain ⟨_, _, hr2⟩ := bind_some_eq hr1
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hr2)
+      exact ⟨rfl, rfl, rfl, rfl, Nat.le_refl _⟩
+  | set =>
+    cases vs with | nil => cases hr1 | cons v0 tl0 =>
+    cases tl0 with | cons _ _ => cases hr1 | nil =>
+    cases v0 <;> try cases hr1
+    dsimp only at hr1
+    cases s.scopes with | nil => cases hr1 | cons sc restSc =>
+    rcases sc with ⟨k, act⟩
+    cases act <;> try cases hr1
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hr1)
+    exact ⟨rfl, rfl, rfl, rfl, Nat.le_refl _⟩
+  | release =>
+    cases vs with | nil => cases hr1 | cons v0 tl0 =>
+    cases tl0 with | cons _ _ => cases hr1 | nil =>
+    cases v0 <;> try cases hr1
+    dsimp only at hr1
+    cases all.take 1 with | nil => cases hr1 | cons t0 restA =>
+    cases t0 <;> try cases hr1
+    cases restA with | cons _ _ => cases hr1 | nil =>
+    cases s.scopes with | nil => cases hr1 | cons sc restSc =>
+    rcases sc with ⟨k, act⟩
+    obtain ⟨_, _, hr2⟩ := bind_some_eq hr1
+    obtain ⟨_, _, hr3⟩ := bind_some_eq hr2
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hr3)
+    exact ⟨rfl, rfl, rfl, rfl, Nat.le_refl _⟩
+
 theorem step_preserves_worker_child {c : Code} {tag : Nat} {fields : List Bool}
     {s u : Frame} {ev : Event} {cell : Option Cell}
-    (hcopy : c.copy.isSome = true)
     (hch : s.child = true) (hne : s.arguments ≠ [])
     (hres : ∀ res, s.result = some res → ∃ em, res = .resume s.arguments em)
     (hs : step c tag fields s ev = some (cell, u)) :
@@ -2253,34 +2370,8 @@ theorem step_preserves_worker_child {c : Code} {tag : Nat} {fields : List Bool}
     obtain ⟨_, _, h1⟩ := bind_some_eq hs
     obtain ⟨u', hput, h2⟩ := bind_some_eq h1
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj h2)
-    unfold put at hput
-    simp only [Option.bind_eq_bind, Option.pure_def] at hput
-    obtain ⟨⟨bc, d⟩, _, hp1⟩ := bind_some_eq hput
-    cases bc <;> try cases hp1
-    obtain ⟨_, _, hp2⟩ := bind_some_eq hp1
-    obtain ⟨_, _, hp3⟩ := bind_some_eq hp2
-    obtain ⟨wc, _, hp4⟩ := bind_some_eq hp3
-    have hframe : u'.child = s.child ∧ u'.arguments = s.arguments ∧ u'.result = s.result := by
-      cases k with
-      | zero => cases hp4
-      | succ k1 =>
-        cases d with
-        | zero =>
-          cases wc <;> try cases hp4
-          · obtain ⟨_, rfl⟩ := ⟨(), Option.some.inj hp4⟩; exact ⟨rfl, rfl, rfl⟩
-          · rename_i expr
-            cases expr <;> try cases hp4
-            obtain ⟨_, _, hp5⟩ := bind_some_eq hp4
-            obtain rfl := Option.some.inj hp5
-            exact ⟨rfl, rfl, rfl⟩
-        | succ d1 =>
-          cases k1 with
-          | zero => cases hp4
-          | succ k2 =>
-            cases hp4_eq : u'
-            all_goals
-              try (obtain ⟨_, _, hp5⟩ := bind_some_eq hp4; subst hp4_eq; cases Option.some.inj hp5; exact ⟨rfl, rfl, rfl⟩)
-    exact ⟨hframe.1.trans hch, hframe.2.1, fun res hr => hres res (hframe.2.2 ▸ hr)⟩
+    obtain ⟨_, h1p, h2p, h3p, _⟩ := put_props hput
+    exact ⟨h1p.trans hch, h2p, fun res hr => hres res (h3p ▸ hr)⟩
   | call fn args passed =>
     cases passed with
     | cons _ _ => simp [step] at hs
@@ -2294,16 +2385,8 @@ theorem step_preserves_worker_child {c : Code} {tag : Nat} {fields : List Bool}
       cases hrole : c.roles.lookup fn with
       | some role =>
         rw [hrole] at hs
-        dsimp only [Option.bind_eq_bind, Option.pure_def] at hs
-        obtain ⟨vs, _, hr1⟩ := bind_some_eq hs
-        cases role <;> cases vs <;> try cases hr1
-        all_goals
-          repeat' (
-            first
-            | (obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hr1); exact ⟨hch, rfl, hres⟩)
-            | (obtain ⟨_, _, hr1⟩ := bind_some_eq hr1)
-            | (split at hr1 <;> try cases hr1)
-          )
+        obtain ⟨_, h1p, h2p, h3p, _⟩ := role_call_props hs
+        exact ⟨h1p.trans hch, h2p, fun res hr => hres res (h3p ▸ hr)⟩
       | none =>
         rw [hrole] at hs
         dsimp only [Option.bind_eq_bind, Option.pure_def] at hs
@@ -2329,9 +2412,7 @@ theorem step_preserves_worker_child {c : Code} {tag : Nat} {fields : List Bool}
                 intro res hr
                 obtain rfl := Option.some.inj hr
                 exact ⟨none, rfl⟩
-              · have hnot : (match v with | .result => true | _ => false) = false := by
-                  cases v <;> simp_all
-                cases v <;> try (exfalso; exact hv rfl)
+              · cases v <;> try (exfalso; exact hv rfl)
                 all_goals
                   dsimp only at hc3
                   obtain ⟨row, hfin, hc4⟩ := bind_some_eq hc3
@@ -2359,27 +2440,7 @@ theorem step_preserves_result_some {c : Code} {tag : Nat} {fields : List Bool}
     obtain ⟨_, _, h1⟩ := bind_some_eq hs
     obtain ⟨u', hput, h2⟩ := bind_some_eq h1
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj h2)
-    unfold put at hput
-    simp only [Option.bind_eq_bind, Option.pure_def] at hput
-    obtain ⟨⟨bc, d⟩, _, hp1⟩ := bind_some_eq hput
-    cases bc <;> try cases hp1
-    obtain ⟨_, _, hp2⟩ := bind_some_eq hp1
-    obtain ⟨_, _, hp3⟩ := bind_some_eq hp2
-    obtain ⟨wc, _, hp4⟩ := bind_some_eq hp3
-    cases k with
-    | zero => cases hp4
-    | succ k1 =>
-      cases d with
-      | zero =>
-        cases wc <;> try cases hp4
-        · obtain rfl := Option.some.inj hp4; exact hres
-        · rename_i expr
-          cases expr <;> try cases hp4
-          obtain ⟨_, _, hp5⟩ := bind_some_eq hp4
-          obtain rfl := Option.some.inj hp5; exact hres
-      | succ _ =>
-        obtain ⟨_, _, hp5⟩ := bind_some_eq hp4
-        obtain rfl := Option.some.inj hp5; exact hres
+    exact (put_props hput).2.2.2.1.trans hres
   | call fn args passed =>
     cases passed with
     | cons _ _ => simp [step] at hs
@@ -2393,23 +2454,82 @@ theorem step_preserves_result_some {c : Code} {tag : Nat} {fields : List Bool}
       cases hrole : c.roles.lookup fn with
       | some role =>
         rw [hrole] at hs
-        dsimp only [Option.bind_eq_bind, Option.pure_def] at hs
-        obtain ⟨vs, _, hr1⟩ := bind_some_eq hs
-        cases role <;> cases vs <;> try cases hr1
-        all_goals
-          repeat' (
-            first
-            | (obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hr1); exact hres)
-            | (obtain ⟨_, _, hr1⟩ := bind_some_eq hr1)
-            | (split at hr1 <;> try cases hr1)
-          )
+        exact (role_call_props hs).2.2.2.1.trans hres
       | none =>
         rw [hrole] at hs
         dsimp only [Option.bind_eq_bind, Option.pure_def] at hs
         obtain ⟨copier, _, hc1⟩ := bind_some_eq hs
         simp [hnone, guard] at hc1
 
-theorem followTree_worker_child_props {c : Code} {tag : Nat} {fields : List Bool}
+private theorem onEvent_cases (c : Code) (tag : Nat) (fields : List Bool)
+    (s : Frame) (ev : Event) (k : Frame → HaleNative.Spine.Plan × Nat) :
+    (∃ a b, ev = .call mulHigh [a, b] [] ∧
+      onEvent c tag fields s ev k =
+        let i := wordCount s + 1 + s.temporaries
+        match scalar s a, scalar s b with
+        | some x, some y =>
+          let u : Frame :=
+            { s with temporaries := s.temporaries + 1,
+                     sites := s.sites ++ [some (.scalar (.arg i))] }
+          let (p, alloc) := k u
+          (.mulh i x y p, alloc)
+        | _, _ => (.reject, 0)) ∨
+    onEvent c tag fields s ev k =
+      match step c tag fields s ev with
+      | none => (.reject, 0)
+      | some (r, u) => k { u with sites := u.sites ++ [r] } := by
+  cases ev with
+  | load _ _ | store _ _ _ => exact Or.inr rfl
+  | call fn all passed =>
+    cases passed with
+    | cons _ _ => exact Or.inr rfl
+    | nil =>
+      cases all with
+      | nil => exact Or.inr rfl
+      | cons a tl1 =>
+        cases tl1 with
+        | nil => exact Or.inr rfl
+        | cons b tl2 =>
+          cases tl2 with
+          | cons _ _ => exact Or.inr rfl
+          | nil =>
+            dsimp only [onEvent]
+            cases hmh : (fn == mulHigh) with
+            | true =>
+              have hfn : fn = mulHigh := eq_of_beq hmh
+              subst hfn
+              exact Or.inl ⟨a, b, rfl, by simp⟩
+            | false =>
+              exact Or.inr (by simp [hmh])
+
+private theorem onEvent_worker_child_props (c : Code) (tag : Nat) (fields : List Bool)
+    (s : Frame) (ev : Event) (k : Frame → HaleNative.Spine.Plan × Nat)
+    (hk : ∀ u : Frame, u.child = true → u.arguments = s.arguments →
+      (∀ res, u.result = some res → ∃ em, res = .resume s.arguments em) →
+      planNoStop (k u).1 = true ∧ planResumeArgsEq s.arguments (k u).1 = true)
+    (hch : s.child = true) (hne : s.arguments ≠ [])
+    (hres : ∀ res, s.result = some res → ∃ em, res = .resume s.arguments em) :
+    let p := (onEvent c tag fields s ev k).1
+    planNoStop p = true ∧ planResumeArgsEq s.arguments p = true := by
+  dsimp only
+  rcases onEvent_cases c tag fields s ev k with ⟨a, b, _, hdef⟩ | hdef
+  · rw [hdef]
+    dsimp only
+    cases scalar s a with
+    | none => exact ⟨rfl, rfl⟩
+    | some x =>
+      cases scalar s b with
+      | none => exact ⟨rfl, rfl⟩
+      | some y => exact hk _ hch rfl hres
+  · rw [hdef]
+    cases hst : step c tag fields s ev with
+    | none => exact ⟨rfl, rfl⟩
+    | some pair =>
+      rcases pair with ⟨optC, u⟩
+      obtain ⟨hch', harg', hres'⟩ := step_preserves_worker_child hch hne hres hst
+      exact hk { u with sites := u.sites ++ [optC] } hch' harg' hres'
+
+theorem followTree_worker_child_props (c : Code) (tag : Nat) (fields : List Bool)
     (hcopy : c.copy.isSome = true) :
     ∀ (tr : Tree) (s : Frame),
       s.child = true → s.arguments ≠ [] →
@@ -2418,68 +2538,48 @@ theorem followTree_worker_child_props {c : Code} {tag : Nat} {fields : List Bool
       planNoStop p = true ∧ planResumeArgsEq s.arguments p = true
   | .ret v, s, _, _, hres => by
     dsimp only [followTree]
-    split
-    · exact ⟨rfl, rfl⟩
-    · cases hcp : c.copy with
+    cases s.live with
+    | true => exact ⟨rfl, rfl⟩
+    | false =>
+      dsimp only [Bool.false_eq_true, ite_false]
+      cases hcp : c.copy with
       | none => simp [hcp] at hcopy
       | some _ =>
-        cases s.get v <;> try exact ⟨rfl, rfl⟩
-        rename_i cv
-        cases cv <;> try exact ⟨rfl, rfl⟩
-        cases hrs : s.result with
+        cases s.get v with
         | none => exact ⟨rfl, rfl⟩
-        | some res =>
-          obtain ⟨em, rfl⟩ := hres res rfl
-          simp [planNoStop, planResumeArgsEq]
-  | .step ev rest, s, hch, hne, hres => by
-    dsimp only [followTree, onEvent]
-    split
-    · rename_i t a b
-      split
-      · split
-        · rename_i x y _ _
-          have ih := followTree_worker_child_props hcopy rest
-            { s with temporaries := s.temporaries + 1,
-                     sites := s.sites ++ [some (.scalar (.arg (wordCount s + 1 + s.temporaries)))] }
-            hch hne hres
-          exact ⟨ih.1, ih.2⟩
-        · exact ⟨rfl, rfl⟩
-      · cases hst : step c tag fields s (.call t [a, b] []) with
-        | none => exact ⟨rfl, rfl⟩
-        | some pair =>
-          obtain ⟨hch', harg', hres'⟩ := step_preserves_worker_child hcopy hch hne hres hst
-          have ih := followTree_worker_child_props hcopy rest
-            { pair.2 with sites := pair.2.sites ++ [pair.1] }
-            hch' (harg' ▸ hne) (fun res hr => harg' ▸ hres' res hr)
-          rw [harg'] at ih
-          exact ih
-    · rename_i ev' _
-      cases hst : step c tag fields s ev' with
-      | none => exact ⟨rfl, rfl⟩
-      | some pair =>
-        obtain ⟨hch', harg', hres'⟩ := step_preserves_worker_child hcopy hch hne hres hst
-        have ih := followTree_worker_child_props hcopy rest
-          { pair.2 with sites := pair.2.sites ++ [pair.1] }
-          hch' (harg' ▸ hne) (fun res hr => harg' ▸ hres' res hr)
-        rw [harg'] at ih
-        exact ih
+        | some cv =>
+          cases cv <;> try exact ⟨rfl, rfl⟩
+          cases hrs : s.result with
+          | none => exact ⟨rfl, rfl⟩
+          | some res =>
+            obtain ⟨em, rfl⟩ := hres res hrs
+            simp [planNoStop, planResumeArgsEq]
+  | .step ev rest, s, hch, hne, hres =>
+    onEvent_worker_child_props c tag fields s ev
+      (fun u => followTree c tag fields rest u)
+      (fun u h1 h2 h3 => by
+        have ih := followTree_worker_child_props c tag fields hcopy rest u h1
+          (h2 ▸ hne) (fun res hr => h2 ▸ h3 res hr)
+        simpa [h2] using ih)
+      hch hne hres
   | .branch b yes no, s, hch, hne, hres => by
     dsimp only [followTree]
     cases test s b with
     | none => exact ⟨rfl, rfl⟩
     | some tt =>
       dsimp only
-      split
-      · split
-        · exact followTree_worker_child_props hcopy yes s hch hne hres
-        · exact followTree_worker_child_props hcopy no s hch hne hres
-      · have ihy := followTree_worker_child_props hcopy yes s hch hne hres
-        have ihn := followTree_worker_child_props hcopy no s hch hne hres
+      cases (fixed tt.a && fixed tt.b) with
+      | true =>
+        cases tt.holds 128 (fun _ => 8) (HaleNative.Spine.environment []) with
+        | true => exact followTree_worker_child_props c tag fields hcopy yes s hch hne hres
+        | false => exact followTree_worker_child_props c tag fields hcopy no s hch hne hres
+      | false =>
+        have ihy := followTree_worker_child_props c tag fields hcopy yes s hch hne hres
+        have ihn := followTree_worker_child_props c tag fields hcopy no s hch hne hres
         simp [planNoStop, planResumeArgsEq, ihy.1, ihy.2, ihn.1, ihn.2]
   | .halt, _, _, _, _ | .stuck _, _, _, _, _ => ⟨rfl, rfl⟩
 
-private theorem onEvents_worker_child_props {c : Code} {tag : Nat} {fields : List Bool}
-    (hcopy : c.copy.isSome = true) :
+private theorem onEvents_worker_child_props (c : Code) (tag : Nat) (fields : List Bool) :
     ∀ (es : List Event) (s : Frame) (k : Frame → HaleNative.Spine.Plan × Nat),
       (∀ u : Frame, u.child = true → u.arguments = s.arguments →
         (∀ res, u.result = some res → ∃ em, res = .resume s.arguments em) →
@@ -2489,43 +2589,17 @@ private theorem onEvents_worker_child_props {c : Code} {tag : Nat} {fields : Lis
       let p := (onEvents c tag fields s es k).1
       planNoStop p = true ∧ planResumeArgsEq s.arguments p = true
   | [], s, k, hk, hch, _, hres => hk s hch rfl hres
-  | ev :: es, s, k, hk, hch, hne, hres => by
-    dsimp only [onEvents, onEvent]
-    split
-    · rename_i t a b
-      split
-      · split
-        · let u : Frame :=
-            { s with temporaries := s.temporaries + 1,
-                     sites := s.sites ++ [some (.scalar (.arg (wordCount s + 1 + s.temporaries)))] }
-          have ih := onEvents_worker_child_props hcopy es u k
-            (fun u' h1 h2 h3 => hk u' h1 h2 h3) hch hne hres
-          exact ⟨ih.1, ih.2⟩
-        · exact ⟨rfl, rfl⟩
-      · cases hst : step c tag fields s (.call t [a, b] []) with
-        | none => exact ⟨rfl, rfl⟩
-        | some pair =>
-          obtain ⟨hch', harg', hres'⟩ := step_preserves_worker_child hcopy hch hne hres hst
-          let u : Frame := { pair.2 with sites := pair.2.sites ++ [pair.1] }
-          have hu_arg : u.arguments = s.arguments := harg'
-          have ih := onEvents_worker_child_props hcopy es u k
-            (fun u' h1 h2 h3 => by
-              rw [hu_arg] at h2 h3
-              simpa [hu_arg] using hk u' h1 h2 h3)
-            hch' (hu_arg ▸ hne) (fun res hr => hu_arg ▸ hres' res hr)
-          simpa [hu_arg] using ih
-    · cases hst : step c tag fields s ev with
-      | none => exact ⟨rfl, rfl⟩
-      | some pair =>
-        obtain ⟨hch', harg', hres'⟩ := step_preserves_worker_child hcopy hch hne hres hst
-        let u : Frame := { pair.2 with sites := pair.2.sites ++ [pair.1] }
-        have hu_arg : u.arguments = s.arguments := harg'
-        have ih := onEvents_worker_child_props hcopy es u k
-          (fun u' h1 h2 h3 => by
-            rw [hu_arg] at h2 h3
-            simpa [hu_arg] using hk u' h1 h2 h3)
-          hch' (hu_arg ▸ hne) (fun res hr => hu_arg ▸ hres' res hr)
-        simpa [hu_arg] using ih
+  | ev :: es, s, k, hk, hch, hne, hres =>
+    onEvent_worker_child_props c tag fields s ev
+      (fun u => onEvents c tag fields u es k)
+      (fun u h1 h2 h3 => by
+        have ih := onEvents_worker_child_props c tag fields es u k
+          (fun u' h1' h2' h3' => by
+            have := hk u' h1' (h2'.trans h2) h3'
+            simpa [h2] using this)
+          h1 (h2 ▸ hne) (fun res hr => h2 ▸ h3 res hr)
+        simpa [h2] using ih)
+      hch hne hres
 
 private theorem walkArms_worker_child_props (s : Frame)
     (k : Nat → State → HaleNative.Spine.Plan × Nat)
@@ -2538,23 +2612,30 @@ private theorem walkArms_worker_child_props (s : Frame)
   | [], st' => hk fallback st'
   | (t, target) :: rest, st' => by
     dsimp only [walkArms]
-    split
-    · exact ⟨rfl, rfl⟩
-    · cases test s t with
+    cases t.hasMarker with
+    | true => exact ⟨rfl, rfl⟩
+    | false =>
+      dsimp only [Bool.false_eq_true, ite_false]
+      cases test s t with
       | none => exact ⟨rfl, rfl⟩
       | some tt =>
         dsimp only
-        split
-        · split
-          · exact hk target _
-          · exact walkArms_worker_child_props s k hk fallback rest _
-        · have hy := hk target _
-          have hn := walkArms_worker_child_props s k hk fallback rest _
+        cases (fixed tt.a && fixed tt.b) with
+        | true =>
+          cases tt.holds 128 (fun _ => 8) (HaleNative.Spine.environment []) with
+          | true => exact hk target { st' with facts := (t, true) :: st'.facts }
+          | false =>
+            exact walkArms_worker_child_props s k hk fallback rest
+              { st' with facts := (t, false) :: st'.facts }
+        | false =>
+          have hy := hk target { st' with facts := (t, true) :: st'.facts }
+          have hn := walkArms_worker_child_props s k hk fallback rest
+            { st' with facts := (t, false) :: st'.facts }
           simp [planNoStop, planResumeArgsEq, hy.1, hy.2, hn.1, hn.2]
 
-theorem walkWindow_worker_child_props {arm : Bool} {c : Code} {tag : Nat}
-    {fields : List Bool} {base size bytes : Nat}
-    {tables : List (Nat × Nat × Nat)} {quiet : List Int}
+theorem walkWindow_worker_child_props (arm : Bool) (c : Code) (tag : Nat)
+    (fields : List Bool) (base size bytes : Nat)
+    (tables : List (Nat × Nat × Nat)) (quiet : List Int)
     (hcopy : c.copy.isSome = true) :
     ∀ (fuel pc : Nat) (st : State) (s : Frame),
       s.child = true → s.arguments ≠ [] →
@@ -2564,68 +2645,114 @@ theorem walkWindow_worker_child_props {arm : Bool} {c : Code} {tag : Nat}
   | 0, _, _, _, _, _, _ => ⟨rfl, rfl⟩
   | fuel + 1, pc, st, s, hch, hne, hres => by
     dsimp only [walkWindow]
-    split
-    · exact ⟨rfl, rfl⟩
-    · cases stepEntryWindow arm base size bytes tables quiet pc st with
+    cases (s.sites.length != st.site) with
+    | true => exact ⟨rfl, rfl⟩
+    | false =>
+      dsimp only [Bool.false_eq_true, ite_false]
+      cases stepEntryWindow arm base size bytes tables quiet pc st with
       | none => exact ⟨rfl, rfl⟩
       | some stp =>
         cases stp with
         | go pc' st' =>
           dsimp only
-          split
-          · exact ⟨rfl, rfl⟩
-          · exact walkWindow_worker_child_props hcopy fuel pc' st' s hch hne hres
+          cases (st'.site != s.sites.length) with
+          | true => exact ⟨rfl, rfl⟩
+          | false =>
+            exact walkWindow_worker_child_props arm c tag fields base size bytes tables quiet
+              hcopy fuel pc' st' s hch hne hres
         | events es pc' st' =>
           dsimp only
-          split
-          · exact ⟨rfl, rfl⟩
-          · exact onEvents_worker_child_props hcopy es s
+          cases (es.any Event.hasMarker || st'.site != s.sites.length + es.length) with
+          | true => exact ⟨rfl, rfl⟩
+          | false =>
+            exact onEvents_worker_child_props c tag fields es s
               (fun u => walkWindow arm c tag fields base size bytes tables quiet fuel pc' st' u)
               (fun u h1 h2 h3 => by
-                have ih := walkWindow_worker_child_props hcopy fuel pc' st' u h1 (h2 ▸ hne)
+                have ih := walkWindow_worker_child_props arm c tag fields base size bytes
+                  tables quiet hcopy fuel pc' st' u h1 (h2 ▸ hne)
                   (fun res hr => h2 ▸ h3 res hr)
                 simpa [h2] using ih)
               hch hne hres
         | fork t yes no st' =>
           dsimp only
-          split
-          · exact ⟨rfl, rfl⟩
-          · cases test s t with
+          cases (t.hasMarker || st'.site != s.sites.length) with
+          | true => exact ⟨rfl, rfl⟩
+          | false =>
+            dsimp only [Bool.false_eq_true, ite_false]
+            cases test s t with
             | none => exact ⟨rfl, rfl⟩
             | some tt =>
               dsimp only
-              split
-              · split
-                · exact walkWindow_worker_child_props hcopy fuel yes _ s hch hne hres
-                · exact walkWindow_worker_child_props hcopy fuel no _ s hch hne hres
-              · have hy := walkWindow_worker_child_props hcopy fuel yes _ s hch hne hres
-                have hn := walkWindow_worker_child_props hcopy fuel no _ s hch hne hres
+              cases (fixed tt.a && fixed tt.b) with
+              | true =>
+                cases tt.holds 128 (fun _ => 8) (HaleNative.Spine.environment []) with
+                | true =>
+                  exact walkWindow_worker_child_props arm c tag fields base size bytes tables quiet
+                    hcopy fuel yes { st' with facts := (t, true) :: st'.facts } s hch hne hres
+                | false =>
+                  exact walkWindow_worker_child_props arm c tag fields base size bytes tables quiet
+                    hcopy fuel no { st' with facts := (t, false) :: st'.facts } s hch hne hres
+              | false =>
+                have hy := walkWindow_worker_child_props arm c tag fields base size bytes
+                  tables quiet hcopy fuel yes { st' with facts := (t, true) :: st'.facts }
+                  s hch hne hres
+                have hn := walkWindow_worker_child_props arm c tag fields base size bytes
+                  tables quiet hcopy fuel no { st' with facts := (t, false) :: st'.facts }
+                  s hch hne hres
                 simp [planNoStop, planResumeArgsEq, hy.1, hy.2, hn.1, hn.2]
         | table arms fallback st' =>
           dsimp only
-          split
-          · exact ⟨rfl, rfl⟩
-          · exact walkArms_worker_child_props s
+          cases (st'.site != s.sites.length) with
+          | true => exact ⟨rfl, rfl⟩
+          | false =>
+            exact walkArms_worker_child_props s
               (fun pc' st'' =>
                 walkWindow arm c tag fields base size bytes tables quiet fuel pc' st'' s)
-              (fun pc' st'' => walkWindow_worker_child_props hcopy fuel pc' st'' s hch hne hres)
+              (fun pc' st'' =>
+                walkWindow_worker_child_props arm c tag fields base size bytes tables quiet
+                  hcopy fuel pc' st'' s hch hne hres)
               fallback arms st'
         | done tr =>
           dsimp only
-          split
-          · exact ⟨rfl, rfl⟩
-          · exact followTree_worker_child_props hcopy tr s hch hne hres
+          cases tr.hasMarker with
+          | true => exact ⟨rfl, rfl⟩
+          | false => exact followTree_worker_child_props c tag fields hcopy tr s hch hne hres
 
-theorem followTree_planIsResult {c : Code} {tag : Nat} {fields : List Bool}
-    {res : HaleNative.Spine.Plan} (hcopy : c.copy.isSome = true) :
+private theorem onEvent_planIsResult (c : Code) (tag : Nat) (fields : List Bool)
+    {res : HaleNative.Spine.Plan}
+    (s : Frame) (ev : Event) (k : Frame → HaleNative.Spine.Plan × Nat)
+    (hk : ∀ u : Frame, u.result = some res → planIsResult res (k u).1 = true)
+    (hres : s.result = some res) :
+    planIsResult res (onEvent c tag fields s ev k).1 = true := by
+  rcases onEvent_cases c tag fields s ev k with ⟨a, b, _, hdef⟩ | hdef
+  · rw [hdef]
+    dsimp only
+    cases scalar s a with
+    | none => rfl
+    | some _ =>
+      cases scalar s b with
+      | none => rfl
+      | some _ => exact hk _ hres
+  · rw [hdef]
+    cases hst : step c tag fields s ev with
+    | none => rfl
+    | some pair =>
+      rcases pair with ⟨optC, u⟩
+      exact hk { u with sites := u.sites ++ [optC] } (step_preserves_result_some hres hst)
+
+theorem followTree_planIsResult (c : Code) (tag : Nat) (fields : List Bool)
+    {res : HaleNative.Spine.Plan}
+    (hcopy : c.copy.isSome = true) (hleaf : isLeafPlan res = true) :
     ∀ (tr : Tree) (s : Frame),
       s.result = some res →
       planIsResult res (followTree c tag fields tr s).1 = true
   | .ret v, s, hres => by
     dsimp only [followTree]
-    split
-    · rfl
-    · cases hcp : c.copy with
+    cases s.live with
+    | true => rfl
+    | false =>
+      dsimp only [Bool.false_eq_true, ite_false]
+      cases hcp : c.copy with
       | none => simp [hcp] at hcopy
       | some _ =>
         rw [hres]
@@ -2633,63 +2760,42 @@ theorem followTree_planIsResult {c : Code} {tag : Nat} {fields : List Bool}
         | none => rfl
         | some cv =>
           cases cv <;> try rfl
-          cases res <;> simp [planIsResult]
-  | .step ev rest, s, hres => by
-    dsimp only [followTree, onEvent]
-    split
-    · rename_i t a b
-      split
-      · split
-        · exact followTree_planIsResult hcopy rest _ hres
-        · rfl
-      · cases hst : step c tag fields s (.call t [a, b] []) with
-        | none => rfl
-        | some pair =>
-          have hres' := step_preserves_result_some hres hst
-          exact followTree_planIsResult hcopy rest _ hres'
-    · rename_i ev' _
-      cases hst : step c tag fields s ev' with
-      | none => rfl
-      | some pair =>
-        have hres' := step_preserves_result_some hres hst
-        exact followTree_planIsResult hcopy rest _ hres'
+          cases res with
+          | done _ _ | resume _ _ | reject => simp [planIsResult]
+          | fork _ _ _ | mulh _ _ _ _ | expand _ | suffix _ _ => simp [isLeafPlan] at hleaf
+  | .step ev rest, s, hres =>
+    onEvent_planIsResult c tag fields s ev
+      (fun u => followTree c tag fields rest u)
+      (fun u hu => followTree_planIsResult c tag fields hcopy hleaf rest u hu)
+      hres
   | .branch b yes no, s, hres => by
     dsimp only [followTree]
     cases test s b with
     | none => rfl
     | some tt =>
       dsimp only
-      split
-      · split
-        · exact followTree_planIsResult hcopy yes s hres
-        · exact followTree_planIsResult hcopy no s hres
-      · simp [planIsResult, followTree_planIsResult hcopy yes s hres,
-          followTree_planIsResult hcopy no s hres]
+      cases (fixed tt.a && fixed tt.b) with
+      | true =>
+        cases tt.holds 128 (fun _ => 8) (HaleNative.Spine.environment []) with
+        | true => exact followTree_planIsResult c tag fields hcopy hleaf yes s hres
+        | false => exact followTree_planIsResult c tag fields hcopy hleaf no s hres
+      | false =>
+        simp [planIsResult, followTree_planIsResult c tag fields hcopy hleaf yes s hres,
+          followTree_planIsResult c tag fields hcopy hleaf no s hres]
   | .halt, _, _ | .stuck _, _, _ => rfl
 
-private theorem onEvents_planIsResult {c : Code} {tag : Nat} {fields : List Bool}
-    {res : HaleNative.Spine.Plan} (hcopy : c.copy.isSome = true) :
+private theorem onEvents_planIsResult (c : Code) (tag : Nat) (fields : List Bool)
+    {res : HaleNative.Spine.Plan} :
     ∀ (es : List Event) (s : Frame) (k : Frame → HaleNative.Spine.Plan × Nat),
       (∀ u : Frame, u.result = some res → planIsResult res (k u).1 = true) →
       s.result = some res →
       planIsResult res (onEvents c tag fields s es k).1 = true
   | [], s, k, hk, hres => hk s hres
-  | ev :: es, s, k, hk, hres => by
-    dsimp only [onEvents, onEvent]
-    split
-    · rename_i t a b
-      split
-      · split
-        · exact onEvents_planIsResult hcopy es _ k hk hres
-        · rfl
-      · cases hst : step c tag fields s (.call t [a, b] []) with
-        | none => rfl
-        | some pair =>
-          exact onEvents_planIsResult hcopy es _ k hk (step_preserves_result_some hres hst)
-    · cases hst : step c tag fields s ev with
-      | none => rfl
-      | some pair =>
-        exact onEvents_planIsResult hcopy es _ k hk (step_preserves_result_some hres hst)
+  | ev :: es, s, k, hk, hres =>
+    onEvent_planIsResult c tag fields s ev
+      (fun u => onEvents c tag fields u es k)
+      (fun u hu => onEvents_planIsResult c tag fields es u k hk hu)
+      hres
 
 private theorem walkArms_planIsResult {res : HaleNative.Spine.Plan} (s : Frame)
     (k : Nat → State → HaleNative.Spine.Plan × Nat)
@@ -2700,22 +2806,32 @@ private theorem walkArms_planIsResult {res : HaleNative.Spine.Plan} (s : Frame)
   | [], st' => hk fallback st'
   | (t, target) :: rest, st' => by
     dsimp only [walkArms]
-    split
-    · rfl
-    · cases test s t with
+    cases t.hasMarker with
+    | true => rfl
+    | false =>
+      dsimp only [Bool.false_eq_true, ite_false]
+      cases test s t with
       | none => rfl
       | some tt =>
         dsimp only
-        split
-        · split
-          · exact hk target _
-          · exact walkArms_planIsResult s k hk fallback rest _
-        · simp [planIsResult, hk target _, walkArms_planIsResult s k hk fallback rest _]
+        cases (fixed tt.a && fixed tt.b) with
+        | true =>
+          cases tt.holds 128 (fun _ => 8) (HaleNative.Spine.environment []) with
+          | true => exact hk target { st' with facts := (t, true) :: st'.facts }
+          | false =>
+            exact walkArms_planIsResult s k hk fallback rest
+              { st' with facts := (t, false) :: st'.facts }
+        | false =>
+          have hy := hk target { st' with facts := (t, true) :: st'.facts }
+          have hn := walkArms_planIsResult s k hk fallback rest
+            { st' with facts := (t, false) :: st'.facts }
+          simp [planIsResult, hy, hn]
 
-theorem walkWindow_planIsResult {arm : Bool} {c : Code} {tag : Nat}
-    {fields : List Bool} {base size bytes : Nat}
-    {tables : List (Nat × Nat × Nat)} {quiet : List Int}
-    {res : HaleNative.Spine.Plan} (hcopy : c.copy.isSome = true) :
+theorem walkWindow_planIsResult (arm : Bool) (c : Code) (tag : Nat)
+    (fields : List Bool) (base size bytes : Nat)
+    (tables : List (Nat × Nat × Nat)) (quiet : List Int)
+    {res : HaleNative.Spine.Plan}
+    (hcopy : c.copy.isSome = true) (hleaf : isLeafPlan res = true) :
     ∀ (fuel pc : Nat) (st : State) (s : Frame),
       s.result = some res →
       planIsResult res
@@ -2723,43 +2839,75 @@ theorem walkWindow_planIsResult {arm : Bool} {c : Code} {tag : Nat}
   | 0, _, _, _, _ => rfl
   | fuel + 1, pc, st, s, hres => by
     dsimp only [walkWindow]
-    split
-    · rfl
-    · cases stepEntryWindow arm base size bytes tables quiet pc st with
+    cases (s.sites.length != st.site) with
+    | true => rfl
+    | false =>
+      dsimp only [Bool.false_eq_true, ite_false]
+      cases stepEntryWindow arm base size bytes tables quiet pc st with
       | none => rfl
       | some stp =>
         cases stp with
         | go pc' st' =>
-          dsimp only; split
-          · rfl
-          · exact walkWindow_planIsResult hcopy fuel pc' st' s hres
+          dsimp only
+          cases (st'.site != s.sites.length) with
+          | true => rfl
+          | false =>
+            exact walkWindow_planIsResult arm c tag fields base size bytes tables quiet
+              hcopy hleaf fuel pc' st' s hres
         | events es pc' st' =>
-          dsimp only; split
-          · rfl
-          · exact onEvents_planIsResult hcopy es s _
-              (fun u hu => walkWindow_planIsResult hcopy fuel pc' st' u hu) hres
+          dsimp only
+          cases (es.any Event.hasMarker || st'.site != s.sites.length + es.length) with
+          | true => rfl
+          | false =>
+            exact onEvents_planIsResult c tag fields es s
+              (fun u => walkWindow arm c tag fields base size bytes tables quiet fuel pc' st' u)
+              (fun u hu =>
+                walkWindow_planIsResult arm c tag fields base size bytes tables quiet
+                  hcopy hleaf fuel pc' st' u hu)
+              hres
         | fork t yes no st' =>
-          dsimp only; split
-          · rfl
-          · cases test s t with
+          dsimp only
+          cases (t.hasMarker || st'.site != s.sites.length) with
+          | true => rfl
+          | false =>
+            dsimp only [Bool.false_eq_true, ite_false]
+            cases test s t with
             | none => rfl
             | some tt =>
-              dsimp only; split
-              · split
-                · exact walkWindow_planIsResult hcopy fuel yes _ s hres
-                · exact walkWindow_planIsResult hcopy fuel no _ s hres
-              · simp [planIsResult, walkWindow_planIsResult hcopy fuel yes _ s hres,
-                  walkWindow_planIsResult hcopy fuel no _ s hres]
+              dsimp only
+              cases (fixed tt.a && fixed tt.b) with
+              | true =>
+                cases tt.holds 128 (fun _ => 8) (HaleNative.Spine.environment []) with
+                | true =>
+                  exact walkWindow_planIsResult arm c tag fields base size bytes tables quiet
+                    hcopy hleaf fuel yes { st' with facts := (t, true) :: st'.facts } s hres
+                | false =>
+                  exact walkWindow_planIsResult arm c tag fields base size bytes tables quiet
+                    hcopy hleaf fuel no { st' with facts := (t, false) :: st'.facts } s hres
+              | false =>
+                have hy := walkWindow_planIsResult arm c tag fields base size bytes tables quiet
+                  hcopy hleaf fuel yes { st' with facts := (t, true) :: st'.facts } s hres
+                have hn := walkWindow_planIsResult arm c tag fields base size bytes tables quiet
+                  hcopy hleaf fuel no { st' with facts := (t, false) :: st'.facts } s hres
+                simp [planIsResult, hy, hn]
         | table arms fallback st' =>
-          dsimp only; split
-          · rfl
-          · exact walkArms_planIsResult s _
-              (fun pc' st'' => walkWindow_planIsResult hcopy fuel pc' st'' s hres)
+          dsimp only
+          cases (st'.site != s.sites.length) with
+          | true => rfl
+          | false =>
+            exact walkArms_planIsResult s
+              (fun pc' st'' =>
+                walkWindow arm c tag fields base size bytes tables quiet fuel pc' st'' s)
+              (fun pc' st'' =>
+                walkWindow_planIsResult arm c tag fields base size bytes tables quiet
+                  hcopy hleaf fuel pc' st'' s hres)
               fallback arms st'
         | done tr =>
-          dsimp only; split
-          · rfl
-          · exact followTree_planIsResult hcopy tr s hres
+          dsimp only
+          cases tr.hasMarker with
+          | true => rfl
+          | false =>
+            exact followTree_planIsResult c tag fields hcopy hleaf tr s hres
 
 /-! ### Allocation monotonicity & `planNoReject` lemmas -/
 
@@ -2804,64 +2952,47 @@ theorem step_allocated_le {c : Code} {tag : Nat} {fields : List Bool}
     obtain ⟨_, _, h1⟩ := bind_some_eq hs
     obtain ⟨u', hput, h2⟩ := bind_some_eq h1
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj h2)
-    unfold put at hput
-    simp only [Option.bind_eq_bind, Option.pure_def] at hput
-    obtain ⟨⟨bc, d⟩, _, hp1⟩ := bind_some_eq hput
-    cases bc <;> try cases hp1
-    obtain ⟨_, _, hp2⟩ := bind_some_eq hp1
-    obtain ⟨_, _, hp3⟩ := bind_some_eq hp2
-    obtain ⟨wc, _, hp4⟩ := bind_some_eq hp3
-    cases k with
-    | zero => cases hp4
-    | succ k1 =>
-      cases d with
-      | zero =>
-        cases wc <;> try cases hp4
-        · obtain rfl := Option.some.inj hp4; exact Nat.le_refl _
-        · rename_i expr
-          cases expr <;> try cases hp4
-          obtain ⟨_, _, hp5⟩ := bind_some_eq hp4
-          obtain rfl := Option.some.inj hp5; exact Nat.le_refl _
-      | succ _ =>
-        obtain ⟨_, _, hp5⟩ := bind_some_eq hp4
-        obtain rfl := Option.some.inj hp5; exact Nat.le_refl _
+    rw [(put_props hput).2.2.2.2]
+    exact Nat.le_refl _
   | call fn args passed =>
     cases passed with
     | cons _ _ => simp [step] at hs
     | nil =>
       simp only [step] at hs
       unfold call at hs
-      split at hs
-      · simp only [Option.bind_eq_bind, Option.pure_def] at hs
-        cases args.take s.args.length with
-        | nil => cases hs
+      cases hself : (fn == c.self && !s.child && s.result.isNone) with
+      | true =>
+        rw [hself, ite_true] at hs
+        simp only [Option.bind_eq_bind, Option.pure_def] at hs
+        cases htk : args.take s.args.length with
+        | nil => rw [htk] at hs; cases hs
         | cons a tl1 =>
           cases tl1 with
-          | nil => cases hs
+          | nil => rw [htk] at hs; cases hs
           | cons x rest =>
+            rw [htk] at hs
             dsimp only at hs
-            cases s.get (match c.copy with | some _ => a | none => x) <;> try cases hs
-            rename_i ca; cases ca <;> try cases hs
-            cases s.get (match c.copy with | some _ => x | none => a) <;> try cases hs
-            rename_i cx; cases cx <;> try cases hs
-            dsimp only at hs
-            obtain ⟨_, _, hs1⟩ := bind_some_eq hs
-            obtain ⟨_, _, hs2⟩ := bind_some_eq hs1
-            obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hs2)
-            exact Nat.le_refl _
-      · cases hrole : c.roles.lookup fn with
+            cases h1 : s.get (match c.copy with | some _ => a | none => x) with
+            | none => rw [h1] at hs; cases hs
+            | some ca =>
+              rw [h1] at hs
+              cases ca <;> try cases hs
+              cases h2 : s.get (match c.copy with | some _ => x | none => a) with
+              | none => rw [h2] at hs; cases hs
+              | some cx =>
+                rw [h2] at hs
+                cases cx <;> try cases hs
+                dsimp only at hs
+                obtain ⟨_, _, hs1⟩ := bind_some_eq hs
+                obtain ⟨_, _, hs2⟩ := bind_some_eq hs1
+                obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hs2)
+                exact Nat.le_refl _
+      | false =>
+        rw [hself, Bool.false_eq_true, ite_false] at hs
+        cases hrole : c.roles.lookup fn with
         | some role =>
           rw [hrole] at hs
-          dsimp only [Option.bind_eq_bind, Option.pure_def] at hs
-          obtain ⟨vs, _, hr1⟩ := bind_some_eq hs
-          cases role <;> cases vs <;> try cases hr1
-          all_goals
-            repeat' (
-              first
-              | (obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hr1); omega)
-              | (obtain ⟨_, _, hr1⟩ := bind_some_eq hr1)
-              | (split at hr1 <;> try cases hr1)
-            )
+          exact (role_call_props hs).2.2.2.2
         | none =>
           rw [hrole] at hs
           dsimp only [Option.bind_eq_bind, Option.pure_def] at hs
@@ -2884,60 +3015,73 @@ theorem step_allocated_le {c : Code} {tag : Nat} {fields : List Bool}
                   obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hc4)
                   exact Nat.le_refl _)
 
-theorem allocated_le_followTree {c : Code} {tag : Nat} {fields : List Bool} :
+private theorem allocated_le_onEvent (c : Code) (tag : Nat) (fields : List Bool)
+    (s : Frame) (ev : Event) (k : Frame → HaleNative.Spine.Plan × Nat)
+    (hk : ∀ u : Frame, planNoReject (k u).1 = true → u.allocated ≤ (k u).2)
+    (hok : planNoReject (onEvent c tag fields s ev k).1 = true) :
+    s.allocated ≤ (onEvent c tag fields s ev k).2 := by
+  rcases onEvent_cases c tag fields s ev k with ⟨a, b, _, hdef⟩ | hdef
+  · rw [hdef] at hok ⊢
+    dsimp only at hok ⊢
+    cases ha : scalar s a with
+    | none => rw [ha] at hok; simp [planNoReject] at hok
+    | some _ =>
+      rw [ha] at hok ⊢
+      cases hb : scalar s b with
+      | none => rw [hb] at hok; simp [planNoReject] at hok
+      | some _ =>
+        rw [hb] at hok ⊢
+        exact hk _ hok
+  · rw [hdef] at hok ⊢
+    cases hst : step c tag fields s ev with
+    | none => rw [hst] at hok; simp [planNoReject] at hok
+    | some pair =>
+      rcases pair with ⟨optC, u⟩
+      rw [hst] at hok ⊢
+      exact Nat.le_trans (step_allocated_le hst) (hk { u with sites := u.sites ++ [optC] } hok)
+
+theorem allocated_le_followTree (c : Code) (tag : Nat) (fields : List Bool) :
     ∀ (tr : Tree) (s : Frame),
       planNoReject (followTree c tag fields tr s).1 = true →
       s.allocated ≤ (followTree c tag fields tr s).2
   | .ret v, s, hok => by
     dsimp only [followTree] at hok ⊢
-    split at hok
-    · simp [planNoReject] at hok
-    · rename_i hnl
-      rw [if_neg hnl]
-      cases c.copy with
+    cases hlive : s.live with
+    | true => rw [hlive, ite_true] at hok; simp [planNoReject] at hok
+    | false =>
+      rw [hlive, Bool.false_eq_true, ite_false] at hok ⊢
+      cases hcp : c.copy with
       | some _ =>
-        cases s.get v with
-        | none => simp [planNoReject] at hok
+        rw [hcp] at hok ⊢
+        cases hgv : s.get v with
+        | none => rw [hgv] at hok; simp [planNoReject] at hok
         | some cv =>
+          rw [hgv] at hok ⊢
           cases cv <;> try (simp [planNoReject] at hok)
-          cases s.result with
-          | none => simp [planNoReject] at hok
-          | some _ => exact Nat.le_refl _
+          cases hrs : s.result with
+          | none => rw [hrs] at hok; simp [planNoReject] at hok
+          | some _ => rw [hrs]; exact Nat.le_refl _
       | none =>
-        cases s.get v with
-        | none => simp [planNoReject] at hok
+        rw [hcp] at hok ⊢
+        cases hgv : s.get v with
+        | none => rw [hgv] at hok; simp [planNoReject] at hok
         | some cv =>
-          cases s.result with
-          | some _ => simp [planNoReject] at hok
+          rw [hgv] at hok ⊢
+          cases hrs : s.result with
+          | some _ => rw [hrs] at hok; simp [planNoReject] at hok
           | none =>
-            cases finish c.output s cv with
-            | none => simp [planNoReject] at hok
+            rw [hrs] at hok ⊢
+            cases hfin : finish c.output s cv with
+            | none => rw [hfin] at hok; simp [planNoReject] at hok
             | some fp =>
+              rw [hfin] at hok ⊢
               cases fp <;> try (simp [planNoReject] at hok)
               exact Nat.le_refl _
-  | .step ev rest, s, hok => by
-    dsimp only [followTree, onEvent] at hok ⊢
-    split at hok
-    · rename_i t a b
-      split at hok
-      · rename_i hmh
-        rw [if_pos hmh]
-        cases ha : scalar s a <;> cases hb : scalar s b
-        all_goals rw [ha, hb] at hok ⊢; try (simp [planNoReject] at hok)
-        exact allocated_le_followTree rest _ hok
-      · rename_i hnmh
-        rw [if_neg hnmh]
-        cases hst : step c tag fields s (.call t [a, b] []) with
-        | none => rw [hst] at hok; simp [planNoReject] at hok
-        | some pair =>
-          rw [hst] at hok ⊢
-          exact Nat.le_trans (step_allocated_le hst) (allocated_le_followTree rest _ hok)
-    · rename_i ev' hnot
-      cases hst : step c tag fields s ev' with
-      | none => rw [hst] at hok; simp [planNoReject] at hok
-      | some pair =>
-        rw [hst] at hok ⊢
-        exact Nat.le_trans (step_allocated_le hst) (allocated_le_followTree rest _ hok)
+  | .step ev rest, s, hok =>
+    allocated_le_onEvent c tag fields s ev
+      (fun u => followTree c tag fields rest u)
+      (fun u hu => allocated_le_followTree c tag fields rest u hu)
+      hok
   | .branch b yes no, s, hok => by
     dsimp only [followTree] at hok ⊢
     cases htest : test s b with
@@ -2945,46 +3089,34 @@ theorem allocated_le_followTree {c : Code} {tag : Nat} {fields : List Bool} :
     | some tt =>
       rw [htest] at hok ⊢
       dsimp only at hok ⊢
-      split at hok
-      · rename_i hfx
-        rw [if_pos hfx]
-        split at hok
-        · rename_i hh; rw [if_pos hh]; exact allocated_le_followTree yes s hok
-        · rename_i hh; rw [if_neg hh]; exact allocated_le_followTree no s hok
-      · rename_i hnfx
-        rw [if_neg hnfx]
+      cases hfx : (fixed tt.a && fixed tt.b) with
+      | true =>
+        rw [hfx, ite_true] at hok ⊢
+        cases hh : tt.holds 128 (fun _ => 8) (HaleNative.Spine.environment []) with
+        | true =>
+          rw [hh, ite_true] at hok ⊢
+          exact allocated_le_followTree c tag fields yes s hok
+        | false =>
+          rw [hh, Bool.false_eq_true, ite_false] at hok ⊢
+          exact allocated_le_followTree c tag fields no s hok
+      | false =>
+        rw [hfx, Bool.false_eq_true, ite_false] at hok ⊢
         simp only [planNoReject, Bool.and_eq_true] at hok
-        exact Nat.le_trans (allocated_le_followTree yes s hok.1) (Nat.le_max_left _ _)
+        exact Nat.le_trans (allocated_le_followTree c tag fields yes s hok.1)
+          (Nat.le_max_left _ _)
   | .halt, _, hok | .stuck _, _, hok => by simp [followTree, planNoReject] at hok
 
-theorem allocated_le_onEvents {c : Code} {tag : Nat} {fields : List Bool} :
+theorem allocated_le_onEvents (c : Code) (tag : Nat) (fields : List Bool) :
     ∀ (es : List Event) (s : Frame) (k : Frame → HaleNative.Spine.Plan × Nat),
       (∀ u : Frame, planNoReject (k u).1 = true → u.allocated ≤ (k u).2) →
       planNoReject (onEvents c tag fields s es k).1 = true →
       s.allocated ≤ (onEvents c tag fields s es k).2
   | [], s, k, hk, hok => hk s hok
-  | ev :: es, s, k, hk, hok => by
-    dsimp only [onEvents, onEvent] at hok ⊢
-    split at hok
-    · rename_i t a b
-      split at hok
-      · rename_i hmh
-        rw [if_pos hmh]
-        cases ha : scalar s a <;> cases hb : scalar s b
-        all_goals rw [ha, hb] at hok ⊢; try (simp [planNoReject] at hok)
-        exact allocated_le_onEvents es _ k hk hok
-      · rename_i hnmh
-        rw [if_neg hnmh]
-        cases hst : step c tag fields s (.call t [a, b] []) with
-        | none => rw [hst] at hok; simp [planNoReject] at hok
-        | some pair =>
-          rw [hst] at hok ⊢
-          exact Nat.le_trans (step_allocated_le hst) (allocated_le_onEvents es _ k hk hok)
-    · cases hst : step c tag fields s ev with
-      | none => rw [hst] at hok; simp [planNoReject] at hok
-      | some pair =>
-        rw [hst] at hok ⊢
-        exact Nat.le_trans (step_allocated_le hst) (allocated_le_onEvents es _ k hk hok)
+  | ev :: es, s, k, hk, hok =>
+    allocated_le_onEvent c tag fields s ev
+      (fun u => onEvents c tag fields u es k)
+      (fun u hu => allocated_le_onEvents c tag fields es u k hk hu)
+      hok
 
 theorem allocated_le_walkArms (s : Frame)
     (k : Nat → State → HaleNative.Spine.Plan × Nat)
@@ -2996,37 +3128,46 @@ theorem allocated_le_walkArms (s : Frame)
   | [], st', hok => hk fallback st' hok
   | (t, target) :: rest, st', hok => by
     dsimp only [walkArms] at hok ⊢
-    split at hok
-    · simp [planNoReject] at hok
-    · rename_i hnm
-      rw [if_neg hnm]
+    cases hnm : t.hasMarker with
+    | true => rw [hnm, ite_true] at hok; simp [planNoReject] at hok
+    | false =>
+      rw [hnm, Bool.false_eq_true, ite_false] at hok ⊢
       cases htest : test s t with
       | none => rw [htest] at hok; simp [planNoReject] at hok
       | some tt =>
         rw [htest] at hok ⊢
         dsimp only at hok ⊢
-        split at hok
-        · rename_i hfx; rw [if_pos hfx]
-          split at hok
-          · rename_i hh; rw [if_pos hh]; exact hk target _ hok
-          · rename_i hh; rw [if_neg hh]; exact allocated_le_walkArms s k hk fallback rest _ hok
-        · rename_i hnfx; rw [if_neg hnfx]
+        cases hfx : (fixed tt.a && fixed tt.b) with
+        | true =>
+          rw [hfx, ite_true] at hok ⊢
+          cases hh : tt.holds 128 (fun _ => 8) (HaleNative.Spine.environment []) with
+          | true =>
+            rw [hh, ite_true] at hok ⊢
+            exact hk target { st' with facts := (t, true) :: st'.facts } hok
+          | false =>
+            rw [hh, Bool.false_eq_true, ite_false] at hok ⊢
+            exact allocated_le_walkArms s k hk fallback rest
+              { st' with facts := (t, false) :: st'.facts } hok
+        | false =>
+          rw [hfx, Bool.false_eq_true, ite_false] at hok ⊢
           simp only [planNoReject, Bool.and_eq_true] at hok
-          exact Nat.le_trans (hk target _ hok.1) (Nat.le_max_left _ _)
+          exact Nat.le_trans
+            (hk target { st' with facts := (t, true) :: st'.facts } hok.1)
+            (Nat.le_max_left _ _)
 
-theorem allocated_le_walkWindow {arm : Bool} {c : Code} {tag : Nat}
-    {fields : List Bool} {base size bytes : Nat}
-    {tables : List (Nat × Nat × Nat)} {quiet : List Int} :
+theorem allocated_le_walkWindow (arm : Bool) (c : Code) (tag : Nat)
+    (fields : List Bool) (base size bytes : Nat)
+    (tables : List (Nat × Nat × Nat)) (quiet : List Int) :
     ∀ (fuel pc : Nat) (st : State) (s : Frame),
       planNoReject (walkWindow arm c tag fields base size bytes tables quiet fuel pc st s).1 = true →
       s.allocated ≤ (walkWindow arm c tag fields base size bytes tables quiet fuel pc st s).2
   | 0, _, _, _, hok => by simp [walkWindow, planNoReject] at hok
   | fuel + 1, pc, st, s, hok => by
     dsimp only [walkWindow] at hok ⊢
-    split at hok
-    · simp [planNoReject] at hok
-    · rename_i hsite
-      rw [if_neg hsite]
+    cases hsite : (s.sites.length != st.site) with
+    | true => rw [hsite, ite_true] at hok; simp [planNoReject] at hok
+    | false =>
+      rw [hsite, Bool.false_eq_true, ite_false] at hok ⊢
       cases hstep : stepEntryWindow arm base size bytes tables quiet pc st with
       | none => rw [hstep] at hok; simp [planNoReject] at hok
       | some stp =>
@@ -3034,50 +3175,74 @@ theorem allocated_le_walkWindow {arm : Bool} {c : Code} {tag : Nat}
         cases stp with
         | go pc' st' =>
           dsimp only at hok ⊢
-          split at hok
-          · simp [planNoReject] at hok
-          · rename_i hs2; rw [if_neg hs2]
-            exact allocated_le_walkWindow fuel pc' st' s hok
+          cases hs2 : (st'.site != s.sites.length) with
+          | true => rw [hs2, ite_true] at hok; simp [planNoReject] at hok
+          | false =>
+            rw [hs2, Bool.false_eq_true, ite_false] at hok ⊢
+            exact allocated_le_walkWindow arm c tag fields base size bytes tables quiet
+              fuel pc' st' s hok
         | events es pc' st' =>
           dsimp only at hok ⊢
-          split at hok
-          · simp [planNoReject] at hok
-          · rename_i hs2; rw [if_neg hs2]
-            exact allocated_le_onEvents es s _
-              (fun u hu => allocated_le_walkWindow fuel pc' st' u hu) hok
+          cases hs2 : (es.any Event.hasMarker || st'.site != s.sites.length + es.length) with
+          | true => rw [hs2, ite_true] at hok; simp [planNoReject] at hok
+          | false =>
+            rw [hs2, Bool.false_eq_true, ite_false] at hok ⊢
+            exact allocated_le_onEvents c tag fields es s
+              (fun u => walkWindow arm c tag fields base size bytes tables quiet fuel pc' st' u)
+              (fun u hu =>
+                allocated_le_walkWindow arm c tag fields base size bytes tables quiet
+                  fuel pc' st' u hu)
+              hok
         | fork t yes no st' =>
           dsimp only at hok ⊢
-          split at hok
-          · simp [planNoReject] at hok
-          · rename_i hs2; rw [if_neg hs2]
+          cases hs2 : (t.hasMarker || st'.site != s.sites.length) with
+          | true => rw [hs2, ite_true] at hok; simp [planNoReject] at hok
+          | false =>
+            rw [hs2, Bool.false_eq_true, ite_false] at hok ⊢
             cases htest : test s t with
             | none => rw [htest] at hok; simp [planNoReject] at hok
             | some tt =>
               rw [htest] at hok ⊢
               dsimp only at hok ⊢
-              split at hok
-              · rename_i hfx; rw [if_pos hfx]
-                split at hok
-                · rename_i hh; rw [if_pos hh]; exact allocated_le_walkWindow fuel yes _ s hok
-                · rename_i hh; rw [if_neg hh]; exact allocated_le_walkWindow fuel no _ s hok
-              · rename_i hnfx; rw [if_neg hnfx]
+              cases hfx : (fixed tt.a && fixed tt.b) with
+              | true =>
+                rw [hfx, ite_true] at hok ⊢
+                cases hh : tt.holds 128 (fun _ => 8) (HaleNative.Spine.environment []) with
+                | true =>
+                  rw [hh, ite_true] at hok ⊢
+                  exact allocated_le_walkWindow arm c tag fields base size bytes tables quiet
+                    fuel yes { st' with facts := (t, true) :: st'.facts } s hok
+                | false =>
+                  rw [hh, Bool.false_eq_true, ite_false] at hok ⊢
+                  exact allocated_le_walkWindow arm c tag fields base size bytes tables quiet
+                    fuel no { st' with facts := (t, false) :: st'.facts } s hok
+              | false =>
+                rw [hfx, Bool.false_eq_true, ite_false] at hok ⊢
                 simp only [planNoReject, Bool.and_eq_true] at hok
-                exact Nat.le_trans (allocated_le_walkWindow fuel yes _ s hok.1)
+                exact Nat.le_trans
+                  (allocated_le_walkWindow arm c tag fields base size bytes tables quiet
+                    fuel yes { st' with facts := (t, true) :: st'.facts } s hok.1)
                   (Nat.le_max_left _ _)
         | table arms fallback st' =>
           dsimp only at hok ⊢
-          split at hok
-          · simp [planNoReject] at hok
-          · rename_i hs2; rw [if_neg hs2]
-            exact allocated_le_walkArms s _
-              (fun pc' st'' hu => allocated_le_walkWindow fuel pc' st'' s hu)
+          cases hs2 : (st'.site != s.sites.length) with
+          | true => rw [hs2, ite_true] at hok; simp [planNoReject] at hok
+          | false =>
+            rw [hs2, Bool.false_eq_true, ite_false] at hok ⊢
+            exact allocated_le_walkArms s
+              (fun pc' st'' =>
+                walkWindow arm c tag fields base size bytes tables quiet fuel pc' st'' s)
+              (fun pc' st'' hu =>
+                allocated_le_walkWindow arm c tag fields base size bytes tables quiet
+                  fuel pc' st'' s hu)
               fallback arms st' hok
         | done tr =>
           dsimp only at hok ⊢
-          split at hok
-          · simp [planNoReject] at hok
-          · rename_i hs2; rw [if_neg hs2]
-            exact allocated_le_followTree tr s hok
+          cases hs2 : tr.hasMarker with
+          | true => rw [hs2, ite_true] at hok; simp [planNoReject] at hok
+          | false =>
+            rw [hs2, Bool.false_eq_true, ite_false] at hok ⊢
+            exact allocated_le_followTree c tag fields tr s hok
 
 end ExecRead
 
@@ -3204,7 +3369,7 @@ theorem checkCopy_tag_props {e : HaleNative.Spine.Entry} {copyCap tag : Nat}
     dsimp only at hne_rej halloc hplan_eq
     split at hne_rej
     · rename_i hmatch
-      rw [if_pos hmatch] at halloc hplan_eq
+      rw [ite_eq_left hmatch] at halloc hplan_eq
       simp only [Bool.and_eq_true, beq_iff_eq] at hmatch
       rcases hmatch with ⟨rfl, rfl⟩
       exact ⟨hwne, hrw, hrc, alloc, rfl, halloc, hplan_eq⟩
@@ -4412,7 +4577,7 @@ theorem finish_belowArg {capacity : Nat} {ctx : FrameCtx capacity} {s : Frame} {
     (hinv : FrameInv ctx s wit env site w ast m)
     {v : Cell} {rowPlan : HaleNative.Spine.Plan}
     (hfin : finish ctx.e.output s v = some rowPlan) :
-    (match rowPlan with | .done _ _ | .resume _ _ => true | _ => false) = true ∧
+    isLeafPlan rowPlan = true ∧
     planBelowArg wit.xs.length rowPlan = true := by
   unfold finish at hfin
   simp only [Option.bind_eq_bind, Option.pure_def] at hfin
@@ -4424,7 +4589,7 @@ theorem finish_belowArg {capacity : Nat} {ctx : FrameCtx capacity} {s : Frame} {
       h3 = (if s.arguments.isEmpty then some (.done r.tag r.fields)
             else some (.resume s.arguments (some (r.tag, r.fields)))) →
       h3 = some rowPlan →
-      (match rowPlan with | .done _ _ | .resume _ _ => true | _ => false) = true ∧
+      isLeafPlan rowPlan = true ∧
       planBelowArg wit.xs.length rowPlan = true := by
     intro h3 hdef hsome
     rw [hdef] at hsome
@@ -4830,6 +4995,51 @@ theorem step_load_sound {capacity : Nat} {ctx : FrameCtx capacity}
     exact ⟨by omega, by rw [hsites_pre sc.1 hlt_s, hsi],
       by simp [HaleTrace.Output.stepEnv, hne, hor]⟩
 
+private theorem put_guard_k4 {d : Nat} {wc : Cell}
+    (hg : (match wc with
+      | .scalar (.lit tag) => (4 == 4 && d == 0 && decide (tag < 2^32)) || (4 == 8 && d != 0)
+      | .scalar _ => 4 == 8 && d != 0
+      | .block .. => 4 == 8
+      | .result => 4 == 8 && d != 0
+      | _ => false) = true) :
+    ∃ tg, wc = .scalar (.lit tg) ∧ d = 0 ∧ tg < 2^32 := by
+  cases wc with
+  | scalar expr =>
+    cases expr with
+    | lit tg =>
+      have h' : d = 0 ∧ tg < 2^32 := by
+        simpa [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] using hg
+      exact ⟨tg, rfl, h'.1, h'.2⟩
+    | _ => simp at hg
+  | _ => simp at hg
+
+private theorem put_guard_k8_zero {wc : Cell}
+    (hg : (match wc with
+      | .scalar (.lit tag) => (8 == 4 && (0 : Nat) == 0 && decide (tag < 2^32)) || (8 == 8 && (0 : Nat) != 0)
+      | .scalar _ => 8 == 8 && (0 : Nat) != 0
+      | .block .. => 8 == 8
+      | .result => 8 == 8 && (0 : Nat) != 0
+      | _ => false) = true) :
+    ∃ q qsz, wc = .block q qsz := by
+  cases wc with
+  | block q qsz => exact ⟨q, qsz, rfl⟩
+  | scalar expr => cases expr <;> simp at hg
+  | _ => simp at hg
+
+private theorem put_guard_k8_succ {d1 : Nat} {wc : Cell}
+    (hg : (match wc with
+      | .scalar (.lit tag) => (8 == 4 && (d1 + 1) == 0 && decide (tag < 2^32)) || (8 == 8 && (d1 + 1) != 0)
+      | .scalar _ => 8 == 8 && (d1 + 1) != 0
+      | .block .. => 8 == 8
+      | .result => 8 == 8 && (d1 + 1) != 0
+      | _ => false) = true) :
+    wc = .result ∨ (∃ q qsz, wc = .block q qsz) ∨ (∃ expr, wc = .scalar expr) := by
+  cases wc with
+  | result => exact Or.inl rfl
+  | block q qsz => exact Or.inr (Or.inl ⟨q, qsz, rfl⟩)
+  | scalar expr => exact Or.inr (Or.inr ⟨expr, rfl⟩)
+  | _ => simp at hg
+
 theorem step_store_sound {capacity : Nat} {ctx : FrameCtx capacity}
     (hctx : ctx.Valid) {s u : Frame} {wit : FrameWit}
     {env : Env} {site : Nat} {w : Nat → Nat} {ast : ArenaState} {m : HaleMemory.Bytes}
@@ -4858,8 +5068,12 @@ theorem step_store_sound {capacity : Nat} {ctx : FrameCtx capacity}
   obtain ⟨_, hg1, hp2⟩ := bind_some_eq hp1
   obtain ⟨_, hg2, hp3⟩ := bind_some_eq hp2
   obtain ⟨wc, hwc, hp4⟩ := bind_some_eq hp3
+  obtain ⟨_, hg3, hp5⟩ := bind_some_eq hp4
+  have hu0_eq : u0 = { s with writes := ((id, d), wc) :: s.writes } :=
+    (Option.some.inj hp5).symm
   have hg1' := guard_eq_some hg1
   have hg2' := guard_eq_some hg2
+  have hg3' := guard_eq_some hg3
   simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, bne_iff_ne,
     Option.isNone_iff_eq_none, decide_eq_true_eq] at hg1' hg2'
   rcases hg1' with ⟨⟨hdk_le, hd_align⟩, hlk_none⟩
@@ -4890,24 +5104,6 @@ theorem step_store_sound {capacity : Nat} {ctx : FrameCtx capacity}
   have hm'_def : m' = HaleMemory.replace m ⟨wit.blkAddr id + d, k⟩
       (HaleMemory.octets (v.eval (entrySp ctx.e) w env).toNat) := by
     unfold m'; rw [hspan_eq]
-  have hu0_eq : u0 = { s with writes := ((id, d), wc) :: s.writes } := by
-    rcases hk with rfl | rfl
-    · cases d with
-      | zero =>
-        cases wc <;> try cases hp4
-        rename_i expr; cases expr <;> try cases hp4
-        obtain ⟨_, _, hp5⟩ := bind_some_eq hp4
-        exact (Option.some.inj hp5).symm
-      | succ _ => cases wc <;> try cases hp4
-    · cases d with
-      | zero =>
-        cases wc <;> try cases hp4
-        exact (Option.some.inj hp4).symm
-      | succ _ =>
-        cases wc <;> try cases hp4
-        all_goals
-          obtain ⟨_, _, hp5⟩ := bind_some_eq hp4
-          exact (Option.some.inj hp5).symm
   let u' : Frame := { u0 with sites := u0.sites ++ [none] }
   have hu'_sites : u'.sites = s.sites ++ [none] := by simp [u', hu0_eq]
   have hsites_pre : ∀ i < s.sites.length, u'.sites[i]? = s.sites[i]? := by
@@ -4921,30 +5117,23 @@ theorem step_store_sound {capacity : Nat} {ctx : FrameCtx capacity}
       simp only [HaleMemory.Span.inside, HaleMemory.Span.stop]; omega
     rcases hk with rfl | rfl
     · -- k = 4
-      cases d with
-      | succ _ => cases wc <;> cases hp4
-      | zero =>
-        cases wc <;> try cases hp4
-        rename_i expr; cases expr <;> try cases hp4
-        rename_i tg
-        obtain ⟨_, hgtg, _⟩ := bind_some_eq hp4
-        have htg_lt : tg < 2^32 := by simpa [decide_eq_true_eq] using guard_eq_some hgtg
-        have hv_get : s.get v = some (.scalar (.lit tg)) := hwc
-        have ⟨_, hv_ev⟩ := get_sound hinv hv_get
-        simp only [Term.eval] at hv_ev
-        have hv_nat : (v.eval (entrySp ctx.e) w env).toNat = tg := by
-          rw [hv_ev, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
-        refine ⟨size, hvb_u', by omega, htg_lt, ?_⟩
-        rw [hm'_def, Nat.add_zero]
-        have hfw := fieldAt_write m (span := ⟨wit.blkAddr id, size⟩)
-          (p := wit.blkAddr id) (k := 4) (v := v.eval (entrySp ctx.e) w env)
-          (by simpa [Nat.add_zero] using hins_blk) (Or.inl ⟨rfl, by omega⟩)
-        rwa [hv_nat] at hfw
+      obtain ⟨tg, rfl, rfl, htg_lt⟩ := put_guard_k4 hg3'
+      dsimp only [putCell] at hwc
+      have ⟨_, hv_ev⟩ := get_sound hinv hwc
+      simp only [Term.eval] at hv_ev
+      have hv_nat : (v.eval (entrySp ctx.e) w env).toNat = tg := by
+        rw [hv_ev, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+      refine ⟨size, hvb_u', by omega, htg_lt, ?_⟩
+      rw [hm'_def, Nat.add_zero]
+      have hfw := fieldAt_write m (span := ⟨wit.blkAddr id, size⟩)
+        (p := wit.blkAddr id) (k := 4) (v := v.eval (entrySp ctx.e) w env)
+        (by simpa [Nat.add_zero] using hins_blk) (Or.inl ⟨rfl, by omega⟩)
+      rwa [hv_nat] at hfw
     · -- k = 8
+      dsimp only [putCell] at hwc
       cases d with
       | zero =>
-        cases wc <;> try cases hp4
-        rename_i q qsz
+        obtain ⟨q, qsz, rfl⟩ := put_guard_k8_zero hg3'
         have hsz8 : size = 8 := by
           rcases hg2' with (h4 | hne0) | h8
           · cases h4
@@ -4985,7 +5174,7 @@ theorem step_store_sound {capacity : Nat} {ctx : FrameCtx capacity}
           rcases hd_align with h0 | hm4
           · omega
           · exact hm4
-        cases wc <;> try cases hp4
+        rcases put_guard_k8_succ hg3' with rfl | ⟨q, qsz, rfl⟩ | ⟨expr, rfl⟩
         · -- `.result`
           have hv_get : s.get v = some .result := by
             cases hsg : s.get v with
@@ -5012,7 +5201,6 @@ theorem step_store_sound {capacity : Nat} {ctx : FrameCtx capacity}
             hins_blk (Or.inr rfl)
           rwa [hv_nat] at hfw
         · -- `.block q qsz`
-          rename_i q qsz
           have hv_get : s.get v = some (.block q qsz) := by
             cases hsg : s.get v with
             | none =>
@@ -5041,7 +5229,6 @@ theorem step_store_sound {capacity : Nat} {ctx : FrameCtx capacity}
             hins_blk (Or.inr rfl)
           rwa [hv_nat] at hfw
         · -- `.scalar expr`
-          rename_i expr
           have hsc_v : scalar s v = some expr := by
             cases hsg : s.get v with
             | none =>
@@ -5167,7 +5354,8 @@ theorem step_store_sound {capacity : Nat} {ctx : FrameCtx capacity}
             rcases hd_align with hd0 | hm4
             · exact hne_d hd0
             · rcases hk with rfl | rfl
-              · cases wc <;> cases d <;> try contradiction; all_goals cases hp4
+              · obtain ⟨_, _, hd0, _⟩ := put_guard_k4 hg3'
+                exact hne_d hd0
               · omega
           refine ⟨hsz8', hvbq', ?_⟩
           rw [hm'_def]
@@ -5319,8 +5507,8 @@ theorem call_role_sound {capacity : Nat} {ctx : FrameCtx capacity}
       let args := all.take role.arity
       let vs ← args.mapM s.get
       match role, vs with
-      | .alloc, [.arena, .scalar (.lit n), .scalar (.lit 16)] =>
-        guard (0 < n && n < 2^32)
+      | .alloc, [.arena, .scalar (.lit n), .scalar (.lit align)] =>
+        guard (align == 16 && 0 < n && n < 2^32)
         return (some (.block s.sites.length n), { s with allocated := s.allocated + (15 + n) })
       | .create, [.arena] =>
         return (some .scratch, { s with scopes := (s.sites.length, false) :: s.scopes })
@@ -5361,231 +5549,226 @@ theorem call_role_sound {capacity : Nat} {ctx : FrameCtx capacity}
     cases tl1 with | nil => cases hb1 | cons v2 tl2 =>
     cases v2 <;> try cases hb1
     rename_i e2; cases e2 <;> try cases hb1
-    rename_i n16
-    cases n16 with | zero => cases hb1 | succ m1 =>
-    by_cases h16 : m1 + 1 = 16
-    · subst h16
-      cases tl2 with | cons _ _ => cases hb1 | nil =>
-      dsimp only at hb1
-      obtain ⟨_, hgn, hb2⟩ := bind_some_eq hb1
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hb2)
-      have hn_bounds := guard_eq_some hgn
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at hn_bounds
-      cases harg_rel with
-      | cons hm0 hrel1 =>
-        cases hrel1 with
-        | cons hm1 hrel2 =>
-          cases hrel2 with
-          | cons hm2 hrel3 =>
-            cases hrel3
-            rename_i t0 t1 t2
-            have hlen3 : 3 ≤ all.length := by
-              have : (all.take 3).length = 3 := harg_len
-              rw [List.length_take] at this; omega
-            have htake3 : all.take 3 = [t0, t1, t2] := rfl
-            have ha0 : all[0]! = t0 := by
-              cases all with | nil => simp at hlen3 | cons x _ =>
-                injection htake3 with hx; exact hx
-            have ha1 : all[1]! = t1 := by
-              cases all with | nil => simp at hlen3 | cons _ xs =>
-              cases xs with | nil => simp at hlen3 | cons y _ =>
-                injection htake3 with _ hy; injection hy with hy'; exact hy'
-            have ha2 : all[2]! = t2 := by
-              cases all with | nil => simp at hlen3 | cons _ xs =>
-              cases xs with | nil => simp at hlen3 | cons _ ys =>
-              cases ys with | nil => simp at hlen3 | cons z _ =>
-                injection htake3 with _ hy; injection hy with _ hz
-                injection hz with hz'; exact hz'
-            have ht0_ev : t0.eval (entrySp ctx.e) w env = ctx.L.callerHandle := hm0
-            have ht1_ev : (t1.eval (entrySp ctx.e) w env).toNat = n := by
-              rw [hm1.2]; simp only [Term.eval, BitVec.toNat_ofNat]
-              exact Nat.mod_eq_of_lt (by omega)
-            have ht2_ev : t2.eval (entrySp ctx.e) w env = 16#64 := hm2.2
-            have hself_le : wit.subSelfUsed ≤ ctx.subSelfCap := by
-              have := hinv.selfBound; split at this <;> omega
-            have hcopy_le : wit.subCopyUsed ≤ ctx.subCopyCap := by
-              have := hinv.copyBound; split at this <;> omega
-            have hfit_stop : ast.cur + 15 + (all[1]!.eval (entrySp ctx.e) w env).toNat ≤
-                ctx.L.callerSpan.stop := by
-              rw [ha1, ht1_ev]
-              have h1 := hctx.curFit
-              have h2 := hinv.localBound
-              have h3 := hinv.curHi
-              dsimp only at hu_alloc
-              omega
-            refine .onAlloc hrole hlen3 (by rwa [ha0]) (by rw [ha1, ht1_ev]; exact hn_bounds.1)
-              (by rw [ha1, ht1_ev]; exact hn_bounds.2) (by rwa [ha2]) hfit_stop ?_
-            intro p cur' hp_lo hp_al hp_hi hcur'_hi
-            rw [ha1, ht1_ev] at hp_hi hcur'_hi
-            let wit' : FrameWit :=
-              { wit with
-                  blkAddr := fun id => if id = s.sites.length then p else wit.blkAddr id
-                  localUsed := wit.localUsed + (cur' - ast.cur) }
-            let u' : Frame :=
-              { s with allocated := s.allocated + (15 + n),
-                       sites := s.sites ++ [some (.block s.sites.length n)] }
-            have hsites_pre : ∀ i < s.sites.length, u'.sites[i]? = s.sites[i]? :=
-              fun i hi => List.getElem?_append_left hi
-            have hlen_le : s.sites.length ≤ u'.sites.length := by simp [u']
-            have hblk_pre : ∀ id < s.sites.length, wit'.blkAddr id = wit.blkAddr id := by
-              intro id hid; dsimp only [wit']; rw [if_neg (by omega)]
-            have hcur_le : ast.cur ≤ cur' := by omega
-            have hvb_new : ValidBlock u' wit'.blkAddr ctx.cur₀ cur' s.sites.length n := by
-              refine ⟨by simp [u'], ?_, hn_bounds.1, hn_bounds.2, ?_⟩
-              · change (s.sites ++ [some (.block s.sites.length n)])[s.sites.length]? = _
-                rw [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]; rfl
-              · dsimp only [wit']; rw [if_pos rfl]
-                have hlo := hinv.curLo
-                simp only [HaleMemory.Span.inside, HaleMemory.Span.stop]; omega
-            apply hcont _ _ _ wit'
-            refine {
-              sitesLen := by simp [u', hinv.sitesLen]
-              curLo := Nat.le_trans hinv.curLo hcur_le
-              localBound := by dsimp only [wit', u']; have := hinv.localBound; omega
-              selfBound := hinv.selfBound
-              copyBound := hinv.copyBound
-              curHi := by dsimp only [wit']; have := hinv.curHi; omega
-              curStop := by omega
-              memPres := hinv.memPres.trans_sub (PreservedOutside.refl m ast.cur cur')
-                ⟨Nat.le_refl _, hcur_le, hinv.curLo, Nat.le_refl _⟩
-              xsLen := hinv.xsLen
-              xsBase := hinv.xsBase
-              argsOk := fun r c hr =>
+    rename_i align
+    cases tl2 with | cons _ _ => cases hb1 | nil =>
+    dsimp only at hb1
+    obtain ⟨_, hgn, hb2⟩ := bind_some_eq hb1
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hb2)
+    have hn_bounds : (align = 16 ∧ 0 < n) ∧ n < 2^32 := by
+      simpa [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] using guard_eq_some hgn
+    rcases hn_bounds with ⟨⟨rfl, hn_pos⟩, hn_lt⟩
+    cases harg_rel with
+    | cons hm0 hrel1 =>
+      cases hrel1 with
+      | cons hm1 hrel2 =>
+        cases hrel2 with
+        | cons hm2 hrel3 =>
+          cases hrel3
+          rename_i t0 t1 t2
+          have hlen3 : 3 ≤ all.length := by
+            have : (all.take 3).length = 3 := harg_len
+            rw [List.length_take] at this; omega
+          have htake3 : all.take 3 = [t0, t1, t2] := rfl
+          have ha0 : all[0]! = t0 := by
+            cases all with | nil => simp at hlen3 | cons x _ =>
+              injection htake3 with hx; exact hx
+          have ha1 : all[1]! = t1 := by
+            cases all with | nil => simp at hlen3 | cons _ xs =>
+            cases xs with | nil => simp at hlen3 | cons y _ =>
+              injection htake3 with _ hy; injection hy with hy'; exact hy'
+          have ha2 : all[2]! = t2 := by
+            cases all with | nil => simp at hlen3 | cons _ xs =>
+            cases xs with | nil => simp at hlen3 | cons _ ys =>
+            cases ys with | nil => simp at hlen3 | cons z _ =>
+              injection htake3 with _ hy; injection hy with _ hz
+              injection hz with hz'; exact hz'
+          have ht0_ev : t0.eval (entrySp ctx.e) w env = ctx.L.callerHandle := hm0
+          have ht1_ev : (t1.eval (entrySp ctx.e) w env).toNat = n := by
+            rw [hm1.2]; simp only [Term.eval, BitVec.toNat_ofNat]
+            exact Nat.mod_eq_of_lt (by omega)
+          have ht2_ev : t2.eval (entrySp ctx.e) w env = 16#64 := hm2.2
+          have hself_le : wit.subSelfUsed ≤ ctx.subSelfCap := by
+            have := hinv.selfBound; split at this <;> omega
+          have hcopy_le : wit.subCopyUsed ≤ ctx.subCopyCap := by
+            have := hinv.copyBound; split at this <;> omega
+          have hfit_stop : ast.cur + 15 + (all[1]!.eval (entrySp ctx.e) w env).toNat ≤
+              ctx.L.callerSpan.stop := by
+            rw [ha1, ht1_ev]
+            have h1 := hctx.curFit
+            have h2 := hinv.localBound
+            have h3 := hinv.curHi
+            dsimp only at hu_alloc
+            omega
+          refine .onAlloc hrole hlen3 (by rwa [ha0]) (by rw [ha1, ht1_ev]; exact hn_pos)
+            (by rw [ha1, ht1_ev]; exact hn_lt) (by rwa [ha2]) hfit_stop ?_
+          intro p cur' hp_lo hp_al hp_hi hcur'_hi
+          rw [ha1, ht1_ev] at hp_hi hcur'_hi
+          let wit' : FrameWit :=
+            { wit with
+                blkAddr := fun id => if id = s.sites.length then p else wit.blkAddr id
+                localUsed := wit.localUsed + (cur' - ast.cur) }
+          let u' : Frame :=
+            { s with allocated := s.allocated + (15 + n),
+                     sites := s.sites ++ [some (.block s.sites.length n)] }
+          have hsites_pre : ∀ i < s.sites.length, u'.sites[i]? = s.sites[i]? :=
+            fun i hi => List.getElem?_append_left hi
+          have hlen_le : s.sites.length ≤ u'.sites.length := by simp [u']
+          have hblk_pre : ∀ id < s.sites.length, wit'.blkAddr id = wit.blkAddr id := by
+            intro id hid; dsimp only [wit']; rw [ite_eq_right (by omega)]
+          have hcur_le : ast.cur ≤ cur' := by omega
+          have hvb_new : ValidBlock u' wit'.blkAddr ctx.cur₀ cur' s.sites.length n := by
+            refine ⟨by simp [u'], ?_, hn_pos, hn_lt, ?_⟩
+            · change (s.sites ++ [some (.block s.sites.length n)])[s.sites.length]? = _
+              rw [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]; rfl
+            · dsimp only [wit']; rw [ite_eq_left rfl]
+              have hlo := hinv.curLo
+              simp only [HaleMemory.Span.inside, HaleMemory.Span.stop]; omega
+          apply hcont _ _ _ wit'
+          refine {
+            sitesLen := by simp [u', hinv.sitesLen]
+            curLo := Nat.le_trans hinv.curLo hcur_le
+            localBound := by dsimp only [wit', u']; have := hinv.localBound; omega
+            selfBound := hinv.selfBound
+            copyBound := hinv.copyBound
+            curHi := by dsimp only [wit']; have := hinv.curHi; omega
+            curStop := by omega
+            memPres := hinv.memPres.trans_sub (PreservedOutside.refl m ast.cur cur')
+              ⟨Nat.le_refl _, hcur_le, hinv.curLo, Nat.le_refl _⟩
+            xsLen := hinv.xsLen
+            xsBase := hinv.xsBase
+            argsOk := fun r c hr =>
+              lift_cellMeaning hcur_le hsites_pre hlen_le hblk_pre ⟨[], by simp⟩
+                (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) (hinv.argsOk r c hr)
+            sitesOk := ?_
+            blocksDisj := ?_
+            writesOk := fun ent hent =>
+              lift_writeHolds hcur_le hsites_pre hlen_le hblk_pre ⟨[], by simp⟩
+                (fun h => ⟨h, rfl⟩) (fun _ _ _ _ _ => rfl) (hinv.writesOk ent hent)
+            childArgs := hinv.childArgs
+            childRes := ?_
+            copiedRes := ?_
+            scopesEq := hinv.scopesEq
+            scopesRel := ?_
+          }
+          · intro i c hi
+            change (s.sites ++ [some (.block s.sites.length n)])[i]? = some (some c) at hi
+            rw [List.getElem?_append] at hi
+            split at hi
+            · rename_i hlt
+              have hne : i ≠ site := by rw [← hinv.sitesLen]; omega
+              have ⟨hm1, hm2⟩ := hinv.sitesOk i c hi
+              simp only [HaleTrace.Output.stepEnv, hne, ite_false]
+              exact ⟨lift_cellMeaning hcur_le hsites_pre hlen_le hblk_pre ⟨[], by simp⟩
+                  (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm1,
                 lift_cellMeaning hcur_le hsites_pre hlen_le hblk_pre ⟨[], by simp⟩
-                  (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) (hinv.argsOk r c hr)
-              sitesOk := ?_
-              blocksDisj := ?_
-              writesOk := fun ent hent =>
-                lift_writeHolds hcur_le hsites_pre hlen_le hblk_pre ⟨[], by simp⟩
-                  (fun h => ⟨h, rfl⟩) (fun _ _ _ _ _ => rfl) (hinv.writesOk ent hent)
-              childArgs := hinv.childArgs
-              childRes := ?_
-              copiedRes := ?_
-              scopesEq := hinv.scopesEq
-              scopesRel := ?_
-            }
-            · intro i c hi
-              change (s.sites ++ [some (.block s.sites.length n)])[i]? = some (some c) at hi
-              rw [List.getElem?_append] at hi
-              split at hi
-              · rename_i hlt
-                have hne : i ≠ site := by rw [← hinv.sitesLen]; omega
-                have ⟨hm1, hm2⟩ := hinv.sitesOk i c hi
-                simp only [HaleTrace.Output.stepEnv, hne, ite_false]
-                exact ⟨lift_cellMeaning hcur_le hsites_pre hlen_le hblk_pre ⟨[], by simp⟩
-                    (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm1,
-                  lift_cellMeaning hcur_le hsites_pre hlen_le hblk_pre ⟨[], by simp⟩
-                    (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm2⟩
-              · cases hd_sub : i - s.sites.length with
-                | succ _ => rw [hd_sub] at hi; simp at hi
-                | zero =>
-                  have hieq : i = site := by rw [← hinv.sitesLen]; omega
-                  subst hieq
-                  rw [hd_sub] at hi
-                  simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
-                  subst hi
-                  simp only [HaleTrace.Output.stepEnv, ite_true, mask_eight]
-                  have hcm : CellMeaning ctx u' wit' cur' (BitVec.ofNat 64 p)
-                      (.block s.sites.length n) := by
-                    refine ⟨hvb_new, ?_⟩
-                    dsimp only [wit']; rw [if_pos rfl]
-                  exact ⟨hcm, hcm⟩
-            · intro id₁ sz₁ id₂ sz₂ h1 h2 hne
-              change (s.sites ++ [some (.block s.sites.length n)])[id₁]? = _ at h1
-              change (s.sites ++ [some (.block s.sites.length n)])[id₂]? = _ at h2
-              rw [List.getElem?_append] at h1 h2
-              split at h1 <;> split at h2
-              · rename_i hlt1 hlt2
-                rw [hblk_pre id₁ hlt1, hblk_pre id₂ hlt2]
-                exact hinv.blocksDisj id₁ sz₁ id₂ sz₂ h1 h2 hne
-              · rename_i hlt1 hge2
+                  (fun h => ⟨h, rfl⟩) (fun h => ⟨h, rfl⟩) hm2⟩
+            · cases hd_sub : i - s.sites.length with
+              | succ _ => rw [hd_sub] at hi; simp at hi
+              | zero =>
+                have hieq : i = site := by rw [← hinv.sitesLen]; omega
+                subst hieq
+                rw [hd_sub] at hi
+                simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
+                subst hi
+                simp only [HaleTrace.Output.stepEnv, ite_true, mask_eight]
+                have hcm : CellMeaning ctx u' wit' cur' (BitVec.ofNat 64 p)
+                    (.block s.sites.length n) := by
+                  refine ⟨hvb_new, ?_⟩
+                  dsimp only [wit']; rw [ite_eq_left rfl]
+                exact ⟨hcm, hcm⟩
+          · intro id₁ sz₁ id₂ sz₂ h1 h2 hne
+            change (s.sites ++ [some (.block s.sites.length n)])[id₁]? = _ at h1
+            change (s.sites ++ [some (.block s.sites.length n)])[id₂]? = _ at h2
+            rw [List.getElem?_append] at h1 h2
+            split at h1 <;> split at h2
+            · rename_i hlt1 hlt2
+              rw [hblk_pre id₁ hlt1, hblk_pre id₂ hlt2]
+              exact hinv.blocksDisj id₁ sz₁ id₂ sz₂ h1 h2 hne
+            · rename_i hlt1 hge2
+              cases hd2 : id₂ - s.sites.length with
+              | succ _ => rw [hd2] at h2; simp at h2
+              | zero =>
+                rw [hd2] at h2
+                simp only [List.getElem?_cons_zero, Option.some.injEq, Cell.block.injEq] at h2
+                rcases h2 with ⟨_, rfl⟩
+                have heq2 : id₂ = s.sites.length := by omega
+                subst heq2
+                have ⟨hvb1, _⟩ := (hinv.sitesOk id₁ (.block id₁ sz₁) h1).2
+                have hins1 := hvb1.2.2.2.2
+                rw [hblk_pre id₁ hlt1]
+                dsimp only [wit']; rw [ite_eq_left rfl]
+                simp only [HaleMemory.Span.disjoint, HaleMemory.Span.inside,
+                  HaleMemory.Span.stop] at hins1 ⊢
+                omega
+            · rename_i hge1 hlt2
+              cases hd1 : id₁ - s.sites.length with
+              | succ _ => rw [hd1] at h1; simp at h1
+              | zero =>
+                rw [hd1] at h1
+                simp only [List.getElem?_cons_zero, Option.some.injEq, Cell.block.injEq] at h1
+                rcases h1 with ⟨_, rfl⟩
+                have heq1 : id₁ = s.sites.length := by omega
+                subst heq1
+                have ⟨hvb2, _⟩ := (hinv.sitesOk id₂ (.block id₂ sz₂) h2).2
+                have hins2 := hvb2.2.2.2.2
+                rw [hblk_pre id₂ hlt2]
+                dsimp only [wit']; rw [ite_eq_left rfl]
+                simp only [HaleMemory.Span.disjoint, HaleMemory.Span.inside,
+                  HaleMemory.Span.stop] at hins2 ⊢
+                omega
+            · rename_i hge1 hge2
+              cases hd1 : id₁ - s.sites.length with
+              | succ _ => rw [hd1] at h1; simp at h1
+              | zero =>
                 cases hd2 : id₂ - s.sites.length with
                 | succ _ => rw [hd2] at h2; simp at h2
+                | zero => exfalso; apply hne; omega
+          · intro hch
+            obtain ⟨hhas, hins, hst_img, hdisj⟩ := hinv.childRes hch
+            refine ⟨hhas, ?_, hst_img, fun id sz hid => ?_⟩
+            · simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hins ⊢; omega
+            · change (s.sites ++ [some (.block s.sites.length n)])[id]? = _ at hid
+              rw [List.getElem?_append] at hid
+              split at hid
+              · rename_i hlt; rw [hblk_pre id hlt]; exact hdisj id sz hid
+              · cases hd : id - s.sites.length with
+                | succ _ => rw [hd] at hid; simp at hid
                 | zero =>
-                  rw [hd2] at h2
-                  simp only [List.getElem?_cons_zero, Option.some.injEq, Cell.block.injEq] at h2
-                  rcases h2 with ⟨_, rfl⟩
-                  have heq2 : id₂ = s.sites.length := by omega
-                  subst heq2
-                  have ⟨hvb1, _⟩ := (hinv.sitesOk id₁ (.block id₁ sz₁) h1).2
-                  have hins1 := hvb1.2.2.2.2
-                  rw [hblk_pre id₁ hlt1]
-                  dsimp only [wit']; rw [if_pos rfl]
+                  rw [hd] at hid
+                  simp only [List.getElem?_cons_zero, Option.some.injEq, Cell.block.injEq] at hid
+                  rcases hid with ⟨_, rfl⟩
+                  have heq : id = s.sites.length := by omega
+                  subst heq
+                  dsimp only [wit']; rw [ite_eq_left rfl]
                   simp only [HaleMemory.Span.disjoint, HaleMemory.Span.inside,
-                    HaleMemory.Span.stop] at hins1 ⊢
+                    HaleMemory.Span.stop] at hins ⊢
                   omega
-              · rename_i hge1 hlt2
-                cases hd1 : id₁ - s.sites.length with
-                | succ _ => rw [hd1] at h1; simp at h1
+          · intro res hres
+            obtain ⟨hmw, hrem, hins, hst_img, hdisj⟩ := hinv.copiedRes res hres
+            refine ⟨hmw, hrem, ?_, hst_img, fun id sz hid => ?_⟩
+            · simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hins ⊢; omega
+            · change (s.sites ++ [some (.block s.sites.length n)])[id]? = _ at hid
+              rw [List.getElem?_append] at hid
+              split at hid
+              · rename_i hlt; rw [hblk_pre id hlt]; exact hdisj id sz hid
+              · cases hd : id - s.sites.length with
+                | succ _ => rw [hd] at hid; simp at hid
                 | zero =>
-                  rw [hd1] at h1
-                  simp only [List.getElem?_cons_zero, Option.some.injEq, Cell.block.injEq] at h1
-                  rcases h1 with ⟨_, rfl⟩
-                  have heq1 : id₁ = s.sites.length := by omega
-                  subst heq1
-                  have ⟨hvb2, _⟩ := (hinv.sitesOk id₂ (.block id₂ sz₂) h2).2
-                  have hins2 := hvb2.2.2.2.2
-                  rw [hblk_pre id₂ hlt2]
-                  dsimp only [wit']; rw [if_pos rfl]
+                  rw [hd] at hid
+                  simp only [List.getElem?_cons_zero, Option.some.injEq, Cell.block.injEq] at hid
+                  rcases hid with ⟨_, rfl⟩
+                  have heq : id = s.sites.length := by omega
+                  subst heq
+                  dsimp only [wit']; rw [ite_eq_left rfl]
                   simp only [HaleMemory.Span.disjoint, HaleMemory.Span.inside,
-                    HaleMemory.Span.stop] at hins2 ⊢
+                    HaleMemory.Span.stop] at hins ⊢
                   omega
-              · rename_i hge1 hge2
-                cases hd1 : id₁ - s.sites.length with
-                | succ _ => rw [hd1] at h1; simp at h1
-                | zero =>
-                  cases hd2 : id₂ - s.sites.length with
-                  | succ _ => rw [hd2] at h2; simp at h2
-                  | zero => exfalso; apply hne; omega
-            · intro hch
-              obtain ⟨hhas, hins, hst_img, hdisj⟩ := hinv.childRes hch
-              refine ⟨hhas, ?_, hst_img, fun id sz hid => ?_⟩
-              · simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hins ⊢; omega
-              · change (s.sites ++ [some (.block s.sites.length n)])[id]? = _ at hid
-                rw [List.getElem?_append] at hid
-                split at hid
-                · rename_i hlt; rw [hblk_pre id hlt]; exact hdisj id sz hid
-                · cases hd : id - s.sites.length with
-                  | succ _ => rw [hd] at hid; simp at hid
-                  | zero =>
-                    rw [hd] at hid
-                    simp only [List.getElem?_cons_zero, Option.some.injEq, Cell.block.injEq] at hid
-                    rcases hid with ⟨_, rfl⟩
-                    have heq : id = s.sites.length := by omega
-                    subst heq
-                    dsimp only [wit']; rw [if_pos rfl]
-                    simp only [HaleMemory.Span.disjoint, HaleMemory.Span.inside,
-                      HaleMemory.Span.stop] at hins ⊢
-                    omega
-            · intro res hres
-              obtain ⟨hmw, hrem, hins, hst_img, hdisj⟩ := hinv.copiedRes res hres
-              refine ⟨hmw, hrem, ?_, hst_img, fun id sz hid => ?_⟩
-              · simp only [HaleMemory.Span.inside, HaleMemory.Span.stop] at hins ⊢; omega
-              · change (s.sites ++ [some (.block s.sites.length n)])[id]? = _ at hid
-                rw [List.getElem?_append] at hid
-                split at hid
-                · rename_i hlt; rw [hblk_pre id hlt]; exact hdisj id sz hid
-                · cases hd : id - s.sites.length with
-                  | succ _ => rw [hd] at hid; simp at hid
-                  | zero =>
-                    rw [hd] at hid
-                    simp only [List.getElem?_cons_zero, Option.some.injEq, Cell.block.injEq] at hid
-                    rcases hid with ⟨_, rfl⟩
-                    have heq : id = s.sites.length := by omega
-                    subst heq
-                    dsimp only [wit']; rw [if_pos rfl]
-                    simp only [HaleMemory.Span.disjoint, HaleMemory.Span.inside,
-                      HaleMemory.Span.stop] at hins ⊢
-                    omega
-            · refine hinv.scopesRel.imp ?_
-              intro sc rt ⟨hlt, hsi, hor⟩
-              have hlt_s : sc.1 < s.sites.length := by rwa [hinv.sitesLen]
-              have hne : sc.1 ≠ site := by omega
-              exact ⟨by omega, by rw [hsites_pre sc.1 hlt_s, hsi],
-                by simp [HaleTrace.Output.stepEnv, hne, hor]⟩
-    · have hnot : (match m1 + 1 with | 16 => true | _ => false) = false := by omega
-      cases m1_eq : m1 + 1 <;> simp_all
-      all_goals cases hb1
+          · refine hinv.scopesRel.imp ?_
+            intro sc rt ⟨hlt, hsi, hor⟩
+            have hlt_s : sc.1 < s.sites.length := by rwa [hinv.sitesLen]
+            have hne : sc.1 ≠ site := by omega
+            exact ⟨by omega, by rw [hsites_pre sc.1 hlt_s, hsi],
+              by simp [HaleTrace.Output.stepEnv, hne, hor]⟩
   | create =>
     cases vs with | nil => cases hb1 | cons v0 tl0 =>
     cases tl0 with | cons _ _ => cases hb1 | nil =>
@@ -6491,7 +6674,7 @@ theorem call_copier_sound {capacity : Nat} {ctx : FrameCtx capacity}
     (hact : HaleNative.Spine.act wit.xs kPlan = some ctx.currentAction)
     (hk_alloc : u.allocated ≤ kAlloc)
     (hk_bound : kAlloc ≤ ctx.allocBound)
-    (hk_res : ∀ res, u.result = some res → ctx.code.copy.isSome = true →
+    (hk_res : ∀ res, u.result = some res → isLeafPlan res = true → ctx.code.copy.isSome = true →
       planIsResult res kPlan = true)
     (hcont : ∀ env' ast' m' wit',
       FrameInv ctx { u with sites := u.sites ++ [optC] } wit' env' (site + 1)
@@ -6560,7 +6743,7 @@ theorem call_copier_sound {capacity : Nat} {ctx : FrameCtx capacity}
             have hch_t : s.child = true := hg_sk'.1.1
             have hbel_args : s.arguments.all (termBelowArg wit.xs.length) = true :=
               List.all_eq_true.mpr (hinv.childArgs.2.1 hmode hch_t).2
-            have his_res := hk_res (.resume s.arguments none) rfl (by simp [hcode_eq])
+            have his_res := hk_res (.resume s.arguments none) rfl rfl (by simp [hcode_eq])
             have hact_res := act_of_planIsResult (res := .resume s.arguments none) rfl
               (by simp [planBelowArg, hbel_args]) [] his_res (by simpa using hact)
             simp only [HaleNative.Spine.act] at hact_res
@@ -6584,7 +6767,7 @@ theorem call_copier_sound {capacity : Nat} {ctx : FrameCtx capacity}
               obtain ⟨rowPlan, hfin, hb3⟩ := bind_some_eq hb2
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hb3)
               obtain ⟨hleaf_rp, hbel_rp⟩ := finish_belowArg hinv hfin
-              have his_res := hk_res rowPlan rfl (by simp [hcode_eq])
+              have his_res := hk_res rowPlan rfl hleaf_rp (by simp [hcode_eq])
               have hact_rp := act_of_planIsResult hleaf_rp hbel_rp [] his_res
                 (by simpa using hact)
               unfold finish at hfin
@@ -6798,7 +6981,7 @@ theorem onEvent_sound {capacity : Nat} {ctx : FrameCtx capacity}
       u.child = true → u.arguments ≠ [] →
       (∀ res, u.result = some res → ∃ em, res = .resume u.arguments em) →
       planNoStop (k u).1 = true ∧ planResumeArgsEq u.arguments (k u).1 = true)
-    (hk_res : ∀ u res, u.result = some res → ctx.code.copy.isSome = true →
+    (hk_res : ∀ u res, u.result = some res → isLeafPlan res = true → ctx.code.copy.isSome = true →
       planIsResult res (k u).1 = true)
     (hk_exec : ∀ u wit' env' w' ast' m',
       u.args = s.args →
@@ -6839,52 +7022,43 @@ theorem onEvent_sound {capacity : Nat} {ctx : FrameCtx capacity}
           obtain ⟨_, _, h1⟩ := bind_some_eq hst
           obtain ⟨u0, hput, h2⟩ := bind_some_eq h1
           obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj h2)
-          unfold put at hput
-          simp only [Option.bind_eq_bind, Option.pure_def] at hput
-          obtain ⟨⟨bc, d⟩, _, hp1⟩ := bind_some_eq hput
-          cases bc <;> try cases hp1
-          obtain ⟨_, _, hp2⟩ := bind_some_eq hp1
-          obtain ⟨_, _, hp3⟩ := bind_some_eq hp2
-          obtain ⟨wc, _, hp4⟩ := bind_some_eq hp3
-          cases ks with | zero => cases hp4 | succ ks1 =>
-          cases d with
-          | zero =>
-            cases wc <;> try cases hp4
-            · obtain rfl := Option.some.inj hp4; rfl
-            · rename_i expr; cases expr <;> try cases hp4
-              obtain ⟨_, _, hp5⟩ := bind_some_eq hp4
-              obtain rfl := Option.some.inj hp5; rfl
-          | succ _ =>
-            obtain ⟨_, _, hp5⟩ := bind_some_eq hp4
-            obtain rfl := Option.some.inj hp5; rfl
+          exact (put_props hput).1
         | call fn all passed =>
           cases passed with | cons _ _ => simp [step] at hst | nil =>
-          simp only [step, call] at hst
-          split at hst
-          · simp only [Option.bind_eq_bind, Option.pure_def] at hst
-            cases all.take s.args.length with | nil => cases hst | cons a tl1 =>
-            cases tl1 with | nil => cases hst | cons x rest =>
-            dsimp only at hst
-            cases s.get (match ctx.code.copy with | some _ => a | none => x) <;> try cases hst
-            rename_i ca; cases ca <;> try cases hst
-            cases s.get (match ctx.code.copy with | some _ => x | none => a) <;> try cases hst
-            rename_i cx; cases cx <;> try cases hst
-            dsimp only at hst
-            obtain ⟨_, _, hs1⟩ := bind_some_eq hst
-            obtain ⟨_, _, hs2⟩ := bind_some_eq hs1
-            obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hs2); rfl
-          · cases hr_lk : ctx.code.roles.lookup fn with
+          simp only [step] at hst
+          unfold call at hst
+          cases hself_b : (fn == ctx.code.self && !s.child && s.result.isNone) with
+          | true =>
+            rw [hself_b, ite_true] at hst
+            simp only [Option.bind_eq_bind, Option.pure_def] at hst
+            cases htk : all.take s.args.length with
+            | nil => rw [htk] at hst; cases hst
+            | cons a tl1 =>
+              cases tl1 with
+              | nil => rw [htk] at hst; cases hst
+              | cons x rest =>
+                rw [htk] at hst
+                dsimp only at hst
+                cases h1 : s.get (match ctx.code.copy with | some _ => a | none => x) with
+                | none => rw [h1] at hst; cases hst
+                | some ca =>
+                  rw [h1] at hst
+                  cases ca <;> try cases hst
+                  cases h2 : s.get (match ctx.code.copy with | some _ => x | none => a) with
+                  | none => rw [h2] at hst; cases hst
+                  | some cx =>
+                    rw [h2] at hst
+                    cases cx <;> try cases hst
+                    dsimp only at hst
+                    obtain ⟨_, _, hs1⟩ := bind_some_eq hst
+                    obtain ⟨_, _, hs2⟩ := bind_some_eq hs1
+                    obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hs2); rfl
+          | false =>
+            rw [hself_b, Bool.false_eq_true, ite_false] at hst
+            cases hr_lk : ctx.code.roles.lookup fn with
             | some role =>
               rw [hr_lk] at hst
-              dsimp only [Option.bind_eq_bind, Option.pure_def] at hst
-              obtain ⟨vs, _, hr1⟩ := bind_some_eq hst
-              cases role <;> cases vs <;> try cases hr1
-              all_goals
-                repeat' (
-                  first
-                  | (obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hr1); rfl)
-                  | (obtain ⟨_, _, hr1⟩ := bind_some_eq hr1)
-                  | (split at hr1 <;> try cases hr1))
+              exact (role_call_props hst).1
             | none =>
               rw [hr_lk] at hst
               dsimp only [Option.bind_eq_bind, Option.pure_def] at hst
@@ -6938,7 +7112,8 @@ theorem onEvent_sound {capacity : Nat} {ctx : FrameCtx capacity}
             | none =>
               rw [hrole] at hst
               exact call_copier_sound hctx hinv hst hact hu_alloc hbound
-                (fun res hr hc => hk_res { u with sites := u.sites ++ [optC] } res hr hc)
+                (fun res hr hleaf hc =>
+                  hk_res { u with sites := u.sites ++ [optC] } res hr hleaf hc)
                 (fun env' ast' m' wit' hinv' =>
                   hk_exec _ wit' env' _ ast' m' hu_args hinv' hnorej hnomulh hbound hact)
   cases ev with
@@ -6963,7 +7138,7 @@ theorem onEvent_sound {capacity : Nat} {ctx : FrameCtx capacity}
               have hfn : fn = mulHigh := eq_of_beq hmh
               subst hfn
               dsimp only [onEvent] at hnorej hnomulh hbound hact
-              rw [if_pos (by simp)] at hnorej hnomulh hbound hact
+              rw [ite_eq_left (by simp)] at hnorej hnomulh hbound hact
               cases hmode : ctx.mode with
               | copy =>
                 have hnm := hnomulh hmode
@@ -7101,7 +7276,7 @@ theorem onEvent_sound {capacity : Nat} {ctx : FrameCtx capacity}
                       have hne : sc.1 ≠ site := by omega
                       exact ⟨by omega, by rw [hsites_pre sc.1 hlt_s, hsi],
                         by simp [HaleTrace.Output.stepEnv, hne, hor]⟩
-            · exact step_case (.call fn [a, b] []) (by dsimp only [onEvent]; rw [if_neg hmh]) rfl
+            · exact step_case (.call fn [a, b] []) (by dsimp only [onEvent]; rw [ite_eq_right hmh]) rfl
 
 theorem onEvents_sound {capacity : Nat} {ctx : FrameCtx capacity}
     (hctx : ctx.Valid) :
@@ -7122,7 +7297,7 @@ theorem onEvents_sound {capacity : Nat} {ctx : FrameCtx capacity}
         u.child = true → u.arguments ≠ [] →
         (∀ res, u.result = some res → ∃ em, res = .resume u.arguments em) →
         planNoStop (k u).1 = true ∧ planResumeArgsEq u.arguments (k u).1 = true) →
-      (∀ u res, u.result = some res → ctx.code.copy.isSome = true →
+      (∀ u res, u.result = some res → isLeafPlan res = true → ctx.code.copy.isSome = true →
         planIsResult res (k u).1 = true) →
       (∀ u wit' env' w' ast' m',
         u.args = s.args →
@@ -7144,15 +7319,17 @@ theorem onEvents_sound {capacity : Nat} {ctx : FrameCtx capacity}
       hinv, hs_len, hnorej, hnomulh, hbound, hact, hk_alloc, hk_child, hk_res, hk_exec => by
     refine .evCons ?_
     exact onEvent_sound hctx hinv hs_len hnorej hnomulh hbound hact
-      (fun u hu => allocated_le_onEvents es u k hk_alloc hu)
+      (fun u hu =>
+        allocated_le_onEvents ctx.code ctx.inRow.tag ctx.fields es u k hk_alloc hu)
       (fun u hcp hch hne hr =>
-        onEvents_worker_child_props hcp es u k
+        onEvents_worker_child_props ctx.code ctx.inRow.tag ctx.fields es u k
           (fun u' h1 h2 h3 => by
             have := hk_child u' hcp h1 (h2 ▸ hne) (fun res hres => h2 ▸ h3 res hres)
             simpa [h2] using this)
           hch hne hr)
-      (fun u res hr hcp =>
-        onEvents_planIsResult hcp es u k (fun u' hr' => hk_res u' res hr' hcp) hr)
+      (fun u res hr hleaf hcp =>
+        onEvents_planIsResult ctx.code ctx.inRow.tag ctx.fields es u k
+          (fun u' hr' => hk_res u' res hr' hleaf hcp) hr)
       (fun u wit' env' w' ast' m' hu_args hinv' hnr' hnm' hb' ha' =>
         onEvents_sound hctx es hinv' (hu_args ▸ hs_len) hnr' hnm' hb' ha'
           hk_alloc hk_child hk_res
@@ -7298,9 +7475,11 @@ theorem followTree_sound {capacity : Nat} {ctx : FrameCtx capacity}
                 · rw [hv_nat, hout_eq, ← hco_eq, ← hact]; exact hst_child
   | .step ev rest, s, wit, env, site, w, ast, m, hinv, hs_len, hnr, hnm, hbound, hact =>
     .treeStep (onEvent_sound hctx hinv hs_len hnr hnm hbound hact
-      (fun u hu => allocated_le_followTree rest u hu)
-      (fun u hcp hch hne hr => followTree_worker_child_props hcp rest u hch hne hr)
-      (fun u res hr hcp => followTree_planIsResult hcp rest u hr)
+      (fun u hu => allocated_le_followTree ctx.code ctx.inRow.tag ctx.fields rest u hu)
+      (fun u hcp hch hne hr =>
+        followTree_worker_child_props ctx.code ctx.inRow.tag ctx.fields hcp rest u hch hne hr)
+      (fun u res hr hleaf hcp =>
+        followTree_planIsResult ctx.code ctx.inRow.tag ctx.fields hcp hleaf rest u hr)
       (fun u wit' env' w' ast' m' hu_args hinv' hnr' hnm' hb' ha' =>
         followTree_sound hctx rest hinv' (hu_args ▸ hs_len) hnr' hnm' hb' ha'))
   | .branch b yes no, s, wit, env, site, w, ast, m, hinv, hs_len, hnr, hnm, hbound, hact => by
@@ -7372,10 +7551,10 @@ theorem walkArms_sound {capacity : Nat} {ctx : FrameCtx capacity}
     hk fallback st' hst_site hnr hnm hbound hact
   | (t, target) :: rest, st', hst_site, hnr, hnm, hbound, hact => by
     dsimp only [walkArms] at hnr hnm hbound hact
-    split at hnr
-    · simp [planNoReject] at hnr
-    · rename_i hnm_t
-      rw [if_neg hnm_t] at hnm hbound hact
+    cases hnm_t : t.hasMarker with
+    | true => rw [hnm_t, ite_true] at hnr; simp [planNoReject] at hnr
+    | false =>
+      rw [hnm_t, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
       cases htest : test s t with
       | none => rw [htest] at hnr; simp [planNoReject] at hnr
       | some tt =>
@@ -7391,12 +7570,14 @@ theorem walkArms_sound {capacity : Nat} {ctx : FrameCtx capacity}
             rw [hh, ite_true] at hnr hnm hbound hact
             have ht_true := heq_f.trans hh
             dsimp only [resolveTable]; rw [ht_true, ite_true]
-            exact hk target _ hst_site hnr hnm hbound hact
+            exact hk target { st' with facts := (t, true) :: st'.facts }
+              hst_site hnr hnm hbound hact
           | false =>
             rw [hh, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
             have ht_false := heq_f.trans hh
             dsimp only [resolveTable]; rw [ht_false, Bool.false_eq_true, ite_false]
-            exact walkArms_sound hinv k hk rest _ hst_site hnr hnm hbound hact
+            exact walkArms_sound hinv k hk rest { st' with facts := (t, false) :: st'.facts }
+              hst_site hnr hnm hbound hact
         | false =>
           rw [hfx, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
           simp only [planNoReject, Bool.and_eq_true] at hnr
@@ -7411,14 +7592,15 @@ theorem walkArms_sound {capacity : Nat} {ctx : FrameCtx capacity}
             rw [hh, ite_true] at hact
             have ht_true := hholds.trans hh
             dsimp only [resolveTable]; rw [ht_true, ite_true]
-            exact hk target _ hst_site hnr.1
+            exact hk target { st' with facts := (t, true) :: st'.facts } hst_site hnr.1
               (fun hc => by have := hnm hc; simp only [noMulh, Bool.and_eq_true] at this; exact this.1)
               hay hact
           | false =>
             rw [hh, Bool.false_eq_true, ite_false] at hact
             have ht_false := hholds.trans hh
             dsimp only [resolveTable]; rw [ht_false, Bool.false_eq_true, ite_false]
-            exact walkArms_sound hinv k hk rest _ hst_site hnr.2
+            exact walkArms_sound hinv k hk rest { st' with facts := (t, false) :: st'.facts }
+              hst_site hnr.2
               (fun hc => by have := hnm hc; simp only [noMulh, Bool.and_eq_true] at this; exact this.2)
               han hact
 
@@ -7447,10 +7629,10 @@ theorem walkWindow_sound {capacity : Nat} {ctx : FrameCtx capacity}
   | fuel + 1, pc, st, s, wit, env, site, w, ast, m,
       hinv, hs_len, hnr, hnm, hbound, hact => by
     dsimp only [walkWindow] at hnr hnm hbound hact
-    split at hnr
-    · simp [planNoReject] at hnr
-    · rename_i hsite_ne
-      rw [if_neg hsite_ne] at hnm hbound hact
+    cases hsite_ne : (s.sites.length != st.site) with
+    | true => rw [hsite_ne, ite_true] at hnr; simp [planNoReject] at hnr
+    | false =>
+      rw [hsite_ne, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
       cases hstep :
           stepEntryWindow ctx.e.arm base size bytes ctx.e.tables ctx.e.quiet pc st with
       | none => rw [hstep] at hnr; simp [planNoReject] at hnr
@@ -7459,33 +7641,38 @@ theorem walkWindow_sound {capacity : Nat} {ctx : FrameCtx capacity}
         cases stp with
         | go pc' st' =>
           dsimp only at hnr hnm hbound hact
-          split at hnr
-          · simp [planNoReject] at hnr
-          · rename_i hst'_ne
-            rw [if_neg hst'_ne] at hnm hbound hact
+          cases hst'_ne : (st'.site != s.sites.length) with
+          | true => rw [hst'_ne, ite_true] at hnr; simp [planNoReject] at hnr
+          | false =>
+            rw [hst'_ne, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
             exact .winGo hstep
               (walkWindow_sound hctx fuel pc' st' hinv hs_len hnr hnm hbound hact)
         | events es pc' st' =>
           dsimp only at hnr hnm hbound hact
-          split at hnr
-          · simp [planNoReject] at hnr
-          · rename_i hes_ok
-            rw [if_neg hes_ok] at hnm hbound hact
+          cases hes_ok : (es.any Event.hasMarker || st'.site != s.sites.length + es.length) with
+          | true => rw [hes_ok, ite_true] at hnr; simp [planNoReject] at hnr
+          | false =>
+            rw [hes_ok, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
             exact .winEvents hstep
               (onEvents_sound hctx es hinv hs_len hnr hnm hbound hact
-                (fun u hu => allocated_le_walkWindow fuel pc' st' u hu)
+                (fun u hu =>
+                  allocated_le_walkWindow ctx.e.arm ctx.code ctx.inRow.tag ctx.fields
+                    base size bytes ctx.e.tables ctx.e.quiet fuel pc' st' u hu)
                 (fun u hcp hch hne hr =>
-                  walkWindow_worker_child_props hcp fuel pc' st' u hch hne hr)
-                (fun u res hr hcp => walkWindow_planIsResult hcp fuel pc' st' u hr)
+                  walkWindow_worker_child_props ctx.e.arm ctx.code ctx.inRow.tag ctx.fields
+                    base size bytes ctx.e.tables ctx.e.quiet hcp fuel pc' st' u hch hne hr)
+                (fun u res hr hleaf hcp =>
+                  walkWindow_planIsResult ctx.e.arm ctx.code ctx.inRow.tag ctx.fields
+                    base size bytes ctx.e.tables ctx.e.quiet hcp hleaf fuel pc' st' u hr)
                 (fun u wit' env' w' ast' m' hu_args hinv' hnr' hnm' hb' ha' =>
                   walkWindow_sound hctx fuel pc' st' hinv' (hu_args ▸ hs_len)
                     hnr' hnm' hb' ha'))
         | fork t yes no st' =>
           dsimp only at hnr hnm hbound hact
-          split at hnr
-          · simp [planNoReject] at hnr
-          · rename_i hfk_ok
-            rw [if_neg hfk_ok] at hnm hbound hact
+          cases hfk_ok : (t.hasMarker || st'.site != s.sites.length) with
+          | true => rw [hfk_ok, ite_true] at hnr; simp [planNoReject] at hnr
+          | false =>
+            rw [hfk_ok, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
             cases htest : test s t with
             | none => rw [htest] at hnr; simp [planNoReject] at hnr
             | some tt =>
@@ -7500,11 +7687,13 @@ theorem walkWindow_sound {capacity : Nat} {ctx : FrameCtx capacity}
                 | true =>
                   rw [hh, ite_true] at hnr hnm hbound hact
                   exact .winForkYes hstep (heq_f.trans hh)
-                    (walkWindow_sound hctx fuel yes _ hinv hs_len hnr hnm hbound hact)
+                    (walkWindow_sound hctx fuel yes { st' with facts := (t, true) :: st'.facts }
+                      hinv hs_len hnr hnm hbound hact)
                 | false =>
                   rw [hh, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
                   exact .winForkNo hstep (heq_f.trans hh)
-                    (walkWindow_sound hctx fuel no _ hinv hs_len hnr hnm hbound hact)
+                    (walkWindow_sound hctx fuel no { st' with facts := (t, false) :: st'.facts }
+                      hinv hs_len hnr hnm hbound hact)
               | false =>
                 rw [hfx, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
                 simp only [planNoReject, Bool.and_eq_true] at hnr
@@ -7515,7 +7704,8 @@ theorem walkWindow_sound {capacity : Nat} {ctx : FrameCtx capacity}
                 | true =>
                   rw [hh, ite_true] at hact
                   exact .winForkYes hstep (hholds.trans hh)
-                    (walkWindow_sound hctx fuel yes _ hinv hs_len hnr.1
+                    (walkWindow_sound hctx fuel yes { st' with facts := (t, true) :: st'.facts }
+                      hinv hs_len hnr.1
                       (fun hc => by
                         have := hnm hc
                         simp only [noMulh, Bool.and_eq_true] at this; exact this.1)
@@ -7523,21 +7713,21 @@ theorem walkWindow_sound {capacity : Nat} {ctx : FrameCtx capacity}
                 | false =>
                   rw [hh, Bool.false_eq_true, ite_false] at hact
                   exact .winForkNo hstep (hholds.trans hh)
-                    (walkWindow_sound hctx fuel no _ hinv hs_len hnr.2
+                    (walkWindow_sound hctx fuel no { st' with facts := (t, false) :: st'.facts }
+                      hinv hs_len hnr.2
                       (fun hc => by
                         have := hnm hc
                         simp only [noMulh, Bool.and_eq_true] at this; exact this.2)
                       han hact)
         | table arms fallback st' =>
           dsimp only at hnr hnm hbound hact
-          split at hnr
-          · simp [planNoReject] at hnr
-          · rename_i htb_ok
-            rw [if_neg htb_ok] at hnm hbound hact
+          cases htb_ok : (st'.site != s.sites.length) with
+          | true => rw [htb_ok, ite_true] at hnr; simp [planNoReject] at hnr
+          | false =>
+            rw [htb_ok, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
             have hst'_site : st'.site = site := by
-              have : ¬ (st'.site != s.sites.length) = true := htb_ok
-              rw [hinv.sitesLen] at this
-              simpa [bne_iff_ne] using this
+              rw [hinv.sitesLen] at htb_ok
+              simpa [bne_eq_false_iff_eq] using htb_ok
             exact .winTable hstep
               (walkArms_sound hinv
                 (fun pc' st'' =>
@@ -7548,10 +7738,10 @@ theorem walkWindow_sound {capacity : Nat} {ctx : FrameCtx capacity}
                 fallback arms st' hst'_site hnr hnm hbound hact)
         | done tr =>
           dsimp only at hnr hnm hbound hact
-          split at hnr
-          · simp [planNoReject] at hnr
-          · rename_i hdn_ok
-            rw [if_neg hdn_ok] at hnm hbound hact
+          cases hdn_ok : tr.hasMarker with
+          | true => rw [hdn_ok, ite_true] at hnr; simp [planNoReject] at hnr
+          | false =>
+            rw [hdn_ok, Bool.false_eq_true, ite_false] at hnr hnm hbound hact
             exact .winDone hstep
               (followTree_sound hctx tr hinv hs_len hnr hnm hbound hact)
 
@@ -8811,7 +9001,7 @@ private theorem stepCallerEvent_sound {capacity : Nat} {L : ProducerLayout capac
         simpa [inReg, List.getElem_take] using
           hpl.2 1 (by simp [List.length_take]; omega) (by simp)
       by_cases hfn_w : (fn == (e.worker : Int)) = true
-      · rw [if_pos hfn_w] at hstep
+      · rw [ite_eq_left hfn_w] at hstep
         have hfn_eq : fn = (e.worker : Int) := eq_of_beq hfn_w
         subst hfn_eq
         obtain ⟨_, hg_pr, hs1⟩ := ExecRead.bind_some_eq hstep
@@ -8897,9 +9087,9 @@ private theorem stepCallerEvent_sound {capacity : Nat} {L : ProducerLayout capac
             refine ⟨by omega, by omega, ?_⟩
             rwa [hcur_eq0] at hst_mid
         }
-      · rw [if_neg hfn_w] at hstep
+      · rw [ite_eq_right hfn_w] at hstep
         by_cases hfn_c : (fn == (e.copier : Int)) = true
-        · rw [if_pos hfn_c] at hstep
+        · rw [ite_eq_left hfn_c] at hstep
           have hfn_eq : fn = (e.copier : Int) := eq_of_beq hfn_c
           subst hfn_eq
           cases hpr : cs.progress with
@@ -8969,7 +9159,7 @@ private theorem stepCallerEvent_sound {capacity : Nat} {L : ProducerLayout capac
                 refine ⟨by omega, ?_, storedImage_widen hcal_ins hst_mid⟩
                 unfold producerBudget; unfold workerBudget at hcur_wb; omega
             }
-        · rw [if_neg hfn_c] at hstep
+        · rw [ite_eq_right hfn_c] at hstep
           cases hrole : e.roles.lookup fn with
           | none => rw [hrole] at hstep; cases hstep
           | some role =>
@@ -9366,7 +9556,7 @@ private theorem publish_congr_on_dst {A : Type}
   split at hpub₁
   · rename_i hok
     injection hpub₁ with ha1 hs1 ht1
-    rw [if_pos ⟨hfit, hok.2⟩]
+    rw [ite_eq_left ⟨hfit, hok.2⟩]
     exact ⟨_, congrArg some (Prod.ext rfl (Prod.ext hs1 ht1))⟩
   · cases hpub₁
 
