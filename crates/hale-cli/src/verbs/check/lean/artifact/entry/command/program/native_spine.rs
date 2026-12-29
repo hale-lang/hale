@@ -463,6 +463,11 @@ pub(in super::super::super) fn emit(
         TargetArch::X86_64 => false,
         _ => return Ok(()),
     };
+    // The members whose own code the caller rows read: a header over one
+    // call of the writer, read by the reader, each with these words. A
+    // composition links only for those; the root does not read the
+    // member's code.
+    let pipings = super::native_frame::pipings(checks, table, theorems, target, bytes)?;
     for t in theorems {
         let n = t.ordinal;
         let Some(ClaimIr::Proof(q)) = table.rows.iter().find(|r| r.ordinal == n).map(|r| &r.law)
@@ -511,6 +516,18 @@ pub(in super::super::super) fn emit(
                     // The root is written for a member over its input alone,
                     // whose reader forwards nothing of its own.
                     .filter(|c| arity == 1 && framed(program, c, arm, k))
+                    .filter(|c| {
+                        let (spine::Producer::Framed(w), spine::Reader::Initialized(m)) = (&c.first, &c.second) else {
+                            return false;
+                        };
+                        pipings.get(&(n, *i))
+                            == Some(&super::native_frame::Piping {
+                                reader: m.worker,
+                                reader_words: m.initial.clone(),
+                                frame: w.worker,
+                                frame_words: w.initial.clone(),
+                            })
+                    })
                     {
                         plans.push((position, id, i, Plan::Composed(c)));
                     }
