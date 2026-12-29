@@ -637,7 +637,20 @@ fn a_composed_caller_with_a_changed_header_or_writer_word_is_refused() {
     weak.push_str(&text[at..close]);
     weak.push_str(").map\n        (HaleNative.Frame.Val.unfold frame_0_defs 64)");
     weak.push_str(&text[close..]);
-    fs::write(&path, weak).unwrap();
+    fs::write(&path, &weak).unwrap();
+    // The manifest names the edited file by its new digest, so ingestion
+    // builds the package and reaches its restatement.
+    let digest: String = openssl::sha::sha256(weak.as_bytes())
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect();
+    let mut m = manifest(&dir);
+    m["files"]["Artifact.lean"] = digest.into();
+    fs::write(
+        dir.join("pkg/MANIFEST.json"),
+        serde_json::to_vec(&m).unwrap(),
+    )
+    .unwrap();
     let (code, out, err) = audit(&dir, "unfolded_worker", false);
     let text = format!("{out}{err}");
     assert_ne!(code, 0, "{text}");
