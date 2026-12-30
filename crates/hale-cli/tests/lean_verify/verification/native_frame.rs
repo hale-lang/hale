@@ -315,6 +315,22 @@ fn pinned(dir: &Path) {
         .collect();
     let expected: Vec<(u64, String)> = bindings.iter().map(|(n, o)| (*n, o.to_string())).collect();
     assert_eq!(found, expected, "{m}");
+    // A composed binding is written only where its member's caller row has
+    // a checked reading of every copier it lists: what the audit admits.
+    for b in m["artifact"]["bindings"].as_array().unwrap() {
+        if b["observation"] != "composed-recursive-image" {
+            continue;
+        }
+        let member = m["artifact"]["callers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["ordinal"] == b["ordinal"] && r["function"] == b["structural_member"])
+            .unwrap_or_else(|| panic!("{m}"));
+        let facts = member["copier_facts"].as_array().unwrap();
+        assert!(!facts.is_empty(), "{member}");
+        assert!(facts.iter().all(|f| f["fact"].is_string()), "{member}");
+    }
     assert_eq!(
         m["artifact"]["coverage"]["model_only_ordinals"],
         serde_json::json!(model_only),
@@ -481,6 +497,55 @@ fn tampered(dir: &Path) {
         assert!(!text.contains("not a refusal"), "{name}: {text}");
         assert!(text.contains(refusal), "{name}: {text}");
     }
+    // A copier's family named by another copier's symbol. With its
+    // reading, the reading's entry copies under the other symbol; without
+    // one, the file has that symbol at another address. Refused either way.
+    let row = &m["artifact"]["callers"][0];
+    let other = row["linked"]["copy_families"][1]["symbol"].clone();
+    assert_ne!(other, row["linked"]["copy_families"][0]["symbol"]);
+    let read = row["copier_facts"][0]["fact"].is_string();
+    let mut bad = m.clone();
+    *bad.pointer_mut("/artifact/callers/0/linked/copy_families/0/symbol")
+        .unwrap() = other;
+    fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
+    let (code, out, err) = audit(dir, "moved_copier_symbol", true);
+    let text = format!("{out}{err}");
+    assert_ne!(code, 0, "moved_copier_symbol: {text}");
+    assert!(
+        !text.contains("not a refusal"),
+        "moved_copier_symbol: {text}"
+    );
+    let elsewhere = text.contains("is not at the caller row's address");
+    assert!(
+        elsewhere || (read && text.contains("is not that copier's reading")),
+        "moved_copier_symbol: {text}"
+    );
+    // A copier's reading cited from another claim's bound entry, at the
+    // same copier: no entry of claim 0 restates it.
+    let foreign = m["artifact"]["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["ordinal"] == 2)
+        .map(|b| format!("c_2_f{}_copy", b["function"]))
+        .unwrap_or_else(|| panic!("{m}"));
+    let mut bad = m.clone();
+    *bad.pointer_mut("/artifact/callers/0/copier_facts/1/fact")
+        .unwrap() = serde_json::json!(foreign);
+    fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
+    let (code, out, err) = audit(dir, "unbound_copier_fact", false);
+    let text = format!("{out}{err}");
+    assert_ne!(code, 0, "unbound_copier_fact: {text}");
+    assert!(
+        !text.contains("not a refusal"),
+        "unbound_copier_fact: {text}"
+    );
+    assert!(
+        text.contains(&format!(
+            "copier fact {foreign} is not that copier's reading"
+        )),
+        "unbound_copier_fact: {text}"
+    );
     // A routine's types and arity cut together, consistently: only the
     // claim's equations can tell that its function takes one word more.
     let mut bad = m.clone();
@@ -807,7 +872,8 @@ fn a_composed_caller_with_a_changed_header_or_writer_word_is_refused() {
     let path = dir.join("pkg/Artifact.lean");
     let text = fs::read_to_string(&path).unwrap();
     let theorem = text.find("theorem frame_0_5_worker :").unwrap();
-    let exact = "(HaleNative.Frame.evaluate frame_0_linked";
+    // The worker theorem evaluates over the member's own linked table.
+    let exact = "(HaleNative.Frame.evaluate frame_0_5_linked";
     let at = theorem + text[theorem..].find(exact).unwrap();
     let close = at + text[at..].find("\n        == some").unwrap();
     let mut weak = text[..at].to_owned();

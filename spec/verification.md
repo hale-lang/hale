@@ -9465,15 +9465,36 @@ parameters. The term holds for every value of the arguments.
   `linked.fields` each family's fields, which the audit holds to the
   constructors of `HaleIR.Equations{n}.D{k}` as declared. A copy of
   another family's value leaves the tree unevaluated, so a member that
-  calls the wrong family's copier is refused. `copier_facts` names, for
+  calls the wrong family's copier is refused. With the file, each
+  `copy_families` symbol must be at its address. `copier_facts` names, for
   each copier, the package's own theorem that it `Runs` the copy of every
-  image of its family (an entry's `refinement`, or its prior's
-  `_prior_copy`), or none. A `composed-recursive-image` binding links
-  only where every copier of its member's row has one. An
-  eight-byte cell holding a block with a four-byte tag and every field
-  written is a constructor. The subregion services must open and close in
-  order. A load, a branch, a word computed by arithmetic and any other
-  call leave the tree unevaluated.
+  image of its family, or none. A theorem named there must be the
+  `refinement` of an entry of one of the claim's own bindings (or its
+  prior's `_prior_copy`, on a composed binding) whose copier is that
+  family's symbol at that address; the audit restates it as `Runs` of
+  that entry's copy over exactly `HaleIR.Equations{n}.D{k}`, with the
+  entry's copier at that address by `rfl`. A name that only appears
+  somewhere else is not enough. A copier with none is open: the row still
+  reads its copies as that family's, as its symbol says, but it credits
+  nothing by itself. An eight-byte cell holding a block with a four-byte
+  tag and every field written is a constructor. The subregion services
+  must open and close in order. A load, a branch, a word computed by
+  arithmetic and any other call leave the tree unevaluated.
+* A `composed-recursive-image` binding links only where every copier its
+  member's caller row lists has such a reading. A row lists every deep
+  copier among the claim's linked routines, not only those the member's
+  own code calls. That scope is conservative: a composition can be left
+  model-only over a copier its member never calls, but none rests on an
+  open one. `hale verify --lean-artifact` applies the same rule before
+  it writes the binding, so a composition with an unread copier is never
+  written and its claim stays in `model_only_ordinals`, rather than being
+  written and then refused by `hale ingest-lean`.
+* Each member row's linked table declares the member's own parameters
+  from its source sorts: a `BitVec 64` parameter is a word (`words`), a
+  `D{k}` parameter is of family `k` (`params`), and no other sort is
+  accepted. A register past the member's arity, or of a parameter in
+  neither list, is no value, and a data parameter is never a word. The
+  audit restates both lists from the row's `inputs`.
 * The theorem `frame_n_i` states `HaleNative.Frame.agrees`. The term the
   tree evaluates to and the member's body agree once every source
   function of the claim's equations that is one term (parameters, words,

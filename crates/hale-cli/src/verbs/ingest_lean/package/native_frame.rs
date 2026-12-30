@@ -354,6 +354,44 @@ fn open_set(
 /// words (rebuilt as its audit does), and the decided theorem says so of
 /// the linked caller and the binding's own entry address.
 #[allow(clippy::too_many_arguments)]
+/// The linked table a member's theorems read: the claim's, with the
+/// member's parameters as its row's sorts declare them (which its source
+/// theorem holds to the claim's equations): each data parameter with its
+/// family, each scalar one a word, every position 0..arity in exactly one
+/// list and no other. Any other sort is refused.
+fn member_linked(n: u64, i: u64, row: &Value) -> Result<(String, String), String> {
+    let mut params = Vec::new();
+    let mut words = Vec::new();
+    for (j, x) in field(row, "inputs")?
+        .as_array()
+        .ok_or("invalid caller inputs")?
+        .iter()
+        .enumerate()
+    {
+        match x.as_str() {
+            Some("BitVec 64") => words.push(j.to_string()),
+            Some(s) => {
+                let k = s
+                    .strip_prefix('D')
+                    .and_then(|k| k.parse::<u64>().ok())
+                    .ok_or("invalid caller parameter sort")?;
+                params.push(format!("({j},{k})"));
+            }
+            None => return Err("invalid caller parameter sort".into()),
+        }
+    }
+    Ok((
+        format!("frame_{n}_{i}_linked"),
+        format!(
+            "private def _expected_frame_{n}_{i}_linked : HaleNative.Frame.Linked := {{frame_{n}_linked with params := {}, words := {}}}
+run_cmd Lean.Elab.Command.liftTermElabM do
+  sameCallerDefinition ``frame_{n}_{i}_linked ``_expected_frame_{n}_{i}_linked \"native caller parameter sorts\"",
+            lean_list(&params),
+            lean_list(&words)
+        ),
+    ))
+}
+
 fn worker(
     out: &mut String,
     m: &Value,
@@ -366,6 +404,7 @@ fn worker(
 ) -> Result<(), String> {
     let w = &row["worker"];
     let theorem = format!("frame_{n}_{i}_worker");
+    let (lk, _) = member_linked(n, i, row)?;
     if w.get("frame").is_some() {
         return piped(out, m, ds, row, defs, n, i, routine);
     }
@@ -420,7 +459,7 @@ fn worker(
     writeln!(
         out,
         "private def _expected_{theorem} : Prop :=
-  (HaleNative.Frame.evaluate frame_{n}_linked ({routine}.read 0 {routine}.start)
+  (HaleNative.Frame.evaluate {lk} ({routine}.read 0 {routine}.start)
       == some {val}) = true ∧
   frame_{n}_linked.routines.lookup ((({entry}.worker : Nat)) : Int) = some ⟨{wf}, {arity}⟩ ∧
   (frame_{n}_linked.routines.filter (·.2.fn == {wf})).length = 1
@@ -576,6 +615,7 @@ fn piped(
 ) -> Result<(), String> {
     let w = &row["worker"];
     let theorem = format!("frame_{n}_{i}_worker");
+    let (lk, _) = member_linked(n, i, row)?;
     let mismatch = || format!("native caller worker mismatch for {theorem}");
     let (wf, ff) = (nat(w, "function")?, nat(field(w, "frame")?, "function")?);
     let b = m["artifact"]["bindings"]
@@ -649,7 +689,7 @@ fn piped(
     writeln!(
         out,
         "private def _expected_{theorem} : Prop :=
-  (HaleNative.Frame.evaluate frame_{n}_linked ({routine}.read 0 {routine}.start)
+  (HaleNative.Frame.evaluate {lk} ({routine}.read 0 {routine}.start)
       == some {val}) = true ∧
   frame_{n}_linked.routines.lookup ((({entry}.worker : Nat)) : Int) = some ⟨{wf}, {ra}⟩ ∧
   (frame_{n}_linked.routines.filter (·.2.fn == {wf})).length = 1 ∧
@@ -750,36 +790,73 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
                 "native caller {theorem} copier facts do not match its copiers"
             ));
         }
-        for f in &facts {
+        for (f, listed) in facts.iter().zip(&listed) {
             let Some(fact) = f["fact"].as_str() else {
                 continue;
             };
             let (address, k) = (nat(f, "address")?, nat(f, "family")?);
-            let entry = m["artifact"]["entries"]
+            let symbol = &listed["symbol"];
+            // The reading is a bound entry's own: an entry of one of the
+            // claim's bindings that `native_spine::checks` restates, its
+            // copier (or its prior's) exactly this family's symbol at this
+            // address, and the fact that entry's refinement (or its
+            // prior's). A name another row mentions is not enough.
+            let bad = || {
+                format!("native caller {theorem} copier fact {fact} is not that copier's reading")
+            };
+            let bound = m["artifact"]["bindings"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .find(|e| {
-                    let own = e["refinement"] == fact && e["copier"]["address"] == address;
-                    let prior = e["refinement"].as_str().is_some_and(|r| {
-                        r.strip_suffix("_copy")
-                            .is_some_and(|stem| fact == format!("{stem}_prior_copy"))
-                    }) && e["prior"]["copier"]["address"] == address;
-                    own || prior
+                .filter(|b| {
+                    b["ordinal"] == n
+                        && [
+                            "recursive-image",
+                            "initialized-recursive-image",
+                            "composed-recursive-image",
+                        ]
+                        .iter()
+                        .any(|o| b["observation"] == *o)
+                })
+                .find_map(|b| {
+                    let g = b["function"].as_u64()?;
+                    let e = m["artifact"]["entries"]
+                        .as_array()?
+                        .iter()
+                        .find(|e| e["invocation"] == format!("c_{n}_f{g}_map"))?;
+                    let ns = format!("NativeMap{n}_{g}");
+                    let own = fact == format!("c_{n}_f{g}_copy")
+                        && e["refinement"] == fact
+                        && e["copier"]["address"] == address
+                        && e["copier"]["symbol"] == *symbol;
+                    let prior = fact == format!("c_{n}_f{g}_prior_copy")
+                        && b["observation"] == "composed-recursive-image"
+                        && e["prior"]["copier"]["address"] == address
+                        && e["prior"]["copier"]["symbol"] == *symbol;
+                    if own {
+                        Some(ns)
+                    } else if prior {
+                        Some(format!("{ns}.Prior"))
+                    } else {
+                        None
+                    }
                 });
             let d = ds
                 .get(fact)
                 .filter(|d| d.module == "Artifact" && d.body_present == Some(true) && d.theorem());
-            if entry.is_none()
-                || !d.is_some_and(|d| {
-                    d.type_uses.contains("HaleNative.Spine.Runs")
-                        && d.type_uses.contains(&format!("HaleIR.Equations{n}.D{k}"))
-                })
-            {
-                return Err(format!(
-                    "native caller {theorem} copier fact {fact} is not that copier's reading"
-                ));
-            }
+            let Some(ns) = bound.filter(|_| d.is_some()) else {
+                return Err(bad());
+            };
+            // Restated: the reading is `Runs` of that entry's copy over the
+            // claim's own family, the entry's copier at that address. The
+            // entry's image is the one `native_spine::checks` holds to its
+            // layout.
+            writeln!(
+                out,
+                "example : ({ns}.entry.copier : Nat) = {address} := rfl
+example : ∀ x : HaleIR.Equations{n}.D{k}, HaleNative.Spine.Runs {ns}.entry .copy ({ns}.Output.image x) ({ns}.Output.image x) := @{fact}"
+            )
+            .unwrap();
         }
         let source_name = format!("frame_{n}_source_{i}");
         let address = nat(field(row, "routine")?, "address")?;
@@ -803,7 +880,9 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
                 decl(&theorem)?,
                 &[
                     "HaleNative.Frame.agrees",
-                    &format!("frame_{n}_linked"),
+                    // The member's own table, which its restatement holds
+                    // to the claim's with the member's declared parameters.
+                    &format!("frame_{n}_{i}_linked"),
                     &format!("frame_{n}_defs"),
                     &format!("frame_{n}_body_{i}"),
                     &routine,
@@ -886,11 +965,14 @@ run_cmd Lean.Elab.Command.liftTermElabM do
             &source_name,
             "native caller source",
         )?;
+        // The member's own table: its data parameters' families, restated.
+        let (lk, lk_def) = member_linked(n, i, row)?;
+        writeln!(out, "{lk_def}").unwrap();
         writeln!(
             out,
             "private def _expected_{routine}_{i} : HaleProgram.Routine := HaleProgram.{reader} frame_{n}_quiet {code}
 private def _expected_{theorem} : Prop :=
-  HaleNative.Frame.agrees frame_{n}_linked frame_{n}_defs
+  HaleNative.Frame.agrees {lk} frame_{n}_defs
     ({routine}.read 0 {routine}.start) frame_{n}_body_{i} = true
 run_cmd Lean.Elab.Command.liftTermElabM do
   sameCallerDefinition ``{routine} ``_expected_{routine}_{i} \"native caller routine\"
@@ -1051,7 +1133,12 @@ pub(super) fn input(m: &Value, bytes: &[u8]) -> Result<Option<String>, String> {
         }
         // Every linked name at its address in the file.
         let names = field(row, "linked")?;
-        for (k, public) in [("services", true), ("routines", false), ("copies", false)] {
+        for (k, public) in [
+            ("services", true),
+            ("routines", false),
+            ("copies", false),
+            ("copy_families", false),
+        ] {
             for x in names[k].as_array().ok_or("missing caller names")? {
                 let s = x["symbol"].as_str().ok_or("missing caller symbol")?;
                 let a = native_window::window_size(spec, bytes, s, public, CODE)?.address;
@@ -1099,6 +1186,43 @@ mod results_tests {
         ] {
             let err = linked(&row(r), true).unwrap_err();
             assert!(err.contains("result families do not match"), "{err}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod member_linked_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_members_parameters_are_declared_by_sort() {
+        let (name, def) =
+            member_linked(0, 5, &json!({"inputs": ["D0", "BitVec 64", "D3"]})).unwrap();
+        assert_eq!(name, "frame_0_5_linked");
+        assert!(
+            def.contains("{frame_0_linked with params := [(0,0), (2,3)], words := [1]}"),
+            "{def}"
+        );
+        assert!(
+            def.contains("sameCallerDefinition ``frame_0_5_linked ``_expected_frame_0_5_linked"),
+            "{def}"
+        );
+    }
+
+    #[test]
+    fn an_all_word_member_declares_every_word() {
+        let (name, def) =
+            member_linked(0, 3, &json!({"inputs": ["BitVec 64", "BitVec 64"]})).unwrap();
+        assert_eq!(name, "frame_0_3_linked");
+        assert!(def.contains("with params := [], words := [0, 1]}"), "{def}");
+    }
+
+    #[test]
+    fn a_parameter_of_no_known_sort_is_refused() {
+        for bad in [json!(["D0", "W"]), json!(["Dx"]), json!([7])] {
+            let err = member_linked(0, 5, &json!({"inputs": bad})).unwrap_err();
+            assert!(err.contains("invalid caller parameter sort"), "{err}");
         }
     }
 }
