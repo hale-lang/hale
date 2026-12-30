@@ -320,6 +320,78 @@ pub(crate) fn fields_lean(v: &serde_json::Value) -> String {
     lean_list(&tags)
 }
 
+/// The copiers among a claim's linked routines.
+fn copier_routines(routines: &[Routine<'_>]) -> Vec<serde_json::Value> {
+    routines
+        .iter()
+        .filter(|r| r.symbol.starts_with("__hale_deep_copy."))
+        .map(|r| json!({"symbol": r.symbol, "address": r.window.address}))
+        .collect()
+}
+
+/// Each copier's family with the package's own reading of that copier on
+/// every image of the family, when one of the claim's entries has it: the
+/// entry's `refinement` for its copier, its prior's `_prior_copy` for the
+/// prior's, each the copier of exactly that family's symbol at that
+/// address (so a folded address names it for its own family only). What
+/// makes a copy the image it copies; a copier with none is listed open.
+fn copier_facts(
+    n: u32,
+    copy_families: &[serde_json::Value],
+    entries: &[serde_json::Value],
+) -> Vec<serde_json::Value> {
+    copy_families
+        .iter()
+        .map(|c| {
+            let (address, symbol) = (&c["address"], &c["symbol"]);
+            let fact = entries.iter().find_map(|e| {
+                let refinement = e["refinement"].as_str()?;
+                let stem = refinement.strip_suffix("_copy")?;
+                if !stem.starts_with(&format!("c_{n}_f")) {
+                    return None;
+                }
+                if e["copier"]["address"] == *address && e["copier"]["symbol"] == *symbol {
+                    return Some(refinement.to_owned());
+                }
+                let prior = e.get("prior")?;
+                (prior["copier"]["address"] == *address && prior["copier"]["symbol"] == *symbol)
+                    .then(|| format!("{stem}_prior_copy"))
+            });
+            json!({"address": address, "family": c["family"], "fact": fact})
+        })
+        .collect()
+}
+
+/// The copiers claim `n`'s caller rows list: every deep copier among the
+/// claim's linked routines, with its family, as `emit` writes them.
+pub(in super::super::super) fn claim_copiers(
+    proof: &Proof<'_>,
+    target: TargetSpec,
+    bytes: &[u8],
+) -> Result<Vec<serde_json::Value>, String> {
+    let arm = target.arch == TargetArch::Aarch64;
+    let file = object::File::parse(bytes).map_err(|e| e.to_string())?;
+    let main = window_size(target, bytes, "main", true, WINDOW)?;
+    let routines = routines(proof, target, bytes, &file, &main, arm)?;
+    let copies = copier_routines(&routines);
+    Ok(copier_families(proof.program, target, bytes, &copies).0)
+}
+
+/// Whether a composed binding of claim `n` may be written, with these
+/// entries: only where every copier its member's caller row lists has a
+/// checked reading among them, the gate the audit puts on that row.
+/// Every listed copier, not only those the member's own code calls: the
+/// conservative scope, so that no copier the row names is left open.
+pub(in super::super::super) fn composes(
+    n: u32,
+    copy_families: &[serde_json::Value],
+    entries: &[serde_json::Value],
+) -> bool {
+    copier_facts(n, copy_families, entries)
+        .iter()
+        .all(|f| !f["fact"].is_null())
+}
+
 /// The families a claim's copiers copy, from the program: a copier is the
 /// family whose own copier symbol (`__hale_deep_copy.{record}.shared`) is
 /// at its address; a folded address serves each family at it, only where
@@ -884,11 +956,7 @@ pub(in super::super::super) fn emit(
                 )
             })
             .collect::<Vec<_>>();
-        let copies = routines
-            .iter()
-            .filter(|r| r.symbol.starts_with("__hale_deep_copy."))
-            .map(|r| json!({"symbol": r.symbol, "address": r.window.address}))
-            .collect::<Vec<_>>();
+        let copies = copier_routines(&routines);
         let (copy_families, fields) = copier_families(program, target, bytes, &copies);
         let results = callees
             .iter()
@@ -900,33 +968,7 @@ pub(in super::super::super) fn emit(
                 Some(json!({"function": f, "family": k}))
             })
             .collect::<Vec<_>>();
-        // Each copier's family with the package's own reading of that copier
-        // on every image of the family, when one of the claim's entries has
-        // it: the entry's `refinement` for its copier, its prior's
-        // `_prior_copy` for the prior's, each the copier of exactly that
-        // family's symbol at that address (so a folded address names it for
-        // its own family only). What makes a copy the image it copies; a
-        // copier with none is listed open.
-        let copier_facts = copy_families
-            .iter()
-            .map(|c| {
-                let (address, symbol) = (&c["address"], &c["symbol"]);
-                let fact = entries.iter().find_map(|e| {
-                    let refinement = e["refinement"].as_str()?;
-                    let stem = refinement.strip_suffix("_copy")?;
-                    if !stem.starts_with(&format!("c_{n}_f")) {
-                        return None;
-                    }
-                    if e["copier"]["address"] == *address && e["copier"]["symbol"] == *symbol {
-                        return Some(refinement.to_owned());
-                    }
-                    let prior = e.get("prior")?;
-                    (prior["copier"]["address"] == *address && prior["copier"]["symbol"] == *symbol)
-                        .then(|| format!("{stem}_prior_copy"))
-                });
-                json!({"address": address, "family": c["family"], "fact": fact})
-            })
-            .collect::<Vec<_>>();
+        let copier_facts = copier_facts(n, &copy_families, entries);
         let linked_row = json!({"services": services, "routines": callees, "copies": copies,
             "copy_families": copy_families, "results": results, "fields": fields});
         let (linked_text, quiet) = linked_lean(&linked_row, arm);
@@ -986,6 +1028,25 @@ def frame_{n}_defs : List (Nat × HaleNative.Frame.Val) :=
             let name = &program.functions[i].name;
             let theorem = format!("frame_{n}_{i}");
             let member = term(v).unwrap();
+            // The member's parameters as its source sorts declare them: each
+            // data one with its family (what a copy of one is the image of),
+            // each scalar one a word, and no other index a value.
+            let mut params = Vec::new();
+            let mut words = Vec::new();
+            for (j, s) in program.functions[i].inputs.iter().enumerate() {
+                match s {
+                    Sort::Data(k) => params.push(format!("({j},{k})")),
+                    Sort::Word => words.push(j.to_string()),
+                }
+            }
+            writeln!(
+                text,
+                "\n/-- The linked names `{name}` reads, its parameters as it declares them: each data\n    parameter of its family, each other one a word, and no other. -/\ndef frame_{n}_{i}_linked : HaleNative.Frame.Linked := {{frame_{n}_linked with params := {}, words := {}}}",
+                lean_list(&params),
+                lean_list(&words)
+            )
+            .unwrap();
+            let lk = format!("frame_{n}_{i}_linked");
             writeln!(
                 text,
                 "
@@ -998,7 +1059,7 @@ def frame_{n}_body_{i} : HaleNative.Frame.Val := {member}"
                 text,
                 "
 /-- The linked `{name}` computes its source body over its callees. -/
-theorem {theorem} : HaleNative.Frame.agrees frame_{n}_linked frame_{n}_defs
+theorem {theorem} : HaleNative.Frame.agrees {lk} frame_{n}_defs
     ({routine}.read 0 {routine}.start) frame_{n}_body_{i} = true := by
   first
     | decide +kernel
@@ -1017,7 +1078,7 @@ theorem {theorem} : HaleNative.Frame.agrees frame_{n}_linked frame_{n}_defs
     exactly the words of its source call, and no other address is that
     function. -/
 theorem {callee} :
-    (HaleNative.Frame.evaluate frame_{n}_linked ({routine}.read 0 {routine}.start)
+    (HaleNative.Frame.evaluate {lk} ({routine}.read 0 {routine}.start)
         == some {}) = true ∧
     frame_{n}_linked.routines.lookup ((({ns}.entry.worker : Nat)) : Int) = some ⟨{w}, {arity}⟩ ∧
     (frame_{n}_linked.routines.filter (·.2.fn == {w})).length = 1 := by
@@ -1046,7 +1107,7 @@ theorem {callee} :
     `{}`, at the addresses `{ns}` reads, with exactly the words of its
     source calls, and no other address is either function. -/
 theorem {callee} :
-    (HaleNative.Frame.evaluate frame_{n}_linked ({routine}.read 0 {routine}.start)
+    (HaleNative.Frame.evaluate {lk} ({routine}.read 0 {routine}.start)
         == some {}) = true ∧
     frame_{n}_linked.routines.lookup ((({ns}.entry.worker : Nat)) : Int) = some ⟨{r}, {}⟩ ∧
     (frame_{n}_linked.routines.filter (·.2.fn == {r})).length = 1 ∧
@@ -1116,6 +1177,83 @@ theorem {callee} :
         }
     }
     Ok(rows)
+}
+
+#[cfg(test)]
+mod copier_facts_tests {
+    use super::*;
+
+    fn family(address: u64, family: u64, symbol: &str) -> serde_json::Value {
+        json!({"address": address, "family": family, "symbol": symbol})
+    }
+
+    /// An entry of claim 0 reading `Output`'s copier, its prior `Octets`'.
+    fn entries() -> Vec<serde_json::Value> {
+        vec![json!({"refinement": "c_0_f9_copy",
+            "copier": {"address": 100, "symbol": "__hale_deep_copy.Output.shared"},
+            "prior": {"copier": {"address": 200, "symbol": "__hale_deep_copy.Octets.shared"}}})]
+    }
+
+    #[test]
+    fn each_copier_reads_by_its_own_entry_or_prior() {
+        let facts = copier_facts(
+            0,
+            &[
+                family(100, 1, "__hale_deep_copy.Output.shared"),
+                family(200, 0, "__hale_deep_copy.Octets.shared"),
+            ],
+            &entries(),
+        );
+        assert_eq!(facts[0]["fact"], "c_0_f9_copy");
+        assert_eq!(facts[1]["fact"], "c_0_f9_prior_copy");
+    }
+
+    /// The emission decision for a composed binding, on the entry shape
+    /// `native_spine` writes for one (its own copier and its prior's): it
+    /// binds with both read, and the claim stays model-only when either
+    /// reading is missing or the row lists a copier no entry reads.
+    #[test]
+    fn a_composition_binds_only_with_every_listed_copier_read() {
+        let listed = [
+            family(100, 1, "__hale_deep_copy.Output.shared"),
+            family(200, 0, "__hale_deep_copy.Octets.shared"),
+        ];
+        assert!(composes(0, &listed, &entries()));
+        // The prior's copier unread: the entry without its prior.
+        let mut own_only = entries();
+        own_only[0].as_object_mut().unwrap().remove("prior");
+        assert!(!composes(0, &listed, &own_only));
+        // An input family's copier the row lists, read by no entry.
+        let mut more = listed.to_vec();
+        more.push(family(300, 2, "__hale_deep_copy.Input.shared"));
+        assert!(!composes(0, &more, &entries()));
+        // Read only by another claim's entry.
+        assert!(!composes(1, &listed, &entries()));
+        // No entry at all.
+        assert!(!composes(0, &listed, &[]));
+    }
+
+    #[test]
+    fn a_folded_sibling_another_claim_or_another_address_stays_open() {
+        let facts = copier_facts(
+            0,
+            &[
+                // Folded at the read copier's address, under its own symbol.
+                family(100, 2, "__hale_deep_copy.Sibling.shared"),
+                // The read symbol, at another address.
+                family(300, 1, "__hale_deep_copy.Output.shared"),
+            ],
+            &entries(),
+        );
+        assert!(facts.iter().all(|f| f["fact"].is_null()), "{facts:?}");
+        // Another claim's entry reads nothing for claim 1.
+        let facts = copier_facts(
+            1,
+            &[family(100, 1, "__hale_deep_copy.Output.shared")],
+            &entries(),
+        );
+        assert!(facts[0]["fact"].is_null());
+    }
 }
 
 #[cfg(test)]

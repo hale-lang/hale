@@ -80,6 +80,10 @@ structure Linked where
   results : List (Nat × Nat) := []
   /-- The family each source parameter is of, by its index. -/
   params : List (Nat × Nat) := []
+  /-- The caller's declared scalar-word parameters, by index. A parameter
+      in neither this list nor `params` is no value: one past the arity, or
+      of a sort the row does not declare. -/
+  words : List Nat := []
   /-- Each copied family's constructors, as the source declares them: for
       each tag, each field's family, or none for a word. -/
   fields : List (Nat × List (List (Option Nat))) := []
@@ -129,7 +133,8 @@ def Linked.param (l : Linked) (r : Nat) : Option Nat :=
     only as a constructor: an eight-byte cell holding the address of a
     block with a tag and every field written, and nothing else. -/
 def State.value (l : Linked) (s : State) : Nat → Term → Option Val
-  | _, .arg r => (l.param r).map .param
+  | _, .arg r => (l.param r).bind fun i =>
+    if l.words.contains i || (l.params.lookup i).isSome then some (.param i) else none
   | _, .lit n => some (.word n)
   | 0, _ => none
   | fuel+1, .result k => match s.slots.lookup k with
@@ -170,11 +175,11 @@ def Linked.family (l : Linked) : Val → Option Nat
   | .param i => l.params.lookup i
   | _ => none
 
-/-- A word: a literal, or a parameter or a linked function's result of no
-    family. -/
+/-- A word: a literal, a declared scalar-word parameter, or a linked
+    function's result of no family. -/
 def Linked.word (l : Linked) : Val → Bool
   | .word _ => true
-  | .param i => (l.params.lookup i).isNone
+  | .param i => l.words.contains i
   | .app f _ => (l.results.lookup f).isNone && l.routines.any (·.2.fn == f)
   | _ => false
 

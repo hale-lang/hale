@@ -32,13 +32,23 @@ inductive Result (α : Type) where
 inductive Path where
   | reject
   | branch (c : Test) (yes no : Path)
+  | unary (fn operand : Term) (next : Path)
+  | shift (value amount : Term) (next : Path)
   | done (requests : List (Request Term)) (result : Result Term)
   deriving DecidableEq, Repr
+
+def applyWord (fn : Term) (v : W) := fn.eval 128 (fun _ => 8) (environment [v])
 
 def eval (ws : List W) : Path → Option (List (Request W) × Result W)
   | .reject => none
   | .branch c y n =>
     if c.holds 128 (fun _ => 8) (environment ws) then eval ws y else eval ws n
+  | .unary fn operand next =>
+    let v := operand.eval 128 (fun _ => 8) (environment ws)
+    eval (ws ++ [applyWord fn v]) next
+  | .shift value amount next =>
+    let val := Term.eval 128 (fun _ => 8) (environment ws)
+    eval (ws ++ [val value <<< ((val amount).toNat % 64)]) next
   | .done requests r =>
     let val := Term.eval 128 (fun _ => 8) (environment ws)
     some (requests.map fun q => ⟨q.target,q.refs,q.words.map val⟩, match r with
@@ -69,6 +79,7 @@ private structure Reader where
   -- child may be forwarded, but it cannot be used as a load address.
   more : List (Option (Nat × List Bool))
   forwarded : Nat
+  extended : Option Bytes
 
 private structure State where
   frame : Frame
@@ -124,7 +135,11 @@ private def source (r : Reader) (s : State) (v : Term) : Option (Result Term) :=
     guard (v == .result site)
     return y
   if let some i := s.reference v then
-    guard (s.frame.writes.isEmpty && i ≥ 3 + r.more.length)
+    -- A one-reference boundary can pass slot 1 to the checked copier.
+    -- This is its loaded child in a unary worker or the second argument
+    -- in a binary worker. All other direct returns must be call replies.
+    let boundary := r.first.2 == [true] && i == 1
+    guard (s.frame.writes.isEmpty && (boundary || i ≥ 3 + r.more.length))
     return .pass i
   let built ← inspect r.code.output s.frame (← s.frame.get v)
   guard (s.frame.writes.length == built.fields.length+2)
@@ -170,6 +185,17 @@ private def event (r : Reader) (s : State) (e : Event) : Option State := do
       return add {s with
         requests := s.requests ++ [⟨j,refs,words⟩],
         replies := (site,3+r.more.length+s.requests.length) :: s.replies} (some .result)
+    -- The word operands precede the reference on a chain appender.
+    -- Indices past the ordinary group are disjoint and name the actual
+    -- module function, whose body and copier must be proved by .append.
+    if r.extended.isSome && id ≥ 0 && (r.code.roles.lookup id).isNone then
+      let [a,n,d,x] := args | none
+      let some .arena := f.get a | none
+      let ref ← s.reference x
+      let q : Request Term := ⟨r.targets.length + id.toNat,[ref],[← scalar f n,← scalar f d]⟩
+      return add {s with
+        requests := s.requests ++ [q],
+        replies := (site,3+r.more.length+s.requests.length) :: s.replies} (some .result)
     -- An inlined observation can own a scratch handle across immutable
     -- input loads only. It is never installed, used or passed on.
     let role ← r.code.roles.lookup id
@@ -184,11 +210,44 @@ private def event (r : Reader) (s : State) (e : Event) : Option State := do
     return add {s with frame := t} v
   | _ => none
 
+-- A retained pure word function has no loads, effects, traps or calls.
+-- Both arms must be total. Folding a branch to a pick therefore cannot
+-- discard a failing operation.
+private def expression (s : Frame) : Tree → Option Term
+  | .ret v => scalar s v
+  | .branch c y n => do
+    let t ← test s c
+    return .pick t.bytes t.rel t.a t.b (← expression s y) (← expression s n)
+  | _ => none
+
+def index := privateIndex
+
+def wordBody (b : Bytes) (id : Nat) : Option Term := do
+  let m ← openModule b
+  let _ ← entryBody m id [96,1,126,1,126]
+  expression {args := [.scalar (.arg 0)]} (← Trace.structuralBody b id [] none)
+
+private def extra (r : Reader) (s : State) (e : Event) : Option (Path → Path) := do
+  let b ← r.extended
+  guard s.copied.isNone
+  match e with
+  | .call (-134) [x,n] [] =>
+    return .shift (← scalar s.frame x) (← scalar s.frame n)
+  | .call id [x] [] =>
+    guard (id ≥ 0 && (r.code.roles.lookup id).isNone)
+    return .unary (← wordBody b id.toNat) (← scalar s.frame x)
+  | _ => none
+
 private def walk (r : Reader) : Tree → State → Path
   | .step e rest,s =>
-    match event r s e with
-    | some u => walk r rest u
-    | none => .reject
+    match extra r s e with
+    | some bind =>
+      let i := 2 + r.forwarded + s.frame.temporaries
+      bind (walk r rest {s with frame := s.frame.temporary i})
+    | none =>
+      match event r s e with
+      | some u => walk r rest u
+      | none => .reject
   | .branch c y n,s =>
     match test s.frame c with
     | none => .reject
@@ -208,14 +267,16 @@ inductive Focus where
   | opaqueRef (x : Image)
   | stop (tag : Nat)
   | more (tag : Nat) (w : W) (tail : Image)
+  | link (tag : Nat) (tail : Image)
 
 def Focus.image : Focus → Image
   | .opaqueRef x => x
   | .stop k => .node k []
   | .more k w t => .node k [.word w,.ref t]
+  | .link k t => .node k [.ref t]
 
 def Focus.shape : Focus → Option (Nat × Bool)
-  | .opaqueRef _ => none
+  | .opaqueRef _ | .link .. => none
   | .stop k => some (k,false)
   | .more k .. => some (k,true)
 
@@ -224,7 +285,7 @@ def Focus.word : Focus → W
   | _ => 0
 
 def Focus.child : Focus → Option Image
-  | .more _ _ t => some t
+  | .more _ _ t | .link _ t => some t
   | _ => none
 
 private def opened (layout : Layout) (shape : Nat × Bool) : Option (Nat × List Bool) := do
@@ -233,7 +294,8 @@ private def opened (layout : Layout) (shape : Nat × Bool) : Option (Nat × List
   return (shape.1,fs)
 
 private def resolve (b : Bytes) (g : Group) (index : Nat)
-    (left right : Option (Nat × Bool)) (more : List (Option (Nat × Bool))) : Option Path := do
+    (left right : Option (Nat × Bool)) (more : List (Option (Nat × Bool)))
+    (extended := false) (link : Option Nat := none) : Option Path := do
   let m ← openModule b
   let roles ← Trace.roles b
   let targets ← g.targets.mapM fun t => do
@@ -245,10 +307,17 @@ private def resolve (b : Bytes) (g : Group) (index : Nat)
     pure ((f : Int),t)
   let (id,t) ← targets[index]?
   let e := t.entry
+  if extended then
+    guard (t.second.isNone && more.isEmpty && right.isNone &&
+      g.root.entry.copier == e.copier && g.root.entry.output == e.output)
   let copier ← privateIndex b e.copier
   guard ((roles.lookup (copier : Int)).isNone && ((copier : Int) :: targets.map Prod.fst).Nodup)
   let _ ← entryBody m copier [96,2,127,127,1,127]
-  let first ← opened e.input (← left)
+  let first ← match link with
+    | none => opened e.input (← left)
+    | some k => do
+      guard (e.input[k]? == some [true])
+      pure (k,[true])
   let second ← match right with
     | some shape => some <$> opened (t.second.getD e.input) shape
     | none => pure none
@@ -259,10 +328,14 @@ private def resolve (b : Bytes) (g : Group) (index : Nat)
     | .create => some i.toNat
     | _ => none
   let tree ← Trace.structuralBody b id.toNat [0] create
-  let r : Reader := ⟨⟨id.toNat,some copier,roles,e.output⟩,targets,first,second,t.second.isNone,extra,e.forwarded⟩
+  let r : Reader := ⟨⟨id.toNat,some copier,roles,e.output⟩,targets,first,second,t.second.isNone,
+    extra,e.forwarded,if extended then some b else none⟩
   let args := [Cell.arena,.wrapper] ++ (if t.second.isSome then [.held] else []) ++
     (List.range e.forwarded).map fun i => Cell.scalar (.arg (2+i))
   return walk r tree {frame := {args}}
+
+def readTokens (b : Bytes) (g : Group) (index : Nat) (left : Nat × Bool) :=
+  (resolve b g index (some left) none [] true).getD .reject
 
 def readPrefix (b : Bytes) (g : Group) (index : Nat) (left right : Option (Nat × Bool))
     (more : List (Option (Nat × Bool))) :=
@@ -270,6 +343,17 @@ def readPrefix (b : Bytes) (g : Group) (index : Nat) (left right : Option (Nat �
 
 def read (b : Bytes) (g : Group) (index : Nat) (left right : Option (Nat × Bool)) :=
   readPrefix b g index left right []
+
+-- A one-reference row has no leading scalar. It is opened only
+-- in the first position, with the exact layout checked by resolve.
+def readLink (b : Bytes) (g : Group) (i tag : Nat) :=
+  (resolve b g i none none [] (link := some tag)).getD .reject
+
+def readFirst (b : Bytes) (g : Group) (i : Nat) (x : Focus)
+    (right : Option (Nat × Bool)) (more : List (Option (Nat × Bool))) : Path :=
+  match x with
+  | .link k _ => (resolve b g i none right more (link := some k)).getD .reject
+  | _ => readPrefix b g i x.shape right more
 
 def Chain : Focus → List Focus → Prop
   | _, [] => True
@@ -301,11 +385,22 @@ inductive Executes (b : Bytes) (g : Group) : Nat → List Image → List W → I
   | run {i t xs ws out requests result} (x y : Focus) (more : List Focus) :
       g.targets[i]? = some t → Inputs t x y xs → Chain y more → ws.length = t.entry.forwarded →
       eval (x.word :: y.word :: (ws ++ more.map Focus.word))
-        (readPrefix b g i x.shape y.shape (more.map Focus.shape)) = some (requests,result) →
+        (readFirst b g i x y.shape (more.map Focus.shape)) = some (requests,result) →
       Returns b g ([some x.image,some y.image,x.child] ++ more.map (some ∘ Focus.image))
         requests result out →
       Copied b t.entry out →
       Executes b g i xs ws out
+  | cell {i t tag w child ws requests result out} :
+      g.targets[i]? = some t → t.second = none → ws.length = t.entry.forwarded →
+      eval (w :: 0 :: ws) (readTokens b g i (tag,true)) = some (requests,result) →
+      Returns b g [some (Focus.more tag w child).image,some child,some child] requests result out →
+      Copied b t.entry out →
+      Executes b g i [(Focus.more tag w child).image] ws out
+  | append {id tag names steps x n d} :
+      Append.read b g.root.entry id tag names = some steps →
+      (∀ k, Copied b g.root.entry (Append.rows tag d x k)) →
+      Executes b g (g.targets.length + id) [x] [n,d]
+        (Append.rows tag d x (Append.count n d steps))
 
 inductive Returns (b : Bytes) (g : Group) :
     List (Option Image) → List (Request W) → Result W → Image → Prop where
@@ -332,7 +427,7 @@ theorem terminal {b} {e : Entry} {k : Nat}
 theorem execute {b} {g : Group} {i : Nat} {t : Target} {xs} {ws : List W} {out requests result} (x y : Focus)
     (target : g.targets[i]? = some t) (input : Inputs t x y xs)
     (arity : ws.length = t.entry.forwarded)
-    (path : eval (x.word :: y.word :: ws) (read b g i x.shape y.shape) = some (requests,result))
+    (path : eval (x.word :: y.word :: ws) (readFirst b g i x y.shape []) = some (requests,result))
     (returns : Returns b g [some x.image,some y.image,x.child] requests result out)
     (copy : Spine.Runs b t.entry .copy out out) :
     Executes b g i xs ws out :=
@@ -344,7 +439,7 @@ theorem executePrefix {b} {g : Group} {i : Nat} {t : Target} {xs} {ws : List W} 
     (target : g.targets[i]? = some t) (input : Inputs t x y xs) (chain : Chain y more)
     (arity : ws.length = t.entry.forwarded)
     (path : eval (x.word :: y.word :: (ws ++ more.map Focus.word))
-      (readPrefix b g i x.shape y.shape (more.map Focus.shape)) = some (requests,result))
+      (readFirst b g i x y.shape (more.map Focus.shape)) = some (requests,result))
     (returns : Returns b g ([some x.image,some y.image,x.child] ++ more.map (some ∘ Focus.image))
       requests result out)
     (copy : Spine.Runs b t.entry .copy out out) :
@@ -356,7 +451,7 @@ theorem executeOutput {b} {g : Group} {i : Nat} {t : Target} {xs} {ws : List W} 
     (target : g.targets[i]? = some t) (input : Inputs t x y xs) (chain : Chain y more)
     (arity : ws.length = t.entry.forwarded)
     (path : eval (x.word :: y.word :: (ws ++ more.map Focus.word))
-      (readPrefix b g i x.shape y.shape (more.map Focus.shape)) = some (requests,result))
+      (readFirst b g i x y.shape (more.map Focus.shape)) = some (requests,result))
     (returns : Returns b g ([some x.image,some y.image,x.child] ++ more.map (some ∘ Focus.image))
       requests result out)
     (copy : OutputCopy b t.entry.copier t.entry.output pair out) :

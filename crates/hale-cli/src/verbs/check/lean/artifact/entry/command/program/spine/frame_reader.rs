@@ -1,4 +1,4 @@
-//! Return from a final recursive reader through the already checked
+//! Return from a single block or a recursive sequence through the checked
 //! frame continuation. Both worker inputs are the caller's expansion.
 //! The suffix predicate remains an explicit premise, even at zero room.
 use super::*;
@@ -19,8 +19,10 @@ pub(super) fn emit(out: &mut String, n: u32, ir: &Program, helpers: &mut Compone
                 .flat_map(|s| s["prepared"]["frames"].as_array().into_iter().flatten());
             for frame in frames.filter(|f| f["theorem"] == parser["frame"]) {
                 let ns = format!("Frame{n}_{}_{}", transfer["ordinal"], transfer["function"]);
-                if let Some(link) = specialize(out, ir, &ns, parser, frame) {
-                    helpers.frame_readers.push(link);
+                let mut proof = String::new();
+                if let Some(link) = specialize(&mut proof, ir, &ns, parser, frame) {
+                    out.push_str(&proof);
+                    helpers.frame_readers.extend(link);
                 }
             }
         }
@@ -33,7 +35,7 @@ fn specialize(
     ns: &str,
     parser: &Json,
     frame: &Json,
-) -> Option<Json> {
+) -> Option<Vec<Json>> {
     let exec = &frame["continuation"]["execution"];
     let name = format!("{}_final", exec["theorem"].as_str()?);
     let unit = &parser["reader"]["unit"];
@@ -102,5 +104,37 @@ theorem _root_.{name}{bind} {params}
 end {ns}.Return"
     )
     .unwrap();
-    Some(json!({"frame_execution":name, "worker":worker}))
+    let mut links = vec![json!({"frame_execution":name,"worker":worker})];
+    if let Some(worker) = parser
+        .get("blocks")
+        .and_then(|b| b["parser_execution"].as_str())
+    {
+        let name = format!("{}_blocks", exec["theorem"].as_str()?);
+        writeln!(
+            out,
+            "
+namespace {ns}.Return
+open HaleWasm.Heap.Spine HaleIR.Equations{n}
+theorem _root_.{name}{bind} (ok : {group}.Blocks {copy}) :
+    Continuation.Executes artifactBytes site parser (Pair.Input.image x0) x1
+      (Output.image (f{reference} x0 x1)) := by
+  exact run x0 x1 parser ⟨rfl, {worker} {copy} {copy} ok⟩"
+        )
+        .unwrap();
+        links.push(json!({"frame_execution":name,"worker":worker}));
+        for source in exec["source_bytes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Json::as_str)
+        {
+            if let Some(prefix) = source.strip_suffix("_tokens") {
+                let result = format!("{prefix}_stream");
+                out.push_str(&frame::stream(ir, frame, source, &name, &result)?);
+                links.push(json!({"frame_execution":result,"caller":name,"source":source}));
+            }
+        }
+        writeln!(out, "end {ns}.Return").unwrap();
+    }
+    Some(links)
 }

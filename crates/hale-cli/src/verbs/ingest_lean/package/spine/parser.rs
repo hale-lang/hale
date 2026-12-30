@@ -1,10 +1,19 @@
 //! A worker result is useful independently of whether the surrounding
 //! frame has been linked. Recheck its exact domain and ordered targets
 //! against the projected family and the checked invocation, not the CLI.
+mod blocks;
 mod reader;
 use super::*;
 use serde_json::json;
 use std::collections::BTreeSet;
+
+pub(super) fn domain(targets: usize) -> &'static str {
+    if targets == 1 {
+        "all"
+    } else {
+        "empty_first_or_short_second"
+    }
+}
 
 pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, String> {
     let a = &m["artifact"];
@@ -64,11 +73,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             }
             symbols.push(lean_list(name.as_bytes()));
         }
-        let domain = if targets.len() == 1 {
-            "all"
-        } else {
-            "empty_first_or_short_second"
-        };
+        let domain = domain(targets.len());
         let mut expected = json!({"ordinal":n,"parser_execution":root,"frame":row["frame"],"function":i,
                 "targets":targets,"domain":domain,"scope":"worker","input":k,"output":j,"cell":cell});
         if row.get("prefixes").is_some() {
@@ -113,6 +118,10 @@ example : ∀ (fuel : {eq}.D{k}) {bind}, HaleWasm.Heap.Spine.ParserResult.Runs
         if let Some(detail) = row.get("reader") {
             reader::check(row, &frame, ds, &mut tests)?;
             expected["reader"] = detail.clone();
+            if let Some(blocks) = row.get("blocks") {
+                blocks::check(row, &frame, ds, &mut tests)?;
+                expected["blocks"] = blocks.clone();
+            }
         }
         if root != format!("structural_parser_{n}_{i}")
             || !seen.insert((n, i))

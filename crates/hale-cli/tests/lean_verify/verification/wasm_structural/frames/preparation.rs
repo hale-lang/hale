@@ -287,6 +287,32 @@ example := ({proof} 8 29 {args} {tests}).2
 #check_failure {literals} (.c1 3 .c0) [] [1,1,1,1,1,1] rfl rfl rfl rfl
 "#,
     ));
+    // Two blocks sharing an octet. The first produces a literal and
+    // three copies at distance one. The second produces 255.
+    let src = format!("{base}_prefix2_tokens 8 29 17 33 1 99");
+    let run = format!("{base}_prefix2_stream 8 29 17 33 1 99");
+    let codes = "[.literal 65, .backref 0 0 0 0]";
+    let copy = spine(&[115, 4, 2, 0]);
+    let pair = spine(&[114, 4, 2, 192, 254, 3, 0]);
+    let padding = "[0,0,0,0,0,0,0]";
+    let mixed = spine(&[155, 128, 77, 172, 31, 0]);
+    let high = spine(&[27, 189, 255, 31, 0]);
+    let short = spine(&[27, 189, 5]);
+    let reserved = spine(&[115, 4, 62, 0]);
+    text.push_str(&format!(
+        r#"#check {src} {copy} [] {codes} [0,0] rfl rfl rfl rfl
+#check {run} {copy} [] {codes} [0,0] rfl rfl rfl rfl room
+#check {run} {pair} [{codes}] [.literal 255] {padding} rfl rfl rfl rfl room
+#check {run} {mixed} [] [.literal 144,.backref 12 1 8 3,.literal 143] [0,0,0,0] rfl rfl rfl rfl room
+#check {run} {high} [] [.backref 28 0 29 8191] [0,0,0,0] rfl rfl rfl rfl room
+#check_failure {run} {mixed} [] [.literal 144,.backref 12 1 8 6,.literal 143] [0,0,0,0] rfl rfl rfl rfl room
+#check_failure {run} {short} [] [.backref 28 0 29 5] [] rfl rfl rfl rfl room
+#check_failure {run} {reserved} [] {codes} [0,0] rfl rfl rfl rfl room
+#check_failure {run} {pair} [{codes}, []] [.literal 255] {padding} rfl rfl rfl rfl room
+#check_failure {run} {pair} [{codes}] [.literal 255] [0,0] rfl rfl rfl rfl room
+#check_failure {run} {copy} [] [.literal 65, .backref 0 0 1 0] [0,0] rfl rfl rfl rfl room
+"#,
+    ));
     text.push_str("end\n");
     text
 }
@@ -524,7 +550,8 @@ fn header_namespace(m: &serde_json::Value, frame: usize) -> String {
             format!("{root}_prefix0_excluded"),
             format!("{root}_prefix1_bytes"),
             format!("{root}_prefix2_bytes"),
-            format!("{root}_prefix2_literals")
+            format!("{root}_prefix2_literals"),
+            format!("{root}_prefix2_tokens")
         ])
     );
     assert_eq!(exec["worker"], a["parser_results"][0]["parser_execution"]);

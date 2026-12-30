@@ -666,6 +666,16 @@ pub(in super::super::super) fn emit(
                 entry["forwarded"] = json!(m.control);
                 entry["prior"] = json!({"worker":writer_row,"terminal":terminal_row,"copier":mcopy_row,
                     "forwarded":w.initial.len()});
+                // The member's caller row lists every copier of the claim,
+                // and the audit links the composition only when each has
+                // its own checked reading: with one left open, nothing is
+                // written and the claim stays model-only.
+                let mut read = entries.clone();
+                read.push(entry.clone());
+                let listed = super::native_frame::claim_copiers(proof, target, bytes)?;
+                if !super::native_frame::composes(n, &listed, &read) {
+                    continue;
+                }
                 let prior_lean_tables = if arm {
                     String::new()
                 } else {

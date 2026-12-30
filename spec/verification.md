@@ -3747,7 +3747,27 @@ the list then proves the exact literal rows and retains the reader's
 own result on the end marker and padding. Excess input can still
 produce a failure. The source theorem supplies the exact expansion
 and reader premise, leaving execution to the separate caller proof.
-Back-references and subsequent blocks are outside this condition.
+
+A `_tokens` theorem supplies the block predicate for an ordered list
+of nonfinal fixed blocks, one final fixed block and the **exact**
+remaining fields. Each block can contain any finite mixture of literals
+and length/distance pairs. The source proof reads the actual code ranges,
+bases and extra-bit widths from the projection. Both code indices and
+each extra field are bounded by the recovered table. Extra bits are
+read low bit first. The proof preserves the returned plan, including
+the copy distance and count, without presuming a valid history.
+
+A matching `_stream` entry in `artifact.frame_readers` applies that
+source proof to the linked `_blocks` caller. For every output capacity
+the result is the reference image on the same framed input. The
+premises are the selected header guards and equality of the complete
+payload expansion to the packed fields. For example, payload
+`72 04 02 c0 fe 03 00` describes a literal 65 and a length-three
+copy at distance one, then a second block containing literal 255.
+The second header starts inside an octet. Skipping the intervening
+bits, changing the distance or dropping padding changes the premise.
+No checksum, available history, or successful delivery is assumed.
+Failures retain the reference result.
 
 Ingestion checks the source array against the ordered worker paths,
 reconstructs excluded tapes and checks the expansion, raw argument,
@@ -9450,15 +9470,36 @@ parameters. The term holds for every value of the arguments.
   `linked.fields` each family's fields, which the audit holds to the
   constructors of `HaleIR.Equations{n}.D{k}` as declared. A copy of
   another family's value leaves the tree unevaluated, so a member that
-  calls the wrong family's copier is refused. `copier_facts` names, for
+  calls the wrong family's copier is refused. With the file, each
+  `copy_families` symbol must be at its address. `copier_facts` names, for
   each copier, the package's own theorem that it `Runs` the copy of every
-  image of its family (an entry's `refinement`, or its prior's
-  `_prior_copy`), or none. A `composed-recursive-image` binding links
-  only where every copier of its member's row has one. An
-  eight-byte cell holding a block with a four-byte tag and every field
-  written is a constructor. The subregion services must open and close in
-  order. A load, a branch, a word computed by arithmetic and any other
-  call leave the tree unevaluated.
+  image of its family, or none. A theorem named there must be the
+  `refinement` of an entry of one of the claim's own bindings (or its
+  prior's `_prior_copy`, on a composed binding) whose copier is that
+  family's symbol at that address; the audit restates it as `Runs` of
+  that entry's copy over exactly `HaleIR.Equations{n}.D{k}`, with the
+  entry's copier at that address by `rfl`. A name that only appears
+  somewhere else is not enough. A copier with none is open: the row still
+  reads its copies as that family's, as its symbol says, but it credits
+  nothing by itself. An eight-byte cell holding a block with a four-byte
+  tag and every field written is a constructor. The subregion services
+  must open and close in order. A load, a branch, a word computed by
+  arithmetic and any other call leave the tree unevaluated.
+* A `composed-recursive-image` binding links only where every copier its
+  member's caller row lists has such a reading. A row lists every deep
+  copier among the claim's linked routines, not only those the member's
+  own code calls. That scope is conservative: a composition can be left
+  model-only over a copier its member never calls, but none rests on an
+  open one. `hale verify --lean-artifact` applies the same rule before
+  it writes the binding, so a composition with an unread copier is never
+  written and its claim stays in `model_only_ordinals`, rather than being
+  written and then refused by `hale ingest-lean`.
+* Each member row's linked table declares the member's own parameters
+  from its source sorts: a `BitVec 64` parameter is a word (`words`), a
+  `D{k}` parameter is of family `k` (`params`), and no other sort is
+  accepted. A register past the member's arity, or of a parameter in
+  neither list, is no value, and a data parameter is never a word. The
+  audit restates both lists from the row's `inputs`.
 * The theorem `frame_n_i` states `HaleNative.Frame.agrees`. The term the
   tree evaluates to and the member's body agree once every source
   function of the claim's equations that is one term (parameters, words,
@@ -9735,9 +9776,36 @@ For a fixed compression block this includes arbitrary finite sequences
 of eight- and nine-bit literals, cuts within a symbol, reserved codes,
 and a final end marker followed by padding or excess input. A nonfinal
 end marker returns the exact unread tape at the single-block worker.
-Joining subsequent blocks, decoding lengths and distances, and stored
-and dynamic blocks remain open. These worker roots leave the enclosing
-frame's premises, open obligations and claim count unchanged.
+
+An optional `reader.tokens` records a second reader, unit and final
+worker. The caller supplies the initial counter and accumulator.
+The worker covers all finite tails starting from that state, including
+cuts within extra fields, reserved codes and the end of input. The
+decoder checks the linked scalar helpers and the ordered calls that
+prepend copy rows to the recursive result. Decoding a copy does not
+establish that its history exists or that a later operation applies it.
+
+The optional `blocks` worker composes the unit with two checked
+traversals. It executes both calls made by the strict nonfinal arm.
+The suffix traversal reads the boundary child of the second result.
+The recursive call takes exactly that tape and the tail of the fuel.
+The join traversal consumes the first result and this recursive reply.
+It preserves literal and copy rows, substitutes the reply at a boundary
+and keeps a prior terminal on failure. The proof checks both traversals
+on every constructor, including their return copies. All recursive
+steps consume one fuel cell, even on malformed input. For a packed
+nonfinal block the source proof identifies the suffix after the header,
+tokens and end marker, with no byte alignment step.
+
+The `_blocks` caller uses the very same expansion for fuel and input.
+Its inductive premise admits a fixed final block, a fixed nonfinal
+block followed by an admitted suffix, or an existing checked short
+or rejected header. This also covers a truncated stream ending on
+two bits between blocks. A final end marker with more than seven
+remaining bits returns the actual trailing-input result. Stored and
+dynamic block execution, unrestricted parser correspondence, external
+input mapping and physical stores remain open. None of these conditional
+roots changes a binding or the linked claim count.
 
 A structural worker with a proved call invariant can have a retained
 word helper even when its whole frame cannot yet be read. The optional

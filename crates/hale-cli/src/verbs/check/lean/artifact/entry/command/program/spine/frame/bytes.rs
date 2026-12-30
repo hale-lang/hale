@@ -6,6 +6,7 @@ mod masks;
 mod selection;
 #[cfg(test)]
 mod tests;
+mod tokens;
 use super::super::parser::reduce;
 use super::*;
 use std::ops::Range;
@@ -170,9 +171,15 @@ pub(super) fn emit(
                 }
                 out.push_str(&proof);
                 proofs.push(format!("{name}_bytes"));
-                if let Some(proof) = literals::emit(ir, &projection, sel, parser, path, &name) {
+                if let Some((proof, tokens)) =
+                    literals::emit(ir, &projection, sel, parser, path, &name)
+                {
                     out.push_str(&proof);
                     proofs.push(format!("{name}_literals"));
+                    if let Some(extra) = tokens {
+                        out.push_str(&extra);
+                        proofs.push(format!("{name}_tokens"));
+                    }
                 }
             }
         }
@@ -233,6 +240,43 @@ theorem _root_.{name}_bytes ({words} : BitVec 64) (tail : D{k}) (room : BitVec 6
     rw [selected {header} {body}{gate}]
     rfl
 {proof}  exact ⟨expansion, {name} {raw} room {ws} {after}{args} expansion⟩
+"
+    ))
+}
+
+// Apply the packed source premise to the same raw input and room as
+// the linked block caller. Neither theorem alone is an execution of
+// the frame under just the byte conditions.
+pub(in super::super) fn stream(
+    ir: &Program,
+    frame: &Json,
+    source: &str,
+    caller: &str,
+    name: &str,
+) -> Option<String> {
+    let reference = frame["reference"].as_u64()?;
+    let exp = Expansion::project(ir, frame["writer"]["function"].as_u64()? as usize)?;
+    let sel = selection::discover(ir, frame, &exp.input)?;
+    let upper = sel.suffix + 2;
+    let header = vars(0..upper);
+    let trailer = vars(2..upper);
+    let k = exp.input.family;
+    let raw = exp
+        .input
+        .prepend(0..2, format!("(finish {trailer} payload)"));
+    let guards = conditions("h", &sel.guards);
+    let hyps = (0..sel.guards.len())
+        .map(|i| format!(" h{i}"))
+        .collect::<String>();
+    Some(format!(
+        "
+theorem _root_.{name} ({header} : BitVec 64) (payload : D{k})
+    (earlier : List (List Tokens.Token)) (last : List Tokens.Token)
+    (padding : List (BitVec 64)){guards}
+    (packed : Literals.fields payload = Tokens.wire earlier last padding) (room : BitVec 64) :
+    Continuation.Executes artifactBytes site parser (Pair.Input.image {raw}) room
+      (Output.image (f{reference} {raw} room)) :=
+  {caller} {raw} room ({source} {header} payload earlier last padding{hyps} packed)
 "
     ))
 }
