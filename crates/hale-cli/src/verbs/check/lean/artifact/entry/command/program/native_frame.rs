@@ -265,15 +265,124 @@ pub(crate) fn linked_lean(row: &serde_json::Value, arm: bool) -> (String, String
         .chain(list("copies").iter())
         .map(|x| x["address"].to_string())
         .collect::<Vec<_>>();
+    // Each copier with the family it copies, each linked function with the
+    // family it returns, and each copied family's constructors as the
+    // source declares them: a copy is the image it copies only of a value of
+    // the copier's family.
+    let families = list("copy_families")
+        .iter()
+        .map(|c| format!("({},{})", c["address"], c["family"]))
+        .collect::<Vec<_>>();
+    let results = list("results")
+        .iter()
+        .map(|r| format!("({},{})", r["function"], r["family"]))
+        .collect::<Vec<_>>();
+    let fields = list("fields")
+        .iter()
+        .map(|f| format!("({},{})", f["family"], fields_lean(&f["fields"])))
+        .collect::<Vec<_>>();
     (
         format!(
-            "{{order := {order}, services := {}, routines := {}, copies := {}}}",
+            "{{order := {order}, services := {}, routines := {}, copies := {}, copyFamilies := {}, results := {}, fields := {}}}",
             lean_list(&services),
             lean_list(&routines),
-            lean_list(&copies)
+            lean_list(&copies),
+            lean_list(&families),
+            lean_list(&results),
+            lean_list(&fields)
         ),
         lean_list(&quiet),
     )
+}
+
+/// A family's declared fields as Lean: for each tag, each field's family
+/// (`some k`) or a word (`none`).
+pub(crate) fn fields_lean(v: &serde_json::Value) -> String {
+    let tags = v
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|t| {
+            let fs = t
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+                .map(|x| match x.as_u64() {
+                    Some(k) => format!("some {k}"),
+                    None => "none".to_owned(),
+                })
+                .collect::<Vec<_>>();
+            lean_list(&fs)
+        })
+        .collect::<Vec<_>>();
+    lean_list(&tags)
+}
+
+/// The families a claim's copiers copy, from the program: a copier is the
+/// family whose own copier symbol (`__hale_deep_copy.{record}.shared`) is
+/// at its address; a folded address serves each family at it, only where
+/// their declared constructors are one. With each copied family's
+/// constructors, and those of every family their fields hold.
+fn copier_families(
+    program: &Program,
+    target: TargetSpec,
+    bytes: &[u8],
+    copies: &[serde_json::Value],
+) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+    let declared = |k: usize| -> Vec<Vec<Option<usize>>> {
+        program.families[k]
+            .variants
+            .iter()
+            .map(|(_, fs)| {
+                fs.iter()
+                    .map(|s| match s {
+                        Sort::Data(d) => Some(*d),
+                        Sort::Word => None,
+                    })
+                    .collect()
+            })
+            .collect()
+    };
+    let mut out = Vec::new();
+    let mut copied = BTreeSet::new();
+    for c in copies {
+        let address = c["address"].as_u64().unwrap_or_default();
+        let mut at = Vec::new();
+        for (k, fam) in program.families.iter().enumerate() {
+            let symbol = format!("__hale_deep_copy.{}.shared", fam.record);
+            let here = native_window::defined(target, bytes, &symbol, false)
+                .ok()
+                .filter(|d| *d)
+                .and_then(|_| window_size(target, bytes, &symbol, false, WINDOW).ok())
+                .is_some_and(|w| w.address == address);
+            if here {
+                at.push((k, symbol));
+            }
+        }
+        if at.windows(2).all(|w| declared(w[0].0) == declared(w[1].0)) {
+            for (k, symbol) in at {
+                copied.insert(k);
+                out.push(json!({"address": address, "family": k, "symbol": symbol}));
+            }
+        }
+    }
+    // The constructors of every copied family, and of the families their
+    // fields hold, transitively.
+    let mut open = copied.into_iter().collect::<Vec<_>>();
+    let mut seen = BTreeSet::new();
+    let mut fields = Vec::new();
+    while let Some(k) = open.pop() {
+        if !seen.insert(k) {
+            continue;
+        }
+        let d = declared(k);
+        open.extend(d.iter().flatten().flatten().copied());
+        fields.push(json!({"family": k, "fields": d}));
+    }
+    fields.sort_by_key(|f| f["family"].as_u64());
+    (out, fields)
 }
 
 /// A binding's words, as its audit rebuilds them: the member's forwarded
@@ -780,7 +889,46 @@ pub(in super::super::super) fn emit(
             .filter(|r| r.symbol.starts_with("__hale_deep_copy."))
             .map(|r| json!({"symbol": r.symbol, "address": r.window.address}))
             .collect::<Vec<_>>();
-        let linked_row = json!({"services": services, "routines": callees, "copies": copies});
+        let (copy_families, fields) = copier_families(program, target, bytes, &copies);
+        let results = callees
+            .iter()
+            .filter_map(|c| {
+                let f = c["function"].as_u64()? as usize;
+                let Sort::Data(k) = program.functions.get(f)?.result else {
+                    return None;
+                };
+                Some(json!({"function": f, "family": k}))
+            })
+            .collect::<Vec<_>>();
+        // Each copier's family with the package's own reading of that copier
+        // on every image of the family, when one of the claim's entries has
+        // it: the entry's `refinement` for its copier, its prior's
+        // `_prior_copy` for the prior's, each the copier of exactly that
+        // family's symbol at that address (so a folded address names it for
+        // its own family only). What makes a copy the image it copies; a
+        // copier with none is listed open.
+        let copier_facts = copy_families
+            .iter()
+            .map(|c| {
+                let (address, symbol) = (&c["address"], &c["symbol"]);
+                let fact = entries.iter().find_map(|e| {
+                    let refinement = e["refinement"].as_str()?;
+                    let stem = refinement.strip_suffix("_copy")?;
+                    if !stem.starts_with(&format!("c_{n}_f")) {
+                        return None;
+                    }
+                    if e["copier"]["address"] == *address && e["copier"]["symbol"] == *symbol {
+                        return Some(refinement.to_owned());
+                    }
+                    let prior = e.get("prior")?;
+                    (prior["copier"]["address"] == *address && prior["copier"]["symbol"] == *symbol)
+                        .then(|| format!("{stem}_prior_copy"))
+                });
+                json!({"address": address, "family": c["family"], "fact": fact})
+            })
+            .collect::<Vec<_>>();
+        let linked_row = json!({"services": services, "routines": callees, "copies": copies,
+            "copy_families": copy_families, "results": results, "fields": fields});
         let (linked_text, quiet) = linked_lean(&linked_row, arm);
         let def_terms = defs
             .iter()
@@ -930,6 +1078,7 @@ theorem {callee} :
                     "size": r.window.bytes.len(),
                     "data": data.iter().map(|(a, d)| json!([a, d.len()])).collect::<Vec<_>>()},
                 "linked": linked_row,
+                "copier_facts": copier_facts,
                 "source": format!("frame_{n}_source_{i}"),
                 "body": as_data(v),
                 "inputs": inputs(program, i),

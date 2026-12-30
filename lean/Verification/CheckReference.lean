@@ -55,3 +55,31 @@ private def sameCallerTheorem (actual expected : Name) (role : String) : MetaM U
   let .defnInfo b ← getConstInfo expected | throwError "expected a definition for {expected}"
   unless stripCallerMData a.type == stripCallerMData b.value do
     throwError "exact statement mismatch for {actual} ({role})"
+
+/-- That a family of a claim's equations, `ind` (`HaleIR.EquationsN.D{k}`),
+    has exactly these constructors, in order: each field a word
+    (`BitVec 64`, as `none`) or a value of the claim's family `D{d}` (as
+    `some d`). Read from the constructors' declared types, nothing reduced:
+    the families a frame row's copiers copy, as the row lists them. -/
+private def checkFamilyFields (ind : Name) (fields : List (List (Option Nat))) (role : String) :
+    MetaM Unit := do
+  let .inductInfo info ← getConstInfo ind | throwError "expected a family for {ind} ({role})"
+  unless info.numParams == 0 && info.numIndices == 0 && info.ctors.length == fields.length do
+    throwError "family layout mismatch for {ind} ({role})"
+  let pre := ind.getPrefix
+  for (c, fs) in info.ctors.zip fields do
+    let .ctorInfo ci ← getConstInfo c | throwError "family layout mismatch for {ind} ({role})"
+    let got ← forallTelescope ci.type fun xs _ => xs.toList.mapM fun x => do
+      let t ← inferType x
+      if t.isAppOfArity ``BitVec 1 then
+        if (← evalNat t.appArg!) == some 64 then return some none
+        return none
+      let .const n [] := t | return none
+      match n with
+      | .str p s =>
+        if p == pre && s.startsWith "D" then
+          return (s.drop 1).toNat?.map some
+        return none
+      | _ => return none
+    unless got == fs.map some do
+      throwError "family layout mismatch for {ind} ({role})"
