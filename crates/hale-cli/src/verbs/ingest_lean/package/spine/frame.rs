@@ -531,6 +531,37 @@ run_cmd Lean.Elab.Command.liftTermElabM do
                         lean_list(&bits)
                     )
                     .unwrap();
+                    let tokens = format!("{prefix}_tokens");
+                    if selected.peek().is_some_and(|v| **v == tokens) {
+                        selected.next();
+                        let ts = format!("{ns}.Return.Tokens");
+                        let uses =
+                            |a: &str, b: &str| dep(&format!("{ts}.{a}"), &format!("{ts}.{b}"));
+                        if parser.get("blocks").is_none()
+                            || parser["reader"].get("tokens").is_none()
+                            || !dep(&tokens, &source)
+                            || !dep(&tokens, &format!("{ls}.expansion"))
+                            || !dep(&tokens, &format!("{ts}.blocks"))
+                            || !dep(&format!("{ts}.blocks"), &format!("{group}.Tokens.all"))
+                            || !uses("blocks", "nonfinal")
+                            || !uses("nonfinal", "untouched")
+                            || !uses("nonfinal", "blockPlan")
+                            || !uses("blockPlan", "sequence")
+                            || !uses("sequence", "single")
+                            || !["literalStep", "lengthStep", "distanceStep", "littleValue"]
+                                .iter()
+                                .all(|s| uses("single", s))
+                        {
+                            return Err(fail());
+                        }
+                        writeln!(
+                            tests,
+                            "
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkTokens `{tokens} `{source} `{src}.f{expand} `{group}.Blocks"
+                        )
+                        .unwrap();
+                    }
                 }
             }
             if selected.next().is_some() {

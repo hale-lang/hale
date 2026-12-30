@@ -46,7 +46,13 @@ pub(super) fn artifact_root<'a>(row: &'a Value, key: &str) -> Result<&'a str, St
     if role.contains("_via_") && role.contains("_frame_") {
         // Only the conditional frame inventory reads this key. The
         // caller must never fill a binding, command or worker slot.
-        if key == "frame_execution" && role.ends_with("_executed_final") {
+        let stream = role
+            .strip_suffix("_stream")
+            .and_then(|name| name.rsplit_once("_executed_prefix"))
+            .is_some_and(|(_, index)| index.parse::<usize>().is_ok());
+        if key == "frame_execution"
+            && (role.ends_with("_executed_final") || role.ends_with("_executed_blocks") || stream)
+        {
             return Ok(name);
         }
         return Err(format!("frame stages {name} cannot certify another role"));

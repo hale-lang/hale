@@ -261,6 +261,9 @@ private def fixed : Term → Bool
   | .lit _ => true
   | .band a b | .bxor a b | .bor a b | .mul a b | .add a b | .sub a b => fixed a && fixed b
   | .shl a _ | .shr a _ => fixed a
+  -- A wrapped i32 tag switch can retain a conditional even after the
+  -- constructor is known. No comparison or arm may read the environment.
+  | .pick _ _ a b y n => fixed a && fixed b && fixed y && fixed n
   | _ => false
 
 private inductive InputFrame where

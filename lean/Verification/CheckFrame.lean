@@ -216,3 +216,27 @@ private def checkLiterals (name selected writer cell accepts : Name)
       let args := ps.extract 0 (i+1) ++ #[xs,padding] ++ ps.extract (i+1) ps.size
       unless Kernel.isDefEqGuarded env {} (← getConstInfo name).type (← mkForallFVars args result) do
         throwError fail
+
+-- Reconstruct all arguments from the checked selection and the actual
+-- input expansion. The only new premise is a packing equality.
+private def checkTokens (name selected writer blocks : Name) : MetaM Unit := do
+  let fail := m!"wrong token sequence for {name}"
+  let env ← getEnv
+  let ns := selected.getPrefix ++ `Tokens
+  let word := mkApp (mkConst ``BitVec) (mkRawNatLit 64)
+  let list := mkConst ``List [.zero]
+  let chunk := mkApp list (mkConst (ns ++ `Token))
+  forallTelescope (← getConstInfo selected).type fun ps eq => do
+    unless eq.isAppOfArity ``Eq 3 do throwError fail
+    let payload := eq.appArg!
+    let some i := ps.findIdx? (· == payload) | throwError fail
+    withLocalDeclD `earlier (mkApp list chunk) fun earlier => do
+    withLocalDeclD `last chunk fun last => do
+    withLocalDeclD `padding (mkApp list word) fun padding => do
+      let fields := mkApp (mkConst (selected.getPrefix ++ `Literals.fields)) payload
+      let packed ← mkEq fields (mkApp3 (mkConst (ns ++ `wire)) earlier last padding)
+      let tape := mkApp (mkConst writer) eq.appFn!.appArg!
+      let result ← mkArrow packed (mkApp (mkConst blocks) tape)
+      let args := ps.extract 0 (i+1) ++ #[earlier,last,padding] ++ ps.extract (i+1) ps.size
+      unless Kernel.isDefEqGuarded env {} (← getConstInfo name).type (← mkForallFVars args result) do
+        throwError fail
