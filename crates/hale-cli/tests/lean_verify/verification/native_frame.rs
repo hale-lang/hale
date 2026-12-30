@@ -216,6 +216,125 @@ fn refused(dir: &Path, app: &str, caller: &str) {
     );
 }
 
+/// A copy of the linked file in which the first call of the caller
+/// `caller` to its copier of family `from` calls its copier of family `to`
+/// instead: a direct `BL` on ARM64, a `CALL rel32` on x86-64.
+fn retargeted(dir: &Path, caller: &str, from: u64, to: u64, name: &str) -> String {
+    let m = manifest(dir);
+    let row = m["artifact"]["callers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == caller)
+        .unwrap()
+        .clone();
+    let copier = |k: u64| {
+        row["linked"]["copy_families"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["family"] == k)
+            .unwrap_or_else(|| panic!("{caller}: no copier of family {k}"))["address"]
+            .as_i64()
+            .unwrap()
+    };
+    let (from, to) = (copier(from), copier(to));
+    assert_ne!(from, to, "{caller}: one copier serves both families");
+    let w = &row["routine"];
+    let (start, len) = (
+        w["offset"].as_u64().unwrap() as usize,
+        w["size"].as_u64().unwrap() as usize,
+    );
+    let base = w["address"].as_i64().unwrap() - start as i64;
+    let mut bytes = fs::read(dir.join("app")).unwrap();
+    let at = |i: usize| base + i as i64;
+    let site = if ARM {
+        (start..start + len).step_by(4).find(|&i| {
+            let x = u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+            x >> 26 == 0b100101 && at(i) + (((x << 6) as i32 >> 6) as i64) * 4 == from
+        })
+    } else {
+        (start..start + len - 4).find(|&i| {
+            bytes[i] == 0xe8
+                && at(i) + 5 + i32::from_le_bytes(bytes[i + 1..i + 5].try_into().unwrap()) as i64
+                    == from
+        })
+    };
+    let i = site.unwrap_or_else(|| panic!("{caller}: no call of its copier at {from:#x}"));
+    if ARM {
+        let imm = ((to - at(i)) / 4) as u32 & 0x03ff_ffff;
+        bytes[i..i + 4].copy_from_slice(&(0x9400_0000 | imm).to_le_bytes());
+    } else {
+        let rel = (to - at(i) - 5) as i32;
+        bytes[i + 1..i + 5].copy_from_slice(&rel.to_le_bytes());
+    }
+    fs::write(dir.join(name), bytes).unwrap();
+    if ARM {
+        let _ = Command::new("codesign")
+            .args(["-f", "-s", "-"])
+            .arg(dir.join(name))
+            .output();
+    }
+    name.to_owned()
+}
+
+/// `stored.hl`'s bindings on both supported native targets (`ARM64` and
+/// `x86-64`), by claim, and its model-only claims: claim 0 composed, claim
+/// 2 initialized (`direct` calls `encode` out of line, and `transcode` is
+/// unretained). The package must have exactly these: a binding missing on
+/// a target fails the test, never skips a case.
+fn stored_bindings() -> (Vec<(u64, &'static str)>, Vec<u64>) {
+    (
+        vec![
+            (0, "composed-recursive-image"),
+            (2, "initialized-recursive-image"),
+        ],
+        vec![1, 3],
+    )
+}
+
+/// The package's bindings, model-only claims and `corrupt`'s checked copier
+/// facts are exactly the pinned ones.
+fn pinned(dir: &Path) {
+    let (bindings, model_only) = stored_bindings();
+    let m = manifest(dir);
+    let found: Vec<(u64, String)> = m["artifact"]["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| {
+            (
+                b["ordinal"].as_u64().unwrap(),
+                b["observation"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let expected: Vec<(u64, String)> = bindings.iter().map(|(n, o)| (*n, o.to_string())).collect();
+    assert_eq!(found, expected, "{m}");
+    assert_eq!(
+        m["artifact"]["coverage"]["model_only_ordinals"],
+        serde_json::json!(model_only),
+        "{m}"
+    );
+    let corrupt = m["artifact"]["callers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "corrupt")
+        .unwrap();
+    let facts: Vec<(u64, &str)> = corrupt["copier_facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["family"].as_u64().unwrap(), f["fact"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        facts,
+        vec![(0, "c_0_f5_prior_copy"), (1, "c_0_f5_copy")],
+        "{corrupt}"
+    );
+}
+
 /// Rows the audit holds to the package and, with the file, to the file.
 fn tampered(dir: &Path) {
     let path = dir.join("pkg/MANIFEST.json");
@@ -232,7 +351,7 @@ fn tampered(dir: &Path) {
     let short_arity = routine["arity"].as_u64().unwrap() - 1;
     let wrong_arity = routine["arity"].as_u64().unwrap() + 1;
     let taken = first["linked"]["routines"][0]["address"].clone();
-    let cases: [(&str, &str, serde_json::Value, bool, &str); 12] = [
+    let cases: [(&str, &str, serde_json::Value, bool, &str); 15] = [
         // The member's body with one word changed: the same callees, so
         // only Lean's unreduced body/statement comparison can tell.
         (
@@ -321,6 +440,31 @@ fn tampered(dir: &Path) {
             false,
             "is not a member of claim 2's group",
         ),
+        // A copier's reading named for another copier's family: `corrupt`'s
+        // Octets copier credited with its Output copier's theorem.
+        (
+            "foreign_copier_fact",
+            "/artifact/callers/0/copier_facts/0/fact",
+            serde_json::json!("c_0_f5_copy"),
+            false,
+            "copier fact c_0_f5_copy is not that copier's reading",
+        ),
+        // A copier said to copy another family than the one it reads.
+        (
+            "wrong_copier_family",
+            "/artifact/callers/0/linked/copy_families/1/family",
+            serde_json::json!(0),
+            false,
+            "copier facts do not match its copiers",
+        ),
+        // A copied family's layout other than the package's.
+        (
+            "wrong_family_fields",
+            "/artifact/callers/0/linked/fields/0/fields",
+            serde_json::json!([[], [null, 1]]),
+            false,
+            "exact definition mismatch for frame_0_linked (native caller linked table)",
+        ),
         // A callee that is not at its address in the file.
         (
             "wrong_address",
@@ -369,6 +513,43 @@ fn tampered(dir: &Path) {
         text.contains("could not confirm linked reference or structural observations"),
         "short_routine: {text}"
     );
+    // `corrupt`'s Output copier left unread. Where claim 0 is composed, its
+    // binding rests on that copier's reading: refused. Where it is not, the
+    // audit links nothing through the copier: the row keeps it open, claim
+    // 0 stays model-only and the claims linked are exactly the pinned ones.
+    let (bindings, model_only) = stored_bindings();
+    let composed = bindings
+        .iter()
+        .any(|(n, o)| *n == 0 && *o == "composed-recursive-image");
+    assert!(composed);
+    let mut bad = m.clone();
+    let fact = "/artifact/callers/0/copier_facts/1/fact";
+    *bad.pointer_mut(fact).unwrap() = serde_json::Value::Null;
+    fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
+    let (code, out, err) = audit(dir, "open_copier_fact", false);
+    let text = format!("{out}{err}");
+    if composed {
+        assert_ne!(code, 0, "open_copier_fact: {text}");
+        assert!(!text.contains("not a refusal"), "open_copier_fact: {text}");
+        assert!(
+            text.contains("rests on a copier with no checked reading"),
+            "open_copier_fact: {text}"
+        );
+    } else {
+        assert_eq!(code, 0, "open_copier_fact: {text}");
+        assert!(bad.pointer(fact).unwrap().is_null());
+        let report: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("open_copier_fact/coverage.json")).unwrap())
+                .unwrap();
+        let package = &report["package"];
+        assert_eq!(
+            package["model_only_ordinals"],
+            serde_json::json!(model_only),
+            "{report}"
+        );
+        assert!(model_only.contains(&0), "{report}");
+        assert_eq!(package["linked_claims"], bindings.len(), "{report}");
+    }
     fs::write(&path, original).unwrap();
 }
 
@@ -402,7 +583,16 @@ fn a_linked_framing_caller_is_its_source_body_on_every_input() {
         &mutated(&dir, "streaming", sum, "app_sum"),
         "streaming",
     );
+    pinned(&dir);
     tampered(&dir);
+    // `corrupt` copies its Output result with Output's copier; calling the
+    // Octets copier there instead copies another family, and is refused on
+    // both targets (a copier is the image only of its own family's values).
+    refused(
+        &dir,
+        &retargeted(&dir, "corrupt", 1, 0, "app_family"),
+        "corrupt",
+    );
     enters(&dir, "streaming", "stream");
     // `corrupt` reads what it builds over one call of `blocks`. `direct`
     // reads `encode`'s result, and its linked code calls `encode` out of

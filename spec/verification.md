@@ -9440,7 +9440,21 @@ parameters. The term holds for every value of the arguments.
   register.
 * A call of a linked source function is that function applied to the
   first words it takes after the arena. A deep copy into the caller's
-  arena (`__hale_deep_copy.<type>.shared`) is the image it copies. An
+  arena (`__hale_deep_copy.<type>.shared`) is the image it copies only
+  for a value of that copier's own family: a linked function's result of
+  the family, a parameter of it, or a constructor whose fields are, word
+  by word and family by family, the family's declared fields. The row's
+  `linked.copy_families` gives each copier's families (two families'
+  copiers folded at one address must declare the same fields),
+  `linked.results` each linked function's result family and
+  `linked.fields` each family's fields, which the audit holds to the
+  constructors of `HaleIR.Equations{n}.D{k}` as declared. A copy of
+  another family's value leaves the tree unevaluated, so a member that
+  calls the wrong family's copier is refused. `copier_facts` names, for
+  each copier, the package's own theorem that it `Runs` the copy of every
+  image of its family (an entry's `refinement`, or its prior's
+  `_prior_copy`), or none. A `composed-recursive-image` binding links
+  only where every copier of its member's row has one. An
   eight-byte cell holding a block with a four-byte tag and every field
   written is a constructor. The subregion services must open and close in
   order. A load, a branch, a word computed by arithmetic and any other

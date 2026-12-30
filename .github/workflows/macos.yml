@@ -411,10 +411,16 @@ jobs:
   # decoders would only be exercised when checking another target.
   # This also runs on verification-only main pushes without the DNA matrix.
   lean-arm64:
-    name: lean (linked proofs, macos-15, Apple Silicon)
+    name: lean (linked proofs, macos-15, Apple Silicon, ${{ matrix.suite }})
     needs: scope
     if: needs.scope.outputs.proofs == 'true'
     runs-on: macos-15
+    # A single serial run exceeded the hosted six-hour limit. Keep one
+    # test at a time per machine and let the aggregate require every suite.
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [frame, prior, native, rest]
     steps:
       - uses: actions/checkout@v4
 
@@ -470,7 +476,20 @@ jobs:
       # memory. It is not there to hide state the tests share: they
       # share none, and the Linux job runs the same tests in parallel.
       - name: Linked proofs on ARM64 (emit and check)
-        run: cargo test --release -p hale-cli --test lean_verify "verification::" -- --test-threads=1
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          # These filters partition the original verification:: selection.
+          # New tests enter native or rest unless covered by frame or prior.
+          case "$SUITE" in
+            frame)  filters=(verification::native_frame::) ;;
+            prior)  filters=(verification::native_prior::) ;;
+            native) filters=(verification::native_ --skip verification::native_frame:: --skip verification::native_prior::) ;;
+            rest)   filters=(verification:: --skip verification::native_) ;;
+            *) exit 1 ;;
+          esac
+          cargo test --release -p hale-cli --test lean_verify -- "${filters[@]}" --test-threads=1
 
   # The one check the merge rules require of this workflow; see the
   # `required` job of tests.yml for why a skipped matrix job cannot be

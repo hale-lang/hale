@@ -210,15 +210,101 @@ fn linked(row: &Value, arm: bool) -> Result<(String, String), String> {
             quiet.push(a.to_string());
         }
     }
+    // Each copier's families (each a listed copier, a folded address's
+    // families of one declared layout), each linked function's result
+    // family, and each copied family's declared fields; the fields are held
+    // to the claim's equations by `checkFamilyFields`.
+    let mut families = Vec::new();
+    let mut declared: BTreeMap<u64, Value> = BTreeMap::new();
+    for f in row["fields"].as_array().cloned().unwrap_or_default() {
+        declared.insert(nat(&f, "family")?, field(&f, "fields")?.clone());
+    }
+    let mut folded: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
+    for c in row["copy_families"].as_array().cloned().unwrap_or_default() {
+        let (address, k) = (nat(&c, "address")?, nat(&c, "family")?);
+        if !copies.contains(&address.to_string())
+            || !c["symbol"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("__hale_deep_copy.") && s.ends_with(".shared"))
+            || !declared.contains_key(&k)
+        {
+            return Err("invalid caller copier family".into());
+        }
+        folded.entry(address).or_default().push(k);
+        families.push(format!("({address},{k})"));
+    }
+    if folded
+        .values()
+        .any(|ks| ks.windows(2).any(|w| declared[&w[0]] != declared[&w[1]]))
+    {
+        return Err("a folded copier serves families of different layouts".into());
+    }
+    // The family each linked routine returns is the result sort its row
+    // gives it, which `arity` holds to the claim's equations: exactly those
+    // with a data result, in the routines' order, and no other.
+    let expected = list("routines")?
+        .iter()
+        .filter_map(|r| {
+            let f = r["function"].as_u64()?;
+            let k = r["result"]
+                .as_str()?
+                .strip_prefix('D')?
+                .parse::<u64>()
+                .ok()?;
+            Some((f, k))
+        })
+        .collect::<Vec<_>>();
+    let mut stated = Vec::new();
+    let mut results = Vec::new();
+    for x in row["results"].as_array().cloned().unwrap_or_default() {
+        let (f, k) = (nat(&x, "function")?, nat(&x, "family")?);
+        stated.push((f, k));
+        results.push(format!("({f},{k})"));
+    }
+    if stated != expected {
+        return Err("native caller result families do not match its routines' sorts".into());
+    }
+    let fields = declared
+        .iter()
+        .map(|(k, f)| format!("({k},{})", fields_lean(f)))
+        .collect::<Vec<_>>();
     Ok((
         format!(
-            "{{order := {order}, services := {}, routines := {}, copies := {}}}",
+            "{{order := {order}, services := {}, routines := {}, copies := {}, copyFamilies := {}, results := {}, fields := {}}}",
             lean_list(&services),
             lean_list(&routines),
-            lean_list(&copies)
+            lean_list(&copies),
+            lean_list(&families),
+            lean_list(&results),
+            lean_list(&fields)
         ),
         lean_list(&quiet),
     ))
+}
+
+/// A family's declared fields as Lean: for each tag, each field's family
+/// (`some k`) or a word (`none`).
+fn fields_lean(v: &Value) -> String {
+    let tags = v
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|t| {
+            let fs = t
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+                .map(|x| match x.as_u64() {
+                    Some(k) => format!("some {k}"),
+                    None => "none".to_owned(),
+                })
+                .collect::<Vec<_>>();
+            lean_list(&fs)
+        })
+        .collect::<Vec<_>>();
+    lean_list(&tags)
 }
 
 fn arm(m: &Value) -> Result<bool, String> {
@@ -595,12 +681,21 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         .filter(|b| native && b["observation"] == "composed-recursive-image")
     {
         let (n, i) = (nat(b, "ordinal")?, nat(b, "structural_member")?);
-        if !rows
-            .iter()
-            .any(|r| r["ordinal"] == n && r["function"] == i && r["worker"].get("frame").is_some())
-        {
+        let Some(member) = rows.iter().find(|r| {
+            r["ordinal"] == n && r["function"] == i && r["worker"].get("frame").is_some()
+        }) else {
             return Err(format!(
                 "native composed binding for claim {n} has no caller worker"
+            ));
+        };
+        // Its member's copies are images only by each copier's own checked
+        // reading of its family: one left open links nothing.
+        if member["copier_facts"]
+            .as_array()
+            .is_none_or(|fs| fs.iter().any(|f| f["fact"].is_null()))
+        {
+            return Err(format!(
+                "native composed binding for claim {n} rests on a copier with no checked reading"
             ));
         }
     }
@@ -632,6 +727,59 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
             return Err(format!(
                 "native caller {theorem} is not a member of claim {n}'s group"
             ));
+        }
+        // Each of the row's copier families, with the package's reading of
+        // that copier on every image of the family when it names one: a
+        // theorem `Runs` of an entry whose copier is at that address, over
+        // the claim's family. One it does not name stays open.
+        let listed = field(row, "linked")?["copy_families"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let facts = field(row, "copier_facts")?
+            .as_array()
+            .cloned()
+            .ok_or("invalid caller copier facts")?;
+        if facts.len() != listed.len()
+            || facts
+                .iter()
+                .zip(&listed)
+                .any(|(f, c)| f["address"] != c["address"] || f["family"] != c["family"])
+        {
+            return Err(format!(
+                "native caller {theorem} copier facts do not match its copiers"
+            ));
+        }
+        for f in &facts {
+            let Some(fact) = f["fact"].as_str() else {
+                continue;
+            };
+            let (address, k) = (nat(f, "address")?, nat(f, "family")?);
+            let entry = m["artifact"]["entries"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|e| {
+                    let own = e["refinement"] == fact && e["copier"]["address"] == address;
+                    let prior = e["refinement"].as_str().is_some_and(|r| {
+                        r.strip_suffix("_copy")
+                            .is_some_and(|stem| fact == format!("{stem}_prior_copy"))
+                    }) && e["prior"]["copier"]["address"] == address;
+                    own || prior
+                });
+            let d = ds
+                .get(fact)
+                .filter(|d| d.module == "Artifact" && d.body_present == Some(true) && d.theorem());
+            if entry.is_none()
+                || !d.is_some_and(|d| {
+                    d.type_uses.contains("HaleNative.Spine.Runs")
+                        && d.type_uses.contains(&format!("HaleIR.Equations{n}.D{k}"))
+                })
+            {
+                return Err(format!(
+                    "native caller {theorem} copier fact {fact} is not that copier's reading"
+                ));
+            }
         }
         let source_name = format!("frame_{n}_source_{i}");
         let address = nat(field(row, "routine")?, "address")?;
@@ -799,6 +947,18 @@ run_cmd Lean.Elab.Command.liftTermElabM do
             lean_list(&pairs)
         )
         .unwrap();
+        // Each copied family is, constructor by constructor, the claim's own
+        // family as the row declares it.
+        for f in names["fields"].as_array().cloned().unwrap_or_default() {
+            writeln!(
+                out,
+                "run_cmd Lean.Elab.Command.liftTermElabM do
+  checkFamilyFields ``HaleIR.Equations{n}.D{} {} \"native caller copier family\"",
+                nat(&f, "family")?,
+                fields_lean(field(&f, "fields")?)
+            )
+            .unwrap();
+        }
     }
     Ok(out)
 }
@@ -902,4 +1062,43 @@ pub(super) fn input(m: &Value, bytes: &[u8]) -> Result<Option<String>, String> {
         }
     }
     Ok(Some(check))
+}
+
+#[cfg(test)]
+mod results_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A linked table with one routine returning `D1` (`stored.hl`'s
+    /// `scan` shape) and the result families stated for it.
+    fn row(results: Value) -> Value {
+        json!({"services": [], "copies": [], "copy_families": [], "fields": [],
+            "routines": [{"symbol": "scan", "address": 4294971688u64, "function": 7, "arity": 2,
+                "inputs": ["D0", "BitVec 64"], "result": "D1"},
+                {"symbol": "sum", "address": 4294971700u64, "function": 8, "arity": 1,
+                "inputs": ["BitVec 64"], "result": "BitVec 64"}],
+            "results": results})
+    }
+
+    #[test]
+    fn result_families_are_the_routines_checked_sorts() {
+        assert!(linked(&row(json!([{"function": 7, "family": 1}])), true).is_ok());
+    }
+
+    #[test]
+    fn a_result_family_other_than_the_routines_sort_is_refused() {
+        let err = linked(&row(json!([{"function": 7, "family": 0}])), true).unwrap_err();
+        assert!(err.contains("result families do not match"), "{err}");
+    }
+
+    #[test]
+    fn a_missing_or_extra_result_family_is_refused() {
+        for r in [
+            json!([]),
+            json!([{"function": 7, "family": 1}, {"function": 8, "family": 1}]),
+        ] {
+            let err = linked(&row(r), true).unwrap_err();
+            assert!(err.contains("result families do not match"), "{err}");
+        }
+    }
 }
