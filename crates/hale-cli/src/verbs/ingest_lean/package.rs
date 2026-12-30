@@ -916,10 +916,17 @@ fn inventory_with_origins<'a>(
                     }
                     if key == "parser_results" {
                         if let Some(r) = helper.get("reader") {
-                            for entry in [r, &r["unit"], &r["unit"]["final"]] {
-                                if !roots.insert(origins.read(entry, root)?) {
-                                    return Err("duplicate parser reader".into());
+                            for reader in std::iter::once(r).chain(r.get("tokens")) {
+                                for entry in [reader, &reader["unit"], &reader["unit"]["final"]] {
+                                    if !roots.insert(origins.read(entry, root)?) {
+                                        return Err("duplicate parser reader".into());
+                                    }
                                 }
+                            }
+                        }
+                        if let Some(blocks) = helper.get("blocks") {
+                            if !roots.insert(origins.read(blocks, root)?) {
+                                return Err("duplicate block worker".into());
                             }
                         }
                         if helper.get("prefixes").is_none() {
@@ -933,6 +940,9 @@ fn inventory_with_origins<'a>(
                     }
                 }
             }
+        }
+        if a.get("frame_readers").is_some() {
+            spine::frame_inventory(a)?;
         }
         for entry in rows(a, "entries")? {
             tally(&mut evidence, entry);

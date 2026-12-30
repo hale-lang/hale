@@ -3747,7 +3747,27 @@ the list then proves the exact literal rows and retains the reader's
 own result on the end marker and padding. Excess input can still
 produce a failure. The source theorem supplies the exact expansion
 and reader premise, leaving execution to the separate caller proof.
-Back-references and subsequent blocks are outside this condition.
+
+A `_tokens` theorem supplies the block predicate for an ordered list
+of nonfinal fixed blocks, one final fixed block and the **exact**
+remaining fields. Each block can contain any finite mixture of literals
+and length/distance pairs. The source proof reads the actual code ranges,
+bases and extra-bit widths from the projection. Both code indices and
+each extra field are bounded by the recovered table. Extra bits are
+read low bit first. The proof preserves the returned plan, including
+the copy distance and count, without presuming a valid history.
+
+A matching `_stream` entry in `artifact.frame_readers` applies that
+source proof to the linked `_blocks` caller. For every output capacity
+the result is the reference image on the same framed input. The
+premises are the selected header guards and equality of the complete
+payload expansion to the packed fields. For example, payload
+`72 04 02 c0 fe 03 00` describes a literal 65 and a length-three
+copy at distance one, then a second block containing literal 255.
+The second header starts inside an octet. Skipping the intervening
+bits, changing the distance or dropping padding changes the premise.
+No checksum, available history, or successful delivery is assumed.
+Failures retain the reference result.
 
 Ingestion checks the source array against the ordered worker paths,
 reconstructs excluded tapes and checks the expansion, raw argument,
@@ -9632,9 +9652,36 @@ For a fixed compression block this includes arbitrary finite sequences
 of eight- and nine-bit literals, cuts within a symbol, reserved codes,
 and a final end marker followed by padding or excess input. A nonfinal
 end marker returns the exact unread tape at the single-block worker.
-Joining subsequent blocks, decoding lengths and distances, and stored
-and dynamic blocks remain open. These worker roots leave the enclosing
-frame's premises, open obligations and claim count unchanged.
+
+An optional `reader.tokens` records a second reader, unit and final
+worker. The caller supplies the initial counter and accumulator.
+The worker covers all finite tails starting from that state, including
+cuts within extra fields, reserved codes and the end of input. The
+decoder checks the linked scalar helpers and the ordered calls that
+prepend copy rows to the recursive result. Decoding a copy does not
+establish that its history exists or that a later operation applies it.
+
+The optional `blocks` worker composes the unit with two checked
+traversals. It executes both calls made by the strict nonfinal arm.
+The suffix traversal reads the boundary child of the second result.
+The recursive call takes exactly that tape and the tail of the fuel.
+The join traversal consumes the first result and this recursive reply.
+It preserves literal and copy rows, substitutes the reply at a boundary
+and keeps a prior terminal on failure. The proof checks both traversals
+on every constructor, including their return copies. All recursive
+steps consume one fuel cell, even on malformed input. For a packed
+nonfinal block the source proof identifies the suffix after the header,
+tokens and end marker, with no byte alignment step.
+
+The `_blocks` caller uses the very same expansion for fuel and input.
+Its inductive premise admits a fixed final block, a fixed nonfinal
+block followed by an admitted suffix, or an existing checked short
+or rejected header. This also covers a truncated stream ending on
+two bits between blocks. A final end marker with more than seven
+remaining bits returns the actual trailing-input result. Stored and
+dynamic block execution, unrestricted parser correspondence, external
+input mapping and physical stores remain open. None of these conditional
+roots changes a binding or the linked claim count.
 
 A structural worker with a proved call invariant can have a retained
 word helper even when its whole frame cannot yet be read. The optional

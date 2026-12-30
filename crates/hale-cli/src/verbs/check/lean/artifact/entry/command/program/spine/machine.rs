@@ -214,6 +214,17 @@ pub(super) fn known_stages(out: &mut String, stages: &[String]) {
     }
 }
 
+// Both sides of a checked Wasm stage table are explicit lists. Project
+// the requested equation by constructor injectivity. Simplifying indexed
+// lookup on the closed lists can decode the module again in each branch.
+pub(super) fn stage_equation(index: usize) -> String {
+    let mut tail = format!("knownStages{}", index / STAGES_PER_PROOF);
+    for _ in 0..index % STAGES_PER_PROOF {
+        tail = format!("(List.cons.inj {tail}).2");
+    }
+    format!("(List.cons.inj {tail}).1")
+}
+
 fn transition(
     ctx: Ctx,
     out: &mut String,
