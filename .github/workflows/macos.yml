@@ -420,7 +420,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [frame, prior, native, rest]
+        suite: [frame, prior, native, stream-a, stream-b, rest]
     steps:
       - uses: actions/checkout@v4
 
@@ -480,16 +480,45 @@ jobs:
           SUITE: ${{ matrix.suite }}
         run: |
           set -euo pipefail
-          # These filters partition the original verification:: selection.
-          # New tests enter native or rest unless covered by frame or prior.
-          case "$SUITE" in
-            frame)  filters=(verification::native_frame::) ;;
-            prior)  filters=(verification::native_prior::) ;;
-            native) filters=(verification::native_ --skip verification::native_frame:: --skip verification::native_prior::) ;;
-            rest)   filters=(verification:: --skip verification::native_) ;;
-            *) exit 1 ;;
-          esac
-          cargo test --release -p hale-cli --test lean_verify -- "${filters[@]}" --test-threads=1
+          # Each suite is a selection of the binary's own test list, derived
+          # here for all six suites with one rule per suite. Together they must
+          # be the verification:: list exactly (duplicates kept, so a test in
+          # two suites or in none fails the job), and a suite runs exactly its
+          # selection. New tests enter native or rest unless covered by frame
+          # or prior. The five stored-stream checks of native_spine (65 to 90
+          # minutes each) run in stream-a and stream-b, alternating by sorted
+          # name, so native fits the hosted six-hour limit.
+          stream=verification::native_spine::a_native_stream_
+          all=$(cargo test --release -p hale-cli --test lean_verify -- --list --format terse 2>/dev/null | sed -n 's/: test$//p' | LC_ALL=C sort)
+          [ -n "$all" ] || { echo "no tests listed"; exit 1; }
+          pick() {
+            n=0
+            for t in $all; do
+              case "$1" in
+                frame) case "$t" in *verification::native_frame::*) echo "$t" ;; esac ;;
+                prior) case "$t" in *verification::native_prior::*) echo "$t" ;; esac ;;
+                native) case "$t" in *verification::native_frame::*|*verification::native_prior::*|*"$stream"*) ;; *verification::native_*) echo "$t" ;; esac ;;
+                stream-a|stream-b) case "$t" in *"$stream"*)
+                  if [ $(( n % 2 )) -eq 0 ]; then part=stream-a; else part=stream-b; fi
+                  n=$(( n + 1 ))
+                  if [ "$part" = "$1" ]; then echo "$t"; fi ;; esac ;;
+                rest) case "$t" in *verification::native_*) ;; *verification::*) echo "$t" ;; esac ;;
+                *) exit 1 ;;
+              esac
+            done
+          }
+          whole=$(for s in frame prior native stream-a stream-b rest; do pick "$s"; done | LC_ALL=C sort)
+          expect=$(echo "$all" | { grep 'verification::' || true; } | LC_ALL=C sort)
+          if [ "$whole" != "$expect" ]; then
+            echo "the six suites are not the verification:: list exactly once:"
+            diff <(echo "$expect") <(echo "$whole") | head -20 || true
+            exit 1
+          fi
+          selected=()
+          for t in $(pick "$SUITE"); do selected+=("$t"); done
+          [ ${#selected[@]} -gt 0 ] || { echo "$SUITE: no tests"; exit 1; }
+          echo "$SUITE: ${#selected[@]} of $(echo "$expect" | wc -l | tr -d ' ') verification:: tests"
+          cargo test --release -p hale-cli --test lean_verify -- --exact "${selected[@]}" --test-threads=1
 
   # The one check the merge rules require of this workflow; see the
   # `required` job of tests.yml for why a skipped matrix job cannot be
