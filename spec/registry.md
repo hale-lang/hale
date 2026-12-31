@@ -1589,7 +1589,7 @@ The families, their legacy producers, the spec rules and the frozen Debug-string
 
 **Answers.** What the proof engine found for each proof-requiring claim row (`require theorem`, `invariant`, `ensures`, `refines`, `exactly_once` and the structural comparisons), over the model and the lowered claim rows: the evidence (an algebraic or linear certificate, a measurement family, a structural refinement with its reduction, a keyed-session or conversion witness, an inductive or buffer result) or the refusal (invalid, violated with a counterexample, missing a premise, or open with a diagnostic), as data a Lean emitter renders and a replay rechecks by name.
 
-**Inputs.** model; claims (the lowered rows and the goals they carry); typed bodies (the source producer's projection of fn, method and lifecycle bodies, `proof::derive`); meanings (`hale_model::proof::meaning`)
+**Inputs.** model; claims (the lowered rows and the goals they carry); expression_typing (the typed bodies the source producer projects, `proof::derive`, over fn, method and lifecycle bodies); meanings (`hale_model::proof::meaning`)
 
 **Producer.** `crates/hale-types/src/proof.rs` · `evaluate_with_search`
 
@@ -1599,7 +1599,7 @@ The families, their legacy producers, the spec rules and the frozen Debug-string
 
 **Invariants.**
 
-- search is an input to a judgment and never to lowering: `evaluate_with_search(true, ..)` is the opted-in check's and the emitter's; codegen reads no proof fact
+- search is a judgment option and never an input to lowering: `evaluate` is `evaluate_with_search(false, ..)`, which the artifact entry reader calls, and `judge_with_search` opens search only where the check opted in (`Evaluation::new(search, ..)`); the emitter does not search on its own, and codegen reads no proof fact
 - the engine's result is model data, by law, and is becoming so by cut: the measurement family (`Measure`, `Increment`, `Countdown`, `Repetition`, `BitLaw`) is `hale_model::proof::structural`'s since #2851, re-exported from `hale_types::proof::structural` until both sides read the model path; `Proof<'a>`, the spine's `PrefixStep` and `Remainder`, the capacity, host and caller evidence, and `Evidence` and `Refusal` themselves still cross as the engine's own types, and each moves when its borrowed data has a model row to point at. A consumer reads the model type where one exists and never adds a read of a new engine type
 - an unsupported shape is a refusal that names what it needs (`Refusal::Missing`, `Refusal::Open` with its diagnostic), never a default verdict: an open proof row is `uncertified`, and the package manifest lists it as not emitted
 - the same evidence renders the same Lean text: emission is a function of (model, claim rows, evidence, target, artifact digest), which the fresh-emission gate (`--lean-check`) holds byte for byte

@@ -2097,7 +2097,7 @@ pub const FAMILIES: &[Family] = &[
         state: State::Canonical,
         kind: Kind::Derivation,
         answers: "What the proof engine found for each proof-requiring claim row (`require theorem`, `invariant`, `ensures`, `refines`, `exactly_once` and the structural comparisons), over the model and the lowered claim rows: the evidence (an algebraic or linear certificate, a measurement family, a structural refinement with its reduction, a keyed-session or conversion witness, an inductive or buffer result) or the refusal (invalid, violated with a counterexample, missing a premise, or open with a diagnostic), as data a Lean emitter renders and a replay rechecks by name.",
-        inputs: &["model", "claims (the lowered rows and the goals they carry)", "typed bodies (the source producer's projection of fn, method and lifecycle bodies, `proof::derive`)", "meanings (`hale_model::proof::meaning`)"],
+        inputs: &["model", "claims (the lowered rows and the goals they carry)", "expression_typing (the typed bodies the source producer projects, `proof::derive`, over fn, method and lifecycle bodies)", "meanings (`hale_model::proof::meaning`)"],
         producer: Some(site(PROOF, "evaluate_with_search")),
         legacy: &[],
         owned: &[site(PROOF, "fn derive("), site(PROOF, "fn judge("), site(PROOF, "entry_roots"), site(PROOF_STRUCTURAL, "project::project")],
@@ -2108,7 +2108,7 @@ pub const FAMILIES: &[Family] = &[
             consumer_at("ingest-lean --translate (judges the translated seed's rows again and compares)", V_LEAN_TRANSLATION, "hale_types::proof::judge"),
         ],
         invariants: &[
-            "search is an input to a judgment and never to lowering: `evaluate_with_search(true, ..)` is the opted-in check's and the emitter's; codegen reads no proof fact",
+            "search is a judgment option and never an input to lowering: `evaluate` is `evaluate_with_search(false, ..)`, which the artifact entry reader calls, and `judge_with_search` opens search only where the check opted in (`Evaluation::new(search, ..)`); the emitter does not search on its own, and codegen reads no proof fact",
             "the engine's result is model data, by law, and is becoming so by cut: the measurement family (`Measure`, `Increment`, `Countdown`, `Repetition`, `BitLaw`) is `hale_model::proof::structural`'s since #2851, re-exported from `hale_types::proof::structural` until both sides read the model path; `Proof<'a>`, the spine's `PrefixStep` and `Remainder`, the capacity, host and caller evidence, and `Evidence` and `Refusal` themselves still cross as the engine's own types, and each moves when its borrowed data has a model row to point at. A consumer reads the model type where one exists and never adds a read of a new engine type",
             "an unsupported shape is a refusal that names what it needs (`Refusal::Missing`, `Refusal::Open` with its diagnostic), never a default verdict: an open proof row is `uncertified`, and the package manifest lists it as not emitted",
             "the same evidence renders the same Lean text: emission is a function of (model, claim rows, evidence, target, artifact digest), which the fresh-emission gate (`--lean-check`) holds byte for byte",
@@ -3075,6 +3075,121 @@ pub const DEBUG_SCANS: &[DebugScan] = &[
 /// All families, in layer order.
 pub fn families() -> &'static [Family] {
     FAMILIES
+}
+
+// ---------------------------------------------------------------------
+// The Lean emitter's reads: a registry-driven CI selector's input.
+// ---------------------------------------------------------------------
+
+/// Where the Lean emitter, `ingest-lean` and their evidence live. A
+/// consumer site under one of these is "the emitter" to
+/// [`lean_consumed_families`]. A directory ends in `/`.
+pub const LEAN_EMITTER_TREES: &[&str] = &[
+    "crates/hale-cli/src/verbs/check/lean.rs",
+    "crates/hale-cli/src/verbs/check/lean/",
+    "crates/hale-cli/src/verbs/ingest_lean.rs",
+    "crates/hale-cli/src/verbs/ingest_lean/",
+    "crates/hale-cli/src/verbs/lean_evidence.rs",
+    "crates/hale-cli/src/verbs/lean_evidence/",
+];
+
+fn under_emitter(path: &str) -> bool {
+    LEAN_EMITTER_TREES.iter().any(|t| {
+        if let Some(dir) = t.strip_suffix('/') {
+            path.starts_with(dir) && path[dir.len()..].starts_with('/')
+        } else {
+            path == *t
+        }
+    })
+}
+
+/// Whether a family's name appears as a whole token in an `inputs`
+/// sentence. An `inputs` entry is prose that names the families it reads
+/// (`"dispatch (the snapshot's plan, held projected)"`), so a token match
+/// is the reading; a common word that is also a family name (`model`,
+/// `effects`) matches more rather than less, which is the safe side for
+/// a selector.
+fn mentions(text: &str, name: &str) -> bool {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    text.match_indices(name).any(|(i, _)| {
+        let before = text[..i].chars().next_back().is_none_or(|c| !ident(c));
+        let after = text[i + name.len()..].chars().next().is_none_or(|c| !ident(c));
+        before && after
+    })
+}
+
+/// The families the Lean emitter reads, by name, in registry order: every
+/// family with a consumer site under [`LEAN_EMITTER_TREES`], closed over
+/// the families each one's `inputs` name. A change to any of them can
+/// change what the emitter emits; a change to none of them cannot, except
+/// through a path the registry does not name (codegen, the runtime, the
+/// toolchain, the emitter itself), which a selector treats on its own.
+pub fn lean_consumed_families() -> Vec<&'static str> {
+    let mut names: Vec<&'static str> = FAMILIES
+        .iter()
+        .filter(|f| f.consumers.iter().any(|c| c.site.is_some_and(|s| under_emitter(s.path))))
+        .map(|f| f.name)
+        .collect();
+    let mut i = 0;
+    while i < names.len() {
+        let f = family(names[i]).expect("a consumed family is registered");
+        for input in f.inputs {
+            for g in FAMILIES {
+                if !names.contains(&g.name) && mentions(input, g.name) {
+                    names.push(g.name);
+                }
+            }
+        }
+        i += 1;
+    }
+    FAMILIES.iter().map(|f| f.name).filter(|n| names.contains(n)).collect()
+}
+
+/// The workspace paths a change to which reaches the Lean emitter through
+/// a family it reads: the producer, owned-helper and legacy sites of every
+/// family in [`lean_consumed_families`], the model crate (the exchange
+/// the emitter reads by name) and the emitter's own trees. Sorted and
+/// deduplicated; a directory ends in `/`. Rendered into
+/// `scripts/lean-reads.txt` for `scripts/ci-scope.sh`, and held equal to
+/// it by `tests/lean_reads.rs`.
+pub fn lean_reads() -> Vec<&'static str> {
+    let mut paths: Vec<&'static str> = vec!["crates/hale-model/src/"];
+    paths.extend_from_slice(LEAN_EMITTER_TREES);
+    for name in lean_consumed_families() {
+        let f = family(name).expect("a consumed family is registered");
+        if let Some(p) = f.producer {
+            paths.push(p.path);
+        }
+        paths.extend(f.owned.iter().map(|s| s.path));
+        paths.extend(f.legacy.iter().map(|l| l.site.path));
+    }
+    paths.sort_unstable();
+    paths.dedup();
+    paths
+}
+
+/// `scripts/lean-reads.txt`: a header, then one path per line.
+pub fn render_lean_reads() -> String {
+    let mut out = String::new();
+    out.push_str("# GENERATED from crates/hale-graph/src/registry.rs (lean_reads) and held\n");
+    out.push_str("# byte-equal by crates/hale-graph/tests/lean_reads.rs. Do not edit: change\n");
+    out.push_str("# the registry and run HALE_REGEN_LEAN_READS=1 cargo test -p hale-graph\n");
+    out.push_str("# --test lean_reads.\n");
+    out.push_str("#\n");
+    out.push_str("# The workspace paths a change to which reaches the Lean emitter through a\n");
+    out.push_str("# family it reads (the producer, owned and legacy sites of every family in\n");
+    out.push_str("# lean_consumed_families, closed over their inputs), the model crate and\n");
+    out.push_str("# the emitter's own trees. A directory ends in `/`. scripts/ci-scope.sh\n");
+    out.push_str("# reads it for the shadow `lean_shadow=` decision.\n");
+    out.push_str("#\n");
+    out.push_str("# families: ");
+    out.push_str(&lean_consumed_families().join(" "));
+    out.push('\n');
+    for p in lean_reads() {
+        out.push_str(p);
+        out.push('\n');
+    }
+    out
 }
 
 /// A family by name.
