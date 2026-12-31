@@ -37,7 +37,7 @@ pub(in super::super) const NATIVE: Ctx = Ctx {
     at: "entry",
     module: false,
     x86: false,
-    rules: ", HaleNative.Arith.shr8Low, HaleNative.Arith.adler, HaleNative.Arith.header31",
+    rules: ", HaleNative.Arith.shr8Low, HaleNative.Arith.notShr8Low, HaleNative.Arith.adler, HaleNative.Arith.header31",
     // LLVM may associate a sum of words differently from the source; the
     // rewrites order the terms but do not reassociate them.
     close: " | ac_rfl",
@@ -56,8 +56,8 @@ pub(in super::super) const fn native(arm: bool) -> Ctx {
     }
 }
 
-#[cfg(test)]
 impl Ctx {
+    /// The context's extra rewrites, for proofs written elsewhere.
     pub(in super::super) const fn rules(self) -> &'static str {
         self.rules
     }
@@ -208,6 +208,18 @@ pub(super) fn known_stages(out: &mut String, stages: &[String]) {
         writeln!(
             out,
             "set_option maxRecDepth 32768 in\nprivate theorem knownStages{group} : wasmStageEq {} := by decide +kernel",
+            lean_list(plans)
+        )
+        .unwrap();
+    }
+}
+
+/// The same tables through the neutral elaborator, for a native file.
+pub(super) fn checked_stages(out: &mut String, stages: &[String], per: usize) {
+    for (group, plans) in stages.chunks(per).enumerate() {
+        writeln!(
+            out,
+            "set_option maxRecDepth 32768 in\nset_option linter.defProp false in\nprivate def knownStages{group} := checkedStages {}",
             lean_list(plans)
         )
         .unwrap();

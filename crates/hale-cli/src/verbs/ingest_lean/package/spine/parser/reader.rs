@@ -154,13 +154,17 @@ pub(super) fn check(
     let domain = format!("{ns}.Accepts t ({}#64) ({seed}#64) w0", initial as u64);
     let input = format!("{frame}.Pair.Output.image");
     let output = format!("{frame}.Input.image");
+    // Keep the checked register order visible. Unifying unequal applications
+    // of eval can unfold the entire Wasm reader before reporting the mismatch.
     writeln!(
         tests,
         "
-example : ∀ (head count accumulator flag : BitVec 64),
+private def _expected_{ns}_dispatch : Prop := ∀ (head count accumulator flag : BitVec 64),
     HaleWasm.Heap.Spine.ParserResult.eval {operands}
       (HaleWasm.Heap.Spine.ParserResult.read artifactBytes {ns}.group {r} (some ({c},true)) none)
-      = {ns}.transition head count accumulator flag := @{ns}.dispatch
+      = {ns}.transition head count accumulator flag
+run_cmd Lean.Elab.Command.liftTermElabM do
+  sameCallerTheorem ``{ns}.dispatch ``_expected_{ns}_dispatch \"parser reader dispatch\"
 example (count accumulator flag : BitVec 64) :
     {ns}.Accepts {eq}.D{k}.c{end} count accumulator flag = true := rfl
 example (head count accumulator flag : BitVec 64) (t : {eq}.D{k}) :

@@ -18,10 +18,6 @@ use std::process::Command;
 
 const ARM: bool = cfg!(target_arch = "aarch64");
 
-fn stored_model_only() -> serde_json::Value {
-    json!([0, 1, 3])
-}
-
 fn build_native(dir: &Path, out_name: &str) {
     let mut args = vec!["build", "main.hl", "--lean-derive", "-o", out_name];
     args.extend(tuning(true));
@@ -196,6 +192,18 @@ fn audit_both_and_replay(dir: &Path, pkg: &str, app: &str) -> serde_json::Value 
         serde_json::from_slice(&fs::read(dir.join("graph/coverage.json")).unwrap()).unwrap();
     replay_exported_roots(dir, pkg, &cov);
     cov
+}
+
+/// stored.hl's claims left to the model: on ARM64 `corrupt` links as a
+/// composition of `blocks` and `scan` (native_prior.rs); `direct`, which
+/// calls `encode` out of line, and `transcode` remain. On x86-64 `corrupt`
+/// remains as well.
+fn stored_model_only() -> serde_json::Value {
+    if ARM {
+        json!([1, 3])
+    } else {
+        json!([0, 1, 3])
+    }
 }
 
 fn stored_writer_source() -> String {
@@ -599,7 +607,7 @@ fn native_stored_output_writer_proves_physical_writes_bounds_prefix_frame_and_re
     build_native(&dir, "app");
     run_native_app(&dir, "app");
 
-    // Full 4-claim package preserves explicit whole-claim gaps (`model_only_ordinals`,
+    // Full 4-claim package preserves explicit whole-claim gaps (`stored_model_only()`,
     // `whole_program: false`, `callers[].status: "reduced"`) while emitting `write_output`
     // + `producer` on ordinal 2 (`bounded`).
     let m_all = emit_native_manifest(&dir, "app", "pkg_all");

@@ -99,6 +99,19 @@ filter = 'binary_id(hale-types::placement_golden) and test(=the_table_is_its_gol
 slow-timeout = { period = "60s", terminate-after = 12 }
 
 [[profile.default.overrides]]
+# The Wasm frame check that the header return reads the reached payload
+# and copies it compiles and checks its program's Lean package whole: on
+# CI's Lean jobs it passed in 407.6 s, against the 8-minute limit above,
+# and two later runs of the same test on a loaded runner went past it
+# with nothing else changed (a timeout rather than a failure). It gets 15
+# minutes; a real wedge still ends in a named failure. `binary_id`, not
+# `binary(...)`: the parity job runs every binary this file names with
+# `binary(...)` under libtest's threads, and this one has no shared state
+# to put there, only its length.
+filter = 'binary_id(hale-cli::lean_verify) and test(=verification::wasm_structural::frames::preparation::header_return_checks_the_reached_payload_and_copies)'
+slow-timeout = { period = "60s", terminate-after = 15 }
+
+[[profile.default.overrides]]
 # UDP tests hardcode multicast groups (239.255.x) + ports; two running
 # concurrently cross-talk / collide on the group:port pair (the #178
 # loopback flake class). Serialize them against each other.

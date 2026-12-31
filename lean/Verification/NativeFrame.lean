@@ -72,6 +72,21 @@ structure Linked where
   services : List (Int × Service)
   routines : List (Int × Callee)
   copies : List Int
+  /-- The family each copier copies, by its address (a copier folded with
+      another's is listed once for each family it serves): a copy is the
+      image it copies only of a value of that family. -/
+  copyFamilies : List (Int × Nat) := []
+  /-- The family each linked function returns, by its index. -/
+  results : List (Nat × Nat) := []
+  /-- The family each source parameter is of, by its index. -/
+  params : List (Nat × Nat) := []
+  /-- The caller's declared scalar-word parameters, by index. A parameter
+      in neither this list nor `params` is no value: one past the arity, or
+      of a sort the row does not declare. -/
+  words : List Nat := []
+  /-- Each copied family's constructors, as the source declares them: for
+      each tag, each field's family, or none for a word. -/
+  fields : List (Nat × List (List (Option Nat))) := []
   deriving Repr
 
 /-- What an event's site holds. -/
@@ -118,7 +133,8 @@ def Linked.param (l : Linked) (r : Nat) : Option Nat :=
     only as a constructor: an eight-byte cell holding the address of a
     block with a tag and every field written, and nothing else. -/
 def State.value (l : Linked) (s : State) : Nat → Term → Option Val
-  | _, .arg r => (l.param r).map .param
+  | _, .arg r => (l.param r).bind fun i =>
+    if l.words.contains i || (l.params.lookup i).isSome then some (.param i) else none
   | _, .lit n => some (.word n)
   | 0, _ => none
   | fuel+1, .result k => match s.slots.lookup k with
@@ -152,6 +168,35 @@ def State.place (s : State) (a : Term) : Option (Nat × Nat) :=
 def State.put (s : State) (slot : Slot) : State :=
   {s with slots := (s.site, slot) :: s.slots, site := s.site + 1}
 
+/-- The family a value is of, when the linked names give it: a linked
+    function's result, a source parameter. A word has none. -/
+def Linked.family (l : Linked) : Val → Option Nat
+  | .app f _ => l.results.lookup f
+  | .param i => l.params.lookup i
+  | _ => none
+
+/-- A word: a literal, a declared scalar-word parameter, or a linked
+    function's result of no family. -/
+def Linked.word (l : Linked) : Val → Bool
+  | .word _ => true
+  | .param i => l.words.contains i
+  | .app f _ => (l.results.lookup f).isNone && l.routines.any (·.2.fn == f)
+  | _ => false
+
+/-- Whether a value is of family `k`: one whose family the linked names
+    give, or a node the code built that is one of `k`'s constructors as the
+    source declares it, each word field a word and each child field of its
+    declared family. -/
+def Linked.isOf (l : Linked) : Nat → Nat → Val → Bool
+  | 0, _, _ => false
+  | n+1, k, .ctor _ t xs =>
+    match (l.fields.lookup k).bind (·[t]?) with
+    | some fs => fs.length == xs.length && (fs.zip xs).all fun
+        | (none, x) => l.word x
+        | (some d, x) => l.isOf n d x
+    | none => false
+  | _+1, k, v => l.family v == some k
+
 /-- One event of the caller. -/
 def step (l : Linked) (s : State) : Event → Option State
   | .store a bytes v => do
@@ -181,10 +226,14 @@ def step (l : Linked) (s : State) : Event → Option State
       return s.put (.block n)
     | none =>
       if l.copies.contains t then do
-        -- A copy into the caller's arena is the image it copies.
+        -- A copy into the caller's arena is the image it copies, of a value
+        -- of the family that copier copies, as that copier's own checked
+        -- reading has it of every image of its family.
         let x :: a :: _ := args | none
         guard (a == l.arena)
-        return s.put (.val (← s.value l 64 x))
+        let v ← s.value l 64 x
+        guard ((l.copyFamilies.filter (·.1 == t)).any fun (_, k) => l.isOf 16 k v)
+        return s.put (.val v)
       else do
         let c ← l.routines.lookup t
         let a :: rest := args | none

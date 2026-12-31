@@ -9352,8 +9352,9 @@ normalizes a phase's whole plan to connect the two.
   a single bit (TBZ, TBNZ). The native transition proofs rewrite with
   facts `NativeArith.lean` proves for every input: the remainder by
   65521 through the high multiply (`adler`), the header test of a
-  remainder by 31 through a multiplicative inverse (`header31`), and a
-  32-bit mask under a shift (`shr8Low`). They also close a goal whose
+  remainder by 31 through a multiplicative inverse (`header31`), a
+  32-bit mask under a shift (`shr8Low`), and, on ARM64, the byte a shift
+  keeps from a complement taken at 32 bits (`notShr8Low`). They also close a goal whose
   sides differ only in how a sum's terms are grouped (`ac_rfl`), as the
   compiler may group a sum of words otherwise than the source. The
   Wasm32 proofs do neither.
@@ -9386,6 +9387,60 @@ normalizes a phase's whole plan to connect the two.
   code makes the package fail to build, and ingestion refuses it. A
   changed linked file is refused the same way.
 
+On ARM64 a `composed-recursive-image` binding proves a member that reads,
+with a worker that carries words, a header the member puts on a framed
+writer's result: `stored.hl`'s `corrupt`, which reads
+`blocks(xs, 1, 0, 1)` under the zlib header with `scan`. The writer is
+a recursive worker with words whose cases push words and copy, the empty
+case ending in a terminal helper. `NativeBuilder.lean` reads its seed and
+fold plans from the linked writer, following the call into the terminal
+and through the writer's copier, as `StructuralBuilder.lean` does for
+Wasm32. `HaleNative.Spine.Folds` is the interpretation. The proof text is
+Wasm32's, with the entry in place of the module. The root states two
+conjuncts: the writer from its initial words
+(`Folds Prior.entry Prior.terminal w₀ (Input.image x) (Output.image (writer x w₀))`),
+and the reader from its own over the header on the writer's result
+(`Processes entry r₀ (Input.image (Prior.assembled x)) (Output.image (f_ref x))`).
+The header and the two calls are the member's own code. The caller row's
+`frame_n_i_worker` reads them (below); the root does not. So a composition
+binds only for a member whose caller row the same package writes with that
+worker theorem, naming the same reader, writer and words; otherwise its
+claim stays model-only. Ingestion requires the row as well. A member whose
+linked code calls a helper out of line to build the header or call the
+writer (`stored.hl`'s `direct`, through `encode`) has no such row: no
+theorem reads that helper's own code, so its claim stays model-only.
+
+* The binding records `structural_worker` (the reader), `initial_words`,
+  and `prior`: the writer's `copier` and, where the file has it, the
+  function the writer's result comes from (`structural_worker`, `symbol`),
+  with `frame` naming the writer, its terminal, their symbols, the
+  writer's initial words, the reader's symbol, and `entry`, the writer's
+  entry (`NativeMap<n>_<f>.frame`). The entry row adds `prior`: the
+  windows of the writer, the terminal and the writer's copier, and the
+  writer's word count.
+* The native reading covers a member over its input alone, whose reader
+  forwards no word of its own and is covered as above, and whose writer
+  takes at most six words and only pushes words and copies, any remainder
+  by 65521 or 31. A writer passes its sixth word in X7 when it calls
+  itself; the shared ARM64 reader lists X0 to X6 at a call, so the
+  writer's reading adds X7, as the state before the call holds it, and
+  each call must pass exactly the writer's words. No word may be one that
+  every recursive call passes on unchanged and every call of the writer
+  that the package sees passes the same literal: the compiler may fold
+  it, so that the linked writer takes one word fewer. The member, the writer, the terminal, both copiers and
+  the reader must all be in the linked file. A member the compiler inlined
+  (`settled_journal.hl`'s `posted`, a call of `unseal` on `archive`)
+  leaves its claim model-only, as does every composition on x86-64.
+* Each of the writer's plans is decided on its own (`checkedStages`), and
+  its remainders by 65521 rewrite as the reader's do, with the sign flip's
+  operands in either order (`adlerXor`).
+* Ingestion finds the three windows again in the linked file. It checks
+  both entries' images, that the writer's output image is the reader's
+  input image, that `frame` is the writer's entry, `Folds` at the writer's
+  initial words, `Processes` at the reader's, that the member is the
+  reader over `Prior.assembled` (by `rfl`), and the root. It refuses a
+  composed row on x86-64.
+
 On the same targets, a member of a `refines` group that is a
 straight-line caller has an `artifact.callers` row. Such a caller opens
 a subregion, calls source functions, builds constructors in place and
@@ -9400,11 +9455,46 @@ parameters. The term holds for every value of the arguments.
   register.
 * A call of a linked source function is that function applied to the
   first words it takes after the arena. A deep copy into the caller's
-  arena (`__hale_deep_copy.<type>.shared`) is the image it copies. An
-  eight-byte cell holding a block with a four-byte tag and every field
-  written is a constructor. The subregion services must open and close in
-  order. A load, a branch, a word computed by arithmetic and any other
-  call leave the tree unevaluated.
+  arena (`__hale_deep_copy.<type>.shared`) is the image it copies only
+  for a value of that copier's own family: a linked function's result of
+  the family, a parameter of it, or a constructor whose fields are, word
+  by word and family by family, the family's declared fields. The row's
+  `linked.copy_families` gives each copier's families (two families'
+  copiers folded at one address must declare the same fields),
+  `linked.results` each linked function's result family and
+  `linked.fields` each family's fields, which the audit holds to the
+  constructors of `HaleIR.Equations{n}.D{k}` as declared. A copy of
+  another family's value leaves the tree unevaluated, so a member that
+  calls the wrong family's copier is refused. With the file, each
+  `copy_families` symbol must be at its address. `copier_facts` names, for
+  each copier, the package's own theorem that it `Runs` the copy of every
+  image of its family, or none. A theorem named there must be the
+  `refinement` of an entry of one of the claim's own bindings (or its
+  prior's `_prior_copy`, on a composed binding) whose copier is that
+  family's symbol at that address; the audit restates it as `Runs` of
+  that entry's copy over exactly `HaleIR.Equations{n}.D{k}`, with the
+  entry's copier at that address by `rfl`. A name that only appears
+  somewhere else is not enough. A copier with none is open: the row still
+  reads its copies as that family's, as its symbol says, but it credits
+  nothing by itself. An eight-byte cell holding a block with a four-byte
+  tag and every field written is a constructor. The subregion services
+  must open and close in order. A load, a branch, a word computed by
+  arithmetic and any other call leave the tree unevaluated.
+* A `composed-recursive-image` binding links only where every copier its
+  member's caller row lists has such a reading. A row lists every deep
+  copier among the claim's linked routines, not only those the member's
+  own code calls. That scope is conservative: a composition can be left
+  model-only over a copier its member never calls, but none rests on an
+  open one. `hale verify --lean-artifact` applies the same rule before
+  it writes the binding, so a composition with an unread copier is never
+  written and its claim stays in `model_only_ordinals`, rather than being
+  written and then refused by `hale ingest-lean`.
+* Each member row's linked table declares the member's own parameters
+  from its source sorts: a `BitVec 64` parameter is a word (`words`), a
+  `D{k}` parameter is of family `k` (`params`), and no other sort is
+  accepted. A register past the member's arity, or of a parameter in
+  neither list, is no value, and a data parameter is never a word. The
+  audit restates both lists from the row's `inputs`.
 * The theorem `frame_n_i` states `HaleNative.Frame.agrees`. The term the
   tree evaluates to and the member's body agree once every source
   function of the claim's equations that is one term (parameters, words,
@@ -9416,10 +9506,13 @@ parameters. The term holds for every value of the arguments.
   member still applies, and what they compute is their own theorem. A
   row never links its claim. It is emitted only when every function it
   leaves open is on a cycle of calls, since the compiler may inline any
-  other function, and when no parameter receives the same literal at
-  every known source call, since the compiler may specialize for it. A
-  function specialized for a call from a `main` that is not a source
-  command fails its theorem, and the build reports which caller.
+  other function, and when no parameter of the member or of a function it
+  leaves open receives the same literal at every known source call, since
+  the compiler may specialize for it. A recursive function's own call that
+  passes a parameter on unchanged is not counted, so a worker every other
+  call passes one literal is taken as specialized for it. A function
+  specialized for a call from a `main` that is not a source command fails
+  its theorem, and the build reports which caller.
 * The assumptions are the hale arena ABI and arena services that succeed
   as contracted.
 * A member whose body is one call of a worker that an
@@ -9433,6 +9526,32 @@ parameters. The term holds for every value of the arguments.
   linked member makes. Ingestion finds the binding again, rebuilds the
   words, requires the row's body to be that call, and restates the theorem.
   The row stays `reduced`.
+* A member whose body, once its one-term definitions unfold, is a reader
+  worker applied to constructors over exactly one call of a frame worker,
+  each with a `composed-recursive-image` binding's words, also has
+  `worker` on its row, with `frame` naming the frame worker and the
+  binding's `prior.frame.entry`. Its `frame_n_i_worker` is decided: the
+  linked member's evaluated term is exactly that term, with no definition
+  unfolded on the linked side, so the member's own code builds the
+  constructors and calls the frame worker; the reader's target is the binding's `entry.worker` and the frame
+  worker's is `prior.frame.entry`'s `worker`; and no other linked address
+  is either function. The reader's words are rebuilt as above; the frame
+  worker's are `prior.frame.initial_words` after the member's input. The
+  constructors are the source's, not the binding's. Ingestion unfolds the
+  row's checked body through its checked definitions, requires that term
+  and both word lists, and restates the theorem from it. The row stays
+  `reduced`.
+* A native `composed-recursive-image` binding links its claim only through
+  this row. Its binding proves both workers but not the header and the
+  two calls, which are the member's own code, so a member whose caller
+  row would have no composed worker theorem (one the reading does not
+  follow, whose body is not a term it writes, whose calls are not the
+  binding's, or whose own code calls a one-term definition out of line,
+  as `stored.hl`'s `direct` calls `encode` on ARM64, since no theorem here
+  reads that definition's code) leaves its claim model-only, and the build refuses a
+  composed binding without such a row. Ingestion refuses a native
+  composed binding with no row for its member that carries a composed
+  `worker`; with `--artifact` that row's window is found again in the file.
 * Open, and not claimed: what the callees and the deep copies compute,
   that the routine at a callee's address is the source function the row
   maps it to, and the correspondence between the evaluated term and the

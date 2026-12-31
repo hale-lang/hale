@@ -8,7 +8,7 @@ mod component;
 mod delivery;
 mod frame;
 mod frame_reader;
-mod framed;
+pub(super) mod framed;
 mod lookup;
 pub(super) mod machine;
 pub(super) mod output_buffer;
@@ -727,7 +727,7 @@ pub(in super::super::super) fn emit(
                     }
                     spine::Producer::Writer(w) => builder::emit(&before, text, program, k, c, w),
                     spine::Producer::Framed(w) => {
-                        framed::emit(&before, text, program, k, c.inner, w)
+                        framed::emit(framed::WASM, &before, text, program, k, c.inner, w)
                     }
                 }
                 writeln!(text, "end Prior").unwrap();
@@ -759,7 +759,7 @@ pub(in super::super::super) fn emit(
             match &plan {
                 ProofPlan::Accumulating(a) => accumulator::emit(&label, text, program, k, *i, a),
                 ProofPlan::Direct(rows) => self::worker(&label, text, program, k, *i, rows),
-                ProofPlan::Wrapped(w) => framed::emit(&label, text, program, k, *i, w),
+                ProofPlan::Wrapped(w) => framed::emit(framed::WASM, &label, text, program, k, *i, w),
                 ProofPlan::Composed(c) => {
                     let after = format!("{label}_last");
                     match &c.second {

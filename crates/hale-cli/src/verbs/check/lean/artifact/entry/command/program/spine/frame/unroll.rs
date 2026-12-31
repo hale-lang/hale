@@ -127,6 +127,7 @@ pub(super) fn emit(
         let chain = framed::chain(&label, j, &pieces, format!("(f{i} x2)"));
         plans.push(format!("readUnroll artifactBytes entry {tag}"));
         framed::action(
+            framed::WASM,
             &mut actions,
             &plans,
             plans.len() - 1,
