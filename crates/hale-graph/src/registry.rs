@@ -3173,8 +3173,27 @@ pub fn lean_reads() -> Vec<&'static str> {
     paths
 }
 
-/// `scripts/lean-reads.txt`: a header, then one path per line.
-pub fn render_lean_reads() -> String {
+/// A listed module file's module directory, when the tree has one: a
+/// family whose producer is `proof.rs` is produced by `proof/` too, and a
+/// change under `proof/structural/reduce/spine/` reaches the emitter as a
+/// change to `proof.rs` does. `root` is the workspace root the renderer
+/// checks existence against; the list stays a function of the registry
+/// and the tree's module layout, never of a file's contents.
+pub fn lean_read_dirs(root: &std::path::Path) -> Vec<String> {
+    let mut dirs: Vec<String> = lean_reads()
+        .into_iter()
+        .filter_map(|p| p.strip_suffix(".rs").map(|stem| format!("{stem}/")))
+        .filter(|d| root.join(d).is_dir())
+        .collect();
+    dirs.sort_unstable();
+    dirs.dedup();
+    dirs
+}
+
+/// `scripts/lean-reads.txt`: a header, then one path per line, the
+/// registry's sites and fixed trees ([`lean_reads`]) merged with the
+/// listed module files' directories ([`lean_read_dirs`] under `root`).
+pub fn render_lean_reads(root: &std::path::Path) -> String {
     let mut out = String::new();
     out.push_str("# GENERATED from crates/hale-graph/src/registry.rs (lean_reads) and held\n");
     out.push_str("# byte-equal by crates/hale-graph/tests/lean_reads.rs. Do not edit: change\n");
@@ -3183,15 +3202,22 @@ pub fn render_lean_reads() -> String {
     out.push_str("#\n");
     out.push_str("# The workspace paths a change to which reaches the Lean emitter through a\n");
     out.push_str("# family it reads (the producer, owned and legacy sites of every family in\n");
-    out.push_str("# lean_consumed_families, closed over their inputs), the model crate and\n");
-    out.push_str("# the emitter's own trees. A directory ends in `/`. scripts/ci-scope.sh\n");
-    out.push_str("# reads it for the shadow `lean_shadow=` decision.\n");
+    out.push_str("# lean_consumed_families, closed over their inputs), a listed module file's\n");
+    out.push_str("# module directory, the model crate, the stdlib's Hale sources and the\n");
+    out.push_str("# emitter's own trees. A directory ends in `/`. scripts/ci-scope.sh reads it\n");
+    out.push_str("# for the shadow `lean_shadow=` decision; a verification-classified path\n");
+    out.push_str("# (lean/, tests/lean/, the emitter, its tests and scripts) is `run` before\n");
+    out.push_str("# this list is consulted.\n");
     out.push_str("#\n");
     out.push_str("# families: ");
     out.push_str(&lean_consumed_families().join(" "));
     out.push('\n');
-    for p in lean_reads() {
-        out.push_str(p);
+    let mut paths: Vec<String> = lean_reads().into_iter().map(str::to_string).collect();
+    paths.extend(lean_read_dirs(root));
+    paths.sort_unstable();
+    paths.dedup();
+    for p in paths {
+        out.push_str(&p);
         out.push('\n');
     }
     out

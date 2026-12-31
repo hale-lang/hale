@@ -4,6 +4,40 @@
 # of jobs that must succeed. Never use a changed-file count from the API.
 set -euo pipefail
 
+# What one changed path is to the plan: art (never a check), prose (the
+# docs profile), verification, face, dna, compiler, or full (runtime,
+# codegen, foreign shims, CI, manifests, unknown). classify folds these into
+# a profile; lean_shadow asks it which paths are verification inputs.
+path_kind() {
+  case "$1" in
+    README.md|assets/*) echo art ;;
+    docs/*|spec/*|notes/*|agents/*|unreleased/*.md|AGENTS.md|CLAUDE.md|CHANGELOG.md|CONTRIBUTING.md|STABILITY.md|LICENSE|NOTICE)
+    echo prose ;;
+    lean/*|tests/lean/*|crates/hale-cli/tests/lean_verify.rs|crates/hale-cli/tests/lean_verify/*|crates/hale-cli/tests/lean_differential.rs|\
+    crates/hale-cli/src/verbs/check/lean.rs|crates/hale-cli/src/verbs/check/lean/*|\
+    crates/hale-cli/src/verbs/ingest_lean.rs|crates/hale-cli/src/verbs/ingest_lean/*|\
+    crates/hale-cli/src/verbs/lean_evidence.rs|crates/hale-cli/src/verbs/lean_evidence/*|\
+    scripts/lean-corpus.sh|scripts/check-runtime-models.sh|scripts/verification-cpu-matrix.sh|\
+    scripts/check-fixed-block.py|scripts/check-rounded-layer.py|scripts/check-stored-stream.py|\
+    scripts/benchmark-lean-tower.py|scripts/check-lean-architecture.py|scripts/check-lean-structure.py|\
+    scripts/check-lean-tower.py|scripts/extract-lean-kernel.py|scripts/lean-kernel-coverage.py|\
+    scripts/test_lean_kernel_coverage.py|scripts/verification-coverage.py|scripts/test_verification_staging.py)
+      echo verification ;;
+    dna/face/web/*|dna/face/tests/*|dna/face/README.md|dna/face/package.json|dna/face/package-lock.json)
+      echo face ;;
+    dna/*|iris/*|tests/api-contract/*|tests/hale/api/client/*|\
+    crates/hale-cli/src/api_gen/*|crates/hale-cli/tests/dna_*.rs)
+      echo dna ;;
+    # Shared compiler paths reach ordinary applications, even on proof PRs.
+    crates/hale-cli/*|crates/hale-model/*|crates/hale-types/*|crates/hale-frontend/*|\
+    crates/hale-syntax/*|crates/hale-graph/*|crates/hale-lsp/*|crates/hale-stdlib/*|\
+    crates/hale-verify/*|crates/hale-corpus/*|crates/hale-dna/*|crates/hale-iris/*|tests/hale/*|play/*)
+      echo compiler ;;
+    # Runtime, codegen, foreign shims, CI, manifests and unknown paths.
+    *) echo full ;;
+  esac
+}
+
 # Profiles are additive only where both kinds of work are covered.
 # In particular, prose accompanying a feature does not widen its scope.
 classify() {
@@ -18,33 +52,13 @@ classify() {
   fi
   # Git quotes paths containing newlines. Such names fall through to full.
   while IFS= read -r path; do
-    case "$path" in
-      README.md|assets/*) continue ;;
-      docs/*|spec/*|notes/*|agents/*|unreleased/*.md|AGENTS.md|CLAUDE.md|CHANGELOG.md|CONTRIBUTING.md|STABILITY.md|LICENSE|NOTICE)
+    case "$(path_kind "$path")" in
+      art) continue ;;
+      prose)
         if [[ $profile == assets ]]; then profile=docs; fi
         continue ;;
-      lean/*|tests/lean/*|crates/hale-cli/tests/lean_verify.rs|crates/hale-cli/tests/lean_verify/*|crates/hale-cli/tests/lean_differential.rs|\
-      crates/hale-cli/src/verbs/check/lean.rs|crates/hale-cli/src/verbs/check/lean/*|\
-      crates/hale-cli/src/verbs/ingest_lean.rs|crates/hale-cli/src/verbs/ingest_lean/*|\
-      crates/hale-cli/src/verbs/lean_evidence.rs|crates/hale-cli/src/verbs/lean_evidence/*|\
-      scripts/lean-corpus.sh|scripts/check-runtime-models.sh|scripts/verification-cpu-matrix.sh|\
-      scripts/check-fixed-block.py|scripts/check-rounded-layer.py|scripts/check-stored-stream.py|\
-      scripts/benchmark-lean-tower.py|scripts/check-lean-architecture.py|scripts/check-lean-structure.py|\
-      scripts/check-lean-tower.py|scripts/extract-lean-kernel.py|scripts/lean-kernel-coverage.py|\
-      scripts/test_lean_kernel_coverage.py|scripts/verification-coverage.py|scripts/test_verification_staging.py)
-        next=verification ;;
-      dna/face/web/*|dna/face/tests/*|dna/face/README.md|dna/face/package.json|dna/face/package-lock.json)
-        next=face ;;
-      dna/*|iris/*|tests/api-contract/*|tests/hale/api/client/*|\
-      crates/hale-cli/src/api_gen/*|crates/hale-cli/tests/dna_*.rs)
-        next=dna ;;
-      # Shared compiler paths reach ordinary applications, even on proof PRs.
-      crates/hale-cli/*|crates/hale-model/*|crates/hale-types/*|crates/hale-frontend/*|\
-      crates/hale-syntax/*|crates/hale-graph/*|crates/hale-lsp/*|crates/hale-stdlib/*|\
-      crates/hale-verify/*|crates/hale-corpus/*|crates/hale-dna/*|crates/hale-iris/*|tests/hale/*|play/*)
-        next=compiler ;;
-      # Runtime, codegen, foreign shims, CI, manifests and unknown paths.
-      *) echo full; return ;;
+      full) echo full; return ;;
+      *) next=$(path_kind "$path") ;;
     esac
     case "$profile/$next" in
       assets/*|docs/*) profile=$next ;;
@@ -78,6 +92,8 @@ lean_shadow() {
     return
   fi
   while IFS= read -r path; do
+    # A verification input in a mixed diff keeps Lean, whatever the list says.
+    [[ $(path_kind "$path") == verification ]] && { echo run; return; }
     while IFS= read -r entry; do
       [[ -z $entry || $entry == \#* ]] && continue
       if [[ $entry == */ ]]; then

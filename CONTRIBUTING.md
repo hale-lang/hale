@@ -68,7 +68,9 @@ model, graph, stdlib and corpus).
 `scripts/ci-scope.sh` also prints `lean_shadow=run|skip|n/a`: what a
 registry-driven Lean selector would decide, from `scripts/lean-reads.txt`
 (generated from the graph registry: every path whose change reaches the
-Lean emitter through a family it reads). It is shadow only: the `scope`
+Lean emitter through a family it reads, and each listed module file's
+directory). A verification-classified path in a mixed diff is `run`
+before the list is consulted. It is shadow only: the `scope`
 job echoes it to its summary and nothing reads it. Compare it with the
 `lean` job's outcome over a stretch of PRs before letting it narrow a plan.
 

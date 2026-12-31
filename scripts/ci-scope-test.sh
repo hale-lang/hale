@@ -94,6 +94,12 @@ case_shadow proof-engine compiler run crates/hale-types/src/proof.rs
 case_shadow lsp compiler skip crates/hale-lsp/src/lib.rs
 case_shadow stdlib compiler run crates/hale-stdlib/hl/s.hl
 case_shadow cli-tests compiler skip crates/hale-cli/tests/fixtures/ts-client/run.mjs
+# L-8a: a verification input in a mixed diff keeps Lean; the proof engine's
+# modules are producers, not only proof.rs.
+case_shadow mixed-lean-source compiler run crates/hale-cli/tests/fixtures/ts-client/run.mjs lean/Verification/StructuralState.lean
+case_shadow mixed-lean-test compiler run crates/hale-cli/tests/fixtures/ts-client/run.mjs crates/hale-cli/tests/lean_verify/verification/native_prior.rs
+case_shadow proof-module compiler run crates/hale-types/src/proof/structural/reduce/spine/framed.rs
+case_shadow proof-closure compiler run crates/hale-types/src/proof/closure/plan.rs
 case_shadow dna dna n/a dna/a.hl iris/example.hl dna/face/web/app.js
 case_ api dna tests/api-contract/program.hl crates/hale-cli/src/api_gen/ts_client.rs
 case_ face face dna/face/tests/tasks.spec.mjs dna/face/package-lock.json

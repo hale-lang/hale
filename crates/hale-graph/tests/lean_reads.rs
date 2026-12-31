@@ -26,7 +26,7 @@ fn list_path() -> PathBuf {
 
 #[test]
 fn scripts_lean_reads_txt_is_the_rendered_list() {
-    let rendered = hale_graph::render_lean_reads();
+    let rendered = hale_graph::render_lean_reads(&workspace_root());
     let path = list_path();
     if std::env::var("HALE_REGEN_LEAN_READS").as_deref() == Ok("1") {
         std::fs::write(&path, &rendered).expect("write scripts/lean-reads.txt");
@@ -45,14 +45,27 @@ fn scripts_lean_reads_txt_is_the_rendered_list() {
 #[test]
 fn every_listed_path_exists() {
     let root = workspace_root();
-    let missing: Vec<&str> = hale_graph::lean_reads()
-        .into_iter()
+    let rendered = hale_graph::render_lean_reads(&root);
+    let missing: Vec<&str> = rendered
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .filter(|p| {
             let full = root.join(p);
             if p.ends_with('/') { !full.is_dir() } else { !full.is_file() }
         })
         .collect();
-    assert!(missing.is_empty(), "lean_reads names paths that do not exist: {missing:?}");
+    assert!(missing.is_empty(), "lean-reads.txt names paths that do not exist: {missing:?}");
+}
+
+#[test]
+fn a_listed_module_files_directory_is_listed_too() {
+    // The proof engine is `proof.rs` and everything under `proof/`; a
+    // change to `proof/structural/reduce/spine/framed.rs` reaches the
+    // emitter as a change to `proof.rs` does (L-8a of the delivery thread).
+    let dirs = hale_graph::lean_read_dirs(&workspace_root());
+    for d in ["crates/hale-types/src/proof/", "crates/hale-types/src/proof/structural/"] {
+        assert!(dirs.contains(&d.to_string()), "{d} missing from {dirs:?}");
+    }
 }
 
 #[test]

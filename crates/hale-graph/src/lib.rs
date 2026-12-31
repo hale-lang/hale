@@ -52,8 +52,8 @@ pub mod registry;
 pub mod shadow;
 
 pub use registry::{
-    families, family, lean_consumed_families, lean_reads, render_lean_reads, render_markdown,
-    rules, Consumer, DebugScan, Family, Kind, Layer, Legacy,
+    families, family, lean_consumed_families, lean_read_dirs, lean_reads, render_lean_reads,
+    render_markdown, rules, Consumer, DebugScan, Family, Kind, Layer, Legacy,
     Missing, Reads, Rule, RuleList, ScanVerdict, Seam, Site, State, CODEGEN_STD_PATH_LITERALS,
     DEBUG_SCANS, FAMILIES, LEAN_EMITTER_TREES, RULES, RULE_LISTS, SHADOW_CALL_SITES,
 };
