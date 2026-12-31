@@ -2,6 +2,7 @@
 //! general streams retain their reader-specific countdown proof. Both
 //! arguments check the size bound on natural numbers.
 use super::*;
+use hale_model::proof::structural::Countdown;
 
 fn arguments(args: &[Value]) -> String {
     args.iter().map(|v| format!(" {}", term(v))).collect()
@@ -88,7 +89,7 @@ pub(super) fn emit(
     target: usize,
     reference: usize,
     m: &Measure,
-    countdown: &hale_types::proof::structural::Countdown,
+    countdown: &Countdown,
     (extra, guards): (&str, &str),
 ) -> String {
     let repeat = countdown.repetition.as_ref();

@@ -1,10 +1,10 @@
 //! Reify constructor equations as structural definitions. All object
 //! names are generated from indices. Discovery supplies a lemma statement,
 //! never an axiom, evaluator result or application-specific proof script.
-use hale_model::proof::structural::{Equations, Op, Sort, Value};
+use hale_model::proof::structural::{BitLaw, Equations, Op, Sort, Value};
 use hale_types::proof::structural::{
-    BitLaw, Capacity, Comparison, Conversion, Derivation, FoldStep, Guarded, Lemma, Prefix, Proof,
-    Recovery, RewriteProof,
+    Capacity, Comparison, Conversion, Derivation, FoldStep, Guarded, Lemma, Prefix, Proof, Recovery,
+    RewriteProof,
 };
 use std::{
     cell::RefCell,
