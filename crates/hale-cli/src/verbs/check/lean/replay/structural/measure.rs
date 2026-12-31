@@ -4,8 +4,7 @@
 use super::*;
 
 mod countdown;
-use hale_model::proof::structural::Program;
-use hale_types::proof::structural::Measure;
+use hale_model::proof::structural::{Measure, Program};
 
 pub(super) fn binders(inputs: &[Sort]) -> (String, String) {
     let mut vars = String::new();

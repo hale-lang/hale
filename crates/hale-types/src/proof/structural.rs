@@ -27,18 +27,13 @@ use hale_model::{
     proof::structural::{Equations, Op, Program, Sort, Value},
     ApplicationModel, EntityRef, FunctionId, GroupId,
 };
+// The measurement family is model data (one producer, read by the Lean
+// emitter by name): its definitions live in `hale_model::proof::structural`
+// and are spelled here unchanged for every reader of this module.
+pub use hale_model::proof::structural::{BitLaw, Countdown, Increment, Measure, Repetition};
 use std::collections::BTreeSet;
 
 use hale_model::proof::{Compare, Condition, Term};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BitLaw {
-    pub inputs: usize,
-    pub left: Term,
-    pub right: Term,
-    /// A universally inverted output bit, or None for word equality.
-    pub different_at: Option<u8>,
-}
 
 /// Evidence for a constructor comparison that needs a word-level
 /// condition to show that some of its arms cannot be reached.
@@ -417,44 +412,6 @@ impl Derivation {
             Self::FoldResults(p) => p.states.iter().any(|s| s.equality.is_some()),
         }
     }
-}
-
-/// Additive change or countdown through a sequence of helper calls.
-/// Each helper is proved once for an arbitrary input accumulator.
-#[derive(Debug)]
-pub struct Measure {
-    pub observer: usize,
-    pub steps: Vec<Increment>,
-    /// For countdowns, a no-wrap bound for every helper in dependency order.
-    pub countdown: Option<Countdown>,
-    pub laws: Vec<BitLaw>,
-}
-
-#[derive(Debug)]
-pub struct Countdown {
-    pub bounds: Vec<u64>,
-    /// If every emitted cell agrees, expose the builder equation too.
-    pub repetition: Option<Repetition>,
-    /// An optional common projection, with independent route proofs for
-    /// the original tests and the final shared-window equality.
-    pub factored: Option<(Value, Value)>,
-}
-
-/// Full constructors for a homogeneous prefix. In each expression the
-/// slot after the function inputs holds the original suffix.
-#[derive(Debug)]
-pub struct Repetition {
-    pub cells: Vec<Value>,
-    pub result: Value,
-}
-
-#[derive(Debug)]
-pub struct Increment {
-    pub function: usize,
-    pub input: usize,
-    /// The observer's remaining arguments expressed in the helper's binders.
-    pub parameters: Vec<Value>,
-    pub delta: Value,
 }
 
 /// Induction on a producer whose recursive cases can be checked in
