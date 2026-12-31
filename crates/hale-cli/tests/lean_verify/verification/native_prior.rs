@@ -152,6 +152,37 @@ fn a_framed_writer_and_its_reader_link_on_arm64() {
         assert_eq!(bound, vec![(2.into(), "initialized-recursive-image".into())]);
         return;
     }
+    let pkg = dir.join("pkg");
+    let lean = fs::read_to_string(pkg.join("Artifact.lean")).unwrap();
+    assert!(
+        lean.contains("checkedStages [readFold entry terminal 0] => [.action (.finish [.arg 1, .arg 2, .arg 3]"),
+        "missing candidate for the terminal fold"
+    );
+    // Exercise the generated elaborator without decoding the worker again.
+    // The first proof cannot afford reduction. The second must discard a
+    // stale guess and prove the actual result. Never assume the proposal.
+    fs::write(
+        dir.join("Proposal.lean"),
+        r#"import Artifact
+open HaleNative.Spine
+def nextWord (n : Nat) := n + 1
+set_option cbv.maxSteps 1 in
+example : [nextWord 2] = [3] := checkedStages [nextWord 2] => [3]
+example : [nextWord 4] = [5] := checkedStages [nextWord 4] => [6]
+"#,
+    )
+    .unwrap();
+    let check = Command::new(lake().unwrap())
+        .current_dir(&pkg)
+        .args(["env", "lean", "../Proposal.lean"])
+        .output()
+        .unwrap();
+    assert!(
+        check.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
     assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([1, 3]));
     assert_eq!(
         bound,
@@ -182,7 +213,6 @@ fn a_framed_writer_and_its_reader_link_on_arm64() {
         assert_eq!(e["prior"]["forwarded"], 3);
         roots.push(b["theorem"].as_str().unwrap().to_owned());
     }
-    let lean = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
     assert!(
         lean.contains("HaleNative.Spine.Folds NativeMap0_5.Prior.entry NativeMap0_5.Prior.terminal [(1#64), (0#64), (1#64)]"),
         "missing writer conjunct"

@@ -142,6 +142,39 @@ fn binders(vars: &str) -> String {
     }
 }
 
+// A leaf can forward the writer's registers and push literal words. The
+// normalized arm substitutes fixed registers, but the reader sees the
+// original slots (slot zero holds the payload). Propose that exact syntax.
+// Only the equality with readFold on this entry can certify it.
+fn finish_candidate(w: &Framed, tag: usize) -> Option<String> {
+    let arm = w.arms.get(tag)?;
+    arm.terminal.as_ref()?;
+    if arm.arguments.len() != w.initial.len() {
+        return None;
+    }
+    let mut args = Vec::new();
+    for (i, arg) in arm.arguments.iter().enumerate() {
+        let slot = i + 1;
+        match arg {
+            Value::Slot(j) if *j == slot => (),
+            Value::Lit(n) if w.fixed[i] && *n == w.initial[i] => (),
+            _ => return None,
+        }
+        args.push(format!(".arg {slot}"));
+    }
+    let mut ops = Vec::new();
+    for piece in &arm.pieces {
+        ops.push(match piece {
+            Piece::Copy => ".copy".to_owned(),
+            Piece::Push(tag, Value::Lit(n)) => {
+                format!(".push {tag} [some (.lit {}), none]", *n as u64)
+            }
+            _ => return None,
+        });
+    }
+    Some(format!(".action (.finish {} {})", lean_list(&args), lean_list(&ops)))
+}
+
 pub(in super::super) fn emit(
     f: Framing,
     label: &str,
@@ -209,7 +242,9 @@ set_option linter.unusedVariables false",
         plans.push("readWrapped artifactBytes entry terminal wrapper".to_owned());
     }
     if f.terminal.is_some() {
-        machine::checked_stages(out, &plans, f.per);
+        machine::checked_stages(out, &plans, f.per, |index| {
+            finish_candidate(w, index.checked_sub(1)?)
+        });
     } else {
         machine::known_stages(out, &plans);
     }

@@ -246,16 +246,28 @@ theorem liftedMask (x power high : W)
 
 -- Reuse the module decode across a finite family of closed stages.
 -- Only a kernel decision can turn the proposed plans into evidence.
+scoped syntax "checkedStages " term (" => " term)? : term
 open Lean Meta Elab Term in
-scoped elab "checkedStages " t:term : term => do
-  let input ← elabTermEnsuringType t (mkApp (mkConst ``List [.zero]) (← mkFreshExprMVar (mkSort .one)))
-  synthesizeSyntheticMVarsNoPostponing
-  let input ← instantiateMVars input
-  let .step rhs _ _ _ ← Lean.Meta.Tactic.Cbv.cbvEntry input | throwError "cannot reduce stages"
-  let goal ← mkEq input rhs
-  let proof ← mkDecideProof goal
-  let name ← withOptions (Elab.async.set · false) <| mkAuxLemma [] goal proof
-  return mkConst name
+elab_rules : term
+  | `(checkedStages $t $[=> $proposed]?) => do
+    let input ← elabTermEnsuringType t (mkApp (mkConst ``List [.zero]) (← mkFreshExprMVar (mkSort .one)))
+    synthesizeSyntheticMVarsNoPostponing
+    let input ← instantiateMVars input
+    let checkPlan := fun rhs => do
+      let goal ← mkEq input rhs
+      let proof ← mkDecideProof goal
+      let name ← withOptions (Elab.async.set · false) <| mkAuxLemma [] goal proof
+      return mkConst name
+    if let some p := proposed then
+      let plan ← elabTermEnsuringType p (← inferType input)
+      synthesizeSyntheticMVarsNoPostponing
+      let plan ← instantiateMVars plan
+      -- An equivalent implementation may have a different symbolic plan.
+      -- Roll back a failed proposal and derive the actual plan as before.
+      if let some proof ← observing? (checkPlan plan) then
+        return proof
+    let .step rhs _ _ _ ← Lean.Meta.Tactic.Cbv.cbvEntry input | throwError "cannot reduce stages"
+    checkPlan rhs
 
 -- Use reduction only to propose a closed plan. Recheck its equality
 -- with the decoded body by kernel decision, keeping the intermediate
