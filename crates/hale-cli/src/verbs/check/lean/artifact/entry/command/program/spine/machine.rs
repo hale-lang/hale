@@ -215,11 +215,21 @@ pub(super) fn known_stages(out: &mut String, stages: &[String]) {
 }
 
 /// The same tables through the neutral elaborator, for a native file.
-pub(super) fn checked_stages(out: &mut String, stages: &[String], per: usize) {
+pub(super) fn checked_stages(
+    out: &mut String,
+    stages: &[String],
+    per: usize,
+    candidate: impl Fn(usize) -> Option<String>,
+) {
     for (group, plans) in stages.chunks(per).enumerate() {
+        let proposal = if plans.len() == 1 {
+            candidate(group * per).map(|rhs| format!(" => [{rhs}]")).unwrap_or_default()
+        } else {
+            String::new()
+        };
         writeln!(
             out,
-            "set_option maxRecDepth 32768 in\nset_option linter.defProp false in\nprivate def knownStages{group} := checkedStages {}",
+            "set_option maxRecDepth 32768 in\nset_option linter.defProp false in\nprivate def knownStages{group} := checkedStages {}{proposal}",
             lean_list(plans)
         )
         .unwrap();
