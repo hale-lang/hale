@@ -194,16 +194,12 @@ fn audit_both_and_replay(dir: &Path, pkg: &str, app: &str) -> serde_json::Value 
     cov
 }
 
-/// stored.hl's claims left to the model: on ARM64 `corrupt` links as a
-/// composition of `blocks` and `scan` (native_prior.rs); `direct`, which
-/// calls `encode` out of line, and `transcode` remain. On x86-64 `corrupt`
-/// remains as well.
+/// stored.hl's claims left to the model: `corrupt` links as a composition
+/// of `blocks` and `scan` (native_prior.rs) on Linux x86-64 and macOS
+/// ARM64; `direct`, which calls `encode` out of line, and `transcode`
+/// remain.
 fn stored_model_only() -> serde_json::Value {
-    if ARM {
-        json!([1, 3])
-    } else {
-        json!([0, 1, 3])
-    }
+    json!([1, 3])
 }
 
 fn stored_writer_source() -> String {

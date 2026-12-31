@@ -1,10 +1,10 @@
 //! A framed writer whose result a worker with words reads, in a linked
-//! native file. The writer, its terminal and its copier are read from
-//! their windows and held, from the writer's initial words, to the
-//! writer's source; the reader from its own, over the source header put
-//! on that result. ARM64 binds; x86-64 leaves the composition to the
-//! model. Changed code in any of the windows, changed rows and a member
-//! the file does not have are refused or stay model-only.
+//! native file, on Linux x86-64 and macOS ARM64. The writer, its terminal
+//! and its copier are read from their windows and held, from the writer's
+//! initial words, to the writer's source; the reader from its own, over
+//! the source header put on that result. Changed code in any of the
+//! windows, changed rows and a member the file does not have are refused
+//! or stay model-only.
 #![cfg(any(
     all(target_os = "linux", target_arch = "x86_64"),
     all(target_os = "macos", target_arch = "aarch64")
@@ -132,11 +132,11 @@ fn refused(dir: &Path, app: &str) {
 
 /// stored.hl's corrupting round trip: `corrupt` puts the zlib header on
 /// `blocks(xs, 1, 0, 1)` itself and reads it with `scan` from
-/// `[0, 0, 0, 1, 0]`. On ARM64 it binds as a composition beside the bounded
-/// stream. `direct` does the same through `encode`, which the linked
-/// `direct` calls out of line: no theorem reads `encode`'s own code, so its
-/// claim stays model-only, as does `transcode`'s, which the file does not
-/// have. x86-64 binds the stream alone.
+/// `[0, 0, 0, 1, 0]`. It binds as a composition beside the bounded stream
+/// on Linux x86-64 and macOS ARM64. `direct` does the same through
+/// `encode`, which the linked `direct` calls out of line: no theorem
+/// reads `encode`'s own code, so its claim stays model-only, as does
+/// `transcode`'s, which the file does not have.
 #[test]
 fn a_framed_writer_and_its_reader_link_on_arm64() {
     if lake().is_none() {
@@ -147,11 +147,6 @@ fn a_framed_writer_and_its_reader_link_on_arm64() {
     let m = manifest(&dir);
     let a = &m["artifact"];
     let bound: Vec<_> = a["bindings"].as_array().unwrap().iter().map(|b| (b["ordinal"].clone(), b["observation"].clone())).collect();
-    if !ARM {
-        assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([0, 1, 3]));
-        assert_eq!(bound, vec![(2.into(), "initialized-recursive-image".into())]);
-        return;
-    }
     assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([1, 3]));
     assert_eq!(
         bound,
@@ -224,6 +219,20 @@ fn a_framed_writer_and_its_reader_link_on_arm64() {
     let mut bare = m.clone();
     bare["artifact"]["entries"][j].as_object_mut().unwrap().remove("prior");
     audit_results(&dir, "app", &bare, "prior_missing", Some("native recursive image evidence mismatch"));
+    if !ARM {
+        let t0 = m["artifact"]["entries"][j]["tables"][0].clone();
+        let bad_addr = t0["address"].as_u64().unwrap() + 4;
+        let mut reader_table = m.clone();
+        reader_table["artifact"]["entries"][j]["tables"][0]["address"] = bad_addr.into();
+        audit_results(&dir, "app", &reader_table, "reader_table", Some("linked recursive table does not match the manifest"));
+        let mut prior_table = m.clone();
+        prior_table["artifact"]["entries"][j]["prior"]["tables"] = serde_json::json!([{
+            "address": bad_addr,
+            "offset": t0["offset"],
+            "window": t0["window"],
+        }]);
+        audit_results(&dir, "app", &prior_table, "prior_table", Some("linked recursive table does not match the manifest"));
+    }
 }
 
 /// stored.hl with the writer's or its terminal's code changed: the
@@ -231,41 +240,77 @@ fn a_framed_writer_and_its_reader_link_on_arm64() {
 /// corruption flag decided by its opposite.
 #[test]
 fn a_framed_writer_refuses_a_changed_block_or_trailer() {
-    if lake().is_none() || !ARM {
+    if lake().is_none() {
         return;
     }
     let dir = fixture("stored.hl", "native-prior-writer");
     built(&dir);
     let (_, e) = claim(&manifest(&dir), 0);
-    // MOV W8,#0xfe as #0xfd; CSET W8,NE as CSET W8,EQ.
-    refused(&dir, &mutated(&dir, &e["prior"]["worker"], &[0xc8, 0x1f, 0x80, 0x52], &[0xa8, 0x1f, 0x80, 0x52], "app_nlen"));
-    refused(&dir, &mutated(&dir, &e["prior"]["terminal"], &[0xe8, 0x07, 0x9f, 0x1a], &[0xe8, 0x17, 0x9f, 0x1a], "app_flag"));
+    if ARM {
+        // MOV W8,#0xfe as #0xfd; CSET W8,NE as CSET W8,EQ.
+        refused(&dir, &mutated(&dir, &e["prior"]["worker"], &[0xc8, 0x1f, 0x80, 0x52], &[0xa8, 0x1f, 0x80, 0x52], "app_nlen"));
+        refused(&dir, &mutated(&dir, &e["prior"]["terminal"], &[0xe8, 0x07, 0x9f, 0x1a], &[0xe8, 0x17, 0x9f, 0x1a], "app_flag"));
+    } else {
+        // MOV QWORD PTR [RAX+4],0xfe as 0xfd; SETNE R14B as SETE R14B.
+        refused(
+            &dir,
+            &mutated(
+                &dir,
+                &e["prior"]["worker"],
+                &[0x48, 0xc7, 0x40, 0x04, 0xfe, 0x00, 0x00, 0x00],
+                &[0x48, 0xc7, 0x40, 0x04, 0xfd, 0x00, 0x00, 0x00],
+                "app_nlen",
+            ),
+        );
+        refused(
+            &dir,
+            &mutated(
+                &dir,
+                &e["prior"]["terminal"],
+                &[0x41, 0x0f, 0x95, 0xc6],
+                &[0x41, 0x0f, 0x94, 0xc6],
+                "app_flag",
+            ),
+        );
+    }
 }
 
 /// stored.hl with the reader or the writer's copier changed: the header's
 /// method mask as 0x8e, and the copier's tag for a node with a child.
 #[test]
 fn a_framed_reader_refuses_a_changed_mask_or_copier() {
-    if lake().is_none() || !ARM {
+    if lake().is_none() {
         return;
     }
     let dir = fixture("stored.hl", "native-prior-reader");
     built(&dir);
     let (_, e) = claim(&manifest(&dir), 0);
-    // MOV W8,#0x8f as #0x8e.
-    refused(&dir, &mutated(&dir, &e["worker"], &[0xe8, 0x11, 0x80, 0x52], &[0xc8, 0x11, 0x80, 0x52], "app_mask"));
-    // MOV W9,#1 or MOV W8,#1 before the tag store, as #2.
-    let copier = &e["prior"]["copier"];
-    let bytes = fs::read(dir.join("app")).unwrap();
-    let (start, len) = (copier["offset"].as_u64().unwrap() as usize, copier["window"].as_u64().unwrap() as usize);
-    let tag: &[u8] = if bytes[start..start + len].windows(4).any(|s| s == [0x29, 0x00, 0x80, 0x52]) {
-        &[0x29, 0x00, 0x80, 0x52]
+    if ARM {
+        // MOV W8,#0x8f as #0x8e.
+        refused(&dir, &mutated(&dir, &e["worker"], &[0xe8, 0x11, 0x80, 0x52], &[0xc8, 0x11, 0x80, 0x52], "app_mask"));
+        // MOV W9,#1 or MOV W8,#1 before the tag store, as #2.
+        let copier = &e["prior"]["copier"];
+        let bytes = fs::read(dir.join("app")).unwrap();
+        let (start, len) = (copier["offset"].as_u64().unwrap() as usize, copier["window"].as_u64().unwrap() as usize);
+        let tag: &[u8] = if bytes[start..start + len].windows(4).any(|s| s == [0x29, 0x00, 0x80, 0x52]) {
+            &[0x29, 0x00, 0x80, 0x52]
+        } else {
+            &[0x28, 0x00, 0x80, 0x52]
+        };
+        let mut to = tag.to_vec();
+        to[0] += 0x20;
+        refused(&dir, &mutated(&dir, copier, tag, &to, "app_copy"));
     } else {
-        &[0x28, 0x00, 0x80, 0x52]
-    };
-    let mut to = tag.to_vec();
-    to[0] += 0x20;
-    refused(&dir, &mutated(&dir, copier, tag, &to, "app_copy"));
+        // AND EAX,0x8f as 0x8e; MOV DWORD PTR [RCX],1 as 2.
+        refused(
+            &dir,
+            &mutated(&dir, &e["worker"], &[0x25, 0x8f, 0x00, 0x00, 0x00], &[0x25, 0x8e, 0x00, 0x00, 0x00], "app_mask"),
+        );
+        refused(
+            &dir,
+            &mutated(&dir, &e["prior"]["copier"], &[0xc7, 0x01, 0x01, 0x00, 0x00, 0x00], &[0xc7, 0x01, 0x02, 0x00, 0x00, 0x00], "app_copy"),
+        );
+    }
 }
 
 /// The journal of `settled_journal.hl` with its receipt read back by a
@@ -423,32 +468,33 @@ fn an_unrelated_framed_writer_and_reader_link_on_arm64() {
         return;
     }
     let dir = written("native-prior-journal", 3, false);
-    if !ARM {
-        assert_eq!(manifest(&dir)["artifact"]["coverage"]["model_only_ordinals"], serde_json::json!([0]));
-        return;
-    }
     writer_links(&dir, 3);
 }
 
-/// The most words a writer takes on ARM64: six, the sixth in X7 at its
-/// call of itself, which the writer's reading lists after the shared
-/// reader's X0 to X6. Its plan names exactly the words the call passes.
-/// The instruction that computes the sixth word changed is refused.
+/// The most words a writer takes on ARM64 and System V x86-64: six, the
+/// sixth in X7 on ARM64 and on the stack (`[RSP+16]` on entry, `[RSP+8]`
+/// at its call of itself) on x86-64. Its plan names exactly the words the
+/// call passes. The instruction that computes the sixth word changed is
+/// refused.
 #[test]
 fn a_writer_with_six_words_links_on_arm64_with_its_sixth_in_x7() {
     if lake().is_none() {
         return;
     }
     let dir = written("native-prior-six", 6, false);
-    if !ARM {
-        assert_eq!(manifest(&dir)["artifact"]["coverage"]["model_only_ordinals"], serde_json::json!([0]));
-        return;
-    }
     writer_links(&dir, 6);
     let (_, e) = claim(&manifest(&dir), 0);
-    // ADD X7,Xn,#5 (`u + 5`, the sixth word) as #6.
-    let add7 = |x: u32| x & 0xffff_fc1f == 0x9100_1407;
-    refused(&dir, &mutated_instruction(&dir, &e["prior"]["worker"], add7, |x| x + (1 << 10), "app_sixth"));
+    if ARM {
+        // ADD X7,Xn,#5 (`u + 5`, the sixth word) as #6.
+        let add7 = |x: u32| x & 0xffff_fc1f == 0x9100_1407;
+        refused(&dir, &mutated_instruction(&dir, &e["prior"]["worker"], add7, |x| x + (1 << 10), "app_sixth"));
+    } else {
+        // ADD RAX,5 (`u + 5`, pushed as the eighth argument) as 6.
+        refused(
+            &dir,
+            &mutated(&dir, &e["prior"]["worker"], &[0x48, 0x83, 0xc0, 0x05], &[0x48, 0x83, 0xc0, 0x06], "app_sixth"),
+        );
+    }
 }
 
 /// One word more than the registers: the claim stays model-only, on both

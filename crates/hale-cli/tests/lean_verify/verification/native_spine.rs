@@ -656,11 +656,10 @@ fn a_native_stream_with_six_words_links_on_arm64() {
     if lake().is_none() {
         return;
     }
-    // On ARM64 the corrupting round trip binds as well, as a composition
+    // The corrupting round trip binds as well, as a composition
     // (native_prior.rs); the direct one calls `encode` out of line and stays
-    // with the model.
-    let model_only: &[u64] = if ARM { &[1, 3] } else { &[0, 1, 3] };
-    let dir = linked_claim("stored.hl", "native-spine-stored", "initialized-recursive-image", 2, model_only);
+    // with the model, beside `transcode`.
+    let dir = linked_claim("stored.hl", "native-spine-stored", "initialized-recursive-image", 2, &[1, 3]);
     check_examples(&dir, "native-spine-x86");
     let m = manifest(&dir);
     let b = &m["artifact"]["bindings"][bound(&m, 2)];

@@ -112,6 +112,19 @@ filter = 'binary_id(hale-cli::lean_verify) and test(=verification::wasm_structur
 slow-timeout = { period = "60s", terminate-after = 15 }
 
 [[profile.default.overrides]]
+# Five native checks that compile and check their programs' Lean packages
+# whole, on CI's Linux Lean jobs: two that are new on x86-64 (the framed
+# reader's and writer's refusals, which ran on ARM64 alone before), one
+# whose x86-64 arm now checks the composed callers instead of asserting
+# their absence, and two six-word stream refusals already at 260-450 s.
+# Each went past the 8-minute limit above once with nothing failing; on
+# an unloaded Linux machine each passes in 233-329 s. They get 15 minutes,
+# as the Wasm check above; a real wedge still ends in a named failure.
+# `binary_id`, not `binary(...)`, for the same reason as above.
+filter = 'binary_id(hale-cli::lean_verify) and (test(=verification::native_prior::a_framed_reader_refuses_a_changed_mask_or_copier) or test(=verification::native_prior::a_framed_writer_refuses_a_changed_block_or_trailer) or test(=verification::native_frame::a_linked_framing_caller_is_its_source_body_on_every_input) or test(=verification::native_spine::a_native_stream_with_six_words_refuses_a_changed_frame_copier_or_table) or test(=verification::native_spine::a_native_stream_with_six_words_refuses_changed_arithmetic))'
+slow-timeout = { period = "60s", terminate-after = 15 }
+
+[[profile.default.overrides]]
 # UDP tests hardcode multicast groups (239.255.x) + ports; two running
 # concurrently cross-talk / collide on the group:port pair (the #178
 # loopback flake class). Serialize them against each other.

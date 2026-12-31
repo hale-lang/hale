@@ -118,6 +118,11 @@ private def moreSysV (atAddr : Nat) (code : List Nat) (rex p op : Nat) (wide : B
       let st' := ({ st with site := st.site + 1, flags := none, carry := none }.put
         0 (.mul a src)).put 2 (.result st.site)
       return .events [e] (pc + next) st'
+    if reg % 8 == 2 then
+      -- One-operand NOT r64: bitwise complement, leaving flags unchanged.
+      let .reg r := operand | none
+      guard (r != 4)
+      return .go (pc + next) (st.put r (.bxor (st.get r) (.lit (2^64 - 1))))
     if reg % 8 == 0 then
       -- TEST r64, sign-extended imm32.
       let (_, operand, next) ← modrm atAddr code (p + 1) rex 4 st
@@ -128,8 +133,15 @@ private def moreSysV (atAddr : Nat) (code : List Nat) (rex p op : Nat) (wide : B
       return .go (pc + next + 4) { st with flags := some ⟨8, v, .lit 0, .eq⟩, carry := none }
     none
   if !wide && op == 0xf7 then
-    let (reg, operand, next) ← modrm atAddr code (p + 1) rex 4 st
+    let (reg, operand, next) ← modrm atAddr code (p + 1) rex 0 st
+    if reg % 8 == 2 then
+      -- One-operand NOT r32: 32-bit bitwise complement, zero-extended to
+      -- 64 bits and leaving flags unchanged.
+      let .reg r := operand | none
+      guard (r != 4)
+      return .go (pc + next) (st.put r (.bxor (st.get r).low32 (.lit (2^32 - 1))))
     guard (reg % 8 == 0)
+    let (_, operand, next) ← modrm atAddr code (p + 1) rex 4 st
     let .reg r := operand | none
     guard (r != 4)
     let imm ← le32 code next
@@ -150,21 +162,25 @@ private def moreSysV (atAddr : Nat) (code : List Nat) (rex p op : Nat) (wide : B
       | .mem _ => none
     let v := wrap (.mul (wrap src) imm)
     return .go (pc + next + tail) { st.put reg v with flags := none, carry := none }
-  if !wide && (op == 0x31 || op == 0x33) then
-    -- 32-bit XOR on two distinct registers or a frame doubleword.
+  if op == 0x31 || op == 0x33 then
+    -- 32-bit or 64-bit XOR on registers or a frame slot (`HaleTrace.step`
+    -- guards `!wide && r == reg` inside `op == 0x31`, falling through here
+    -- for distinct registers and 64-bit `0x31`).
     let (reg, operand, next) ← modrm atAddr code (p + 1) rex 0 st
     guard (reg != 4)
+    let bytes := if wide then 8 else 4
+    let wrap := if wide then id else Term.low32
     match operand with
     | .reg r =>
       guard (r != 4)
       let (dst, src) := if op == 0x31 then (r, reg) else (reg, r)
-      let v := if r == reg then Term.lit 0 else (Term.bxor (st.get dst) (st.get src)).low32
-      return .go (pc + next) { st.put dst v with flags := some ⟨4, v, .lit 0, .eq⟩, carry := none }
+      let v := if r == reg then Term.lit 0 else wrap (Term.bxor (st.get dst) (st.get src))
+      return .go (pc + next) { st.put dst v with flags := some ⟨bytes, v, .lit 0, .eq⟩, carry := none }
     | .mem (.frame o) =>
       guard (op == 0x33)
-      let y ← st.frameSlice o 4
-      let v := (Term.bxor (st.get reg) y).low32
-      return .go (pc + next) { st.put reg v with flags := some ⟨4, v, .lit 0, .eq⟩, carry := none }
+      let y ← st.frameSlice o bytes
+      let v := wrap (Term.bxor (st.get reg) y)
+      return .go (pc + next) { st.put reg v with flags := some ⟨bytes, v, .lit 0, .eq⟩, carry := none }
     | .mem _ => none
   if op == 0x30 || op == 0x32 then
     -- Byte XOR r/m8, r8 and r8, r/m8: replaces the destination's low
@@ -346,5 +362,50 @@ def stepWindow (base size bytes : Nat) (tables : List (Nat × Nat × Nat)) (quie
   | some (.done t) => return .done t
   | some (.jump ..) | some (.fork ..) => none
   | none => moreSysV atAddr code rex p op wide pc st
+
+private def windowBytes (code : List Nat) : Nat :=
+  code.foldr (fun b n => b % 256 + 256 * n) 0
+
+private def exploreWriterArms (k : Nat → State → Tree) (pc fallback : Nat) :
+    List (Test × Nat) → State → Tree
+  | [], st' => k fallback st'
+  | (c, target) :: rest, st' =>
+    if c.hasMarker then .stuck pc
+    else
+      .branch c
+        (k target { st' with facts := (c, true) :: st'.facts })
+        (exploreWriterArms k pc fallback rest { st' with facts := (c, false) :: st'.facts })
+
+private def exploreWriter (base size bytes : Nat) (tables : List (Nat × Nat × Nat))
+    (quiet : List Int) : Nat → Nat → State → Tree
+  | 0, pc, _ => .stuck pc
+  | fuel + 1, pc, st =>
+    match stepWindow base size bytes tables quiet pc st with
+    | none => .stuck pc
+    | some (.go pc' st') => exploreWriter base size bytes tables quiet fuel pc' st'
+    | some (.events es pc' st') =>
+      if es.any Event.hasMarker then .stuck pc
+      else es.foldr .step (exploreWriter base size bytes tables quiet fuel pc' st')
+    | some (.fork c yes no st') =>
+      if c.hasMarker then .stuck pc
+      else
+        .branch c
+          (exploreWriter base size bytes tables quiet fuel yes
+            { st' with facts := (c, true) :: st'.facts })
+          (exploreWriter base size bytes tables quiet fuel no
+            { st' with facts := (c, false) :: st'.facts })
+    | some (.table arms fallback st') =>
+      exploreWriterArms
+        (fun pc' st'' => exploreWriter base size bytes tables quiet fuel pc' st'')
+        pc fallback arms st'
+    | some (.done t) => if t.hasMarker then .stuck pc else t
+
+/-- Build the System V x86-64 event tree of a framed writer or terminal
+    helper window from `entered` (`[RSP+8]`, `[RSP+16]`), listing eight
+    call arguments across registers and stack slots and resolving verified
+    `.rodata` relative jump tables. -/
+def followWriterSysV (base : Nat) (code : List Nat) (tables : List (Nat × Nat × Nat))
+    (quiet : List Int) : Tree :=
+  exploreWriter base code.length (windowBytes code) tables quiet 512 0 entered
 
 end HaleNative.Spine.X86

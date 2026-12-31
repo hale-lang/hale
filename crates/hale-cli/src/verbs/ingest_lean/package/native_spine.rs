@@ -59,9 +59,6 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         if row["observation"] != "recursive-image" && !initialized {
             continue;
         }
-        if composed && !arm {
-            return Err("native composed image on x86-64 is not read".into());
-        }
         let id = ordinal(row)?;
         let claim = format!("c_{id}");
         let root = theorem(row, "theorem")?;
@@ -187,7 +184,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
         }
         let copy = format!("HaleNative.Spine.Runs {ns}.entry .copy");
         if composed {
-            prior(&mut tests, ds, m, row, entry, &ns, &values, control)?;
+            prior(arm, &mut tests, ds, m, row, entry, &ns, &values, control)?;
             x86::check_entry(arm, entry, &ns, &mut tests)?;
             continue;
         }
@@ -252,6 +249,7 @@ example : ∀ x{extra}, {run} ({ns}.Input.image x) ({ns}.Output.image ({source}.
 /// member's own code, which the root does not read.
 #[allow(clippy::too_many_arguments)]
 fn prior<'a>(
+    arm: bool,
     tests: &mut String,
     ds: &BTreeMap<String, Decl>,
     m: &Value,
@@ -309,7 +307,7 @@ fn prior<'a>(
         || row["symbol"] != sink
         || [worker, terminal, reader].into_iter().collect::<BTreeSet<_>>().len() != 3
         || caller.is_some_and(|j| j == worker || j == terminal)
-        || side.as_object().is_some_and(|o| o.len() != 4)
+        || side.as_object().is_some_and(|o| o.len() != 4 + usize::from(side.get("tables").is_some()))
         || side["worker"]["symbol"] != head
         || side["terminal"]["symbol"] != last
         || side["copier"]["symbol"] != copier
@@ -364,6 +362,7 @@ example : ∀ x, HaleNative.Spine.Folds {p}.entry {p}.terminal {initial} ({p}.In
         seeds.len(),
     )
     .unwrap();
+    x86::check_entry(arm, side, &p, tests)?;
     Ok(())
 }
 
@@ -476,6 +475,7 @@ example : {ns}.Prior.entry.roles = {ns}.entry.roles := rfl",
                 at["terminal"].1,
             )
             .unwrap();
+            x86::check_input(side, arm, spec, bytes, &format!("{ns}.Prior"), &mut check)?;
         }
     }
     Ok(Some(check))

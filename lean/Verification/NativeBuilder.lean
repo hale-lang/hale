@@ -238,7 +238,7 @@ private def armStepX7 (noreturn quiet : List Int) (b : Nat) (c : List Nat) (pc :
 private def writerTree (e : Entry) (terminal : Helper) (base : Nat) (code : List Nat) : Tree :=
   let quiet := e.quiet ++ [(terminal.addr : Int)]
   if e.arm then explore (armStepX7 [] quiet) base code 256 0 {}
-  else followSysV base [] quiet code
+  else X86.followWriterSysV base code e.tables quiet
 
 private def writerBody (e : Entry) (terminal : Helper) (mode : WriterFrame) :
     Option WriterPlan := do
