@@ -57,6 +57,39 @@ classify() {
   echo "$profile"
 }
 
+# Shadow mode for a registry-driven Lean selector (nothing it says changes
+# the plan). scripts/lean-reads.txt, generated from the graph registry
+# (crates/hale-graph: lean_reads), lists every path whose change reaches
+# the Lean emitter through a family it reads. On a compiler-profile diff
+# that touches none of them, Lean could have been skipped: `skip`. The
+# verification and full profiles always run it: `run`. A profile with no
+# Lean job either way: `n/a`. An unreadable list or diff: `run`.
+here=$(cd "$(dirname "$0")" && pwd)
+lean_shadow() {
+  local base=$1 head=$2 profile=$3 list="$here/lean-reads.txt" changed path entry
+  case "$profile" in
+    verification|full) echo run; return ;;
+    compiler) ;;
+    *) echo n/a; return ;;
+  esac
+  if [[ ! -r $list || $base == - ]] ||
+     ! changed=$(git -c core.quotePath=true diff --no-renames --name-only "$base...$head" --); then
+    echo run
+    return
+  fi
+  while IFS= read -r path; do
+    while IFS= read -r entry; do
+      [[ -z $entry || $entry == \#* ]] && continue
+      if [[ $entry == */ ]]; then
+        [[ $path == "$entry"* ]] && { echo run; return; }
+      elif [[ $path == "$entry" ]]; then
+        echo run; return
+      fi
+    done < "$list"
+  done <<< "$changed"
+  echo skip
+}
+
 # Only development events can narrow the plan. A missing base, a rewrite of
 # main, and all other events (including schedule and dispatch) run in full.
 event_profile() {
@@ -72,7 +105,7 @@ event_profile() {
         fi
       elif [[ $target == main ]]; then
         base=$(jq -r '.pull_request.base.sha' "$GITHUB_EVENT_PATH")
-        classify "$base" HEAD
+        echo "$(classify "$base" HEAD) $base HEAD"
         return
       fi ;;
     merge_group)
@@ -82,7 +115,7 @@ event_profile() {
         # pending changes too, even when the last PR is only README art.
         base=$(jq -r '.merge_group.base_sha' "$GITHUB_EVENT_PATH")
         if base=$(git merge-base "$base" refs/remotes/origin/main); then
-          classify "$base" HEAD
+          echo "$(classify "$base" HEAD) $base HEAD"
           return
         fi
       fi ;;
@@ -90,18 +123,20 @@ event_profile() {
       if [[ $GITHUB_REF == refs/heads/main ]]; then
         base=$(jq -r '.before' "$GITHUB_EVENT_PATH")
         if git merge-base --is-ancestor "$base" HEAD; then
-          classify "$base" HEAD
+          echo "$(classify "$base" HEAD) $base HEAD"
           return
         fi
       fi ;;
   esac
-  echo full
+  echo "full - -"
 }
 
 if [[ ${1:-} == --event ]]; then
-  profile=$(event_profile)
+  decision=$(event_profile)
+  read -r profile shadow_base shadow_head <<< "$decision"
 else
   profile=$(classify "${1:-}" "${2-HEAD}")
+  shadow_base=${1:--} shadow_head=${2-HEAD}
 fi
 case "$profile" in
   assets|docs|face|dna|verification|compiler|full) ;;
@@ -162,3 +197,4 @@ if [[ ${1:-} == --event ]]; then
 fi
 echo "matrix=$matrix"
 echo "proofs=$proofs"
+echo "lean_shadow=$(lean_shadow "$shadow_base" "$shadow_head" "$profile")"

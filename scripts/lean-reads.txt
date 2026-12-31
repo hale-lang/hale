@@ -36,6 +36,8 @@ crates/hale-model/src/application.rs
 crates/hale-model/src/claim_ir.rs
 crates/hale-model/src/dispatch_plan.rs
 crates/hale-model/src/obs_ids.rs
+crates/hale-stdlib/hl/
+crates/hale-stdlib/src/
 crates/hale-syntax/src/ast.rs
 crates/hale-syntax/src/desugar.rs
 crates/hale-syntax/src/lib.rs

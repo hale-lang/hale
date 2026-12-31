@@ -3148,12 +3148,17 @@ pub fn lean_consumed_families() -> Vec<&'static str> {
 /// The workspace paths a change to which reaches the Lean emitter through
 /// a family it reads: the producer, owned-helper and legacy sites of every
 /// family in [`lean_consumed_families`], the model crate (the exchange
-/// the emitter reads by name) and the emitter's own trees. Sorted and
+/// the emitter reads by name), the stdlib's Hale sources (what
+/// `stdlib_bodies` walks) and the emitter's own trees. Sorted and
 /// deduplicated; a directory ends in `/`. Rendered into
 /// `scripts/lean-reads.txt` for `scripts/ci-scope.sh`, and held equal to
 /// it by `tests/lean_reads.rs`.
 pub fn lean_reads() -> Vec<&'static str> {
-    let mut paths: Vec<&'static str> = vec!["crates/hale-model/src/"];
+    // The model crate is the exchange; the stdlib's Hale bodies and their
+    // embedding are what `stdlib_bodies` walks and `stdlib_surface` names,
+    // sources no registry site can point at.
+    let mut paths: Vec<&'static str> =
+        vec!["crates/hale-model/src/", "crates/hale-stdlib/hl/", "crates/hale-stdlib/src/"];
     paths.extend_from_slice(LEAN_EMITTER_TREES);
     for name in lean_consumed_families() {
         let f = family(name).expect("a consumed family is registered");

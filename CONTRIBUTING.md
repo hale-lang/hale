@@ -65,6 +65,13 @@ model, graph, stdlib and corpus).
 | Shared compiler | Verification checks, codegen, DNA, Face, ASan/UBSan and TSan |
 | Runtime, codegen, build infrastructure, unknown paths or unusable diff | Full suite |
 
+`scripts/ci-scope.sh` also prints `lean_shadow=run|skip|n/a`: what a
+registry-driven Lean selector would decide, from `scripts/lean-reads.txt`
+(generated from the graph registry: every path whose change reaches the
+Lean emitter through a family it reads). It is shadow only: the `scope`
+job echoes it to its summary and nothing reads it. Compare it with the
+`lean` job's outcome over a stretch of PRs before letting it narrow a plan.
+
 The full Lean corpus gates verification and compiler PRs. Scoped merge
 groups and main pushes keep Lean replay and the differential sample
 without repeating that full corpus. Full plans always include it.
