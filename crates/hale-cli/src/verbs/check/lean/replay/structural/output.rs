@@ -9,7 +9,7 @@ mod prefix;
 pub(in crate::verbs::check::lean) use prefix::prefix_lemma;
 mod range;
 use super::Proof;
-use hale_types::proof::structural::ByteOutput;
+use hale_model::proof::structural::ByteOutput;
 use std::fmt::Write;
 
 const OUTPUT: &str = include_str!("../../../../../../../../lean/Verification/Output.lean");
@@ -91,7 +91,7 @@ pub(super) fn emit(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
         .collect::<Vec<_>>();
     let args = vars.join(" ");
     let tuple = vars.join(", ");
-    let root = c.theorem(ordinal);
+    let root = hale_lean::capacity::theorem(c, ordinal);
     let n = c.budget;
     let statement = |i| {
         format!("(∀ {args}, HaleIR.Structural.Output.Provides source (.r{i} {args}) stream (f{reference} {args}) x{n}.toNat)")

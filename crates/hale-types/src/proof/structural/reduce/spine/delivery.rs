@@ -132,7 +132,7 @@ pub(crate) fn delivered(ir: &Program, subject: usize) -> Option<(Capacity, Vec<P
             continue;
         }
         if !steps.is_empty() {
-            if let Some(mut bound) = Capacity::discover(ir, *i, true) {
+            if let Some(mut bound) = crate::proof::structural::discover_capacity(ir, *i, true) {
                 let n = original(args.get(bound.budget)?)?;
                 if !(1..MAX_INPUTS).contains(&n) || f.inputs.get(n) != Some(&Sort::Word) {
                     return None;
@@ -221,7 +221,7 @@ pub(crate) fn dispatched(
             }
         }
         let (arm, callee, args) = consumer?;
-        let (mut c, steps) = Capacity::discover(ir, callee, true)
+        let (mut c, steps) = crate::proof::structural::discover_capacity(ir, callee, true)
             .map(|c| (c, vec![]))
             .or_else(|| delivered(ir, callee))?;
         let Slot(argument) = *args.get(c.budget)? else {

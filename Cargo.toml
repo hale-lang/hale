@@ -6,6 +6,7 @@ members = [
     "crates/hale-syntax",
     "crates/hale-types",
     "crates/hale-model",
+    "crates/hale-lean",
     "crates/hale-graph",
     "crates/hale-codegen",
     "crates/hale-frontend",

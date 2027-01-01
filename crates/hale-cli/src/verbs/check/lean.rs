@@ -3519,7 +3519,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                                 projection["traversal_bound"] = measure;
                             }
                             if let Some(m) = &p.payload {
-                                use hale_types::proof::structural::PayloadProof;
+                                use hale_model::proof::structural::PayloadProof;
                                 let mut measure = serde_json::json!({
                                     "theorem": format!("c_{}_payload_size",row.ordinal),
                                     "reference": p.spec.1,
@@ -3550,7 +3550,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                                     "arguments": p.program.functions[p.spec.1].inputs.len(),
                                     "unit": "nonterminal_constructor", "scope": "model"
                                 });
-                                use hale_types::proof::structural::MapCount;
+                                use hale_model::proof::structural::MapCount;
                                 let row = &mut projection["map_size"];
                                 match &m.count {
                                     MapCount::Fixed { stride, suffix } => {
@@ -3579,7 +3579,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                             }
                             projections.push(projection);
                             if let Some(bound) = &p.capacity {
-                                let parent = bound.theorem(row.ordinal);
+                                let parent = hale_lean::capacity::theorem(bound, row.ordinal);
                                 let mut record = serde_json::json!({
                                     "ordinal": row.ordinal, "theorem": parent,
                                     "argument": bound.budget, "unit": "nonterminal_constructor",

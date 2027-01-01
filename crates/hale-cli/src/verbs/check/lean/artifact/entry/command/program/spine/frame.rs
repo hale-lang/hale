@@ -232,7 +232,7 @@ theorem sameFamily{k} (x : D{k}) : {reader}.Family{k}.image (lift{k} x) = Family
         .collect::<Vec<_>>()
         .join(" ");
     let reaches = replay::reaches(&site.steps);
-    let ready = format!("{}_bytes", p.capacity.as_ref()?.theorem(n));
+    let ready = format!("{}_bytes", hale_lean::capacity::theorem(p.capacity.as_ref()?, n));
     let invocation = invocation::emit(out, ir, bytes, caller, &pair, data);
     let (request, call) = if invocation.is_some() {
         ("(type_of% Invocation.run) ∧\n    ", "Invocation.run, ")

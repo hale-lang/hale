@@ -13,7 +13,8 @@ path_kind() {
     README.md|assets/*) echo art ;;
     docs/*|spec/*|notes/*|agents/*|unreleased/*.md|AGENTS.md|CLAUDE.md|CHANGELOG.md|CONTRIBUTING.md|STABILITY.md|LICENSE|NOTICE)
     echo prose ;;
-    lean/*|tests/lean/*|crates/hale-cli/tests/lean_verify.rs|crates/hale-cli/tests/lean_verify/*|crates/hale-cli/tests/lean_differential.rs|\
+    lean/*|tests/lean/*|crates/hale-lean/src/*|crates/hale-lean/tests/*|\
+    crates/hale-cli/tests/lean_verify.rs|crates/hale-cli/tests/lean_verify/*|crates/hale-cli/tests/lean_differential.rs|\
     crates/hale-cli/src/verbs/check/lean.rs|crates/hale-cli/src/verbs/check/lean/*|\
     crates/hale-cli/src/verbs/ingest_lean.rs|crates/hale-cli/src/verbs/ingest_lean/*|\
     crates/hale-cli/src/verbs/lean_evidence.rs|crates/hale-cli/src/verbs/lean_evidence/*|\

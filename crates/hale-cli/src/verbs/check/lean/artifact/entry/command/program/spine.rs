@@ -611,7 +611,7 @@ pub(in super::super::super) fn emit(
                 .as_ref()
                 .filter(|c| (1 + usize::from(state.is_some())..=arguments).contains(&c.budget))
             {
-                let capacity = c.theorem(n);
+                let capacity = hale_lean::capacity::theorem(c, n);
                 let suffix = ".2".repeat(proof.entries.len());
                 binding["capacity"] = json!(capacity);
                 limit = format!(" ∧\n    span (f{reference} x{args}) ≤ x{}.toNat", c.budget);

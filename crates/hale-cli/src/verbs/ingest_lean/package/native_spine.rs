@@ -7,7 +7,6 @@
 mod x86;
 use super::{native_window, ordinal, rows, theorem, BTreeMap, Decl, Value};
 use std::collections::BTreeSet;
-use hale_types::proof::structural::Capacity;
 use crate::verbs::lean_evidence::{label, lean_list};
 use std::fmt::Write;
 
@@ -174,7 +173,7 @@ pub(super) fn checks(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, S
                 .ok_or("invalid native recursive capacity argument")?;
             let name = theorem(b, "theorem")?;
             if row["capacity"] != name
-                || Capacity::theorem_at(id, slot).as_deref() != Some(name)
+                || hale_lean::capacity::theorem_at(id, slot).as_deref() != Some(name)
                 || b["interpretation"] != "unsigned"
                 || b["unit"] != "nonterminal_constructor"
                 || !uses.proof_uses.contains(name)

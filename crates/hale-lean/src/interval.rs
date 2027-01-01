@@ -1,9 +1,10 @@
 //! Render a discovered interval derivation. Lean checks the operands,
 //! numeric side conditions and signed endpoints at every application.
-use super::{condition, expr};
-use hale_model::proof::{algebra::RingAtom, Compare, Condition, Term};
-use hale_types::proof::interval::{
-    Bound, Certificate, ClampCert, ClampRule, ClampStepKind, RefineKind, Rule,
+use crate::{condition, expr};
+use hale_model::proof::{
+    algebra::RingAtom,
+    interval::{Bound, Certificate, ClampCert, ClampRule, ClampStepKind, RefineKind, Rule},
+    Compare, Condition, Term,
 };
 use std::fmt::Write;
 
@@ -13,11 +14,7 @@ fn render_clamp_rule(rule: &ClampRule) -> String {
     match rule {
         ClampRule::Id(_) => "HaleIR.Range.clampId".to_owned(),
         ClampRule::Step {
-            kind,
-            cmp,
-            c,
-            rest,
-            ..
+            kind, cmp, c, rest, ..
         } => {
             let thm = match kind {
                 ClampStepKind::LowerLt => "clampLowerLt",
@@ -64,7 +61,10 @@ fn render_ring_term(t: &Term, atoms: &[RingAtom]) -> String {
                 .expect("interned input atom");
             format!("(HaleIR.Algebra.RingExpr.var {idx})")
         }
-        Term::Neg(x) => format!("(HaleIR.Algebra.RingExpr.neg {})", render_ring_term(x, atoms)),
+        Term::Neg(x) => format!(
+            "(HaleIR.Algebra.RingExpr.neg {})",
+            render_ring_term(x, atoms)
+        ),
         Term::Add(x, y) => format!(
             "(HaleIR.Algebra.RingExpr.add {} {})",
             render_ring_term(x, atoms),
@@ -317,7 +317,8 @@ fn exact(left: &Bound, right: &Bound, tight: &Bound) -> String {
     )
 }
 
-pub(super) struct Delta<'a> {
+/// A named lemma for an exact difference, reusable by later buffer obligations.
+pub struct Delta<'a> {
     pub term: &'a Term,
     pub name: String,
     pub lo: i64,
@@ -430,9 +431,9 @@ impl<'a> Output<'a, '_> {
     }
 }
 
-// Each entry has a distinct destination slot. Identical arithmetic
-// may reuse a lemma, independently of whether any claim succeeded.
-pub(super) fn written<'a>(
+/// Each entry has a distinct destination slot. Identical arithmetic
+/// may reuse a lemma, independently of whether any claim succeeded.
+pub fn written<'a>(
     definitions: &mut String,
     id: usize,
     inputs: usize,
@@ -454,7 +455,8 @@ pub(super) fn written<'a>(
     output.emitted
 }
 
-pub(super) fn named_written<'a>(
+/// As [`written`], with a caller-generated prefix for the lemmas.
+pub fn named_written<'a>(
     definitions: &mut String,
     prefix: String,
     inputs: usize,
@@ -476,7 +478,8 @@ pub(super) fn named_written<'a>(
     output.emitted
 }
 
-pub(super) fn emit_value_bound(
+/// Emit the signed bound for one term under a generated theorem name.
+pub fn emit_value_bound(
     definitions: &mut String,
     name: &str,
     inputs: usize,
@@ -505,7 +508,10 @@ pub(super) fn emit_value_bound(
     .unwrap();
 }
 
-pub(super) fn statement<'a>(
+/// Render a compiler-selected proof of `goal` and its reusable difference lemmas.
+/// The goal and certificate must come from the same judgment. Their shapes
+/// must agree, and the caller supplies the space-separated Lean binders.
+pub fn statement<'a>(
     definitions: &mut String,
     ordinal: u32,
     member: usize,

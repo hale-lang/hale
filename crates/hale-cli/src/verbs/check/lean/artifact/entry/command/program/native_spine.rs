@@ -754,7 +754,7 @@ theorem {root} (x : D{k}) :
                 .as_ref()
                 .filter(|c| matches!(plan, Plan::Machine(_)) && (1..=arguments).contains(&c.budget))
             {
-                let capacity = c.theorem(n);
+                let capacity = hale_lean::capacity::theorem(c, n);
                 let suffix = ".2".repeat(proof.entries.len());
                 binding["capacity"] = json!(capacity);
                 limit = format!(" ∧\n    span (f{reference} x{args}) ≤ x{}.toNat", c.budget);

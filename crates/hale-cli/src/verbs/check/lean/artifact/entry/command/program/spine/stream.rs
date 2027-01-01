@@ -232,7 +232,7 @@ pub(super) fn emit(
         if let Some(c) = proof.capacity.as_ref().filter(|c| {
             (1..=arguments).contains(&c.budget) && p.functions[*i].inputs[c.budget] == Sort::Word
         }) {
-            let capacity = c.theorem(n);
+            let capacity = hale_lean::capacity::theorem(c, n);
             binding["capacity"] = json!(capacity);
             let suffix = ".2".repeat(proof.entries.len());
             limit = format!(" ∧ span (f{reference} x {vars}) ≤ x{}.toNat", c.budget);

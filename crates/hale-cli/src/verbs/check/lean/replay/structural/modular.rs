@@ -1,7 +1,7 @@
 //! Replay bounds and polynomial identities on the projected word
 //! equations. No normalized coefficient table is trusted by Lean.
 use super::*;
-use hale_types::proof::structural::Modular;
+use hale_model::proof::structural::Modular;
 
 pub(super) const RESIDUE: &str =
     include_str!("../../../../../../../../lean/Verification/Residue.lean");
@@ -37,7 +37,7 @@ fn tracked(v: &Value, m: i64, reduce: bool) -> String {
     }
 }
 
-pub(super) fn guard(law: &hale_types::proof::structural::ResidueLaw) -> String {
+pub(super) fn guard(law: &hale_model::proof::structural::ResidueLaw) -> String {
     let a = tracked(&law.left, law.modulus, true);
     let b = tracked(&law.right, law.modulus, true);
     format!("Residue.same {a} {b} (by decide) (by decide) (by grind only)")

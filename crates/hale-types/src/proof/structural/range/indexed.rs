@@ -200,7 +200,7 @@ impl Contracts {
             tails: self.count(ir, result)?.to_vec(),
             constructors: BTreeSet::new(),
         };
-        let c = c.check_rows(ir, rows, true, &Value::Slot(1))?;
+        let c = crate::proof::structural::check_rows(c, ir, rows, true, &Value::Slot(1))?;
         self.limits.insert(i, (input, c.constructors));
         Some(())
     }

@@ -3,7 +3,7 @@
 mod slice;
 
 use super::super::{sort, span, term, Equations, Proof, Value};
-use hale_types::proof::structural::{Payload, PayloadProof};
+use hale_model::proof::structural::{Payload, PayloadProof};
 use std::fmt::Write;
 
 fn parameters(p: &Proof<'_>, i: usize) -> (String, String, String) {

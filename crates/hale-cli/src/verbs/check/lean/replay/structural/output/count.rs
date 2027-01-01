@@ -1,6 +1,6 @@
 //! Recheck the discovered count over arbitrary constructor payloads.
 use super::super::{literal, map_count, sort, span, Proof};
-use hale_types::proof::structural::{MapCount, MapSize};
+use hale_model::proof::structural::{MapCount, MapSize};
 use std::fmt::Write;
 
 /// Count all records, regardless of payload. In the aligned case the

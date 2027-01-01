@@ -85,6 +85,9 @@ case_ readme assets README.md assets/readme/banner.png
 case_shadow docs docs n/a docs/a.md spec/verification.md unreleased/1.md assets/banner.svg
 case_shadow lean verification run lean/HaleCore/HaleCore/Check.lean tests/lean/pilot/pilot.hl
 case_ verify verification crates/hale-cli/src/verbs/check/lean/artifact/entry.rs docs/a.md
+case_shadow renderer verification run crates/hale-lean/src/interval.rs
+case_shadow mixed-renderer compiler run crates/hale-lean/src/lib.rs crates/hale-cli/src/verbs/build.rs
+case_ renderer-manifest full crates/hale-lean/Cargo.toml
 case_ ingestion verification crates/hale-cli/src/verbs/ingest_lean.rs scripts/extract-lean-kernel.py
 case_ cli-verify verification crates/hale-cli/tests/lean_verify/verification/handlers.rs
 case_shadow verify-mixed compiler run lean/test.lean crates/hale-types/src/check.rs

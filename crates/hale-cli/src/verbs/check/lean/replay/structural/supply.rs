@@ -1,7 +1,8 @@
 //! Replay a structural bound on the number of iterations. Only links
 //! in the selected spine count, even under other constructors.
 use super::*;
-use hale_types::proof::structural::supply::{tracked, Limit, Supply};
+use hale_model::proof::structural::{Limit, Supply};
+use hale_types::proof::structural::supply::tracked;
 
 fn limit(out: &mut String, plan: &Limit, indent: &str) {
     match plan {
