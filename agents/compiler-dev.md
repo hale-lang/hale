@@ -33,12 +33,14 @@ for the language as users write it. **Hale** is the language;
 ## Crate map
 
 ```text
-hale-cli      -> codegen, types, syntax, model, lsp, iris, dna
+hale-cli      -> codegen, types, syntax, model, lean, lsp, iris, dna
 hale-codegen  -> types, syntax, model, stdlib (+ inkwell, LLVM 18)
 hale-lsp      -> types, syntax, stdlib
 hale-types    -> syntax, model, stdlib
+hale-lean     -> model
+hale-model    -> graph
 hale-iris     -> dna
-hale-syntax, hale-model, hale-stdlib, hale-dna: no workspace deps
+hale-syntax, hale-graph, hale-stdlib, hale-dna: no workspace deps
 hale-corpus   dev-dependency of syntax, types, codegen
 hale-ts-shim  staticlib; no dependents; linked by path
 ```
@@ -49,8 +51,10 @@ hale-ts-shim  staticlib; no dependents; linked by path
 - `hale-types`: resolve, check, and every analysis (effects,
   frontier, callgraph, alloc summary, budgets, bus graph, model
   builder, claim lowering, judgment, topology artifact).
-- `hale-model`: the semantic model schema and its laws. Depends on
-  nothing, by law (`crates/hale-model/tests/architecture.rs`).
+- `hale-model`: the semantic model schema and its laws. Depends only
+  on `hale-graph` (`crates/hale-model/tests/architecture.rs`).
+- `hale-lean`: renders selected model data as Lean source. Its only
+  dependency is `hale-model`. Proof search stays in `hale-types`.
 - `hale-stdlib`: the Hale-source stdlib (`hl/*.hl` into
   `AP_SOURCE`) plus `PATH_RENAMES`; upstream of `hale-types` so the
   analyzer walks the bodies codegen compiles.

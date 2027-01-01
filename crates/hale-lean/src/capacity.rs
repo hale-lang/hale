@@ -12,6 +12,11 @@ pub fn theorem_at(ordinal: u64, slot: u64) -> Option<String> {
 }
 
 /// Project the name from the same slot used by the compiler's bound.
+///
+/// # Panics
+///
+/// Panics if `bound.budget` is outside `1..MAX_INPUTS`. The compiler
+/// checks this range in `discover_capacity` before emitting a bound.
 pub fn theorem(bound: &Capacity, ordinal: u32) -> String {
     theorem_at(ordinal.into(), bound.budget as u64)
         .expect("a discovered capacity has a projected word slot")

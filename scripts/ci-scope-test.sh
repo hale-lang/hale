@@ -87,6 +87,7 @@ case_shadow lean verification run lean/HaleCore/HaleCore/Check.lean tests/lean/p
 case_ verify verification crates/hale-cli/src/verbs/check/lean/artifact/entry.rs docs/a.md
 case_shadow renderer verification run crates/hale-lean/src/interval.rs
 case_shadow mixed-renderer compiler run crates/hale-lean/src/lib.rs crates/hale-cli/src/verbs/build.rs
+# A manifest change can alter the dependency graph. Keep full CI for it.
 case_ renderer-manifest full crates/hale-lean/Cargo.toml
 case_ ingestion verification crates/hale-cli/src/verbs/ingest_lean.rs scripts/extract-lean-kernel.py
 case_ cli-verify verification crates/hale-cli/tests/lean_verify/verification/handlers.rs
