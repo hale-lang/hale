@@ -9,6 +9,8 @@
 use hale_codegen::{build_resolved, CodegenError};
 use hale_frontend::snapshot::{Config, Snapshot, Target};
 use hale_types::resolved::LoweringView;
+use hale_syntax::ast::PrimType;
+use hale_types::ty::Ty;
 
 #[path = "support/harness.rs"]
 mod harness;
@@ -321,4 +323,60 @@ fn alloc_summary_a_declaration_without_its_routing_rows_is_refused() {
         v.alloc_routing = hale_types::alloc_routing::AllocRouting::default()
     });
     assert!(msg.contains("no elision rows") || msg.contains("no caller-arena row"), "{msg}");
+}
+
+/// GH #2111 phase 2: an arm that builds its value FROM the checker's row
+/// (a literal, a struct literal, `self`) holds the row to what the source
+/// says the expression is before the row drives anything, and `lower_expr`
+/// holds the value's layout to the row after (`Cx::row_for`,
+/// `Cx::value_by_row`); a row that disagrees is a compiler defect, refused
+/// at the expression. `text` is the expression's spelling in `src` (its
+/// first occurrence), whose row becomes `ty`. The message, and the text
+/// under the refusal's span.
+fn refused_retyped(tag: &str, src: &str, text: &str, ty: Ty) -> (String, String) {
+    let whole = view(src);
+    if let Err(e) = lower(&format!("{tag}_control"), &whole) {
+        panic!("the control does not lower: {e}");
+    }
+    let mut cut = whole;
+    let start = src.find(text).expect("the expression is in the source");
+    let span = hale_syntax::Span::new(start, start + text.len());
+    let changed = cut.expr_types.as_mut().expect("the view holds expression types").retype(span, ty);
+    assert!(changed > 0, "no row at `{text}`");
+    match lower(tag, &cut) {
+        Err(CodegenError::Refused(msg, span)) => (msg, at(src, span).to_string()),
+        other => panic!("`{text}`: expected a compiler-defect refusal for the retyped row, got {other:?}"),
+    }
+}
+
+/// Another kind and another layout: `7` typed `String` would build an
+/// `i64` under a pointer row. Until phase 2 the literal arms handed the row
+/// back as the type they built, so the comparison held the row to itself
+/// and this passed.
+#[test]
+fn expression_typing_a_literal_row_of_another_kind_is_refused_at_the_literal() {
+    let src = "fn main() { let n: Int = 7; println(n); }\n";
+    let (msg, text) = refused_retyped("retyped_kind", src, "7", Ty::Prim(PrimType::String));
+    assert!(msg.contains("compiler defect") && msg.contains("String"), "{msg}");
+    assert_eq!(text, "7");
+}
+
+/// The same layout, another kind: `"hi"` typed `Bytes` is a pointer either
+/// way, so only the kind tells them apart, and the kind is held.
+#[test]
+fn expression_typing_a_literal_row_of_the_same_layout_is_refused_at_the_literal() {
+    let src = "fn main() { let s: String = \"hi\"; println(s); }\n";
+    let (msg, text) = refused_retyped("retyped_layout", src, "\"hi\"", Ty::Prim(PrimType::Bytes));
+    assert!(msg.contains("compiler defect") && msg.contains("Bytes"), "{msg}");
+    assert_eq!(text, "\"hi\"");
+}
+
+/// Nominal identity: `P { x: 1 }` typed as the record `Q` (a pointer either
+/// way) is refused by the name the path resolves to.
+#[test]
+fn expression_typing_a_struct_literal_row_naming_another_type_is_refused_at_the_literal() {
+    let src = "type P { x: Int = 0; }\ntype Q { x: Int = 0; }\nfn main() { let p = P { x: 1 }; println(p.x); }\n";
+    let (msg, text) = refused_retyped("retyped_nominal", src, "P { x: 1 }", Ty::Named("Q".to_string()));
+    assert!(msg.contains("compiler defect") && msg.contains("Q"), "{msg}");
+    assert_eq!(text, "P { x: 1 }");
 }
