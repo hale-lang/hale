@@ -2,7 +2,7 @@
 //! numeric side conditions and signed endpoints at every application.
 use super::{condition, expr};
 use hale_model::proof::{algebra::RingAtom, Compare, Condition, Term};
-use hale_types::proof::interval::{
+use hale_model::proof::interval::{
     Bound, Certificate, ClampCert, ClampRule, ClampStepKind, RefineKind, Rule,
 };
 use std::fmt::Write;

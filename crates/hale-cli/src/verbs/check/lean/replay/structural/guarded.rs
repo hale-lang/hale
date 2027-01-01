@@ -222,7 +222,7 @@ pub(super) struct Tables {
 }
 
 impl Tables {
-    fn prove(&self, out: &mut String, w: &hale_types::proof::bits::Window) -> String {
+    fn prove(&self, out: &mut String, w: &hale_model::proof::bits::Window) -> String {
         use super::super::refinement::word;
         let mut proofs = self.proofs.borrow_mut();
         let next = proofs.len();
@@ -441,7 +441,7 @@ private theorem {name}_range {{n : Nat}} (source : Expr n .word) (m : BitVec 64)
 #[cfg(test)]
 mod tests {
     use super::{Tables, Term};
-    use hale_types::proof::bits::Window;
+    use hale_model::proof::bits::Window;
 
     #[test]
     fn closed_tables_keep_the_mask_and_both_expressions_local_to_the_package() {

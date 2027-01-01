@@ -2,13 +2,9 @@
 //! substitution must recover both original terms, including their tests.
 use hale_model::proof::{Condition, Term};
 
-#[derive(Debug)]
-pub struct Window {
-    pub source: Term,
-    pub mask: i64,
-    pub left: Term,
-    pub right: Term,
-}
+// The window is model data (`hale_model::proof::bits::Window`, F.40, the
+// proof seam): a shared finite expression with the two terms it stands in.
+pub use hale_model::proof::bits::Window;
 
 // Traverse operands and predicates together. Failure at an uncovered
 // variable rejects this abstraction, even on a rarely taken branch.

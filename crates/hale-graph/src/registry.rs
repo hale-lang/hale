@@ -340,6 +340,7 @@ const V_LEAN_TRANSLATION: &str = "crates/hale-cli/src/verbs/ingest_lean/roundtri
 const V_LEAN_AUDIT: &str = "crates/hale-cli/src/verbs/ingest_lean/frontend.rs";
 const V_LEAN_ENTRY: &str = "crates/hale-cli/src/verbs/check/lean/artifact/entry.rs";
 const V_LEAN_MEASURE: &str = "crates/hale-cli/src/verbs/check/lean/replay/structural/measure.rs";
+const V_LEAN_INTERVAL: &str = "crates/hale-cli/src/verbs/check/lean/replay/interval.rs";
 const V_LEAN_TOWER: &str = "crates/hale-cli/src/verbs/ingest_lean/tower.rs";
 const V_LEAN_PACKAGE: &str = "crates/hale-cli/src/verbs/ingest_lean/package.rs";
 const PROOF: &str = "crates/hale-types/src/proof.rs";
@@ -2105,11 +2106,12 @@ pub const FAMILIES: &[Family] = &[
             consumer_at("the judgment (`hale check`: a verdict per proof row)", PROOF, "fn judge("),
             consumer_at("the Lean emitter (`hale verify --lean`: a theorem and its proof term per evidence, over the linked artifact's entries)", V_LEAN_ENTRY, "hale_types::proof::evaluate"),
             consumer_at("the Lean emitter's structural replay (the measurement family, read as model data since #2851)", V_LEAN_MEASURE, "hale_model::proof::structural::{Measure, Program}"),
+            consumer_at("the Lean emitter's interval renderer (the certificate, read as model data)", V_LEAN_INTERVAL, "hale_model::proof::interval::{"),
             consumer_at("ingest-lean --translate (judges the translated seed's rows again and compares)", V_LEAN_TRANSLATION, "hale_types::proof::judge"),
         ],
         invariants: &[
             "search is a judgment option and never an input to lowering: `evaluate` is `evaluate_with_search(false, ..)`, which the artifact entry reader calls, and `judge_with_search` opens search only where the check opted in (`Evaluation::new(search, ..)`); the emitter does not search on its own, and codegen reads no proof fact",
-            "the engine's result is model data, by law, and is becoming so by cut: the measurement family (`Measure`, `Increment`, `Countdown`, `Repetition`, `BitLaw`) is `hale_model::proof::structural`'s since #2851, re-exported from `hale_types::proof::structural` until both sides read the model path; `Proof<'a>`, the spine's `PrefixStep` and `Remainder`, the capacity, host and caller evidence, and `Evidence` and `Refusal` themselves still cross as the engine's own types, and each moves when its borrowed data has a model row to point at. A consumer reads the model type where one exists and never adds a read of a new engine type",
+            "the engine's result is model data, by law, and is becoming so by cut: the measurement family (`Measure`, `Increment`, `Countdown`, `Repetition`, `BitLaw`) is `hale_model::proof::structural`'s since #2851, the interval certificate (`Certificate`, `Bound`, `Rule`, `ClampCert`, `ClampRule`, `ClampStepKind`, `RefineKind`) is `hale_model::proof::interval`'s and the shared window `hale_model::proof::bits::Window`, each re-exported from its `hale_types::proof` module until the re-exports go in one cut; `Proof<'a>`, the spine's `PrefixStep` and `Remainder`, the capacity, host and caller evidence, and `Evidence` and `Refusal` themselves still cross as the engine's own types, and each moves when its borrowed data has a model row to point at. A consumer reads the model type where one exists and never adds a read of a new engine type",
             "an unsupported shape is a refusal that names what it needs (`Refusal::Missing`, `Refusal::Open` with its diagnostic), never a default verdict: an open proof row is `uncertified`, and the package manifest lists it as not emitted",
             "the same evidence renders the same Lean text: emission is a function of (model, claim rows, evidence, target, artifact digest), which the fresh-emission gate (`--lean-check`) holds byte for byte",
         ],
