@@ -55,6 +55,15 @@ change() {
   git add -A && git commit -qm "$name"
 }
 
+# The shadow Lean decision, beside the plan it never changes.
+shadow() {
+  local name=$1 want=$2 actual=$3
+  if ! grep -Fxq "lean_shadow=$want" <<< "$actual"; then
+    echo "FAIL $name: wanted lean_shadow=$want, got $(grep lean_shadow <<< "$actual")" >&2
+    exit 1
+  fi
+}
+
 case_() {
   local name=$1 profile=$2
   shift 2
@@ -62,25 +71,43 @@ case_() {
   expect "$name" "$profile" "$(bash "$here/ci-scope.sh" "$base" HEAD)"
 }
 
+# A case with its shadow decision.
+case_shadow() {
+  local name=$1 profile=$2 want=$3 out
+  shift 3
+  change "$name" "$@"
+  out=$(bash "$here/ci-scope.sh" "$base" HEAD)
+  expect "$name" "$profile" "$out"
+  shadow "$name" "$want" "$out"
+}
+
 case_ readme assets README.md assets/readme/banner.png
-case_ docs docs docs/a.md spec/verification.md unreleased/1.md assets/banner.svg
-case_ lean verification lean/HaleCore/HaleCore/Check.lean tests/lean/pilot/pilot.hl
+case_shadow docs docs n/a docs/a.md spec/verification.md unreleased/1.md assets/banner.svg
+case_shadow lean verification run lean/HaleCore/HaleCore/Check.lean tests/lean/pilot/pilot.hl
 case_ verify verification crates/hale-cli/src/verbs/check/lean/artifact/entry.rs docs/a.md
 case_ ingestion verification crates/hale-cli/src/verbs/ingest_lean.rs scripts/extract-lean-kernel.py
 case_ cli-verify verification crates/hale-cli/tests/lean_verify/verification/handlers.rs
-case_ verify-mixed compiler lean/test.lean crates/hale-types/src/check.rs
-case_ model compiler crates/hale-model/src/proof.rs
-case_ cli compiler crates/hale-cli/src/verbs/build.rs
-case_ stdlib compiler crates/hale-stdlib/hl/s.hl
-case_ cli-tests compiler crates/hale-cli/tests/fixtures/ts-client/run.mjs
-case_ dna dna dna/a.hl iris/example.hl dna/face/web/app.js
+case_shadow verify-mixed compiler run lean/test.lean crates/hale-types/src/check.rs
+case_shadow model compiler run crates/hale-model/src/proof.rs
+case_shadow cli compiler skip crates/hale-cli/src/verbs/build.rs
+case_shadow proof-engine compiler run crates/hale-types/src/proof.rs
+case_shadow lsp compiler skip crates/hale-lsp/src/lib.rs
+case_shadow stdlib compiler run crates/hale-stdlib/hl/s.hl
+case_shadow cli-tests compiler skip crates/hale-cli/tests/fixtures/ts-client/run.mjs
+# L-8a: a verification input in a mixed diff keeps Lean; the proof engine's
+# modules are producers, not only proof.rs.
+case_shadow mixed-lean-source compiler run crates/hale-cli/tests/fixtures/ts-client/run.mjs lean/Verification/StructuralState.lean
+case_shadow mixed-lean-test compiler run crates/hale-cli/tests/fixtures/ts-client/run.mjs crates/hale-cli/tests/lean_verify/verification/native_prior.rs
+case_shadow proof-module compiler run crates/hale-types/src/proof/structural/reduce/spine/framed.rs
+case_shadow proof-closure compiler run crates/hale-types/src/proof/closure/plan.rs
+case_shadow dna dna n/a dna/a.hl iris/example.hl dna/face/web/app.js
 case_ api dna tests/api-contract/program.hl crates/hale-cli/src/api_gen/ts_client.rs
 case_ face face dna/face/tests/tasks.spec.mjs dna/face/package-lock.json
 case_ mixed full dna/a.hl lean/test.lean
 case_ workflow full .github/workflows/tests.yml
 case_ script full scripts/other.sh
 case_ manifest full Cargo.lock
-case_ runtime full crates/hale-codegen/runtime/lotus.c
+case_shadow runtime full run crates/hale-codegen/runtime/lotus.c
 case_ codegen full crates/hale-codegen/tests/test.rs
 case_ models full verification/example.c
 case_ unknown full another/new.file
@@ -104,6 +131,7 @@ event() {
   fi
   grep -Fxq "matrix=$matrix" <<< "$got"
   grep -Fxq "proofs=$proofs" <<< "$got"
+  grep -q '^lean_shadow=\(run\|skip\|n/a\)$' <<< "$got"
 }
 
 change verification lean/test.lean

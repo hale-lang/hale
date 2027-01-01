@@ -338,6 +338,12 @@ const V_TEST: &str = "crates/hale-cli/src/verbs/test.rs";
 const V_REPLAY: &str = "crates/hale-cli/src/verbs/replay.rs";
 const V_LEAN_TRANSLATION: &str = "crates/hale-cli/src/verbs/ingest_lean/roundtrip.rs";
 const V_LEAN_AUDIT: &str = "crates/hale-cli/src/verbs/ingest_lean/frontend.rs";
+const V_LEAN_ENTRY: &str = "crates/hale-cli/src/verbs/check/lean/artifact/entry.rs";
+const V_LEAN_MEASURE: &str = "crates/hale-cli/src/verbs/check/lean/replay/structural/measure.rs";
+const V_LEAN_TOWER: &str = "crates/hale-cli/src/verbs/ingest_lean/tower.rs";
+const V_LEAN_PACKAGE: &str = "crates/hale-cli/src/verbs/ingest_lean/package.rs";
+const PROOF: &str = "crates/hale-types/src/proof.rs";
+const PROOF_STRUCTURAL: &str = "crates/hale-types/src/proof/structural.rs";
 const V_BENCH: &str = "crates/hale-cli/src/verbs/bench.rs";
 const TOPO_LAW: &str = "crates/hale-cli/src/topology_law.rs";
 const CLI_BUILD_RS: &str = "crates/hale-cli/build.rs";
@@ -1402,6 +1408,7 @@ pub const FAMILIES: &[Family] = &[
         producer: Some(site(TRANSITIONS, "derive")),
         legacy: &[],
         consumers: &[
+            consumer_at("ingest-lean (the tower's strongly connected components)", V_LEAN_TOWER, "strongly_connected_components"),
             consumer_at("model (the `transitions` rows, after the relations they read)", MODEL_BUILDER, "transitions::derive"),
             consumer_at("the transition system (counters, guards and effect bounds per step)", SYS, "derive"),
             consumer_at("claims (the temporal claims, `require always`, `require before`, `forbid concurrent` through an inductive invariant, `require eventually … under fair(G) decreases V` through a ranking, `require conserves … across G` step by step)", TEMPORAL, "judge_temporal"),
@@ -1768,6 +1775,7 @@ pub const FAMILIES: &[Family] = &[
         producer: Some(site(CAPABILITY, "derive_capability_matrix")),
         legacy: &[],
         consumers: &[
+            consumer_at("ingest-lean (the linked package's target, parsed from its manifest)", V_LEAN_PACKAGE, "TargetSpec::parse"),
             consumer("check"),
             consumer("build"),
             consumer_at("docs (systems/webassembly.md § What wasm32 can do, and spec/ffi.md's refused-namespace table: regions rendered from the cells)", CAPABILITY, "render_markdown"),
@@ -2040,7 +2048,7 @@ pub const FAMILIES: &[Family] = &[
         inputs: &["a checked bundle", "top_scope", "bus_graph", "ownership", "handler_routing", "placement", "effects", "alloc_summary", "topics", "bindings", "dispatch (the snapshot's plan, held projected: no model table hashes it)"],
         producer: Some(site(MODEL_BUILDER, "derive_application_model_over")),
         legacy: &[],
-        consumers: &[consumer_at("demand (every verb and the LSP: the claims, over the snapshot's scope and graphs)", SNAPSHOT, "derive_application_model_over"), consumer_at("topology (`hale check`'s artifact and both gates: the snapshot's model)", V_CHECK, "dump_topology_over"), consumer_at("model dump (the check's snapshot)", V_CHECK, "demand_model"),consumer_at("the build identity: the model hash and the obs ids (build, run, replay: the snapshot's model)", OPTIONS, "demand_model"), consumer("fleet (admits the artifact, never the model)"), consumer_at("placement claims (all selected instances and their domains, with relevant holes, through model_query::instance_domains)", "crates/hale-types/src/placement_claim.rs", "judge")],
+        consumers: &[consumer_at("the Lean emitter (`hale verify --lean`: `Model.lean`, and the delivery and effect-class queries its certificates cite)", V_LEAN, "may_deliver"), consumer_at("demand (every verb and the LSP: the claims, over the snapshot's scope and graphs)", SNAPSHOT, "derive_application_model_over"), consumer_at("topology (`hale check`'s artifact and both gates: the snapshot's model)", V_CHECK, "dump_topology_over"), consumer_at("model dump (the check's snapshot)", V_CHECK, "demand_model"),consumer_at("the build identity: the model hash and the obs ids (build, run, replay: the snapshot's model)", OPTIONS, "demand_model"), consumer("fleet (admits the artifact, never the model)"), consumer_at("placement claims (all selected instances and their domains, with relevant holes, through model_query::instance_domains)", "crates/hale-types/src/placement_claim.rs", "judge")],
         invariants: &[
             "one constructor; no artifact → model, no plan → model, no hand-authored model",
             "hale-model is rebuilt on hale-graph (phase 1.1a): its seed, source and provenance ids and its provenance store are the graph core's, re-exported under the model's paths; its canary allows that one dependency and no other",
@@ -2068,7 +2076,7 @@ pub const FAMILIES: &[Family] = &[
         inputs: &["model", "claim and constitution declarations", "evidence (certificates, budgets)", "effects"],
         producer: Some(site(JUDGMENT, "claim_law_diags_over")),
         legacy: &[],
-        consumers: &[consumer("check / verify"), consumer_at("admission (`hale topology graph`, `hale fleet`: an artifact's law account is validated against itself, with the family's own functions; it recomputes the law digest and the evidence inputs digest, checks every reference against the artifact's catalogs, re-renders every stated form with the model's spelling (`hale_model::claim_form`) and recomputes a row's verdict and the document's with the model's aggregation (`certificate_row_verdict`, `document_verdict`); its decoder is the artifact schema's reader, since a payload carries no model ids and cannot rebuild a `ClaimIr`, held to the emitter by a round trip over every artifact the corpus emits, `law_account_round_trip.rs`, F.40 phase 4, A5)", TOPO_LAW, "validate_law_account"), consumer_at("the check's law-selection diagnostics (the snapshot's selection, handed in)", CHECK, "laws.diags"), consumer_at("the check's laws stage (judged over the snapshot's model, after its typing stage; its lowering reads the snapshot's selection)", SNAPSHOT, "demand_laws"), consumer_at("topology (law section: the law rows, the constitution identities projected from the adoption, and the environment label, all the snapshot's selection, handed in)", V_CHECK, "demand_law_selection"), consumer_at("check --matrix (each pair's identity comparison: the roots its snapshot's selection adopted, `LawSelection::identities`, the projection the artifact reads; a pair the check refuses has no snapshot, so no constitution of its takes part)", V_MATRIX, "adopted_roots"), consumer("fleet"), consumer("dna (dna_law.rs wording)"), consumer("model diff")],
+        consumers: &[consumer_at("the Lean emitter (`hale verify --lean`: lowers the rows it emits as `Claims.lean`)", V_LEAN, "lower_claims_over"), consumer("check / verify"), consumer_at("admission (`hale topology graph`, `hale fleet`: an artifact's law account is validated against itself, with the family's own functions; it recomputes the law digest and the evidence inputs digest, checks every reference against the artifact's catalogs, re-renders every stated form with the model's spelling (`hale_model::claim_form`) and recomputes a row's verdict and the document's with the model's aggregation (`certificate_row_verdict`, `document_verdict`); its decoder is the artifact schema's reader, since a payload carries no model ids and cannot rebuild a `ClaimIr`, held to the emitter by a round trip over every artifact the corpus emits, `law_account_round_trip.rs`, F.40 phase 4, A5)", TOPO_LAW, "validate_law_account"), consumer_at("the check's law-selection diagnostics (the snapshot's selection, handed in)", CHECK, "laws.diags"), consumer_at("the check's laws stage (judged over the snapshot's model, after its typing stage; its lowering reads the snapshot's selection)", SNAPSHOT, "demand_laws"), consumer_at("topology (law section: the law rows, the constitution identities projected from the adoption, and the environment label, all the snapshot's selection, handed in)", V_CHECK, "demand_law_selection"), consumer_at("check --matrix (each pair's identity comparison: the roots its snapshot's selection adopted, `LawSelection::identities`, the projection the artifact reads; a pair the check refuses has no snapshot, so no constitution of its takes part)", V_MATRIX, "adopted_roots"), consumer("fleet"), consumer("dna (dna_law.rs wording)"), consumer("model diff")],
         invariants: &[
             "law selection runs once per snapshot (F.40 phase 4, A2): the `law_selection` cell (`Snapshot::demand_law_selection`) selects over the programs after the sequence, for the configuration's environment (its label and the constitutions it injected, passed as data, never a binding on the thread), and the check's selection diagnostics, the laws stage's lowering and the artifact's law rows, constitution identities (`LawSelection::identities`, a projection of the adoption) and environment label read that one selection, as does the environment matrix's identity comparison, from the snapshot its pair's check read (F.40 phase 4, A3: a pair loads its seed once, and a pair the check refuses, which has no snapshot, compares nothing); it is not gated on the typing, so a program that does not typecheck still answers it; a bundle no snapshot holds selects once per entry (`bundle_law_selection`)",
             "structural compiler laws are functions over family rows that the check runs, not queries over the model (F.40 phase 4, decision 3); their shared finding is `law::Violation` (`crates/hale-types/src/law.rs`): a registered rule's `RuleId`, the span, the message, and a witness of located steps, made a diagnostic by `Violation::into_diag` alone, each step a related location with its note (W2); the judgment path stays for user claims (final direction)",
@@ -2081,6 +2089,33 @@ pub const FAMILIES: &[Family] = &[
         tests: &["crates/hale-types/tests/claim_diags_snapshot.rs", "crates/hale-cli/tests/law_selection_reaches_the_artifact.rs", "crates/hale-cli/tests/law_account_round_trip.rs", "crates/hale-cli/tests/dna_law.rs", "crates/hale-types/tests/one_reachability_engine.rs", "crates/hale-types/tests/claim_placement.rs", "crates/hale-types/tests/placement_domain_query.rs", "crates/hale-cli/tests/placement_artifact.rs"],
         spec: &["spec/verification.md § Claims", "spec/model.md § Adding a judgment family"],
         owned: &[],
+        seams: &[],
+    },
+    Family {
+        name: "proof_facts",
+        layer: Layer::Law,
+        state: State::Canonical,
+        kind: Kind::Derivation,
+        answers: "What the proof engine found for each proof-requiring claim row (`require theorem`, `invariant`, `ensures`, `refines`, `exactly_once` and the structural comparisons), over the model and the lowered claim rows: the evidence (an algebraic or linear certificate, a measurement family, a structural refinement with its reduction, a keyed-session or conversion witness, an inductive or buffer result) or the refusal (invalid, violated with a counterexample, missing a premise, or open with a diagnostic), as data a Lean emitter renders and a replay rechecks by name.",
+        inputs: &["model", "claims (the lowered rows and the goals they carry)", "expression_typing (the typed bodies the source producer projects, `proof::derive`, over fn, method and lifecycle bodies)", "meanings (`hale_model::proof::meaning`)"],
+        producer: Some(site(PROOF, "evaluate_with_search")),
+        legacy: &[],
+        owned: &[site(PROOF, "fn derive("), site(PROOF, "fn judge("), site(PROOF, "entry_roots"), site(PROOF_STRUCTURAL, "project::project")],
+        consumers: &[
+            consumer_at("the judgment (`hale check`: a verdict per proof row)", PROOF, "fn judge("),
+            consumer_at("the Lean emitter (`hale verify --lean`: a theorem and its proof term per evidence, over the linked artifact's entries)", V_LEAN_ENTRY, "hale_types::proof::evaluate"),
+            consumer_at("the Lean emitter's structural replay (the measurement family, read as model data since #2851)", V_LEAN_MEASURE, "hale_model::proof::structural::{Measure, Program}"),
+            consumer_at("ingest-lean --translate (judges the translated seed's rows again and compares)", V_LEAN_TRANSLATION, "hale_types::proof::judge"),
+        ],
+        invariants: &[
+            "search is a judgment option and never an input to lowering: `evaluate` is `evaluate_with_search(false, ..)`, which the artifact entry reader calls, and `judge_with_search` opens search only where the check opted in (`Evaluation::new(search, ..)`); the emitter does not search on its own, and codegen reads no proof fact",
+            "the engine's result is model data, by law, and is becoming so by cut: the measurement family (`Measure`, `Increment`, `Countdown`, `Repetition`, `BitLaw`) is `hale_model::proof::structural`'s since #2851, re-exported from `hale_types::proof::structural` until both sides read the model path; `Proof<'a>`, the spine's `PrefixStep` and `Remainder`, the capacity, host and caller evidence, and `Evidence` and `Refusal` themselves still cross as the engine's own types, and each moves when its borrowed data has a model row to point at. A consumer reads the model type where one exists and never adds a read of a new engine type",
+            "an unsupported shape is a refusal that names what it needs (`Refusal::Missing`, `Refusal::Open` with its diagnostic), never a default verdict: an open proof row is `uncertified`, and the package manifest lists it as not emitted",
+            "the same evidence renders the same Lean text: emission is a function of (model, claim rows, evidence, target, artifact digest), which the fresh-emission gate (`--lean-check`) holds byte for byte",
+        ],
+        missing: Missing::Hole,
+        tests: &["crates/hale-types/src/proof/closure/tests.rs (the closure engine's unit tests)", "crates/hale-types/tests/claims.rs (verdicts over proof rows)", "crates/hale-cli/tests/lean_verify.rs (emission, the fresh-emission gate, Lean checking, forged certificates; `structural::measure::` for the measurement family)", "crates/hale-cli/tests/lean_differential.rs (the Rust/Lean differential)"],
+        spec: &["spec/verification.md § Proof requirements in a claims block", "spec/verification.md § Claims as theorems: the generated Lean package (F.69)", "spec/model.md § The architectural law"],
         seams: &[],
     },
     Family {
@@ -2207,7 +2242,7 @@ pub const FAMILIES: &[Family] = &[
         inputs: &["the model half", "the artifact", "sources", "BuildOptions", "compiler sources", "the snapshot key"],
         producer: Some(site("crates/hale-graph/src/identity.rs", "IDENTITIES")),
         legacy: &[],
-        consumers: &[consumer("replay (admission)"), consumer("topology / fleet (admission)"), consumer("dna (schema 1.20, 1.21 or 1.22, semantics 2, shape_hash, artifact_digest)"), consumer("the runtime obs header"), consumer("the DNA host cache"), consumer("the stale-binary warning")],
+        consumers: &[consumer_at("the Lean emitter (the package manifest's shape hash)", V_LEAN, "project_shape_hash"), consumer("replay (admission)"), consumer("topology / fleet (admission)"), consumer("dna (schema 1.20, 1.21 or 1.22, semantics 2, shape_hash, artifact_digest)"), consumer("the runtime obs header"), consumer("the DNA host cache"), consumer("the stale-binary warning")],
         invariants: &[
             "external contracts are frozen through extraction: additive and unhashed sections are free; hash and replay identity change only through explicit versioned transitions with an exact diagnostic (#476's rule)",
             "a build's identities read one snapshot (2.3, `model_identity`): the model hash (P26) is the snapshot model's `shape_hash`, read from the model (`project_shape_hash`, the value its artifact stamps, never scraped from a rendered artifact), the obs ids are that model's entities, and the plan digest `exec_digest` frames is its lowering view's plan; beside them the snapshot key (`SnapshotKey`: the entry, the load mode, the target, the config digest, the overlay digest, the digest of the source text read) names the load all three were derived from. The key is snapshot-local: no binary or recording carries it",
@@ -3040,6 +3075,152 @@ pub const DEBUG_SCANS: &[DebugScan] = &[
 /// All families, in layer order.
 pub fn families() -> &'static [Family] {
     FAMILIES
+}
+
+// ---------------------------------------------------------------------
+// The Lean emitter's reads: a registry-driven CI selector's input.
+// ---------------------------------------------------------------------
+
+/// Where the Lean emitter, `ingest-lean` and their evidence live. A
+/// consumer site under one of these is "the emitter" to
+/// [`lean_consumed_families`]. A directory ends in `/`.
+pub const LEAN_EMITTER_TREES: &[&str] = &[
+    "crates/hale-cli/src/verbs/check/lean.rs",
+    "crates/hale-cli/src/verbs/check/lean/",
+    "crates/hale-cli/src/verbs/ingest_lean.rs",
+    "crates/hale-cli/src/verbs/ingest_lean/",
+    "crates/hale-cli/src/verbs/lean_evidence.rs",
+    "crates/hale-cli/src/verbs/lean_evidence/",
+];
+
+fn under_emitter(path: &str) -> bool {
+    LEAN_EMITTER_TREES.iter().any(|t| {
+        if let Some(dir) = t.strip_suffix('/') {
+            path.starts_with(dir) && path[dir.len()..].starts_with('/')
+        } else {
+            path == *t
+        }
+    })
+}
+
+/// Whether a family's name appears as a whole token in an `inputs`
+/// sentence. An `inputs` entry is prose that names the families it reads
+/// (`"dispatch (the snapshot's plan, held projected)"`), so a token match
+/// is the reading; a common word that is also a family name (`model`,
+/// `effects`) matches more rather than less, which is the safe side for
+/// a selector.
+fn mentions(text: &str, name: &str) -> bool {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    text.match_indices(name).any(|(i, _)| {
+        let before = text[..i].chars().next_back().is_none_or(|c| !ident(c));
+        let after = text[i + name.len()..].chars().next().is_none_or(|c| !ident(c));
+        before && after
+    })
+}
+
+/// The families the Lean emitter reads, by name, in registry order: every
+/// family with a consumer site under [`LEAN_EMITTER_TREES`], closed over
+/// the families each one's `inputs` name. A change to any of them can
+/// change what the emitter emits; a change to none of them cannot, except
+/// through a path the registry does not name (codegen, the runtime, the
+/// toolchain, the emitter itself), which a selector treats on its own.
+pub fn lean_consumed_families() -> Vec<&'static str> {
+    let mut names: Vec<&'static str> = FAMILIES
+        .iter()
+        .filter(|f| f.consumers.iter().any(|c| c.site.is_some_and(|s| under_emitter(s.path))))
+        .map(|f| f.name)
+        .collect();
+    let mut i = 0;
+    while i < names.len() {
+        let f = family(names[i]).expect("a consumed family is registered");
+        for input in f.inputs {
+            for g in FAMILIES {
+                if !names.contains(&g.name) && mentions(input, g.name) {
+                    names.push(g.name);
+                }
+            }
+        }
+        i += 1;
+    }
+    FAMILIES.iter().map(|f| f.name).filter(|n| names.contains(n)).collect()
+}
+
+/// The workspace paths a change to which reaches the Lean emitter through
+/// a family it reads: the producer, owned-helper and legacy sites of every
+/// family in [`lean_consumed_families`], the model crate (the exchange
+/// the emitter reads by name), the stdlib's Hale sources (what
+/// `stdlib_bodies` walks) and the emitter's own trees. Sorted and
+/// deduplicated; a directory ends in `/`. Rendered into
+/// `scripts/lean-reads.txt` for `scripts/ci-scope.sh`, and held equal to
+/// it by `tests/lean_reads.rs`.
+pub fn lean_reads() -> Vec<&'static str> {
+    // The model crate is the exchange; the stdlib's Hale bodies and their
+    // embedding are what `stdlib_bodies` walks and `stdlib_surface` names,
+    // sources no registry site can point at.
+    let mut paths: Vec<&'static str> =
+        vec!["crates/hale-model/src/", "crates/hale-stdlib/hl/", "crates/hale-stdlib/src/"];
+    paths.extend_from_slice(LEAN_EMITTER_TREES);
+    for name in lean_consumed_families() {
+        let f = family(name).expect("a consumed family is registered");
+        if let Some(p) = f.producer {
+            paths.push(p.path);
+        }
+        paths.extend(f.owned.iter().map(|s| s.path));
+        paths.extend(f.legacy.iter().map(|l| l.site.path));
+    }
+    paths.sort_unstable();
+    paths.dedup();
+    paths
+}
+
+/// A listed module file's module directory, when the tree has one: a
+/// family whose producer is `proof.rs` is produced by `proof/` too, and a
+/// change under `proof/structural/reduce/spine/` reaches the emitter as a
+/// change to `proof.rs` does. `root` is the workspace root the renderer
+/// checks existence against; the list stays a function of the registry
+/// and the tree's module layout, never of a file's contents.
+pub fn lean_read_dirs(root: &std::path::Path) -> Vec<String> {
+    let mut dirs: Vec<String> = lean_reads()
+        .into_iter()
+        .filter_map(|p| p.strip_suffix(".rs").map(|stem| format!("{stem}/")))
+        .filter(|d| root.join(d).is_dir())
+        .collect();
+    dirs.sort_unstable();
+    dirs.dedup();
+    dirs
+}
+
+/// `scripts/lean-reads.txt`: a header, then one path per line, the
+/// registry's sites and fixed trees ([`lean_reads`]) merged with the
+/// listed module files' directories ([`lean_read_dirs`] under `root`).
+pub fn render_lean_reads(root: &std::path::Path) -> String {
+    let mut out = String::new();
+    out.push_str("# GENERATED from crates/hale-graph/src/registry.rs (lean_reads) and held\n");
+    out.push_str("# byte-equal by crates/hale-graph/tests/lean_reads.rs. Do not edit: change\n");
+    out.push_str("# the registry and run HALE_REGEN_LEAN_READS=1 cargo test -p hale-graph\n");
+    out.push_str("# --test lean_reads.\n");
+    out.push_str("#\n");
+    out.push_str("# The workspace paths a change to which reaches the Lean emitter through a\n");
+    out.push_str("# family it reads (the producer, owned and legacy sites of every family in\n");
+    out.push_str("# lean_consumed_families, closed over their inputs), a listed module file's\n");
+    out.push_str("# module directory, the model crate, the stdlib's Hale sources and the\n");
+    out.push_str("# emitter's own trees. A directory ends in `/`. scripts/ci-scope.sh reads it\n");
+    out.push_str("# for the shadow `lean_shadow=` decision; a verification-classified path\n");
+    out.push_str("# (lean/, tests/lean/, the emitter, its tests and scripts) is `run` before\n");
+    out.push_str("# this list is consulted.\n");
+    out.push_str("#\n");
+    out.push_str("# families: ");
+    out.push_str(&lean_consumed_families().join(" "));
+    out.push('\n');
+    let mut paths: Vec<String> = lean_reads().into_iter().map(str::to_string).collect();
+    paths.extend(lean_read_dirs(root));
+    paths.sort_unstable();
+    paths.dedup();
+    for p in paths {
+        out.push_str(&p);
+        out.push('\n');
+    }
+    out
 }
 
 /// A family by name.

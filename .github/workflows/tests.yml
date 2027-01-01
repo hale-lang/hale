@@ -90,6 +90,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       jobs: ${{ steps.classify.outputs.jobs }}
+      lean_shadow: ${{ steps.classify.outputs.lean_shadow }}
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -98,6 +99,14 @@ jobs:
       - id: classify
         shell: bash
         run: bash scripts/ci-scope.sh --event | tee -a "$GITHUB_OUTPUT"
+      # Shadow mode for a registry-driven Lean selector (scripts/lean-reads.txt):
+      # what it would have decided, beside the plan it never changes. Read it
+      # against the lean job's outcome before trusting it with the plan.
+      - name: Lean selector (shadow)
+        shell: bash
+        run: |
+          echo "lean_shadow=${{ steps.classify.outputs.lean_shadow }} (shadow only; the plan above is authoritative)"
+          echo "- Lean selector (shadow): \`${{ steps.classify.outputs.lean_shadow }}\` for profile \`${{ steps.classify.outputs.profile }}\`; required checks unchanged." >> "$GITHUB_STEP_SUMMARY"
 
   # Every CHANGELOG fragment (unreleased/<pr>.md) declares its breaking
   # changes: a `Breaking: none` line or a `### Breaking` heading with a

@@ -1,0 +1,93 @@
+# GENERATED from crates/hale-graph/src/registry.rs (lean_reads) and held
+# byte-equal by crates/hale-graph/tests/lean_reads.rs. Do not edit: change
+# the registry and run HALE_REGEN_LEAN_READS=1 cargo test -p hale-graph
+# --test lean_reads.
+#
+# The workspace paths a change to which reaches the Lean emitter through a
+# family it reads (the producer, owned and legacy sites of every family in
+# lean_consumed_families, closed over their inputs), a listed module file's
+# module directory, the model crate, the stdlib's Hale sources and the
+# emitter's own trees. A directory ends in `/`. scripts/ci-scope.sh reads it
+# for the shadow `lean_shadow=` decision; a verification-classified path
+# (lean/, tests/lean/, the emitter, its tests and scripts) is `run` before
+# this list is consulted.
+#
+# families: seed_loading desugar_sequence effect_class_table top_scope expression_typing stdlib_surface entrypoint ownership bus_graph topics bindings dispatch handler_routing surface transitions effects alloc_summary placement target_capability model claims proof_facts snapshot_identity demand digests
+crates/hale-cli/build.rs
+crates/hale-cli/src/fleet.rs
+crates/hale-cli/src/shared/options.rs
+crates/hale-cli/src/shared/stale.rs
+crates/hale-cli/src/verbs/check/lean.rs
+crates/hale-cli/src/verbs/check/lean/
+crates/hale-cli/src/verbs/ingest_lean.rs
+crates/hale-cli/src/verbs/ingest_lean/
+crates/hale-cli/src/verbs/lean_evidence.rs
+crates/hale-cli/src/verbs/lean_evidence/
+crates/hale-codegen/src/codegen.rs
+crates/hale-codegen/src/codegen/
+crates/hale-dna/src/digest.rs
+crates/hale-frontend/src/dependents.rs
+crates/hale-frontend/src/frontend.rs
+crates/hale-frontend/src/parse_cache.rs
+crates/hale-frontend/src/snapshot.rs
+crates/hale-frontend/src/source.rs
+crates/hale-frontend/src/typing_reuse.rs
+crates/hale-graph/src/identity.rs
+crates/hale-iris/build.rs
+crates/hale-iris/src/lib.rs
+crates/hale-model/src/
+crates/hale-model/src/application.rs
+crates/hale-model/src/claim_ir.rs
+crates/hale-model/src/dispatch_plan.rs
+crates/hale-model/src/obs_ids.rs
+crates/hale-stdlib/hl/
+crates/hale-stdlib/src/
+crates/hale-syntax/src/ast.rs
+crates/hale-syntax/src/desugar.rs
+crates/hale-syntax/src/lib.rs
+crates/hale-syntax/src/shift.rs
+crates/hale-syntax/src/sites.rs
+crates/hale-types/src/alloc_routing.rs
+crates/hale-types/src/alloc_summary.rs
+crates/hale-types/src/binding_rows.rs
+crates/hale-types/src/builtin_sigs.rs
+crates/hale-types/src/builtin_types.rs
+crates/hale-types/src/bus_graph.rs
+crates/hale-types/src/capability.rs
+crates/hale-types/src/capability/
+crates/hale-types/src/capability/uses.rs
+crates/hale-types/src/check.rs
+crates/hale-types/src/claims.rs
+crates/hale-types/src/desugar_sequence.rs
+crates/hale-types/src/effect_classes.rs
+crates/hale-types/src/effect_rows.rs
+crates/hale-types/src/entry.rs
+crates/hale-types/src/evidence.rs
+crates/hale-types/src/farkas.rs
+crates/hale-types/src/frontier.rs
+crates/hale-types/src/handler_routing.rs
+crates/hale-types/src/judgment.rs
+crates/hale-types/src/judgment/
+crates/hale-types/src/model_builder.rs
+crates/hale-types/src/ownership.rs
+crates/hale-types/src/ownership_graph.rs
+crates/hale-types/src/placement.rs
+crates/hale-types/src/printable.rs
+crates/hale-types/src/proof.rs
+crates/hale-types/src/proof/
+crates/hale-types/src/proof/structural.rs
+crates/hale-types/src/proof/structural/
+crates/hale-types/src/purity.rs
+crates/hale-types/src/resolve.rs
+crates/hale-types/src/resolved.rs
+crates/hale-types/src/snapshot.rs
+crates/hale-types/src/stdlib_bodies.rs
+crates/hale-types/src/stdlib_surface.rs
+crates/hale-types/src/surfaces.rs
+crates/hale-types/src/sys.rs
+crates/hale-types/src/temporal.rs
+crates/hale-types/src/topic_identity.rs
+crates/hale-types/src/topology.rs
+crates/hale-types/src/topology_projection.rs
+crates/hale-types/src/transitions.rs
+crates/hale-types/src/typed_bodies.rs

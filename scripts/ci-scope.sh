@@ -4,6 +4,40 @@
 # of jobs that must succeed. Never use a changed-file count from the API.
 set -euo pipefail
 
+# What one changed path is to the plan: art (never a check), prose (the
+# docs profile), verification, face, dna, compiler, or full (runtime,
+# codegen, foreign shims, CI, manifests, unknown). classify folds these into
+# a profile; lean_shadow asks it which paths are verification inputs.
+path_kind() {
+  case "$1" in
+    README.md|assets/*) echo art ;;
+    docs/*|spec/*|notes/*|agents/*|unreleased/*.md|AGENTS.md|CLAUDE.md|CHANGELOG.md|CONTRIBUTING.md|STABILITY.md|LICENSE|NOTICE)
+    echo prose ;;
+    lean/*|tests/lean/*|crates/hale-cli/tests/lean_verify.rs|crates/hale-cli/tests/lean_verify/*|crates/hale-cli/tests/lean_differential.rs|\
+    crates/hale-cli/src/verbs/check/lean.rs|crates/hale-cli/src/verbs/check/lean/*|\
+    crates/hale-cli/src/verbs/ingest_lean.rs|crates/hale-cli/src/verbs/ingest_lean/*|\
+    crates/hale-cli/src/verbs/lean_evidence.rs|crates/hale-cli/src/verbs/lean_evidence/*|\
+    scripts/lean-corpus.sh|scripts/check-runtime-models.sh|scripts/verification-cpu-matrix.sh|\
+    scripts/check-fixed-block.py|scripts/check-rounded-layer.py|scripts/check-stored-stream.py|\
+    scripts/benchmark-lean-tower.py|scripts/check-lean-architecture.py|scripts/check-lean-structure.py|\
+    scripts/check-lean-tower.py|scripts/extract-lean-kernel.py|scripts/lean-kernel-coverage.py|\
+    scripts/test_lean_kernel_coverage.py|scripts/verification-coverage.py|scripts/test_verification_staging.py)
+      echo verification ;;
+    dna/face/web/*|dna/face/tests/*|dna/face/README.md|dna/face/package.json|dna/face/package-lock.json)
+      echo face ;;
+    dna/*|iris/*|tests/api-contract/*|tests/hale/api/client/*|\
+    crates/hale-cli/src/api_gen/*|crates/hale-cli/tests/dna_*.rs)
+      echo dna ;;
+    # Shared compiler paths reach ordinary applications, even on proof PRs.
+    crates/hale-cli/*|crates/hale-model/*|crates/hale-types/*|crates/hale-frontend/*|\
+    crates/hale-syntax/*|crates/hale-graph/*|crates/hale-lsp/*|crates/hale-stdlib/*|\
+    crates/hale-verify/*|crates/hale-corpus/*|crates/hale-dna/*|crates/hale-iris/*|tests/hale/*|play/*)
+      echo compiler ;;
+    # Runtime, codegen, foreign shims, CI, manifests and unknown paths.
+    *) echo full ;;
+  esac
+}
+
 # Profiles are additive only where both kinds of work are covered.
 # In particular, prose accompanying a feature does not widen its scope.
 classify() {
@@ -18,33 +52,13 @@ classify() {
   fi
   # Git quotes paths containing newlines. Such names fall through to full.
   while IFS= read -r path; do
-    case "$path" in
-      README.md|assets/*) continue ;;
-      docs/*|spec/*|notes/*|agents/*|unreleased/*.md|AGENTS.md|CLAUDE.md|CHANGELOG.md|CONTRIBUTING.md|STABILITY.md|LICENSE|NOTICE)
+    case "$(path_kind "$path")" in
+      art) continue ;;
+      prose)
         if [[ $profile == assets ]]; then profile=docs; fi
         continue ;;
-      lean/*|tests/lean/*|crates/hale-cli/tests/lean_verify.rs|crates/hale-cli/tests/lean_verify/*|crates/hale-cli/tests/lean_differential.rs|\
-      crates/hale-cli/src/verbs/check/lean.rs|crates/hale-cli/src/verbs/check/lean/*|\
-      crates/hale-cli/src/verbs/ingest_lean.rs|crates/hale-cli/src/verbs/ingest_lean/*|\
-      crates/hale-cli/src/verbs/lean_evidence.rs|crates/hale-cli/src/verbs/lean_evidence/*|\
-      scripts/lean-corpus.sh|scripts/check-runtime-models.sh|scripts/verification-cpu-matrix.sh|\
-      scripts/check-fixed-block.py|scripts/check-rounded-layer.py|scripts/check-stored-stream.py|\
-      scripts/benchmark-lean-tower.py|scripts/check-lean-architecture.py|scripts/check-lean-structure.py|\
-      scripts/check-lean-tower.py|scripts/extract-lean-kernel.py|scripts/lean-kernel-coverage.py|\
-      scripts/test_lean_kernel_coverage.py|scripts/verification-coverage.py|scripts/test_verification_staging.py)
-        next=verification ;;
-      dna/face/web/*|dna/face/tests/*|dna/face/README.md|dna/face/package.json|dna/face/package-lock.json)
-        next=face ;;
-      dna/*|iris/*|tests/api-contract/*|tests/hale/api/client/*|\
-      crates/hale-cli/src/api_gen/*|crates/hale-cli/tests/dna_*.rs)
-        next=dna ;;
-      # Shared compiler paths reach ordinary applications, even on proof PRs.
-      crates/hale-cli/*|crates/hale-model/*|crates/hale-types/*|crates/hale-frontend/*|\
-      crates/hale-syntax/*|crates/hale-graph/*|crates/hale-lsp/*|crates/hale-stdlib/*|\
-      crates/hale-verify/*|crates/hale-corpus/*|crates/hale-dna/*|crates/hale-iris/*|tests/hale/*|play/*)
-        next=compiler ;;
-      # Runtime, codegen, foreign shims, CI, manifests and unknown paths.
-      *) echo full; return ;;
+      full) echo full; return ;;
+      *) next=$(path_kind "$path") ;;
     esac
     case "$profile/$next" in
       assets/*|docs/*) profile=$next ;;
@@ -55,6 +69,41 @@ classify() {
     esac
   done <<< "$changed"
   echo "$profile"
+}
+
+# Shadow mode for a registry-driven Lean selector (nothing it says changes
+# the plan). scripts/lean-reads.txt, generated from the graph registry
+# (crates/hale-graph: lean_reads), lists every path whose change reaches
+# the Lean emitter through a family it reads. On a compiler-profile diff
+# that touches none of them, Lean could have been skipped: `skip`. The
+# verification and full profiles always run it: `run`. A profile with no
+# Lean job either way: `n/a`. An unreadable list or diff: `run`.
+here=$(cd "$(dirname "$0")" && pwd)
+lean_shadow() {
+  local base=$1 head=$2 profile=$3 list="$here/lean-reads.txt" changed path entry
+  case "$profile" in
+    verification|full) echo run; return ;;
+    compiler) ;;
+    *) echo n/a; return ;;
+  esac
+  if [[ ! -r $list || $base == - ]] ||
+     ! changed=$(git -c core.quotePath=true diff --no-renames --name-only "$base...$head" --); then
+    echo run
+    return
+  fi
+  while IFS= read -r path; do
+    # A verification input in a mixed diff keeps Lean, whatever the list says.
+    [[ $(path_kind "$path") == verification ]] && { echo run; return; }
+    while IFS= read -r entry; do
+      [[ -z $entry || $entry == \#* ]] && continue
+      if [[ $entry == */ ]]; then
+        [[ $path == "$entry"* ]] && { echo run; return; }
+      elif [[ $path == "$entry" ]]; then
+        echo run; return
+      fi
+    done < "$list"
+  done <<< "$changed"
+  echo skip
 }
 
 # Only development events can narrow the plan. A missing base, a rewrite of
@@ -72,7 +121,7 @@ event_profile() {
         fi
       elif [[ $target == main ]]; then
         base=$(jq -r '.pull_request.base.sha' "$GITHUB_EVENT_PATH")
-        classify "$base" HEAD
+        echo "$(classify "$base" HEAD) $base HEAD"
         return
       fi ;;
     merge_group)
@@ -82,7 +131,7 @@ event_profile() {
         # pending changes too, even when the last PR is only README art.
         base=$(jq -r '.merge_group.base_sha' "$GITHUB_EVENT_PATH")
         if base=$(git merge-base "$base" refs/remotes/origin/main); then
-          classify "$base" HEAD
+          echo "$(classify "$base" HEAD) $base HEAD"
           return
         fi
       fi ;;
@@ -90,18 +139,20 @@ event_profile() {
       if [[ $GITHUB_REF == refs/heads/main ]]; then
         base=$(jq -r '.before' "$GITHUB_EVENT_PATH")
         if git merge-base --is-ancestor "$base" HEAD; then
-          classify "$base" HEAD
+          echo "$(classify "$base" HEAD) $base HEAD"
           return
         fi
       fi ;;
   esac
-  echo full
+  echo "full - -"
 }
 
 if [[ ${1:-} == --event ]]; then
-  profile=$(event_profile)
+  decision=$(event_profile)
+  read -r profile shadow_base shadow_head <<< "$decision"
 else
   profile=$(classify "${1:-}" "${2-HEAD}")
+  shadow_base=${1:--} shadow_head=${2-HEAD}
 fi
 case "$profile" in
   assets|docs|face|dna|verification|compiler|full) ;;
@@ -162,3 +213,4 @@ if [[ ${1:-} == --event ]]; then
 fi
 echo "matrix=$matrix"
 echo "proofs=$proofs"
+echo "lean_shadow=$(lean_shadow "$shadow_base" "$shadow_head" "$profile")"
