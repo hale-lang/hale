@@ -34,6 +34,26 @@ pub(crate) struct AcceptMonomorph {
     pub(crate) param: String,
 }
 
+/// What `Cx::lower_expr_at` hands back for one expression (GH #2111 phase
+/// 2). Phase 2 moves arms from `Built` to `ByRow` one at a time; the
+/// survey (`seam_strict_baseline`) counts what is left.
+#[derive(Debug)]
+pub(crate) enum Lowered<'ctx> {
+    /// The arm built the value and typed it itself; [`Cx::typed_by_row`]
+    /// holds the type to the checker's row (unit row: the built type).
+    Built(inkwell::values::BasicValueEnum<'ctx>, CodegenTy),
+    /// The arm built the value FROM the checker's row, held first to the
+    /// source ([`Cx::row_for`]), and names no type; [`Cx::value_by_row`]
+    /// holds the value's layout to the row.
+    ByRow(inkwell::values::BasicValueEnum<'ctx>),
+}
+
+impl<'ctx> From<(inkwell::values::BasicValueEnum<'ctx>, CodegenTy)> for Lowered<'ctx> {
+    fn from((v, t): (inkwell::values::BasicValueEnum<'ctx>, CodegenTy)) -> Self {
+        Lowered::Built(v, t)
+    }
+}
+
 /// What a call that hands back an aggregate of loci asks of the checker
 /// ([`Cx::ty_required`]): its type, whose loci its owner tears down.
 pub(crate) const AGGREGATE_CALL: &str = "the checker's type of this call, which hands back an aggregate of loci";
@@ -87,6 +107,56 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             return Err(CodegenError::Invalid(format!(
                 "the checker types this {} `{row}`, and lowering built `{built}`: a compiler defect",
                 kind_name(e)
+            ))
+            .placed(e.span(), self.lowering_stdlib_body()));
+        }
+        Ok((v, row))
+    }
+
+    /// GH #2111 phase 2: the checker's row of `e` for an arm that builds its
+    /// value FROM the row, held first to what the SOURCE says `e` is
+    /// (`fits`: a literal's kind, the name a path resolves to, the locus a
+    /// method is of), so the row never drives a value it cannot be the type
+    /// of, and two rows of one layout (`Int`/`U64`, two records, two
+    /// scales) are told apart by the source. A row that does not fit is a
+    /// compiler defect, refused at `e` naming what lowering `builds`.
+    pub(crate) fn row_for(
+        &self,
+        e: &Expr,
+        builds: &str,
+        fits: impl FnOnce(&CodegenTy) -> bool,
+    ) -> Result<CodegenTy, CodegenError> {
+        let row = self.row_of(e)?;
+        if !fits(&row) {
+            return Err(CodegenError::Invalid(format!(
+                "the checker types this {} `{row}`, and lowering builds {builds}: a compiler defect",
+                kind_name(e)
+            ))
+            .placed(e.span(), self.lowering_stdlib_body()));
+        }
+        Ok(row)
+    }
+
+    /// GH #2111 phase 2: the value an arm built from the row of `e`
+    /// ([`Lowered::ByRow`]), handed back as the row, read here again and
+    /// independently of the arm, once the value's LLVM layout is the row's
+    /// (`llvm_basic_type`); a value of another layout is a compiler defect,
+    /// refused at `e`. With [`Cx::row_for`] in the arm this is the whole
+    /// guard of a by-row arm: the row never meets a type built from itself.
+    pub(crate) fn value_by_row(
+        &self,
+        e: &Expr,
+        v: inkwell::values::BasicValueEnum<'ctx>,
+    ) -> Result<(inkwell::values::BasicValueEnum<'ctx>, CodegenTy), CodegenError> {
+        let row = self.row_of(e)?;
+        let want = self.llvm_basic_type(&row);
+        let got = v.get_type();
+        if got != want {
+            return Err(CodegenError::Invalid(format!(
+                "the checker types this {} `{row}`, laid out as `{}`, and lowering built a value laid out as `{}`: a compiler defect",
+                kind_name(e),
+                want.print_to_string(),
+                got.print_to_string()
             ))
             .placed(e.span(), self.lowering_stdlib_body()));
         }

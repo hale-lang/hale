@@ -1680,6 +1680,23 @@ impl ExprTypes {
         self.rows.get(&(body.0, sp.start.0, sp.end.0, expr_kind(e), expr_name(e))).filter(|t| **t != Ty::Unknown)
     }
 
+    /// GH #2111 phase 2, for the harness's negative tests: every row at
+    /// `span`, in every body, made `ty`, and how many were. Lowering holds a
+    /// value it builds from its row to the source and to the row's layout
+    /// (`Cx::row_for`, `Cx::value_by_row`), and a test hands it a row that
+    /// disagrees to see the build refused.
+    pub fn retype(&mut self, span: Span, ty: Ty) -> usize {
+        let (start, end) = (span.start.0, span.end.0);
+        let mut changed = 0;
+        for (key, held) in self.rows.iter_mut() {
+            if key.1 == start && key.2 == end {
+                *held = ty.clone();
+                changed += 1;
+            }
+        }
+        changed
+    }
+
     /// GH #2111: the row of `e` in `body` on the walk of `args` and `path`
     /// ([`ExprScope`]) where the rows are the stdlib copy's
     /// ([`Self::add_scoped`]); a program's are [`TypedBodies::scoped_expr`]'s.

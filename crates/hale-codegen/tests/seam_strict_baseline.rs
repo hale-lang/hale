@@ -368,7 +368,8 @@ fn codegen_sources() -> BTreeMap<PathBuf, String> {
 /// all of which may only go down; and `seam reads`, the reads of the
 /// checker's type outside the seam itself (`Cx::ty_at`, `Cx::row_of`,
 /// `Cx::typed_by_row`, `Cx::call_result`, `Cx::ty_required`,
-/// `Cx::place_ty`), which may only go up.
+/// `Cx::place_ty`, `Cx::row_is_unit`, and phase 2's `Cx::row_for` and
+/// `Cx::value_by_row`), which may only go up.
 fn static_measures() -> Vec<(&'static str, usize, bool)> {
     let sources = codegen_sources();
     let (mut typers, mut lowerings, mut built, mut fallbacks, mut reads) = (0, 0, 0, 0, 0);
@@ -439,7 +440,7 @@ fn static_measures() -> Vec<(&'static str, usize, bool)> {
             }
             if !seam {
                 fallbacks += code.matches(".seam_fallback(").count();
-                reads += [".ty_at(", ".row_of(", ".typed_by_row(", ".call_result(", ".ty_required(", ".place_ty(", ".row_is_unit("].iter().map(|r| code.matches(r).count()).sum::<usize>();
+                reads += [".ty_at(", ".row_of(", ".typed_by_row(", ".call_result(", ".ty_required(", ".place_ty(", ".row_is_unit(", ".row_for(", ".value_by_row("].iter().map(|r| code.matches(r).count()).sum::<usize>();
             }
         }
     }

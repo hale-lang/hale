@@ -32,6 +32,7 @@ use hale_types::stdlib_surface::IntrinsicId;
 // them into scope here makes `self.lower_std_<ns>_*(...)` calls
 // resolve to the trait method implemented on `Cx`.
 use crate::bus::dispatch::BusDispatch;
+use crate::typed_seam::Lowered;
 use crate::bus::runtime::BusRuntime;
 use crate::bus::wire::BusWire;
 use crate::locus::decl::LocusDeclare;
@@ -26749,9 +26750,14 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             Expr::Call { callee, args, .. } => self.mark_borrowed_args(callee, args),
             _ => Vec::new(),
         };
-        // GH #2111: the value is typed by the checker's row of it
-        // (`Cx::typed_by_row`): lowering types no value itself
-        let result = self.lower_expr_at(e, scope).and_then(|lowered| self.typed_by_row(e, lowered));
+        // GH #2111: the value is typed by the checker's row of it: lowering
+        // types no value itself. An arm that typed what it built has the
+        // type held to the row (`Cx::typed_by_row`); one that built FROM
+        // the row has the value's layout held to it (`Cx::value_by_row`).
+        let result = self.lower_expr_at(e, scope).and_then(|lowered| match lowered {
+            Lowered::Built(v, ty) => self.typed_by_row(e, (v, ty)),
+            Lowered::ByRow(v) => self.value_by_row(e, v),
+        });
         self.unmark_borrowed_args(marks);
         // A refusal raised with no place of its own is placed at the
         // innermost expression of the user's source being lowered when it
@@ -26977,7 +26983,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         &mut self,
         e: &Expr,
         scope: &Scope<'ctx>,
-    ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError> {
+    ) -> Result<Lowered<'ctx>, CodegenError> {
         // GH #402 shape 1: a fresh-factory call whose result nothing
         // names — `add(matmul(w, a), b)`, where the inner value is
         // consumed as an argument and dropped. #383's rule attaches
@@ -27065,7 +27071,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                             self.deferred_dissolves.last_mut().expect("checked non-empty").push((slot, l, None));
                         }
                     }
-                    return Ok((val, ty));
+                    return Ok((val, ty).into());
                 }
             }
         }
@@ -27184,7 +27190,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                             .expect("checked non-empty")
                             .push((slot, lname, None));
                     }
-                    return Ok((val, ty));
+                    return Ok((val, ty).into());
                 }
             }
         }
@@ -27196,7 +27202,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             // only at v0 — codegen never supported it).
             Expr::Sum(_, _) => {
                 if self.accumulator_ctx.is_some() {
-                    self.lower_accumulator_load()
+                    self.lower_accumulator_load().map(Into::into)
                 } else {
                     Err(CodegenError::Unsupported(
                         "`sum(...)` outside a closure assertion is not \
@@ -27208,33 +27214,38 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 // GH #2121: a literal whose place is a `U64` is one, as
                 // the checker's row of it says; GH #2132: so is one whose
                 // place is a narrower integer, at its width
-                let ty = self.row_of(e)?;
+                let ty = self.row_for(e, "a machine integer", |t| t.machine_int().is_some())?;
                 let bits = ty.machine_int().map_or(64, |(b, _)| b);
                 let v = self.context.custom_width_int_type(bits).const_int(*n as u64, true);
-                Ok((v.into(), ty))
+                Ok(Lowered::ByRow(v.into()))
             }
             // GH #2121: past `Int`'s max, a `U64` by itself
             Expr::Literal(Literal::U64(n), _) => {
+                self.row_for(e, "an unsigned 64-bit integer", |t| t.machine_int() == Some((64, false)))?;
                 let v = self.context.i64_type().const_int(*n, false);
-                Ok((v.into(), self.row_of(e)?))
+                Ok(Lowered::ByRow(v.into()))
             }
             Expr::Literal(Literal::Float(f), _) => {
+                self.row_for(e, "a Float", |t| matches!(t, CodegenTy::Float))?;
                 let v = self.context.f64_type().const_float(*f);
-                Ok((v.into(), self.row_of(e)?))
+                Ok(Lowered::ByRow(v.into()))
             }
             Expr::Literal(Literal::Bool(b), _) => {
+                self.row_for(e, "a Bool", |t| matches!(t, CodegenTy::Bool))?;
                 let v = self.context.bool_type().const_int(*b as u64, false);
-                Ok((v.into(), self.row_of(e)?))
+                Ok(Lowered::ByRow(v.into()))
             }
             Expr::Literal(Literal::String(s), _) => {
+                self.row_for(e, "a String", |t| matches!(t, CodegenTy::String))?;
                 let p = self.global_string(s);
-                Ok((p.into(), self.row_of(e)?))
+                Ok(Lowered::ByRow(p.into()))
             }
             // B2 / G5: `b"..."` bytes literal. Stash the bytes as a
             // private global i8 array; allocate a fresh Bytes blob
             // in the current arena and memcpy via lotus_bytes_from_buf.
             // Length is the literal's byte count (NUL-safe).
             Expr::Literal(Literal::Bytes(bs), _) => {
+                self.row_for(e, "a Bytes", |t| matches!(t, CodegenTy::Bytes))?;
                 let len = bs.len() as i64;
                 let src_ptr = self.global_bytes(bs);
                 let arena_ptr = self.current_arena_ptr()?;
@@ -27256,7 +27267,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     .try_as_basic_value()
                     .left()
                     .expect("lotus_bytes_from_buf returns ptr");
-                Ok((blob, self.row_of(e)?))
+                Ok(Lowered::ByRow(blob))
             }
             Expr::Literal(Literal::Decimal(s), span) => {
                 // m48 / `Decimal<S>`: an i128 mantissa at the scale of
@@ -27278,7 +27289,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     )
                 })?;
                 let v = i128_const(self.context, mantissa);
-                Ok((v.into(), ty))
+                Ok(Lowered::ByRow(v.into()))
             }
             Expr::Literal(Literal::Time(s), _) => {
                 // GH #607: an instant, i64 nanoseconds since the
@@ -27288,9 +27299,10 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     .ok_or_else(|| CodegenError::Unsupported(format!(
                         "time literal `{s}` is not an ISO-8601 UTC instant"
                     )))?;
-                Ok((self.context.i64_type().const_int(ns as u64, true).into(), self.row_of(e)?))
+                self.row_for(e, "a Time", |t| matches!(t, CodegenTy::Time))?;
+                Ok(Lowered::ByRow(self.context.i64_type().const_int(ns as u64, true).into()))
             }
-            Expr::Literal(Literal::Quantity { value, unit }, span) => self.lower_quantity_literal(*value, unit, *span),
+            Expr::Literal(Literal::Quantity { value, unit }, span) => self.lower_quantity_literal(*value, unit, *span).map(Into::into),
             Expr::Path(qn) => {
                 // m47 + payloads: enum variant construction
                 // `EnumName::Variant`. For pure no-payload enums
@@ -27348,13 +27360,13 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                                 tag as u32,
                                 &[],
                             )?;
-                            return Ok((v.into(), CodegenTy::Enum(enum_name)));
+                            return Ok((v.into(), CodegenTy::Enum(enum_name)).into());
                         }
                         let v = self
                             .context
                             .i32_type()
                             .const_int(tag as u64, false);
-                        return Ok((v.into(), CodegenTy::Enum(enum_name)));
+                        return Ok((v.into(), CodegenTy::Enum(enum_name)).into());
                     }
                 }
                 // G7: cross-seed const reference. `lib::MAX_RETRIES`
@@ -27371,12 +27383,12 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 if let Some(mangled) = self.mangled_for_path(&segs) {
                     if let Some(pv) = self.user_consts.get(&mangled).cloned() {
                         let (val, ty) = self.const_param(&pv);
-                        return Ok((val, ty));
+                        return Ok((val, ty).into());
                     }
                     if let Some((expr, _ty, decl)) =
                         self.user_const_exprs.get(&mangled).cloned()
                     {
-                        return self.in_const_body(decl, |cx| cx.lower_expr(&expr, scope));
+                        return self.in_const_body(decl, |cx| cx.lower_expr(&expr, scope)).map(Into::into);
                     }
                     // GH #1082: an imported seed's fn used as a VALUE
                     // (`apply(lib::add3)`). A call through the path is
@@ -27385,7 +27397,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     // — the same fn pointer `apply(add3)` makes for a
                     // same-seed fn.
                     if self.module.get_function(&mangled).is_some() {
-                        return self.path_fn_value(e, &mangled);
+                        return self.path_fn_value(e, &mangled).map(Into::into);
                     }
                 }
                 // A Hale-bodied stdlib fn used as a value
@@ -27395,7 +27407,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 // no body to point at; the check refuses it.
                 if let Some(mangled) = hale_types::stdlib_bodies::mangled_locus_name(&segs) {
                     if self.module.get_function(mangled).is_some() {
-                        return self.path_fn_value(e, mangled);
+                        return self.path_fn_value(e, mangled).map(Into::into);
                     }
                 }
                 Err(CodegenError::Unsupported(format!(
@@ -27433,7 +27445,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                             self.emit_str_acc_release(acc)?;
                         }
                     }
-                    return Ok((loaded, ty));
+                    return Ok((loaded, ty).into());
                 }
                 // G7: top-level `const NAME: T = LITERAL;` reference.
                 // Materialize the literal at the use site via
@@ -27446,7 +27458,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 // already reject the redeclaration at the
                 // top-decl-name uniqueness check).
                 if let Some(pv) = self.user_consts.get(&id.name).cloned() {
-                    return Ok(self.const_value(e, &pv));
+                    return Ok(self.const_value(e, &pv)).map(Into::into);
                 }
                 // Non-literal const (struct literal etc.): re-lower
                 // the stored initializer expression in the current
@@ -27455,7 +27467,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 if let Some((expr, _ty, decl)) =
                     self.user_const_exprs.get(&id.name).cloned()
                 {
-                    return self.in_const_body(decl, |cx| cx.lower_expr(&expr, scope));
+                    return self.in_const_body(decl, |cx| cx.lower_expr(&expr, scope)).map(Into::into);
                 }
                 // m80: a bare identifier in expression position
                 // can be a user function name used as a value.
@@ -27471,7 +27483,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         args: sig.params.clone(),
                         ret: sig.ret.clone().map(Box::new),
                     };
-                    return Ok((fn_ptr.into(), fn_ty));
+                    return Ok((fn_ptr.into(), fn_ty).into());
                 }
                 Err(CodegenError::Unsupported(format!(
                     "unknown identifier `{}`",
@@ -27554,14 +27566,14 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         cs.struct_ty,
                         cs.self_ptr,
                         &cs.fields,
-                    );
+                    ).map(Into::into);
                 }
                 if name.name == "draining" {
                     return self.lower_locus_draining(
                         &cs.locus_name,
                         cs.struct_ty,
                         cs.self_ptr,
-                    );
+                    ).map(Into::into);
                 }
                 let (idx, ty) = cs.fields.get(&name.name).cloned().ok_or_else(
                     || {
@@ -27572,7 +27584,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     },
                 )?;
                 if let Some(v) = self.projected_read(&cs.locus_name, &name.name, cs.self_ptr, &ty)? {
-                    return Ok((v, ty));
+                    return Ok((v, ty).into());
                 }
                 let ptr = self
                     .builder
@@ -27589,14 +27601,14 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 if Self::array_inline_spec(&ty).is_some()
                     || matches!(ty, CodegenTy::Bounded(_, _))
                 {
-                    return Ok((ptr.into(), ty));
+                    return Ok((ptr.into(), ty).into());
                 }
                 let llvm_ty = self.llvm_basic_type(&ty);
                 let val = self
                     .builder
                     .build_load(llvm_ty, ptr, &format!("self.{}", name.name))
                     .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
-                Ok((val, ty))
+                Ok((val, ty).into())
             }
             Expr::Field { receiver, name, .. } => {
                 // Entity-collection sugar (F.11): `self.children.count`
@@ -27619,7 +27631,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         && inner_name.name == "children"
                         && (name.name == "count" || name.name == "is_empty")
                     {
-                        return self.lower_self_children_count(&name.name);
+                        return self.lower_self_children_count(&name.name).map(Into::into);
                     }
                 }
                 // Generalized field access: lower the receiver as
@@ -27667,7 +27679,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         .builder
                         .build_load(elem_llvm, slot, &format!("tup.{}", i))
                         .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
-                    return Ok((val, elems[i].clone()));
+                    return Ok((val, elems[i].clone()).into());
                 }
                 // B14: synthetic `k_max` / `draining` reads on a
                 // non-self LocusRef receiver. The typechecker
@@ -27685,7 +27697,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                             info.struct_ty,
                             recv_val.into_pointer_value(),
                             &info.fields,
-                        );
+                        ).map(Into::into);
                     }
                     if name.name == "draining" {
                         let info = self
@@ -27697,7 +27709,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                             n,
                             info.struct_ty,
                             recv_val.into_pointer_value(),
-                        );
+                        ).map(Into::into);
                     }
                 }
                 let (struct_ty, fields, ref_kind) = match &recv_ty {
@@ -27765,7 +27777,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 let recv_ptr = recv_val.into_pointer_value();
                 if let CodegenTy::LocusRef(n) = &recv_ty {
                     if let Some(v) = self.projected_read(n, &name.name, recv_ptr, &field_ty)? {
-                        return Ok((v, field_ty));
+                        return Ok((v, field_ty).into());
                     }
                 }
                 let field_ptr = self
@@ -27784,7 +27796,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 if Self::array_inline_spec(&field_ty).is_some()
                     || matches!(field_ty, CodegenTy::Bounded(_, _))
                 {
-                    return Ok((field_ptr.into(), field_ty));
+                    return Ok((field_ptr.into(), field_ty).into());
                 }
                 let llvm_ty = self.llvm_basic_type(&field_ty);
                 let val = self
@@ -27795,7 +27807,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         &format!("field.{}", name.name),
                     )
                     .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
-                Ok((val, field_ty))
+                Ok((val, field_ty).into())
             }
             // GH #643: `&&` and `||` short-circuit — the right operand is
             // lowered in a block of its own, reached only when the left
@@ -27803,7 +27815,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             Expr::Binary { op, left, right, .. }
                 if matches!(op, BinOp::And | BinOp::Or) && self.current_fn.is_some() =>
             {
-                self.lower_short_circuit(*op, left, right, scope)
+                self.lower_short_circuit(*op, left, right, scope).map(Into::into)
             }
             // GH #1076 (U3): a quantity divided by a literal, from its row:
             // the dividend converted, rounded by its type's `round:` here,
@@ -27812,7 +27824,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 let (row, operand) = self.conversion_operand(e).expect("guard checked");
                 let arg = operand.expect("a division's dividend");
                 match self.lower_conversion(&row, arg, scope)? {
-                    crate::conversion::Converted::Value(v, t) => Ok((v, t)),
+                    crate::conversion::Converted::Value(v, t) => Ok((v, t).into()),
                     crate::conversion::Converted::Checked(_) => Err(CodegenError::UnsupportedAt(
                         format!("the division of `{}` is lowered only under its `or`", row.target),
                         *span,
@@ -27824,15 +27836,15 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 // chain is one allocation (`crate::string_append`).
                 if *op == BinOp::Add {
                     return match self.lower_add_tree(e, scope)? {
-                        crate::string_append::AddTree::Str(parts) => Ok((self.concat_parts(parts)?, CodegenTy::String)),
-                        crate::string_append::AddTree::Val(v, t) => Ok((v, t)),
+                        crate::string_append::AddTree::Str(parts) => Ok((self.concat_parts(parts)?, CodegenTy::String).into()),
+                        crate::string_append::AddTree::Val(v, t) => Ok((v, t).into()),
                     };
                 }
                 // A comparison reads its operands and keeps neither.
                 let compare = matches!(op, BinOp::Eq | BinOp::NotEq | BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq);
                 let (lv, lt) = if compare { self.lower_operand_borrowed(left, scope)? } else { self.lower_expr(left, scope)? };
                 let (rv, rt) = if compare { self.lower_operand_borrowed(right, scope)? } else { self.lower_expr(right, scope)? };
-                self.lower_binary_values(*op, lv, lt, rv, rt, left, right, *span)
+                self.lower_binary_values(*op, lv, lt, rv, rt, left, right, *span).map(Into::into)
             }
             Expr::Unary { op, operand, span } => {
                 // GH #1076: a negated quantity literal where it flows is the
@@ -27840,7 +27852,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 if *op == UnaryOp::Neg {
                     if let Expr::Literal(Literal::Quantity { .. }, _) = operand.as_ref() {
                         if let Some((count, ty)) = self.negated_literal_count(*span) {
-                            return Ok((count.into(), ty));
+                            return Ok((count.into(), ty).into());
                         }
                     }
                 }
@@ -27851,7 +27863,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 // negation of the literal's bits
                 if let (UnaryOp::Neg, Expr::Literal(Literal::Int(n), _), CodegenTy::Narrow(p)) = (op, operand.as_ref(), &t) {
                     let v = self.narrow_int_type(*p).const_int(n.wrapping_neg() as u64, true);
-                    return Ok((v.into(), t.clone()));
+                    return Ok((v.into(), t.clone()).into());
                 }
                 // GH #1076 (U4): the checker's refusal, where it is.
                 if *op == UnaryOp::Neg && t == CodegenTy::Time {
@@ -27860,7 +27872,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         *span,
                     ));
                 }
-                self.lower_unop(*op, v, &t)
+                self.lower_unop(*op, v, &t).map(Into::into)
             }
             Expr::Call { callee, args, id: call_id, span: call_span } => match callee.as_ref() {
                 // GH #1076 (U2, U3): a conversion `T(x)`, `x.in(u)`,
@@ -27877,7 +27889,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         ));
                     };
                     match self.lower_conversion(&row, arg, scope)? {
-                        crate::conversion::Converted::Value(v, t) => Ok((v, t)),
+                        crate::conversion::Converted::Value(v, t) => Ok((v, t).into()),
                         crate::conversion::Converted::Checked(_) => Err(CodegenError::UnsupportedAt(
                             format!("the narrowing into `{}` is lowered only under its `or`", row.target),
                             *call_span,
@@ -27895,18 +27907,18 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         && args.is_empty()
                         && self.accumulator_ctx.is_some() =>
                 {
-                    self.lower_accumulator_load()
+                    self.lower_accumulator_load().map(Into::into)
                 }
                 Expr::Ident(i)
                     if i.name == "mean"
                         && args.len() == 1
                         && self.accumulator_ctx.is_some() =>
                 {
-                    self.lower_accumulator_load()
+                    self.lower_accumulator_load().map(Into::into)
                 }
                 Expr::Ident(i) if i.name == "len" => {
                     self.reject_builtin_over_user_fn("len")?;
-                    self.lower_len_builtin(e, args, scope)
+                    self.lower_len_builtin(e, args, scope).map(Into::into)
                 }
                 // bounded[T; N] operations (2026-07-02): count/clear/
                 // truncate (push/at/set are fallible — they route through
@@ -27926,16 +27938,16 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         .expect("guard checked");
                     match hale_syntax::bounded_ops::op_of_name(&i.name).unwrap_or_default() {
                         "count" => self
-                            .lower_bounded_count(args, &elem, cap, scope),
+                            .lower_bounded_count(args, &elem, cap, scope).map(Into::into),
                         "truncate" => self
-                            .lower_bounded_truncate(args, &elem, cap, scope),
+                            .lower_bounded_truncate(args, &elem, cap, scope).map(Into::into),
                         _ => self
-                            .lower_bounded_clear(args, &elem, cap, scope),
+                            .lower_bounded_clear(args, &elem, cap, scope).map(Into::into),
                     }
                 }
                 Expr::Ident(i) if i.name == "to_string" => {
                     self.reject_builtin_over_user_fn("to_string")?;
-                    self.lower_to_string_builtin(e, args, scope)
+                    self.lower_to_string_builtin(e, args, scope).map(Into::into)
                 }
                 Expr::Ident(i)
                     if i.name == hale_syntax::parser::FMT_BUILTIN =>
@@ -27943,17 +27955,17 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     self.reject_builtin_over_user_fn(
                         hale_syntax::parser::FMT_BUILTIN,
                     )?;
-                    self.lower_fmt_builtin(args, scope)
+                    self.lower_fmt_builtin(args, scope).map(Into::into)
                 }
                 Expr::Ident(i) if i.name == "Int" => {
                     // v1.x-11: explicit Float → Int narrowing.
                     self.reject_builtin_over_user_fn("Int")?;
-                    self.lower_int_cast_builtin(e, args, scope)
+                    self.lower_int_cast_builtin(e, args, scope).map(Into::into)
                 }
                 Expr::Ident(i) if i.name == "Float" => {
                     // GH #800: the widening half of the same pair.
                     self.reject_builtin_over_user_fn("Float")?;
-                    self.lower_float_cast_builtin(e, args, scope)
+                    self.lower_float_cast_builtin(e, args, scope).map(Into::into)
                 }
                 Expr::Ident(i)
                     if matches!(
@@ -27962,7 +27974,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     ) =>
                 {
                     self.reject_builtin_over_user_fn(&i.name)?;
-                    self.lower_math_builtin(e, &i.name, args, scope)
+                    self.lower_math_builtin(e, &i.name, args, scope).map(Into::into)
                 }
                 Expr::Ident(i)
                     if matches!(
@@ -27971,7 +27983,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     ) =>
                 {
                     self.reject_builtin_over_user_fn(&i.name)?;
-                    self.lower_str_predicate_builtin(e, &i.name, args, scope)
+                    self.lower_str_predicate_builtin(e, &i.name, args, scope).map(Into::into)
                 }
                 // GH #1995 S3: bare `ends_with`, the third predicate. Not a
                 // reserved call form (a program's `fn ends_with` predates
@@ -27982,7 +27994,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         && !self.user_fns.contains_key("ends_with")
                         && !self.generic_fn_templates.contains_key("ends_with") =>
                 {
-                    self.lower_str_predicate_builtin(e, &i.name, args, scope)
+                    self.lower_str_predicate_builtin(e, &i.name, args, scope).map(Into::into)
                 }
                 Expr::Ident(i) if self.user_fns.contains_key(&i.name) => {
                     let result =
@@ -27993,7 +28005,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                              expression position",
                             i.name
                         ))
-                    })
+                    }).map(Into::into)
                 }
                 Expr::Ident(i)
                     if self.generic_fn_templates.contains_key(&i.name) =>
@@ -28006,7 +28018,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                              used in expression position",
                             i.name
                         ))
-                    })
+                    }).map(Into::into)
                 }
                 // m83: local-variable fn-pointer call in expression
                 // position. Mirrors the statement-position arm above
@@ -28050,7 +28062,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                              in expression position",
                             i.name
                         ))
-                    })
+                    }).map(Into::into)
                 }
                 // GH #1964: an imported seed's generic fn.
                 Expr::Path(qn) if self.imported_generic_template(qn).is_some() => {
@@ -28061,9 +28073,9 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                             "generic fn `{}` returns no value but is used in expression position",
                             qn.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::")
                         ))
-                    })
+                    }).map(Into::into)
                 }
-                Expr::Path(qn) => self.lower_path_call_expr(qn, args, scope),
+                Expr::Path(qn) => self.lower_path_call_expr(qn, args, scope).map(Into::into),
                 Expr::Field { receiver, name, .. }
                     if matches!(receiver.as_ref(), Expr::KwSelf(_)) =>
                 {
@@ -28075,7 +28087,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                              expression position",
                             name.name
                         ))
-                    })
+                    }).map(Into::into)
                 }
                 Expr::Field { receiver, name, .. } => {
                     // m81: external method call in expression
@@ -28090,7 +28102,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                              expression position",
                             name.name
                         ))
-                    })
+                    }).map(Into::into)
                 }
                 // A call through the fn value any other callee evaluates
                 // to (GH #1942): a block (the desugar of a binding that
@@ -28103,7 +28115,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         CodegenError::Unsupported(
                             "a fn value that returns no value is used in expression position".to_string(),
                         )
-                    })
+                    }).map(Into::into)
                 }
                 _ => Err(CodegenError::Unsupported(
                     self.diagnose_unresolved_callee(callee, scope),
@@ -28163,12 +28175,13 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 // consumed there by `mem::take`, so a nested literal
                 // in the inits takes its own (parent-owned) path.
                 let name = path.segments[0].name.clone();
+                self.row_for(e, &format!("the locus `{name}`"), |t| matches!(t, CodegenTy::LocusRef(n) if *n == name))?;
                 self.set_owner_site(e);
                 let lowered =
                     self.lower_locus_instantiation(&name, inits, scope);
                 self.owner_site = None;
                 let ptr = lowered?;
-                Ok((ptr.into(), CodegenTy::LocusRef(name)))
+                Ok(Lowered::ByRow(ptr.into()))
             }
             // m81 + m84: path-qualified stdlib literal in expression
             // position. `std::io::tcp::Stream { conn_fd }` resolves
@@ -28196,15 +28209,17 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     // handed to a callee, or read for a field) is owned
                     // by the enclosing fn's scope, not torn down at the
                     // end of its own expression.
+                    self.row_for(e, &format!("the locus `{mangled}`"), |t| matches!(t, CodegenTy::LocusRef(n) if n == mangled))?;
                     self.set_owner_site(e);
                     let lowered =
                         self.lower_locus_instantiation(mangled, inits, scope);
                     self.owner_site = None;
                     let ptr = lowered?;
-                    Ok((ptr.into(), CodegenTy::LocusRef(mangled.to_string())))
+                    Ok(Lowered::ByRow(ptr.into()))
                 } else if self.user_types.contains_key(mangled) {
+                    self.row_for(e, &format!("the record `{mangled}`"), |t| matches!(t, CodegenTy::TypeRef(n) if n == mangled))?;
                     let ptr = self.lower_user_type_instantiation(*literal, mangled, inits, scope)?;
-                    Ok((ptr.into(), CodegenTy::TypeRef(mangled.to_string())))
+                    Ok(Lowered::ByRow(ptr.into()))
                 } else {
                     Err(CodegenError::Unsupported(format!(
                         "stdlib path `{}` (mangled `{}`) not found in \
@@ -28219,8 +28234,9 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     && self.user_types.contains_key(&path.segments[0].name) =>
             {
                 let name = path.segments[0].name.clone();
+                self.row_for(e, &format!("the record `{name}`"), |t| matches!(t, CodegenTy::TypeRef(n) if *n == name))?;
                 let ptr = self.lower_user_type_instantiation(*literal, &name, inits, scope)?;
-                Ok((ptr.into(), CodegenTy::TypeRef(name)))
+                Ok(Lowered::ByRow(ptr.into()))
             }
             Expr::Array(parts, _) => {
                 // Lower an array literal `[a, b, c]` into an arena
@@ -28288,7 +28304,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         .build_store(slot, *v)
                         .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
                 }
-                Ok((arr_ptr.into(), CodegenTy::Array(Box::new(elem_ty), n)))
+                Ok((arr_ptr.into(), CodegenTy::Array(Box::new(elem_ty), n)).into())
             }
             Expr::ArrayRepeat { val, count, .. } => {
                 // `[val; N]` — evaluate val once, fill N slots
@@ -28331,7 +28347,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         "array.repeat",
                     )?
                 };
-                Ok((arr_ptr.into(), CodegenTy::Array(Box::new(elem_ty), n)))
+                Ok((arr_ptr.into(), CodegenTy::Array(Box::new(elem_ty), n)).into())
             }
             Expr::Tuple(parts, _) => {
                 // m35: tuple literal `(a, b, ...)`. Lower each
@@ -28383,7 +28399,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         .build_store(slot, *v)
                         .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
                 }
-                Ok((tup_ptr.into(), CodegenTy::Tuple(elem_tys)))
+                Ok((tup_ptr.into(), CodegenTy::Tuple(elem_tys)).into())
             }
             Expr::Index { receiver, index, .. } => {
                 // m36: range-indexed receivers do slicing, not
@@ -28440,7 +28456,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                             .try_as_basic_value()
                             .left()
                             .expect("lotus_str_slice_n returns ptr");
-                        return Ok((v, CodegenTy::String));
+                        return Ok((v, CodegenTy::String).into());
                     }
                     let slice_fn = self
                         .module
@@ -28462,7 +28478,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         .try_as_basic_value()
                         .left()
                         .expect("lotus_str_slice returns ptr");
-                    return Ok((v, CodegenTy::String));
+                    return Ok((v, CodegenTy::String).into());
                 }
                 let (recv_val, recv_ty) = self.lower_expr(receiver, scope)?;
                 let (idx_val, idx_ty) = self.lower_expr(index, scope)?;
@@ -28497,7 +28513,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                             .builder
                             .build_load(elem_llvm, slot, "array.index.load")
                             .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
-                        Ok((loaded, *elem_ty))
+                        Ok((loaded, *elem_ty).into())
                     }
                     other => Err(CodegenError::Unsupported(format!(
                         "indexing a non-array value (type {})",
@@ -28505,9 +28521,9 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     ))),
                 }
             }
-            Expr::If(ifs) => self.lower_if_expr(ifs, scope),
+            Expr::If(ifs) => self.lower_if_expr(ifs, scope).map(Into::into),
             // Gap C (2026-07-17): match in expression position.
-            Expr::Match(m) => self.lower_match_expr(m, scope),
+            Expr::Match(m) => self.lower_match_expr(m, scope).map(Into::into),
             Expr::Block(block) => {
                 let mut inner = Scope {
                     locals: scope.locals.clone(),
@@ -28519,13 +28535,13 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     // statement boundary reports it terminated.
                     self.continue_dead("block")?;
                 }
-                Ok((v, ty))
+                Ok((v, ty).into())
             }
             Expr::Or { inner, disposition, .. } => {
                 let (v_opt, ty_opt) =
                     self.lower_or_expr(inner, disposition, scope, false)?;
                 match (v_opt, ty_opt) {
-                    (Some(v), Some(ty)) => Ok((v, ty)),
+                    (Some(v), Some(ty)) => Ok((v, ty).into()),
                     // The check refuses this first (a used `or
                     // discard`); a harness build that skips the check
                     // meets the same sentence here.
@@ -28560,10 +28576,10 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         "`self` outside a locus method".into(),
                     )
                 })?;
-                Ok((
-                    cs.self_ptr.into(),
-                    CodegenTy::LocusRef(cs.locus_name.clone()),
-                ))
+                self.row_for(e, &format!("the locus `{}` this method is of", cs.locus_name), |t| {
+                    matches!(t, CodegenTy::LocusRef(n) if *n == cs.locus_name)
+                })?;
+                Ok(Lowered::ByRow(cs.self_ptr.into()))
             }
             _ => Err(CodegenError::Unsupported(format!(
                 "expression form {}",
