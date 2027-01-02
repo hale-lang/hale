@@ -380,3 +380,65 @@ fn expression_typing_a_struct_literal_row_naming_another_type_is_refused_at_the_
     assert!(msg.contains("compiler defect") && msg.contains("Q"), "{msg}");
     assert_eq!(text, "P { x: 1 }");
 }
+
+/// GH #2111 phase 2, second group: a builtin call whose result kind the
+/// builtin fixes builds its value from the row (`to_string` a `String`,
+/// `Int(..)` an `Int`, a `bounded` count an `Int`, a string predicate a
+/// `Bool`, `fmt` a `String`, `self.children.count` an `Int`); the row is
+/// held to that kind first. `to_string(7)` typed `Bytes` has the same
+/// layout (a pointer) and another kind: refused at the call.
+#[test]
+fn expression_typing_a_builtin_call_row_of_the_same_layout_is_refused_at_the_call() {
+    let src = "fn main() { let s = to_string(7); println(s); }\n";
+    let (msg, text) = refused_retyped("retyped_builtin_layout", src, "to_string(7)", Ty::Prim(PrimType::Bytes));
+    assert!(msg.contains("compiler defect") && msg.contains("Bytes"), "{msg}");
+    assert_eq!(text, "to_string(7)");
+}
+
+/// The same call with its row taken away (made `Unknown`, which the table
+/// reads as no row) is refused at the call as a missing `expression_typing`
+/// row, never built as the builtin's declared kind.
+#[test]
+fn expression_typing_a_builtin_call_without_its_row_is_refused_at_the_call() {
+    let src = "fn main() { let s = to_string(7); println(s); }\n";
+    let whole = view(src);
+    if let Err(e) = lower("builtin_missing_control", &whole) {
+        panic!("the control does not lower: {e}");
+    }
+    let mut cut = whole;
+    let start = src.find("to_string(7)").expect("the call is in the source");
+    let span = hale_syntax::Span::new(start, start + "to_string(7)".len());
+    let changed = cut.expr_types.as_mut().expect("the view holds expression types").retype(span, Ty::Unknown);
+    assert!(changed > 0, "no row at the call");
+    let (msg, at_span) = match lower("builtin_missing", &cut) {
+        Err(CodegenError::UnsupportedAt(msg, span)) => (msg, span),
+        other => panic!("expected a missing-row refusal at the call, got {other:?}"),
+    };
+    assert!(msg.contains("required `expression_typing` row"), "{msg}");
+    assert_eq!(at(src, at_span), "to_string(7)");
+}
+
+/// A `bounded` count typed `U64` (the same `i64` layout as `Int`) is refused
+/// by the kind the builtin fixes.
+#[test]
+fn expression_typing_a_bounded_count_row_of_the_same_layout_is_refused_at_the_call() {
+    let src = "fn main() { let mut xs: bounded[Int; 4] = []; xs.push(1) or discard; println(xs.count()); }\n";
+    let (msg, text) = refused_retyped("retyped_bounded_count", src, "xs.count()", Ty::Prim(PrimType::U64));
+    assert!(msg.contains("compiler defect") && msg.contains("U64"), "{msg}");
+    assert_eq!(text, "xs.count()");
+}
+
+/// A `bounded` `clear()` in value position: the checker types it `()`
+/// (`check_bounded_op`) and admits the binding, and lowering builds the
+/// statement-idiom `Int` zero; that disagreement stays on the `Built` path,
+/// where a unit row keeps the built type (`typed_by_row`), so the program
+/// lowers exactly as it did before the count ops read their row. Deciding
+/// `clear`'s value type is the checker's, separately.
+#[test]
+fn a_bounded_clear_in_value_position_still_lowers() {
+    let src = "fn main() { let mut xs: bounded[Int; 4] = []; xs.push(1) or discard; let n = xs.clear(); println(n); }\n";
+    let whole = view(src);
+    if let Err(e) = lower("clear_value_position", &whole) {
+        panic!("a value-position `clear()` does not lower: {e}");
+    }
+}

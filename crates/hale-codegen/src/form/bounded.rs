@@ -107,14 +107,14 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         elem: &CodegenTy,
         cap: u64,
         scope: &Scope<'ctx>,
-    ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError> {
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
         let (_, len_ptr, _) =
             self.bounded_storage_ptrs(&args[0], elem, cap, scope)?;
         let len = self
             .builder
             .build_load(self.context.i64_type(), len_ptr, "bounded.count")
             .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
-        Ok((len, CodegenTy::Int))
+        Ok(len)
     }
 
     /// clear(f) — len = 0. Returns Int 0 (statement-idiom value,
@@ -126,7 +126,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         elem: &CodegenTy,
         cap: u64,
         scope: &Scope<'ctx>,
-    ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError> {
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
         let (storage, len_ptr, retire) = self.bounded_shrink_place(&args[0], elem, cap, scope)?;
         let old_len = self.bounded_len_if(retire.is_some(), len_ptr)?;
         let zero = self.context.i64_type().const_int(0, false);
@@ -136,7 +136,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         if let (Some(arena), Some(old_len)) = (retire, old_len) {
             self.emit_bounded_retire_tail(arena, storage, old_len, elem, cap)?;
         }
-        Ok((zero.into(), CodegenTy::Int))
+        Ok(zero.into())
     }
 
     /// A `clear` / `truncate` receiver: its storage, its `len` slot, and
@@ -229,7 +229,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         elem: &CodegenTy,
         cap: u64,
         scope: &Scope<'ctx>,
-    ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError> {
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
         let (storage, len_ptr, retire) = self.bounded_shrink_place(&args[0], elem, cap, scope)?;
         let i64_t = self.context.i64_type();
         let (nv, nty) = self.lower_expr(&args[1], scope)?;
@@ -280,7 +280,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         if let Some(arena) = retire {
             self.emit_bounded_retire_tail(arena, storage, len, elem, cap)?;
         }
-        Ok((new_len.into(), CodegenTy::Int))
+        Ok(new_len.into())
     }
 
     /// push(f, x) / at(f, i) — the fallible pair, dispatched from

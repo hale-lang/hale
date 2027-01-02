@@ -1680,11 +1680,15 @@ impl ExprTypes {
         self.rows.get(&(body.0, sp.start.0, sp.end.0, expr_kind(e), expr_name(e))).filter(|t| **t != Ty::Unknown)
     }
 
-    /// GH #2111 phase 2, for the harness's negative tests: every row at
-    /// `span`, in every body, made `ty`, and how many were. Lowering holds a
-    /// value it builds from its row to the source and to the row's layout
-    /// (`Cx::row_for`, `Cx::value_by_row`), and a test hands it a row that
-    /// disagrees to see the build refused.
+    /// GH #2111 phase 2, a hook for the harness's negative tests and for
+    /// nothing else: every row at `span`, in every body, made `ty`, and how
+    /// many were. Lowering holds a value it builds from its row to the
+    /// source and to the row's layout (`Cx::row_for`, `Cx::value_by_row`),
+    /// and a test hands it a row that disagrees to see the build refused.
+    /// Not a way to change a row after the check: the checker's rows are
+    /// the one source, and every other path into this table adds rows the
+    /// checker walked.
+    #[doc(hidden)]
     pub fn retype(&mut self, span: Span, ty: Ty) -> usize {
         let (start, end) = (span.start.0, span.end.0);
         let mut changed = 0;

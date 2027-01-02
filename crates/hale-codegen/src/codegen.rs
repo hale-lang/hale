@@ -9309,7 +9309,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
     fn lower_self_children_count(
         &mut self,
         which: &str,
-    ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError> {
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
         let cs = self.current_self.clone().ok_or_else(|| {
             CodegenError::Unsupported(
                 "`self.children` is only valid inside a locus method".into(),
@@ -9358,9 +9358,9 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     "self.children.is_empty",
                 )
                 .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
-            Ok((z.into(), CodegenTy::Bool))
+            Ok(z.into())
         } else {
-            Ok((cnt.into(), CodegenTy::Int))
+            Ok(cnt.into())
         }
     }
 
@@ -21839,7 +21839,9 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         call: &Expr,
         args: &[Expr],
         scope: &Scope<'ctx>,
-    ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError> {
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+        // GH #2111 phase 2: `Int(x)` is an Int, held to the row
+        self.row_for(call, "an Int (`Int(..)`)", |t| matches!(t, CodegenTy::Int))?;
         let sig = Self::builtin_sig("Int");
         if args.len() != sig.arity {
             return Err(CodegenError::Unsupported(format!(
@@ -21849,10 +21851,10 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         }
         let (v, ty) = self.lower_expr(&args[0], scope)?;
         match ty {
-            CodegenTy::Int => Ok((v, self.call_result(call)?)),
+            CodegenTy::Int => Ok(v),
             // GH #2132: the `Int` that holds a narrower integer (a body the
             // checker recorded no conversion row in, the stdlib's)
-            CodegenTy::Narrow(p) => Ok((self.narrow_to_i64(v.into_int_value(), p)?.into(), self.call_result(call)?)),
+            CodegenTy::Narrow(p) => Ok(self.narrow_to_i64(v.into_int_value(), p)?.into()),
             CodegenTy::Float => {
                 let res = self
                     .builder
@@ -21862,7 +21864,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         "Int.cast",
                     )
                     .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
-                Ok((res.into(), self.call_result(call)?))
+                Ok(res.into())
             }
             other => Err(CodegenError::Unsupported(format!(
                 "`Int(...)` cast not supported for argument type {} \
@@ -22142,7 +22144,9 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         name: &str,
         args: &[Expr],
         scope: &Scope<'ctx>,
-    ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError> {
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+        // GH #2111 phase 2: a string predicate is a Bool, held to the row
+        self.row_for(call, "a Bool (a string predicate)", |t| matches!(t, CodegenTy::Bool))?;
         let sig = Self::builtin_sig(name);
         if args.len() != sig.arity {
             return Err(CodegenError::Unsupported(format!(
@@ -22188,7 +22192,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 &format!("str.{}.bool", name),
             )
             .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
-        Ok((v.into(), self.call_result(call)?))
+        Ok(v.into())
     }
 
     /// m37: lower a `to_string(x)` builtin call. Routes by the
@@ -22257,7 +22261,9 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         call: &Expr,
         args: &[Expr],
         scope: &Scope<'ctx>,
-    ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError> {
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+        // GH #2111 phase 2: a `to_string` is a String, held to the row
+        self.row_for(call, "a String (`to_string`)", |t| matches!(t, CodegenTy::String))?;
         let sig = Self::builtin_sig("to_string");
         if args.len() != sig.arity {
             return Err(CodegenError::Unsupported(format!(
@@ -22268,7 +22274,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         let (v, ty) = self.lower_expr(&args[0], scope)?;
         let res = self.value_to_string(v, &ty)?;
         let res = self.with_printed_unit(&args[0], res)?;
-        Ok((res, self.call_result(call)?))
+        Ok(res)
     }
 
     /// m47-payloads-followup: convert any single value to a
@@ -22734,7 +22740,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         &mut self,
         args: &[Expr],
         scope: &Scope<'ctx>,
-    ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError> {
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
         use hale_syntax::fstring::{Align, FormatSpec, SpecKind};
         if args.len() != 2 {
             return Err(CodegenError::Unsupported(format!(
@@ -22914,7 +22920,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 .left()
                 .expect("lotus_fmt_pad returns ptr");
         }
-        Ok((rendered, CodegenTy::String))
+        Ok(rendered)
     }
 
     /// Render a value that sits INSIDE a composite.
@@ -27631,7 +27637,11 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         && inner_name.name == "children"
                         && (name.name == "count" || name.name == "is_empty")
                     {
-                        return self.lower_self_children_count(&name.name).map(Into::into);
+                        // GH #2111 phase 2: `is_empty` a Bool, `count` an Int, held to the row
+                        self.row_for(e, if name.name == "is_empty" { "a Bool (`self.children.is_empty`)" } else { "an Int (`self.children.count`)" }, |t| {
+                            if name.name == "is_empty" { matches!(t, CodegenTy::Bool) } else { matches!(t, CodegenTy::Int) }
+                        })?;
+                        return self.lower_self_children_count(&name.name).map(Lowered::ByRow);
                     }
                 }
                 // Generalized field access: lower the receiver as
@@ -27937,17 +27947,31 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         .bounded_recv_spec(args)
                         .expect("guard checked");
                     match hale_syntax::bounded_ops::op_of_name(&i.name).unwrap_or_default() {
-                        "count" => self
-                            .lower_bounded_count(args, &elem, cap, scope).map(Into::into),
-                        "truncate" => self
-                            .lower_bounded_truncate(args, &elem, cap, scope).map(Into::into),
+                        // GH #2111 phase 2: in value position `count` and `truncate`
+                        // hand back the count, an Int, held to the row here; the
+                        // statement-position call the snapshot writes for `xs.clear()`
+                        // (F.66) has no row and takes the statement path, unchanged.
+                        "count" => {
+                            self.row_for(e, "an Int (`bounded` `count`)", |t| matches!(t, CodegenTy::Int))?;
+                            self.lower_bounded_count(args, &elem, cap, scope).map(Lowered::ByRow)
+                        }
+                        "truncate" => {
+                            self.row_for(e, "an Int (`bounded` `truncate`)", |t| matches!(t, CodegenTy::Int))?;
+                            self.lower_bounded_truncate(args, &elem, cap, scope).map(Lowered::ByRow)
+                        }
+                        // `clear` the checker types `()` (`check_bounded_op`) while
+                        // lowering builds the statement-idiom `Int` zero: that
+                        // disagreement stays on the `Built` path, where a unit row
+                        // keeps the built type (`typed_by_row`), exactly as before
+                        // this cut; deciding `clear`'s value type is the checker's.
                         _ => self
-                            .lower_bounded_clear(args, &elem, cap, scope).map(Into::into),
+                            .lower_bounded_clear(args, &elem, cap, scope)
+                            .map(|v| Lowered::Built(v, CodegenTy::Int)),
                     }
                 }
                 Expr::Ident(i) if i.name == "to_string" => {
                     self.reject_builtin_over_user_fn("to_string")?;
-                    self.lower_to_string_builtin(e, args, scope).map(Into::into)
+                    self.lower_to_string_builtin(e, args, scope).map(Lowered::ByRow)
                 }
                 Expr::Ident(i)
                     if i.name == hale_syntax::parser::FMT_BUILTIN =>
@@ -27955,12 +27979,14 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     self.reject_builtin_over_user_fn(
                         hale_syntax::parser::FMT_BUILTIN,
                     )?;
-                    self.lower_fmt_builtin(args, scope).map(Into::into)
+                    // GH #2111 phase 2: `fmt` renders a String, held to the row
+                    self.row_for(e, "a String (`fmt`)", |t| matches!(t, CodegenTy::String))?;
+                    self.lower_fmt_builtin(args, scope).map(Lowered::ByRow)
                 }
                 Expr::Ident(i) if i.name == "Int" => {
                     // v1.x-11: explicit Float → Int narrowing.
                     self.reject_builtin_over_user_fn("Int")?;
-                    self.lower_int_cast_builtin(e, args, scope).map(Into::into)
+                    self.lower_int_cast_builtin(e, args, scope).map(Lowered::ByRow)
                 }
                 Expr::Ident(i) if i.name == "Float" => {
                     // GH #800: the widening half of the same pair.
@@ -27983,7 +28009,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     ) =>
                 {
                     self.reject_builtin_over_user_fn(&i.name)?;
-                    self.lower_str_predicate_builtin(e, &i.name, args, scope).map(Into::into)
+                    self.lower_str_predicate_builtin(e, &i.name, args, scope).map(Lowered::ByRow)
                 }
                 // GH #1995 S3: bare `ends_with`, the third predicate. Not a
                 // reserved call form (a program's `fn ends_with` predates
@@ -27994,7 +28020,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         && !self.user_fns.contains_key("ends_with")
                         && !self.generic_fn_templates.contains_key("ends_with") =>
                 {
-                    self.lower_str_predicate_builtin(e, &i.name, args, scope).map(Into::into)
+                    self.lower_str_predicate_builtin(e, &i.name, args, scope).map(Lowered::ByRow)
                 }
                 Expr::Ident(i) if self.user_fns.contains_key(&i.name) => {
                     let result =
