@@ -1,7 +1,7 @@
 //! Replay the per-phase input bound on the source equations themselves.
 //! Each step specializes only the phase. All other registers are arbitrary.
 use super::super::{comparison, literal, term, Proof, Value};
-use hale_types::proof::structural::{spine::Step, Consumption};
+use hale_model::proof::structural::{Consumption, Step};
 use std::fmt::Write;
 
 // Reconstruct the transition to check specialization by conversion before

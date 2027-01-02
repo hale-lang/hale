@@ -2,7 +2,7 @@
 //! lemmas. The cut is an arbitrary suffix, not an additional assumption
 //! on the user's program. Only the strict child supplies the first lemma.
 use super::*;
-use hale_types::proof::structural::Staged;
+use hale_model::proof::structural::Staged;
 
 fn binders(types: &[Sort], first: usize) -> (String, String) {
     let mut vars = String::new();

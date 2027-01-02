@@ -3,7 +3,7 @@
 //! Source definitions determine the proposed transitions. Only the
 //! linked body can supply a proof of each transition.
 use super::*;
-use hale_types::proof::structural::spine::{Machine, Step};
+use hale_model::proof::structural::Step;
 use replay::{structural_comparison as comparison, structural_term as term};
 
 const STATE: &str =

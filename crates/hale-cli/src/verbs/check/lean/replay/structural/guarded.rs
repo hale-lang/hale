@@ -3,8 +3,7 @@
 //! excluded by a kernel proof about its actual guard.
 use super::{literal, modular, sort, term};
 use hale_model::proof::{bits::Window, Term};
-use hale_model::proof::structural::{Comparison, Packing, Recovery, WordFact};
-use hale_types::proof::structural::Guarded;
+use hale_model::proof::structural::{Comparison, Guarded, Packing, Recovery, WordFact};
 use std::fmt::Write;
 
 fn packed(v: &Term, needs_left: &mut bool) -> String {

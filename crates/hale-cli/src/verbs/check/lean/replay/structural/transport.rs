@@ -1,7 +1,7 @@
 //! Recheck universal equations for prefix builders before using them
 //! in an induction. Only the current builder unfolds in each proof.
 use super::*;
-use hale_types::proof::structural::Transport;
+use hale_model::proof::structural::Transport;
 
 pub(super) fn emit(
     out: &mut String,

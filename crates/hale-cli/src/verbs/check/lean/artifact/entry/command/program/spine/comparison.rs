@@ -9,7 +9,7 @@ pub(super) fn bind<'a>(
     row: &mut serde_json::Value,
     label: &str,
     p: &Program,
-    m: &spine::Machine,
+    m: &Machine,
     r: &'a ObservedReader,
     bytes: &[u8],
 ) -> Option<&'a ObservedReader> {

@@ -426,7 +426,7 @@ pub(super) fn pipe(
     input: usize,
     c: &Composition,
     w: &Framed,
-    m: &spine::Machine,
+    m: &Machine,
 ) {
     let words = machine::words(m);
     let arity = m.initial.len();

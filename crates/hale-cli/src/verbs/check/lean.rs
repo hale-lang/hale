@@ -3484,7 +3484,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                                 }
                             }
                             let rounds: Vec<_> = p.entries.iter().filter_map(|(_, index, proof)| {
-                                if let hale_types::proof::structural::Derivation::Closure {round, ..} = proof {
+                                if let hale_model::proof::structural::Derivation::Closure {round, ..} = proof {
                                     Some(serde_json::json!({"index":index,"round":round}))
                                 } else {
                                     None

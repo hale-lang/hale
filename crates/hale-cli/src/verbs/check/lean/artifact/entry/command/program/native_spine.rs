@@ -8,8 +8,8 @@
 #[path = "native_spine_x86.rs"]
 mod x86;
 use super::*;
-use hale_model::proof::structural::{Equations, Op, Program, Value};
-use hale_types::proof::structural::spine::{self, Machine, Row, Step};
+use hale_model::proof::structural::{Equations, Machine, Op, Program, Step, Value};
+use hale_types::proof::structural::spine::{self, Row};
 use super::spine::{framed, machine};
 use hale_types::target::TargetArch;
 

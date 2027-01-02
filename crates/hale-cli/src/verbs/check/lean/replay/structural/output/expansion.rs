@@ -1,13 +1,14 @@
 //! Recheck the uniform size by induction on the projected writer itself.
 //! A copy preserves the entire value. Only a constructor changes its span.
 use super::super::{literal, term, Proof, Value};
-use hale_types::proof::structural::Expansion;
+use hale_model::proof::structural::Expansion;
+use hale_types::proof::structural::expansion_bound;
 use std::fmt::Write;
 
 fn byte_proof(heads: &[Value], tail: &str) -> String {
     let mut proof = tail.to_owned();
     for head in heads {
-        let b = Expansion::bound(head).expect("checked byte producer");
+        let b = expansion_bound(head).expect("checked byte producer");
         let exact = super::range::bound(&b, head);
         proof = format!("(consExact (x := {}) {exact} {proof})", term(head));
     }

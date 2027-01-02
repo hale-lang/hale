@@ -18,7 +18,7 @@ mod retained;
 mod stream;
 mod update;
 use super::*;
-use hale_model::proof::structural::{Program, Value};
+use hale_model::proof::structural::{Machine, Program, Value};
 use hale_types::proof::structural::spine::{self, Row};
 
 const TRACE: &str =
@@ -234,7 +234,7 @@ enum ProofPlan {
     Direct(Vec<Row>),
     Composed(spine::Composition),
     Wrapped(spine::Framed),
-    Initialized(spine::Machine),
+    Initialized(Machine),
     Accumulating(spine::Accumulator),
 }
 

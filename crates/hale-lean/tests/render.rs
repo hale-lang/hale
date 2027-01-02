@@ -42,3 +42,24 @@ fn a_descending_comparison_uses_the_ascending_certificate() {
     );
     assert!(defs.is_empty() && deltas.is_empty());
 }
+
+#[test]
+fn structural_guards_keep_signed_comparisons_and_word_patterns() {
+    use hale_lean::structural::term;
+    use hale_model::proof::structural::{Op, Value::*};
+
+    let value = Branch(
+        Compare::Lt,
+        Box::new([Slot(0), Lit(-1)]),
+        Box::new(Construct(
+            1,
+            0,
+            vec![Binary(Op::Shr, Slot(0).into(), Lit(3).into())],
+        )),
+        Box::new(Apply(2, vec![Slot(1)])),
+    );
+    assert_eq!(
+        term(&value),
+        "(if ((x0).toInt < ((18446744073709551615#64)).toInt) then (D1.c0 (x0 >>> (3 : Nat))) else (f2 x1))"
+    );
+}
