@@ -27946,18 +27946,27 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     let (elem, cap) = self
                         .bounded_recv_spec(args)
                         .expect("guard checked");
-                    self.row_for(e, "an Int (a `bounded` count)", |t| matches!(t, CodegenTy::Int))?;
                     match hale_syntax::bounded_ops::op_of_name(&i.name).unwrap_or_default() {
-                        // GH #2111 phase 2: in value position each hands back the
-                        // count, an Int, held to the row here; the statement-position
-                        // call the snapshot writes for `xs.clear()` (F.66) has no row
-                        // and takes the statement path, unchanged
-                        "count" => self
-                            .lower_bounded_count(args, &elem, cap, scope).map(Lowered::ByRow),
-                        "truncate" => self
-                            .lower_bounded_truncate(args, &elem, cap, scope).map(Lowered::ByRow),
+                        // GH #2111 phase 2: in value position `count` and `truncate`
+                        // hand back the count, an Int, held to the row here; the
+                        // statement-position call the snapshot writes for `xs.clear()`
+                        // (F.66) has no row and takes the statement path, unchanged.
+                        "count" => {
+                            self.row_for(e, "an Int (`bounded` `count`)", |t| matches!(t, CodegenTy::Int))?;
+                            self.lower_bounded_count(args, &elem, cap, scope).map(Lowered::ByRow)
+                        }
+                        "truncate" => {
+                            self.row_for(e, "an Int (`bounded` `truncate`)", |t| matches!(t, CodegenTy::Int))?;
+                            self.lower_bounded_truncate(args, &elem, cap, scope).map(Lowered::ByRow)
+                        }
+                        // `clear` the checker types `()` (`check_bounded_op`) while
+                        // lowering builds the statement-idiom `Int` zero: that
+                        // disagreement stays on the `Built` path, where a unit row
+                        // keeps the built type (`typed_by_row`), exactly as before
+                        // this cut; deciding `clear`'s value type is the checker's.
                         _ => self
-                            .lower_bounded_clear(args, &elem, cap, scope).map(Lowered::ByRow),
+                            .lower_bounded_clear(args, &elem, cap, scope)
+                            .map(|v| Lowered::Built(v, CodegenTy::Int)),
                     }
                 }
                 Expr::Ident(i) if i.name == "to_string" => {

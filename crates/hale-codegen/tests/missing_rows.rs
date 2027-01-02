@@ -427,3 +427,18 @@ fn expression_typing_a_bounded_count_row_of_the_same_layout_is_refused_at_the_ca
     assert!(msg.contains("compiler defect") && msg.contains("U64"), "{msg}");
     assert_eq!(text, "xs.count()");
 }
+
+/// A `bounded` `clear()` in value position: the checker types it `()`
+/// (`check_bounded_op`) and admits the binding, and lowering builds the
+/// statement-idiom `Int` zero; that disagreement stays on the `Built` path,
+/// where a unit row keeps the built type (`typed_by_row`), so the program
+/// lowers exactly as it did before the count ops read their row. Deciding
+/// `clear`'s value type is the checker's, separately.
+#[test]
+fn a_bounded_clear_in_value_position_still_lowers() {
+    let src = "fn main() { let mut xs: bounded[Int; 4] = []; xs.push(1) or discard; let n = xs.clear(); println(n); }\n";
+    let whole = view(src);
+    if let Err(e) = lower("clear_value_position", &whole) {
+        panic!("a value-position `clear()` does not lower: {e}");
+    }
+}
