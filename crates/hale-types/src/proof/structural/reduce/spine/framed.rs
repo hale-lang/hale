@@ -10,6 +10,9 @@ pub struct Framed {
     pub inline: bool,
     /// A single retained helper supplies the seed at all leaves.
     pub terminal: usize,
+    /// In the helper's own slots, before the caller specializes fixed
+    /// words. Only a hint for a checked native plan.
+    pub symbolic_terminal: Option<Terminal>,
     pub middle: usize,
     pub prefix: Vec<Piece>,
     pub worker: usize,
@@ -264,9 +267,15 @@ pub(super) fn project(
         }
         arms.push(arm);
     }
+    // Spend only remaining fuel on the hint. Exhaustion here must not
+    // reject an otherwise complete projection.
+    let terminal = terminal?;
+    let args = (0..initial.len()).map(Slot).collect::<Vec<_>>();
+    let symbolic_terminal = search.terminal(terminal, &args);
     Some(Framed {
         inline,
-        terminal: terminal?,
+        terminal,
+        symbolic_terminal,
         middle: middle,
         prefix,
         worker: *worker,

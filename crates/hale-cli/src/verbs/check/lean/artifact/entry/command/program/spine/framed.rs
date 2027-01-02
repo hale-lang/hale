@@ -142,6 +142,24 @@ fn binders(vars: &str) -> String {
     }
 }
 
+fn seed_candidate(w: &Framed) -> Option<String> {
+    let terminal = w.symbolic_terminal.as_ref()?;
+    let mut leaves = w.arms.iter().filter(|a| a.terminal.is_some());
+    let args = &leaves.next()?.arguments;
+    if leaves.any(|a| a.arguments != *args) {
+        return None;
+    }
+    let mut ops = Vec::new();
+    for piece in &terminal.pieces {
+        ops.push(match piece {
+            Piece::Copy => ".copy".to_owned(),
+            Piece::Push(tag, x) => format!(".push {tag} [some ({}), none]", hale_lean::structural::seed_word(x, args)?),
+            _ => return None,
+        });
+    }
+    Some(format!(".action (.seed {} {})", terminal.empty, lean_list(&ops)))
+}
+
 // A leaf can forward the writer's registers and push literal words. The
 // normalized arm substitutes fixed registers, but the reader sees the
 // original slots (slot zero holds the payload). Propose that exact syntax.
@@ -242,8 +260,9 @@ set_option linter.unusedVariables false",
         plans.push("readWrapped artifactBytes entry terminal wrapper".to_owned());
     }
     if f.terminal.is_some() {
-        machine::checked_stages(out, &plans, f.per, |index| {
-            finish_candidate(w, index.checked_sub(1)?)
+        machine::checked_stages(out, &plans, f.per, |index| match index {
+            0 => seed_candidate(w),
+            i => finish_candidate(w, i - 1),
         });
     } else {
         machine::known_stages(out, &plans);
