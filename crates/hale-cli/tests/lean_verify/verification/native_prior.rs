@@ -130,6 +130,12 @@ fn refused(dir: &Path, app: &str) {
     assert!(format!("{out}{err}").contains("Artifact.lean:"), "{app}: {out} {err}");
 }
 
+fn seed_proposal(lean: &str) -> &str {
+    lean.lines()
+        .find(|line| line.contains("checkedStages [readSeed entry terminal] => [.action (.seed "))
+        .expect("missing proposal for the terminal helper")
+}
+
 /// stored.hl's corrupting round trip: `corrupt` puts the zlib header on
 /// `blocks(xs, 1, 0, 1)` itself and reads it with `scan` from
 /// `[0, 0, 0, 1, 0]`. On ARM64 it binds as a composition beside the bounded
@@ -154,6 +160,10 @@ fn a_framed_writer_and_its_reader_link_on_arm64() {
     }
     let pkg = dir.join("pkg");
     let lean = fs::read_to_string(pkg.join("Artifact.lean")).unwrap();
+    assert!(
+        seed_proposal(&lean).contains(".pick 8 .eq (.arg 2) (.lit 0) (.lit 0) (.lit 1)"),
+        "missing seed proposal with the original helper flag"
+    );
     assert!(
         lean.contains("checkedStages [readFold entry terminal 0] => [.action (.finish [.arg 1, .arg 2, .arg 3]"),
         "missing candidate for the terminal fold"
@@ -404,6 +414,11 @@ fn written(tag: &str, n: usize, fixed: bool) -> PathBuf {
 /// The composed binding of a `writer(n, false)` and its rows, audited with
 /// and without the file and replayed.
 fn writer_links(dir: &Path, n: usize) {
+    let lean = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    let seed = seed_proposal(&lean);
+    for i in 0..n {
+        assert_eq!(seed.matches(&format!("(.arg {i})")).count(), 1, "{seed}");
+    }
     let m = manifest(dir);
     assert_eq!(m["artifact"]["coverage"]["model_only_ordinals"], serde_json::json!([]));
     let (b, e) = claim(&m, 0);

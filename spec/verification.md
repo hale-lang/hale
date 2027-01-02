@@ -9431,9 +9431,13 @@ theorem reads that helper's own code, so its claim stays model-only.
   the reader must all be in the linked file. A member the compiler inlined
   (`settled_journal.hl`'s `posted`, a call of `unseal` on `archive`)
   leaves its claim model-only, as does every composition on x86-64.
-* Each of the writer's plans is decided on its own (`checkedStages`), and
-  its remainders by 65521 rewrite as the reader's do, with the sign flip's
-  operands in either order (`adlerXor`).
+* Lean checks each writer plan separately (`checkedStages`). Hale can
+  propose a seed plan in the terminal helper's own argument slots and
+  a terminal fold plan for forwarded arguments and literal writes.
+  Lean checks each proposal for equality with the plan read from the
+  linked code. If a proposal is absent or differs, Lean derives the plan
+  from that code. The writer's remainders by 65521 rewrite as the reader's
+  do, with the sign flip's operands in either order (`adlerXor`).
 * Ingestion finds the three windows again in the linked file. It checks
   both entries' images, that the writer's output image is the reader's
   input image, that `frame` is the writer's entry, `Folds` at the writer's
