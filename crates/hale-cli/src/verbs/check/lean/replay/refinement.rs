@@ -1,7 +1,7 @@
 //! Reify both original model terms. Normalization and sample inputs are
 //! discovery tools only. The kernel reduces a typed interpreter independently.
 use hale_model::{
-    proof::{algebra::Proof, Compare, Condition, Term},
+    proof::{algebra::Proof, bits::Window, Compare, Condition, Term},
     FunctionId, GroupId,
 };
 
@@ -71,7 +71,7 @@ pub(super) fn bit_equality_with(
     inputs: usize,
     x: &Term,
     y: &Term,
-    table: impl FnOnce(&hale_types::proof::bits::Window) -> String,
+    table: impl FnOnce(&Window) -> String,
 ) -> Option<String> {
     use hale_types::proof::bits;
     if bits::agrees(x, y) {

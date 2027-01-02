@@ -31,6 +31,8 @@ use hale_model::{
 // emitter by name): its definitions live in `hale_model::proof::structural`
 // and are spelled here unchanged for every reader of this module.
 pub use hale_model::proof::structural::{BitLaw, Countdown, Increment, Measure, Repetition};
+pub use hale_model::proof::structural::{ByteOutput, Comparison, Offset, Packing, Recovery, ResidueLaw, WordFact};
+pub use hale_model::proof::structural::{Capacity, MAX_INPUTS};
 use std::collections::BTreeSet;
 
 use hale_model::proof::{Compare, Condition, Term};
@@ -51,89 +53,6 @@ pub struct Guarded {
     pub offsets: Vec<Offset>,
     /// Original terms and the checked field or mask projection.
     pub recovery: Option<Recovery>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub struct Packing {
-    pub sum: Term,
-    pub bits: BitLaw,
-}
-
-#[derive(Debug)]
-pub enum Recovery {
-    Mask(Value, Value, Vec<BitLaw>),
-    Fields(Value, Value, Vec<Packing>),
-}
-
-/// An equation instantiated at a test in the original indicator.
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
-pub enum Offset {
-    /// Subtraction is zero exactly when the original operands are equal.
-    Zero,
-    /// A contiguous low mask on the difference from a literal base.
-    Window {
-        /// Input ordinal within the indicator.
-        slot: usize,
-        /// First included word.
-        lo: i64,
-        /// Low bits retained.
-        mask: i64,
-        /// Last included word.
-        hi: i64,
-    },
-}
-
-#[derive(Debug)]
-pub enum Comparison {
-    Same,
-    Impossible,
-    Words,
-    Left(Box<Self>, Box<Self>),
-    Right(Box<Self>, Box<Self>),
-    /// Both results inspect the same resolved condition. Check both arms.
-    Shared(Box<Self>, Box<Self>),
-    /// A changed operand of the same comparison. Replay checks its
-    /// signed remainder equality and both outcomes of the test.
-    Aligned(Box<ResidueLaw>, Box<Self>, Box<Self>),
-    /// Recheck bit identities and cancel the sums in the original tests.
-    Balanced(Vec<WordFact>, Box<Self>, Box<Self>),
-    /// Result payloads that agree at all 64 bit positions.
-    Routed(Box<(Term, Term)>),
-    /// Whole-word equality, including routed or permuted addends.
-    Sum(Vec<WordFact>),
-    Apply(Box<Self>, Box<Self>),
-}
-
-/// Unconditional equations over the compacted word inputs of a Guarded law.
-#[derive(Debug)]
-pub enum WordFact {
-    Equal(Term, Term),
-    Reordered(Term, Term),
-    /// A power-of-two scale is a left shift, including at wrap.
-    Scale(Term, u8),
-    /// Disjoint bits and their union.
-    Join(Term, Term, Term),
-    /// A submask and its complement within the third operand.
-    Complement(Term, Term, Term),
-}
-
-#[derive(Debug)]
-pub struct ResidueLaw {
-    pub left: Value,
-    pub right: Value,
-    pub modulus: i64,
-}
-
-impl Comparison {
-    fn uses_alignment(&self) -> bool {
-        match self {
-            Self::Aligned(..) | Self::Balanced(..) | Self::Sum(..) => true,
-            Self::Left(a, b) | Self::Right(a, b) | Self::Shared(a, b) | Self::Apply(a, b) => {
-                a.uses_alignment() || b.uses_alignment()
-            }
-            Self::Same | Self::Impossible | Self::Words | Self::Routed(..) => false,
-        }
-    }
 }
 
 /// The arguments abstracted by the proof and their original specializations.
@@ -555,251 +474,168 @@ pub struct Proof<'a> {
     pub traversal: Option<Traversal<'a>>,
 }
 
-/// A position in the result type contributing one element to its
-/// length, or a terminal constructor carrying no tail. Only linear
-/// result families have this sequence interpretation.
-#[derive(Debug)]
-pub struct Capacity {
-    /// A public function whose own traversal establishes the bound.
-    /// It can be a member when the reference computes the result in passes.
-    pub subject: usize,
-    pub limiter: usize,
-    /// The public word passed through to the limiting traversal.
-    pub budget: usize,
-    pub input: usize,
-    pub result: usize,
-    pub tails: Vec<Option<usize>>,
-    /// Direct constructor helpers unfolded in the limiting traversal.
-    pub constructors: BTreeSet<usize>,
-}
 
-/// A reversible view of each emitted cell. The terminal itself is
-/// returned separately, with any fields it carries. A word must still
-/// fit a byte before the caller can publish the result.
-#[derive(Debug)]
-pub struct ByteOutput {
-    pub tag: usize,
-    pub tail: usize,
-}
+// Capacity search. The data and its pure accessors are model (`hale_model::proof::structural`);
+// the theorem names moved to the Lean emitter.
 
-// Slot zero is the structural input. All other slots are numbered
-// by their position in the original signature, including state inputs.
-const MAX_INPUTS: usize = 8;
-
-impl Capacity {
-    /// A second recursive constructor would lose its tag. Extra fields
-    /// would disappear on readback. Keep those families length-only.
-    pub fn byte_output(&self, ir: &Program) -> Option<ByteOutput> {
-        Self::cell(ir, self.result, &self.tails)
-    }
-
-    fn cell(ir: &Program, result: usize, tails: &[Option<usize>]) -> Option<ByteOutput> {
-        let mut cells = tails.iter()
-            .enumerate()
-            .filter_map(|(i, t)| t.map(|j| (i, j)));
-        let (tag, tail) = cells.next()?;
-        if cells.next().is_some() || tails.len() < 2 {
-            return None;
-        }
-        let fields = &ir.families.get(result)?.variants.get(tag)?.1;
-        match (tail, fields.as_slice()) {
-            (0, [Sort::Data(t), Sort::Word]) | (1, [Sort::Word, Sort::Data(t)])
-                if *t == result =>
-            {
-                Some(ByteOutput { tag, tail })
-            }
-            _ => None,
-        }
-    }
-
-    /// The model, linked binding and importer use the same public slot.
-    /// Preserve the original two-input name for a bound on argument one.
-    pub fn theorem_at(ordinal: u64, slot: u64) -> Option<String> {
-        match slot {
-            1 => Some(format!("c_{ordinal}_capacity")),
-            k if (2..MAX_INPUTS as u64).contains(&k) => {
-                Some(format!("c_{ordinal}_capacity_arg{k}"))
-            }
-            _ => None,
-        }
-    }
-
-    pub fn theorem(&self, ordinal: u32) -> String {
-        Self::theorem_at(ordinal.into(), self.budget as u64)
-            .expect("a discovered capacity has a projected word slot")
-    }
-
-    fn discover(ir: &Program, subject: usize, with_state: bool) -> Option<Self> {
-        let f = &ir.functions[subject];
-        let Sort::Data(result) = f.result else {
-            return None;
-        };
-        // A specification may bound the output of another traversal.
-        // The traversal itself need not have any size invariant.
-        let (limiter, budget) = match f.equations.as_ref().ok()? {
-            Equations::Cases(_) => (subject, 1),
-            Equations::Return(Value::Apply(g, args)) => {
-                let [_, Value::Slot(slot), ..] = args.as_slice() else {
-                    return None;
-                };
-                if !with_state && args.len() != 2 {
-                    return None;
-                }
-                (*g, *slot)
-            }
-            _ => return None,
-        };
-        if !(1..MAX_INPUTS).contains(&budget) || f.inputs.get(budget) != Some(&Sort::Word) {
-            return None;
-        }
-        // A chain of checked nonrecursive wrappers can change the data
-        // input while passing the budget on unchanged. Keep the original
-        // public slot, and never follow arithmetic on that slot.
-        let mut limiter = limiter;
-        while let Ok(Equations::Return(Value::Apply(next, args))) = &ir.functions[limiter].equations
-        {
-            if (!with_state && args.len() != 2)
-                || !matches!(args.as_slice(), [_, Value::Slot(1), ..])
-            {
+pub(super) fn discover_capacity(ir: &Program, subject: usize, with_state: bool) -> Option<Capacity> {
+    let f = &ir.functions[subject];
+    let Sort::Data(result) = f.result else {
+        return None;
+    };
+    // A specification may bound the output of another traversal.
+    // The traversal itself need not have any size invariant.
+    let (limiter, budget) = match f.equations.as_ref().ok()? {
+        Equations::Cases(_) => (subject, 1),
+        Equations::Return(Value::Apply(g, args)) => {
+            let [_, Value::Slot(slot), ..] = args.as_slice() else {
                 return None;
-            }
-            limiter = *next;
-        }
-        let g = &ir.functions[limiter];
-        let [Sort::Data(input), Sort::Word, ..] = g.inputs[..] else {
-            return None;
-        };
-        if !with_state && g.inputs.len() != 2 {
-            return None;
-        }
-        let Equations::Cases(rows) = g.equations.as_ref().ok()? else {
-            return None;
-        };
-        let tails = Self::tails(ir, result)?;
-        let c = Self {
-            subject,
-            limiter,
-            budget,
-            input,
-            result,
-            tails,
-            constructors: BTreeSet::new(),
-        };
-        c.check_rows(ir, rows, with_state, &Value::Slot(1))
-    }
-
-    // A failure arm may return a terminal before the consumer starts.
-    // Only the consumer's own capacity matters, even when the test uses
-    // a different public word. Never infer a bound from the test.
-    fn guarded(ir: &Program, subject: usize) -> Option<Self> {
-        use Value::*;
-        let f = &ir.functions[subject];
-        let Equations::Return(Branch(_, _, yes, no)) = f.equations.as_ref().ok()? else {
-            return None;
-        };
-        let (callee, args, family, tag) = match (&**yes, &**no) {
-            (Apply(i, xs), Construct(k, tag, _)) | (Construct(k, tag, _), Apply(i, xs)) => {
-                (i, xs, k, tag)
-            }
-            _ => return None,
-        };
-        let mut c = Self::discover(ir, *callee, true)?;
-        if *family != c.result || c.tails.get(*tag)?.is_some() {
-            return None;
-        }
-        let Slot(slot) = args.get(c.budget)? else {
-            return None;
-        };
-        if !(1..MAX_INPUTS).contains(slot) || f.inputs.get(*slot) != Some(&Sort::Word) {
-            return None;
-        }
-        c.subject = subject;
-        c.budget = *slot;
-        Some(c)
-    }
-
-    fn tails(ir: &Program, result: usize) -> Option<Vec<Option<usize>>> {
-        let mut tails = Vec::new();
-        for (_, fields) in &ir.families[result].variants {
-            let mut more = fields
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| **t == Sort::Data(result))
-                .map(|(i, _)| i);
-            tails.push(more.next());
-            if more.next().is_some() {
-                return None;
-            }
-        }
-        Some(tails)
-    }
-
-    // Share the exact same constructor and budget checks for the
-    // public bound and the internal extents used in indexed lookups.
-    fn check_rows(
-        mut self,
-        ir: &Program,
-        rows: &[Value],
-        helpers: bool,
-        available: &Value,
-    ) -> Option<Self> {
-        let mut spends = false;
-        for v in rows {
-            let expanded;
-            let row = if helpers {
-                expanded = expose(ir, self.limiter, v, &mut self.constructors)?;
-                &expanded
-            } else {
-                v
             };
-            if !self.bound(row, available, false, &mut spends) {
+            if !with_state && args.len() != 2 {
                 return None;
             }
+            (*g, *slot)
         }
-        spends.then_some(self)
+        _ => return None,
+    };
+    if !(1..MAX_INPUTS).contains(&budget) || f.inputs.get(budget) != Some(&Sort::Word) {
+        return None;
     }
-
-    // For a prepend, one slot is already charged. The caller proves
-    // n != 0. Each emission in the tail must additionally establish
-    // n - 1 != 0 before instantiating the induction hypothesis there.
-    fn reserve_one(self, ir: &Program) -> Option<Self> {
-        let Equations::Cases(rows) = ir.functions[self.limiter].equations.as_ref().ok()? else {
+    // A chain of checked nonrecursive wrappers can change the data
+    // input while passing the budget on unchanged. Keep the original
+    // public slot, and never follow arithmetic on that slot.
+    let mut limiter = limiter;
+    while let Ok(Equations::Return(Value::Apply(next, args))) = &ir.functions[limiter].equations
+    {
+        if (!with_state && args.len() != 2)
+            || !matches!(args.as_slice(), [_, Value::Slot(1), ..])
+        {
             return None;
-        };
-        let rest = Value::Binary(Op::Sub, Value::Slot(1).into(), Value::Lit(1).into());
-        self.check_rows(ir, rows, true, &rest)
-    }
-
-    // A recursive emission needs an available slot and must pass one
-    // less to a child. Traversing without emitting may reuse the budget.
-    fn bound(&self, v: &Value, available: &Value, positive: bool, spends: &mut bool) -> bool {
-        use Value::*;
-        match v {
-            Branch(op, test, yes, no) => {
-                let check = *op == Compare::Eq
-                    && matches!(&**test, [a, Lit(0)] | [Lit(0), a] if a == available);
-                self.bound(yes, available, positive, spends)
-                    && self.bound(no, available, positive || check, spends)
-            }
-            Apply(i, args) => {
-                *i == self.limiter && matches!(args.as_slice(), [Slot(_), Slot(1), ..])
-            }
-            Construct(t, k, fields) if *t == self.result => {
-                let Some(index) = self.tails[*k] else {
-                    return true;
-                };
-                let Apply(i, args) = &fields[index] else {
-                    return false;
-                };
-                if !positive || *i != self.limiter {
-                    return false;
-                }
-                *spends = true;
-                matches!(args.as_slice(), [Slot(_), Binary(Op::Sub, x, y), ..]
-                    if **x == Slot(1) && **y == Lit(1))
-            }
-            _ => false,
         }
+        limiter = *next;
+    }
+    let g = &ir.functions[limiter];
+    let [Sort::Data(input), Sort::Word, ..] = g.inputs[..] else {
+        return None;
+    };
+    if !with_state && g.inputs.len() != 2 {
+        return None;
+    }
+    let Equations::Cases(rows) = g.equations.as_ref().ok()? else {
+        return None;
+    };
+    let tails = Capacity::tails(ir, result)?;
+    let c = Capacity {
+        subject,
+        limiter,
+        budget,
+        input,
+        result,
+        tails,
+        constructors: BTreeSet::new(),
+    };
+    check_rows(c, ir, rows, with_state, &Value::Slot(1))
+}
+
+
+// A failure arm may return a terminal before the consumer starts.
+// Only the consumer's own capacity matters, even when the test uses
+// a different public word. Never infer a bound from the test.
+fn guarded_capacity(ir: &Program, subject: usize) -> Option<Capacity> {
+    use Value::*;
+    let f = &ir.functions[subject];
+    let Equations::Return(Branch(_, _, yes, no)) = f.equations.as_ref().ok()? else {
+        return None;
+    };
+    let (callee, args, family, tag) = match (&**yes, &**no) {
+        (Apply(i, xs), Construct(k, tag, _)) | (Construct(k, tag, _), Apply(i, xs)) => {
+            (i, xs, k, tag)
+        }
+        _ => return None,
+    };
+    let mut c = discover_capacity(ir, *callee, true)?;
+    if *family != c.result || c.tails.get(*tag)?.is_some() {
+        return None;
+    }
+    let Slot(slot) = args.get(c.budget)? else {
+        return None;
+    };
+    if !(1..MAX_INPUTS).contains(slot) || f.inputs.get(*slot) != Some(&Sort::Word) {
+        return None;
+    }
+    c.subject = subject;
+    c.budget = *slot;
+    Some(c)
+}
+
+
+// Share the exact same constructor and budget checks for the
+// public bound and the internal extents used in indexed lookups.
+pub(super) fn check_rows(
+    mut c: Capacity,
+    ir: &Program,
+    rows: &[Value],
+    helpers: bool,
+    available: &Value,
+) -> Option<Capacity> {
+    let mut spends = false;
+    for v in rows {
+        let expanded;
+        let row = if helpers {
+            expanded = expose(ir, c.limiter, v, &mut c.constructors)?;
+            &expanded
+        } else {
+            v
+        };
+        if !bound(&c, row, available, false, &mut spends) {
+            return None;
+        }
+    }
+    spends.then_some(c)
+}
+
+
+// For a prepend, one slot is already charged. The caller proves
+// n != 0. Each emission in the tail must additionally establish
+// n - 1 != 0 before instantiating the induction hypothesis there.
+pub(super) fn reserve_one(c: Capacity, ir: &Program) -> Option<Capacity> {
+    let Equations::Cases(rows) = ir.functions[c.limiter].equations.as_ref().ok()? else {
+        return None;
+    };
+    let rest = Value::Binary(Op::Sub, Value::Slot(1).into(), Value::Lit(1).into());
+    check_rows(c, ir, rows, true, &rest)
+}
+
+
+// A recursive emission needs an available slot and must pass one
+// less to a child. Traversing without emitting may reuse the budget.
+fn bound(c: &Capacity, v: &Value, available: &Value, positive: bool, spends: &mut bool) -> bool {
+    use Value::*;
+    match v {
+        Branch(op, test, yes, no) => {
+            let check = *op == Compare::Eq
+                && matches!(&**test, [a, Lit(0)] | [Lit(0), a] if a == available);
+            bound(c, yes, available, positive, spends)
+                && bound(c, no, available, positive || check, spends)
+        }
+        Apply(i, args) => {
+            *i == c.limiter && matches!(args.as_slice(), [Slot(_), Slot(1), ..])
+        }
+        Construct(t, k, fields) if *t == c.result => {
+            let Some(index) = c.tails[*k] else {
+                return true;
+            };
+            let Apply(i, args) = &fields[index] else {
+                return false;
+            };
+            if !positive || *i != c.limiter {
+                return false;
+            }
+            *spends = true;
+            matches!(args.as_slice(), [Slot(_), Binary(Op::Sub, x, y), ..]
+                if **x == Slot(1) && **y == Lit(1))
+        }
+        _ => false,
     }
 }
 
@@ -1118,7 +954,7 @@ pub(super) fn try_refinement<'a>(
                 })?;
             proof.entries.push((id, f, lemma));
         }
-        proof.capacity = Capacity::discover(ir, spec, batch.search);
+        proof.capacity = discover_capacity(ir, spec, batch.search);
         if batch.search {
             // Every member equality is already established on the complete
             // input tuple. A bound on one side transfers through that equation.
@@ -1126,7 +962,7 @@ pub(super) fn try_refinement<'a>(
                 proof.capacity = proof
                     .entries
                     .iter()
-                    .find_map(|&(_, member, _)| Capacity::discover(ir, member, true));
+                    .find_map(|&(_, member, _)| discover_capacity(ir, member, true));
             }
             if proof.capacity.is_none() {
                 let mut subjects = std::iter::once(spec)
@@ -1143,9 +979,9 @@ pub(super) fn try_refinement<'a>(
                 }
             }
             if proof.capacity.is_none() && proof.expansion.is_none() && proof.consumption.is_none() {
-                proof.map_size = MapSize::discover(ir, spec);
+                proof.map_size = reduce::count::discover_map_size(ir, spec);
                 if proof.map_size.is_none() {
-                    proof.payload = Payload::discover(ir, spec);
+                    proof.payload = reduce::payload::discover_payload(ir, spec);
                     if proof.payload.is_none() {
                         proof.traversal = Traversal::discover(ir, spec);
                         // Preserve existing size observations. A guarded
@@ -1153,7 +989,7 @@ pub(super) fn try_refinement<'a>(
                         if proof.traversal.is_none() {
                             proof.capacity = std::iter::once(spec)
                                 .chain(proof.entries.iter().map(|&(_, member, _)| member))
-                                .find_map(|i| Capacity::guarded(ir, i));
+                                .find_map(|i| guarded_capacity(ir, i));
                             if proof.capacity.is_none() {
                                 let mut candidates = std::iter::once(spec)
                                     .chain(proof.entries.iter().map(|&(_, f, _)| f));

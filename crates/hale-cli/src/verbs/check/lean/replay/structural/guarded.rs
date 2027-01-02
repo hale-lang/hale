@@ -2,8 +2,9 @@
 //! discovery found no common constructor. A mismatching branch must be
 //! excluded by a kernel proof about its actual guard.
 use super::{literal, modular, sort, term};
-use hale_model::proof::Term;
-use hale_types::proof::structural::{Comparison, Guarded, Packing, Recovery, WordFact};
+use hale_model::proof::{bits::Window, Term};
+use hale_model::proof::structural::{Comparison, Packing, Recovery, WordFact};
+use hale_types::proof::structural::Guarded;
 use std::fmt::Write;
 
 fn packed(v: &Term, needs_left: &mut bool) -> String {
@@ -222,7 +223,7 @@ pub(super) struct Tables {
 }
 
 impl Tables {
-    fn prove(&self, out: &mut String, w: &hale_types::proof::bits::Window) -> String {
+    fn prove(&self, out: &mut String, w: &Window) -> String {
         use super::super::refinement::word;
         let mut proofs = self.proofs.borrow_mut();
         let next = proofs.len();
@@ -356,7 +357,7 @@ private theorem {name}_range {{n : Nat}} (source : Expr n .word) (m : BitVec 64)
         )
         .unwrap();
     } else if !law.offsets.is_empty() {
-        use hale_types::proof::structural::Offset;
+        use hale_model::proof::structural::Offset;
         let rules = law.offsets.iter().map(|step| match *step {
             Offset::Zero => "HaleIR.Structural.offset_zero".to_owned(),
             Offset::Window { slot, lo, mask, hi } => {
@@ -440,8 +441,7 @@ private theorem {name}_range {{n : Nat}} (source : Expr n .word) (m : BitVec 64)
 
 #[cfg(test)]
 mod tests {
-    use super::{Tables, Term};
-    use hale_types::proof::bits::Window;
+    use super::{Tables, Term, Window};
 
     #[test]
     fn closed_tables_keep_the_mask_and_both_expressions_local_to_the_package() {

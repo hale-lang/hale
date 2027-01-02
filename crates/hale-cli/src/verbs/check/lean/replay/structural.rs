@@ -1,10 +1,11 @@
 //! Reify constructor equations as structural definitions. All object
 //! names are generated from indices. Discovery supplies a lemma statement,
 //! never an axiom, evaluator result or application-specific proof script.
-use hale_model::proof::structural::{BitLaw, Equations, Op, Sort, Value};
+use hale_model::proof::structural::{
+    BitLaw, Capacity, Comparison, Equations, MapCount, Op, Recovery, Sort, Value,
+};
 use hale_types::proof::structural::{
-    Capacity, Comparison, Conversion, Derivation, FoldStep, Guarded, Lemma, Prefix, Proof, Recovery,
-    RewriteProof,
+    Conversion, Derivation, FoldStep, Guarded, Lemma, Prefix, Proof, RewriteProof,
 };
 use std::{
     cell::RefCell,
@@ -98,8 +99,7 @@ fn limiting_definitions(c: &Capacity) -> String {
     unfold
 }
 
-pub(in crate::verbs::check::lean) fn map_count(count: &hale_types::proof::structural::MapCount, n: &str) -> String {
-    use hale_types::proof::structural::MapCount;
+pub(in crate::verbs::check::lean) fn map_count(count: &MapCount, n: &str) -> String {
     match count {
         MapCount::Fixed { stride, suffix } => format!("{n} * {stride} + {suffix}"),
         MapCount::Aligned { phases } => {
@@ -268,7 +268,7 @@ end {ns}"
         goal = format!("{} ∧ {goal}", bound(*i));
         proof = format!("And.intro (fun {args} => by rw [{ns}.returns_{i} ({tuple}) trivial]; exact {ns}.referenceBound {args}) ({proof})");
     }
-    writeln!(out, "theorem {} : {goal} := {proof}", c.theorem(ordinal)).unwrap();
+    writeln!(out, "theorem {} : {goal} := {proof}", hale_lean::capacity::theorem(c, ordinal)).unwrap();
 }
 
 fn routes(out: &mut String, i: &str, laws: &[BitLaw], guards: &str) -> String {

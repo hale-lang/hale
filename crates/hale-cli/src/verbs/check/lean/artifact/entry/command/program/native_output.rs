@@ -143,7 +143,7 @@ pub(in super::super::super) fn emit(
             continue;
         }
 
-        let capacity_thm = bound.theorem(n);
+        let capacity_thm = hale_lean::capacity::theorem(bound, n);
         let (ready, premises, writer_requires) =
             if proof.bytes.as_ref().is_some_and(|p| p.unconditional()) {
                 (

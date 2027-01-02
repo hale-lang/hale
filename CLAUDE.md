@@ -15,6 +15,9 @@ apply:
 
 ## Build + test (compiler work only)
 
+For Lean rendering, `hale-lean` takes data from its only dependency,
+`hale-model`, and emits Lean source. Keep proof search in `hale-types`.
+
 ```sh
 cargo build --release
 cargo nextest run --release --workspace

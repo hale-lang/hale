@@ -1,5 +1,8 @@
 //! Lean statements for per-member evidence. All binders are positional.
 //! No source identifier is interpolated as Lean code.
+pub(crate) use hale_lean::{condition, expr};
+pub(super) use hale_lean::{named_condition, named_word};
+use hale_lean::{interval, render_expr};
 use hale_model::proof::{Compare, Condition, Term};
 use hale_types::proof::Evidence;
 
@@ -9,76 +12,6 @@ mod records;
 pub(super) mod refinement;
 pub(super) mod sampling;
 
-pub(crate) fn expr(t: &Term, changed: Option<usize>) -> String {
-    render_expr(t, changed, |k| format!("({k} : BitVec 64)"))
-}
-
-fn render_expr(t: &Term, changed: Option<usize>, literal: fn(i64) -> String) -> String {
-    named_word(t, &|i| parameter(i, changed), literal)
-}
-
-fn parameter(i: usize, changed: Option<usize>) -> String {
-    if Some(i) == changed { "other".into() } else { format!("x{i}") }
-}
-
-// Use the same operations, literal representation and signed comparisons
-// for positional proof roots and the public definitions in Main.
-pub(super) fn named_word(t: &Term, arg: &dyn Fn(usize) -> String, literal: fn(i64) -> String) -> String {
-    let child = |x| named_word(x, arg, literal);
-    match t {
-        Term::Arg(i) => arg(*i),
-        Term::Lit(k) => literal(*k),
-        Term::Neg(x) => format!("(-{})", child(x)),
-        Term::BitNot(x) => format!("({} ^^^ {})",child(x),literal(-1)),
-        Term::Shl(x,k) => format!("({} <<< ({k} : Nat))",child(x)),
-        Term::Shr(x,k) => format!("({} >>> ({k} : Nat))",child(x)),
-        Term::BitAnd(x,y) => format!("({} &&& {})",child(x),child(y)),
-        Term::BitOr(x,y) => format!("({} ||| {})",child(x),child(y)),
-        Term::BitXor(x,y) => format!("({} ^^^ {})",child(x),child(y)),
-        Term::Add(x, y) => format!("({} + {})", child(x), child(y)),
-        Term::Sub(x, y) => format!("({} - {})", child(x), child(y)),
-        Term::If(p, x, y) => format!(
-            "(if {} then {} else {})",
-            named_condition(p, arg, literal),
-            child(x),
-            child(y)
-        ),
-        Term::Mul(x, y) => format!("({} * {})", child(x), child(y)),
-        Term::Repeat(n, x, s) => format!(
-            "(HaleControl.repeatAdd {} {} {})",
-            child(n),
-            child(x),
-            child(s)
-        ),
-    }
-}
-
-pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String {
-    named_condition(c, &|i| parameter(i, changed), |k| format!("({k} : BitVec 64)"))
-}
-
-// Keep the word representation the same inside and outside guards.
-// Structural rewrites need exact literal syntax on both sides.
-pub(super) fn named_condition(c: &Condition<usize>, arg: &dyn Fn(usize) -> String, literal: fn(i64) -> String) -> String {
-    let sub = |p| named_condition(p, arg, literal);
-    match c {
-        Condition::Bool(b) => if *b { "True" } else { "False" }.into(),
-        Condition::Compare(op, a, b) => {
-            let x = named_word(a, arg, literal);
-            let y = named_word(b, arg, literal);
-            match op {
-                Compare::Eq => format!("({x} = {y})"),
-                Compare::Ne => format!("({x} ≠ {y})"),
-                c => format!("(({x}).toInt {} ({y}).toInt)", c.symbol()),
-            }
-        }
-        Condition::Not(p) => format!("(¬ {})", sub(p)),
-        Condition::And(p, q) => format!("({} ∧ {})", sub(p), sub(q)),
-        Condition::Or(p, q) => format!("({} ∨ {})", sub(p), sub(q)),
-        Condition::Implies(p, q) => format!("({} → {})", sub(p), sub(q)),
-    }
-}
-
 mod position;
 pub(super) mod quantity;
 mod structural;
@@ -86,7 +19,6 @@ pub(super) use structural::{map_count, prefix_lemma};
 pub(super) use structural::{comparison as structural_comparison,term as structural_term};
 pub(in crate::verbs::check::lean) use structural::{calls as structural_calls, reaches};
 mod invocation;
-mod interval;
 pub(super) mod buffer;
 pub(super) mod equations;
 
@@ -112,7 +44,7 @@ pub(super) fn uses_algebra(ev: &Evidence<'_>) -> bool {
         Evidence::Universal {
             interval: Some(cert),
             ..
-        } => hale_types::proof::interval::uses_algebra_cert(cert),
+        } => hale_model::proof::interval::uses_algebra_cert(cert),
         Evidence::Refinement { entries, .. } => entries.iter().any(|(_, _, p)| p.is_some()),
         Evidence::Buffer { scalar, .. } => uses_algebra(scalar),
         _ => false,

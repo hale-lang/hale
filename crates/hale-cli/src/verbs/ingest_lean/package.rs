@@ -4,7 +4,6 @@
 mod results;
 mod sampling;
 use super::{declarations, lake, project, sha, Decl, DUMP, USAGE};
-use hale_types::proof::structural::Capacity;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -424,7 +423,7 @@ fn inventory_with_origins<'a>(
             let claim = claims.get_mut(&id).ok_or("unknown sequence claim")?;
             let expected = bound["argument"]
                 .as_u64()
-                .and_then(|slot| Capacity::theorem_at(id, slot))
+                .and_then(|slot| hale_lean::capacity::theorem_at(id, slot))
                 .ok_or_else(|| format!("invalid capacity argument for claim {id}"))?;
             if !claim["model"].is_string()
                 || name != expected

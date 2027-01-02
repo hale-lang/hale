@@ -107,6 +107,7 @@ dependencies = [
  "hale-frontend",
  "hale-graph",
  "hale-iris",
+ "hale-lean",
  "hale-lsp",
  "hale-model",
  "hale-syntax",
@@ -173,6 +174,13 @@ dependencies = [
  "hale-dna",
  "hale-graph",
  "hale-stdlib",
+]
+
+[[package]]
+name = "hale-lean"
+version = "0.57.0"
+dependencies = [
+ "hale-model",
 ]
 
 [[package]]

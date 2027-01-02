@@ -42,6 +42,7 @@ pub const COVERED_CRATES: &[&str] = &[
     "hale-syntax",
     "hale-types",
     "hale-model",
+    "hale-lean",
     "hale-graph",
     "hale-codegen",
     "hale-frontend",

@@ -123,7 +123,7 @@ jobs:
         run: bash scripts/changelog-check.sh
 
   # The fast lane: everything that needs no LLVM. hale-syntax,
-  # hale-types, hale-model, hale-graph, hale-stdlib and hale-corpus have
+  # hale-types, hale-model, hale-lean, hale-graph, hale-stdlib and hale-corpus have
   # no dependency on inkwell, so these jobs skip the LLVM install and the
   # codegen build entirely. They run on every diff, prose included, but
   # not on one that only touches README art.
@@ -248,7 +248,7 @@ jobs:
         run: |
           cargo nextest archive --release \
             -p hale-syntax -p hale-types -p hale-model -p hale-graph \
-            -p hale-stdlib -p hale-corpus \
+            -p hale-stdlib -p hale-corpus -p hale-lean \
             --archive-file "$RUNNER_TEMP/nextest.tar.zst"
           ls -l "$RUNNER_TEMP/nextest.tar.zst"
 
@@ -429,6 +429,7 @@ jobs:
         --workspace
         --exclude hale-syntax --exclude hale-types --exclude hale-model
         --exclude hale-graph --exclude hale-stdlib --exclude hale-corpus
+        --exclude hale-lean
         --exclude hale-codegen
     steps:
       - &build-checkout

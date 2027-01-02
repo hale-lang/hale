@@ -35,6 +35,7 @@ crates/hale-frontend/src/typing_reuse.rs
 crates/hale-graph/src/identity.rs
 crates/hale-iris/build.rs
 crates/hale-iris/src/lib.rs
+crates/hale-lean/src/
 crates/hale-model/src/
 crates/hale-model/src/application.rs
 crates/hale-model/src/claim_ir.rs

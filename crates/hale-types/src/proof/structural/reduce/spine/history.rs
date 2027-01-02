@@ -219,11 +219,11 @@ impl StateGuard {
         }
         let update = *self.updates.first()?;
         let pass = self.prepend(p, update)?.pass.machine.worker;
-        let c = Capacity::discover(p, pass, true)?;
+        let c = crate::proof::structural::discover_capacity(p, pass, true)?;
         if c.limiter != pass || c.input != self.family || c.result != self.family {
             return None;
         }
-        Some((update, c.reserve_one(p)?))
+        Some((update, crate::proof::structural::reserve_one(c, p)?))
     }
 
     /// An update either returns the reset state, or emits a head above the

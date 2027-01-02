@@ -1,0 +1,11 @@
+[package]
+name = "hale-lean"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+description = "Render Hale model terms and certificates as Lean"
+
+[dependencies]
+hale-model = { path = "../hale-model" }

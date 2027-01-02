@@ -76,6 +76,7 @@ fn the_proof_seam_and_the_model_are_read() {
     }
     let reads = hale_graph::lean_reads();
     assert!(reads.contains(&"crates/hale-model/src/"), "the model crate is the exchange");
+    assert!(reads.contains(&"crates/hale-lean/src/"), "the standalone emitter also triggers replay");
     assert!(reads.contains(&"crates/hale-types/src/proof.rs"), "the proof engine's producer");
     for tree in hale_graph::LEAN_EMITTER_TREES {
         assert!(reads.contains(tree), "the emitter's own tree {tree} is listed");

@@ -2,39 +2,8 @@
 //! separate sequence. The cursor must strictly shrink, including when
 //! it is returned indirectly inside another inductive result.
 use super::*;
-use std::collections::BTreeMap;
-
-/// For each tag, the field carrying a residual sequence and its type.
-/// Count only recursive links of the cursor itself, never wrapper nodes.
-pub type Spans = BTreeMap<usize, Vec<Option<(usize, usize)>>>;
-
-#[derive(Debug)]
-pub struct Supply {
-    pub spine: usize,
-    pub empty: usize,
-    pub link: usize,
-    pub tail: usize,
-    pub fold: usize,
-    pub extension: usize,
-    pub original: Value,
-    pub extra: Value,
-    pub advance: Value,
-    pub exposed: Value,
-    pub spans: Spans,
-    pub summaries: Vec<(usize, Vec<Limit>)>,
-    pub step: Limit,
-}
-
-/// Derivation of an upper bound for one result. Every call proves
-/// the bound on each relevant argument before reusing the callee's law.
-#[derive(Debug)]
-pub enum Limit {
-    Zero,
-    Given(usize),
-    Either(Box<Self>, Box<Self>),
-    Call(usize, Vec<Self>),
-    Child(usize, Vec<Self>),
-}
+// `Supply`, `Limit` and `Spans` are model data (`hale_model::proof::structural`), spelled here unchanged.
+pub use hale_model::proof::structural::{Limit, Spans, Supply};
 
 pub fn tracked(spans: &Spans, ty: Sort) -> Option<usize> {
     match ty {

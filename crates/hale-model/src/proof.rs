@@ -2,8 +2,10 @@
 //! other claims. A predicate specifies a property, never a proof strategy.
 use crate::{GroupRef, TopicIrRef};
 pub mod algebra;
+pub mod bits;
 pub mod closure;
 pub mod index;
+pub mod interval;
 #[path = "proof/index/surface.rs"]
 mod index_surface;
 pub mod lifecycle;

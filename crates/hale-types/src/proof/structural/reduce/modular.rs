@@ -4,32 +4,8 @@
 //! generalized. No bound on the number of constructors is needed.
 use super::*;
 use std::collections::BTreeMap;
-
-#[derive(Debug)]
-pub struct Modular {
-    pub modulus: i64,
-    pub fold: usize,
-    pub formula: usize,
-    pub seeds: Vec<i64>,
-    pub summaries: Vec<usize>,
-    pub observe: Option<usize>,
-    /// Equality of two observations on arbitrary word components.
-    /// A recursive step uses the formula's own observation on both sides.
-    pub terminal: Option<(usize, BitLaw)>,
-    pub cases: Vec<ModularCase>,
-}
-
-#[derive(Debug)]
-pub struct ModularCase {
-    pub fields: usize,
-    pub tail: Option<usize>,
-    /// One range proof for each summary on the current constructor.
-    pub bounds: Vec<Value>,
-    /// Actual recursive arguments, excluding the strict tail.
-    pub updates: Vec<Value>,
-    /// Component equalities after one use of the induction hypothesis.
-    pub components: Vec<(Value, Value)>,
-}
+// `Modular` and `ModularCase` are model data (`hale_model::proof::structural`), spelled here unchanged.
+pub use hale_model::proof::structural::{Modular, ModularCase};
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Atom {
