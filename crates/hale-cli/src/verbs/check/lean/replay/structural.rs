@@ -1,12 +1,13 @@
 //! Reify constructor equations as structural definitions. All object
 //! names are generated from indices. Discovery supplies a lemma statement,
 //! never an axiom, evaluator result or application-specific proof script.
+use hale_lean::structural::{literal, sort};
+pub(in crate::verbs::check::lean) use hale_lean::structural::{comparison, term};
 use hale_model::proof::structural::{
-    BitLaw, Capacity, Comparison, Equations, MapCount, Op, Recovery, Sort, Value,
+    BitLaw, Capacity, Comparison, Conversion, Derivation, Equations, FoldStep, Guarded, Lemma,
+    MapCount, Op, Prefix, Recovery, RewriteProof, Sort, Value,
 };
-use hale_types::proof::structural::{
-    Conversion, Derivation, FoldStep, Guarded, Lemma, Prefix, Proof, RewriteProof,
-};
+use hale_types::proof::structural::Proof;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -29,67 +30,6 @@ mod supply;
 mod cursor;
 
 const ARITHMETIC: &str = "BitVec.add_assoc, BitVec.add_zero, BitVec.zero_add, BitVec.mul_assoc, BitVec.mul_one, BitVec.one_mul";
-
-fn sort(s: Sort) -> String {
-    match s {
-        Sort::Word => "BitVec 64".into(),
-        Sort::Data(i) => format!("D{i}"),
-    }
-}
-
-// BitVec's identity lemmas use the explicit-width literal. Preserve
-// that form in both the equations and their payload rewrite rules.
-fn literal(x: i64) -> String {
-    format!("({}#64)", x as u64)
-}
-
-pub(in crate::verbs::check::lean) fn comparison(op: hale_model::proof::Compare, a: &str, b: &str) -> String {
-    use hale_model::proof::Compare;
-    match op {
-        Compare::Eq => format!("({a} = {b})"),
-        Compare::Ne => format!("({a} ≠ {b})"),
-        c => format!("(({a}).toInt {} ({b}).toInt)", c.symbol()),
-    }
-}
-
-pub(in crate::verbs::check::lean) fn term(v: &Value) -> String {
-    let args = |xs: &[Value]| {
-        xs.iter()
-            .map(|x| format!(" {}", term(x)))
-            .collect::<String>()
-    };
-    match v {
-        Value::Slot(i) => format!("x{i}"),
-        Value::Lit(x) => literal(*x),
-        Value::Branch(op, test, yes, no) => format!(
-            "(if {} then {} else {})",
-            comparison(*op, &term(&test[0]), &term(&test[1])),
-            term(yes),
-            term(no)
-        ),
-        Value::Binary(op, a, b) => {
-            let sym = match op {
-                Op::Add => "+",
-                Op::Sub => "-",
-                Op::Mul => "*",
-                Op::Rem => return format!("(BitVec.srem {} {})", term(a), term(b)),
-                Op::BitAnd => "&&&",
-                Op::BitOr => "|||",
-                Op::BitXor => "^^^",
-                Op::Shl | Op::Shr => {
-                    let Value::Lit(k) = **b else {
-                        unreachable!("checked shift")
-                    };
-                    let shift = if matches!(op, Op::Shl) { "<<<" } else { ">>>" };
-                    return format!("({} {shift} ({k} : Nat))", term(a));
-                }
-            };
-            format!("({} {sym} {})", term(a), term(b))
-        }
-        Value::Apply(i, xs) => format!("(f{i}{})", args(xs)),
-        Value::Construct(t, k, xs) => format!("(D{t}.c{k}{})", args(xs)),
-    }
-}
 
 fn limiting_definitions(c: &Capacity) -> String {
     let mut unfold = format!("f{}", c.limiter);

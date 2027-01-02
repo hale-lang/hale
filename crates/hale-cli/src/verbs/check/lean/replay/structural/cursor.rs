@@ -1,7 +1,7 @@
 //! Induct on the source, for every allowance large enough to cover the
 //! real cursor. The decrease and both endpoints are checked per arm.
 use super::*;
-use hale_types::proof::structural::cursor::CursorProof;
+use hale_model::proof::structural::CursorProof;
 
 fn names(start: usize, n: usize) -> String {
     (start..start + n).map(|i| format!(" x{i}")).collect()

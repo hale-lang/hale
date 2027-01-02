@@ -2,7 +2,7 @@
 //! initial value, equality of both steps on each state, and the witnesses
 //! for the next state before applying induction on the actual input.
 use super::*;
-use hale_types::proof::structural::FoldResults;
+use hale_model::proof::structural::FoldResults;
 
 fn names(sorts: &[Sort], first: usize) -> (String, String) {
     let mut bind = String::new();

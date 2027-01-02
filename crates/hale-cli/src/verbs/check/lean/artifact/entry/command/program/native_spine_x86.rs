@@ -168,7 +168,7 @@ pub(super) fn tables(
 #[cfg(test)]
 mod tests {
     use super::super::machine;
-    use hale_types::proof::structural::spine::Machine;
+    use hale_model::proof::structural::Machine;
     use std::collections::BTreeSet;
 
     fn sample_machine(inserts: &[(u64, u32)]) -> Machine {

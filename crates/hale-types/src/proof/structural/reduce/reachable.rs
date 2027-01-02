@@ -3,21 +3,7 @@
 //! partial results symbolic until a whole constructor is closed under
 //! both steps, with no restrictions on its fields or the input length.
 use super::*;
-
-#[derive(Debug)]
-pub struct FoldResults {
-    pub cell: ByteOutput,
-    pub steps: [Value; 2],
-    pub states: Vec<ResultState>,
-}
-
-#[derive(Debug)]
-pub struct ResultState {
-    pub parameters: Vec<Sort>,
-    pub result: Value,
-    pub equality: Option<Guarded>,
-    pub witnesses: Vec<Value>,
-}
+pub use hale_model::proof::structural::{FoldResults, ResultState};
 
 // Slots 1..n are the free arguments and current word, in that order.
 // Slot zero is the result of the recursive call. Require both folds

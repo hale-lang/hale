@@ -2,19 +2,10 @@
 //! the number of input cells, even if the stream stops with an error.
 use super::{
     spine::{self, Step},
-    ByteOutput, Capacity, Program, Sort, Value,
+    Capacity, Program, Sort, Value,
 };
 use std::collections::VecDeque;
-
-#[derive(Debug)]
-pub struct Consumption {
-    pub member: usize,
-    pub machine: spine::Machine,
-    pub output: usize,
-    pub cell: ByteOutput,
-    pub stride: usize,
-    pub credits: Vec<usize>,
-}
+pub use hale_model::proof::structural::Consumption;
 
 // One input cell is consumed on each recursive edge. The phase's
 // credit is the shortest distance from entry or the most recent
@@ -48,50 +39,6 @@ fn distances(edges: &[Vec<(usize, bool)>]) -> Option<(usize, Vec<usize>)> {
     (stride > 1).then_some((stride, credit))
 }
 
-impl Consumption {
-    pub(super) fn discover(p: &Program, member: usize) -> Option<Self> {
-        let machine = spine::machine(p, member)?;
-        let Sort::Data(output) = p.functions[member].result else {
-            return None;
-        };
-        let cell = Capacity::cell(p, output, &Capacity::tails(p, output)?)?;
-        if machine.forwarded != 0 || !machine.choices.is_empty() || cell.tail != 1 {
-            return None;
-        }
-        let mut edges = Vec::new();
-        for (_, arms) in &machine.phases {
-            let mut row = Vec::new();
-            let mut pending = arms.iter().collect::<Vec<_>>();
-            while let Some(step) = pending.pop() {
-                match step {
-                    Step::Test(_, _, yes, no) => pending.extend([yes.as_ref(), no.as_ref()]),
-                    Step::Return {
-                        call: Some(args),
-                        output,
-                    } => {
-                        let Value::Lit(phase) = args.first()? else {
-                            return None;
-                        };
-                        let to = machine.phases.iter().position(|(n, _)| n == phase)?;
-                        row.push((to, output.is_some()));
-                    }
-                    Step::Return { call: None, .. } => (),
-                }
-            }
-            edges.push(row);
-        }
-        let (stride, credits) = distances(&edges)?;
-        Some(Self {
-            member,
-            machine,
-            output,
-            cell,
-            stride,
-            credits,
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::distances;
@@ -113,4 +60,47 @@ mod tests {
         assert!(distances(&graph).is_none());
         assert!(distances(&[vec![(0, false)]]).is_none());
     }
+}
+
+// `Consumption` is model data (`hale_model::proof::structural`); the search stays here.
+pub(super) fn discover_consumption(p: &Program, member: usize) -> Option<Consumption> {
+    let machine = spine::machine(p, member)?;
+    let Sort::Data(output) = p.functions[member].result else {
+        return None;
+    };
+    let cell = Capacity::cell(p, output, &Capacity::tails(p, output)?)?;
+    if machine.forwarded != 0 || !machine.choices.is_empty() || cell.tail != 1 {
+        return None;
+    }
+    let mut edges = Vec::new();
+    for (_, arms) in &machine.phases {
+        let mut row = Vec::new();
+        let mut pending = arms.iter().collect::<Vec<_>>();
+        while let Some(step) = pending.pop() {
+            match step {
+                Step::Test(_, _, yes, no) => pending.extend([yes.as_ref(), no.as_ref()]),
+                Step::Return {
+                    call: Some(args),
+                    output,
+                } => {
+                    let Value::Lit(phase) = args.first()? else {
+                        return None;
+                    };
+                    let to = machine.phases.iter().position(|(n, _)| n == phase)?;
+                    row.push((to, output.is_some()));
+                }
+                Step::Return { call: None, .. } => (),
+            }
+        }
+        edges.push(row);
+    }
+    let (stride, credits) = distances(&edges)?;
+    Some(Consumption {
+        member,
+        machine,
+        output,
+        cell,
+        stride,
+        credits,
+    })
 }

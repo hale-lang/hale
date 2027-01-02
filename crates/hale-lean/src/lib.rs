@@ -7,6 +7,7 @@ use hale_model::proof::{Compare, Condition, Term};
 
 pub mod capacity;
 pub mod interval;
+pub mod structural;
 
 /// A positional word. A changed argument is bound as `other` in a second execution.
 pub fn expr(t: &Term, changed: Option<usize>) -> String {

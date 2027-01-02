@@ -2,32 +2,192 @@
 //! constructor equations. Only the first fixed argument is
 //! specialized. The remaining registers are quantified anew at every step.
 use super::*;
+pub use hale_model::proof::structural::{Machine, Step};
 
-#[derive(Debug)]
-pub struct Machine {
-    pub worker: usize,
-    /// Number of forwarded words before the contiguous block of literals.
-    pub control: usize,
-    /// Nonconstant selectors and the literal successors to check at replay.
-    pub choices: Vec<(Value, Vec<i64>)>,
-    /// Total caller-supplied words, in their original order.
-    pub forwarded: usize,
-    /// Disjoint bit insertions discovered in word helpers.
-    pub inserts: BTreeSet<(u64, u32)>,
-    pub initial: Vec<i64>,
-    pub phases: Vec<(i64, Vec<Step>)>,
-    pub helpers: BTreeSet<usize>,
-    pub shifts: BTreeSet<(u64, u32)>,
+// `Machine` and `Step` are model data (`hale_model::proof::structural`); the
+// search below builds them.
+// Enumerate the leaves of a finite control computation. The
+// induction must prove membership for every remaining register.
+fn targets(
+    p: &Program,
+    x: &Value,
+    states: &mut Vec<i64>,
+    depth: u8,
+    fuel: &mut usize,
+) -> Option<()> {
+    spend(fuel, 1).ok()?;
+    let depth = depth.checked_sub(1)?;
+    match x {
+        Lit(n) => {
+            if !states.contains(n) {
+                if states.len() >= CONTEXT {
+                    return None;
+                }
+                states.push(*n);
+            }
+        }
+        Apply(i, args) => {
+            let Equations::Return(body) = p.functions[*i].equations.as_ref().ok()? else {
+                return None;
+            };
+            let rhs = bind_with(Reduction::Conversion, body, args, fuel).ok()?;
+            targets(p, &rhs, states, depth, fuel)?;
+        }
+        Branch(_, _, yes, no) => {
+            targets(p, yes, states, depth, fuel)?;
+            targets(p, no, states, depth, fuel)?;
+        }
+        _ => return None,
+    }
+    Some(())
 }
 
-#[derive(Debug)]
-pub enum Step {
-    Test(Compare, [Value; 2], Box<Step>, Box<Step>),
-    // A call without an output node passes the complete result on.
-    Return {
-        call: Option<Vec<Value>>,
-        output: Option<(usize, Vec<Option<Value>>)>,
-    },
+fn word(m: &mut Machine, p: &Program, v: &Value, fuel: &mut usize) -> Option<()> {
+    spend(fuel, 1).ok()?;
+    match v {
+        Slot(_) | Lit(_) => (),
+        Branch(_, test, a, b) => {
+            for x in test.iter().chain([a.as_ref(), b.as_ref()]) {
+                word(m, p, x, fuel)?;
+            }
+        }
+        Binary(op, a, b) if *op != Op::Rem || literal(b).is_some_and(|k| k != 0) => {
+            if let (Op::Shl, Binary(Op::BitAnd, _, mask), Lit(n)) = (op, &**a, &**b) {
+                if let Some(k) = literal(mask) {
+                    m.shifts.insert((k as u64, (*n as u32) % 64));
+                }
+            }
+            if *op == Op::BitXor {
+                for (l, r) in [(&**a, &**b), (&**b, &**a)] {
+                    if let (Binary(Op::BitAnd, _, mask), Binary(Op::Shl, _, width)) = (l, r) {
+                        let (k, n) = (literal(mask)? as u64, literal(width)? as u32);
+                        if n < 64 && k < (1u64 << n) {
+                            m.inserts.insert((k, n));
+                        }
+                    }
+                }
+            }
+            word(m, p, a, fuel)?;
+            word(m, p, b, fuel)?;
+        }
+        Apply(i, args) => {
+            let f = &p.functions[*i];
+            let (Sort::Word, Ok(Equations::Return(body))) = (f.result, &f.equations) else {
+                return None;
+            };
+            if m.helpers.insert(*i) {
+                word(m, p, body, fuel)?;
+            }
+            for a in args {
+                word(m, p, a, fuel)?;
+            }
+        }
+        _ => return None,
+    }
+    Some(())
+}
+
+fn transition(m: &mut Machine,
+    p: &Program,
+    v: &Value,
+    tail: Option<usize>,
+    pending: &mut Vec<i64>,
+    fuel: &mut usize,
+) -> Option<Step> {
+    spend(fuel, 1).ok()?;
+    if let Branch(op, test, a, b) = v {
+        for arg in test.iter() {
+            word(m, p, arg, fuel)?;
+        }
+        return Some(Step::Test(
+            *op,
+            (**test).clone(),
+            Box::new(transition(m, p, a, tail, pending, fuel)?),
+            Box::new(transition(m, p, b, tail, pending, fuel)?),
+        ));
+    }
+    // A constructor can be behind a nonrecursive pure wrapper.
+    // Substitute its checked body without changing a recursive call.
+    if m.initial.is_empty() {
+        if let Apply(i, xs) = v {
+            if *i != m.worker {
+                let Equations::Return(body) = p.functions[*i].equations.as_ref().ok()? else {
+                    return None;
+                };
+                let expanded = bind_with(Reduction::Conversion, body, xs, fuel).ok()?;
+                if !matches!(expanded, Construct(..)) {
+                    return None;
+                }
+                return transition(m, p, &expanded, tail, pending, fuel);
+            }
+        }
+    }
+    let mut recur = None;
+    let output = if let Construct(k, j, xs) = v {
+        let fields = &p.families[*k].variants[*j].1;
+        let mut values = Vec::new();
+        for (sort, x) in fields.iter().zip(xs) {
+            if *sort == Sort::Word {
+                word(m, p, x, fuel)?;
+                values.push(Some(x.clone()));
+            } else {
+                recur = Some(x);
+                values.push(None);
+            }
+        }
+        Some((*j, values))
+    } else {
+        recur = Some(v);
+        None
+    };
+    let call = if let Some(t) = recur {
+        let Apply(i, xs) = t else { return None };
+        let [Slot(child), rest @ ..] = xs.as_slice() else {
+            return None;
+        };
+        if *i != m.worker || *child != tail? {
+            return None;
+        }
+        if m.initial.is_empty() {
+            if rest.len() != m.forwarded {
+                return None;
+            }
+            for x in rest {
+                word(m, p, x, fuel)?;
+            }
+            return Some(Step::Return {
+                call: Some(rest.to_vec()),
+                output,
+            });
+        }
+        let mut args = rest.to_vec();
+        let selector = args.get_mut(m.control)?;
+        match selector {
+            Binary(Op::Add, a, b) => *selector = Lit(literal(a)?.wrapping_add(literal(b)?)),
+            Binary(Op::Sub, a, b) => *selector = Lit(literal(a)?.wrapping_sub(literal(b)?)),
+            _ => (),
+        }
+        let mut states = Vec::new();
+        targets(p, selector, &mut states, DEPTH, fuel)?;
+        for &next in &states {
+            if !pending.contains(&next) {
+                if pending.len() >= CONTEXT {
+                    return None;
+                }
+                pending.push(next);
+            }
+        }
+        if !matches!(selector, Lit(_)) && !m.choices.iter().any(|(x, _)| x == selector) {
+            m.choices.push((selector.clone(), states));
+        }
+        for x in rest {
+            word(m, p, x, fuel)?;
+        }
+        Some(args)
+    } else {
+        None
+    };
+    Some(Step::Return { call, output })
 }
 
 fn literal(x: &Value) -> Option<i64> {
@@ -35,193 +195,6 @@ fn literal(x: &Value) -> Option<i64> {
         Some(*k)
     } else {
         None
-    }
-}
-
-impl Machine {
-    // Enumerate the leaves of a finite control computation. The
-    // induction must prove membership for every remaining register.
-    fn targets(
-        p: &Program,
-        x: &Value,
-        states: &mut Vec<i64>,
-        depth: u8,
-        fuel: &mut usize,
-    ) -> Option<()> {
-        spend(fuel, 1).ok()?;
-        let depth = depth.checked_sub(1)?;
-        match x {
-            Lit(n) => {
-                if !states.contains(n) {
-                    if states.len() >= CONTEXT {
-                        return None;
-                    }
-                    states.push(*n);
-                }
-            }
-            Apply(i, args) => {
-                let Equations::Return(body) = p.functions[*i].equations.as_ref().ok()? else {
-                    return None;
-                };
-                let rhs = bind_with(Reduction::Conversion, body, args, fuel).ok()?;
-                Self::targets(p, &rhs, states, depth, fuel)?;
-            }
-            Branch(_, _, yes, no) => {
-                Self::targets(p, yes, states, depth, fuel)?;
-                Self::targets(p, no, states, depth, fuel)?;
-            }
-            _ => return None,
-        }
-        Some(())
-    }
-
-    fn word(&mut self, p: &Program, v: &Value, fuel: &mut usize) -> Option<()> {
-        spend(fuel, 1).ok()?;
-        match v {
-            Slot(_) | Lit(_) => (),
-            Branch(_, test, a, b) => {
-                for x in test.iter().chain([a.as_ref(), b.as_ref()]) {
-                    self.word(p, x, fuel)?;
-                }
-            }
-            Binary(op, a, b) if *op != Op::Rem || literal(b).is_some_and(|k| k != 0) => {
-                if let (Op::Shl, Binary(Op::BitAnd, _, mask), Lit(n)) = (op, &**a, &**b) {
-                    if let Some(k) = literal(mask) {
-                        self.shifts.insert((k as u64, (*n as u32) % 64));
-                    }
-                }
-                if *op == Op::BitXor {
-                    for (l, r) in [(&**a, &**b), (&**b, &**a)] {
-                        if let (Binary(Op::BitAnd, _, mask), Binary(Op::Shl, _, width)) = (l, r) {
-                            let (k, n) = (literal(mask)? as u64, literal(width)? as u32);
-                            if n < 64 && k < (1u64 << n) {
-                                self.inserts.insert((k, n));
-                            }
-                        }
-                    }
-                }
-                self.word(p, a, fuel)?;
-                self.word(p, b, fuel)?;
-            }
-            Apply(i, args) => {
-                let f = &p.functions[*i];
-                let (Sort::Word, Ok(Equations::Return(body))) = (f.result, &f.equations) else {
-                    return None;
-                };
-                if self.helpers.insert(*i) {
-                    self.word(p, body, fuel)?;
-                }
-                for a in args {
-                    self.word(p, a, fuel)?;
-                }
-            }
-            _ => return None,
-        }
-        Some(())
-    }
-
-    fn transition(
-        &mut self,
-        p: &Program,
-        v: &Value,
-        tail: Option<usize>,
-        pending: &mut Vec<i64>,
-        fuel: &mut usize,
-    ) -> Option<Step> {
-        spend(fuel, 1).ok()?;
-        if let Branch(op, test, a, b) = v {
-            for arg in test.iter() {
-                self.word(p, arg, fuel)?;
-            }
-            return Some(Step::Test(
-                *op,
-                (**test).clone(),
-                Box::new(self.transition(p, a, tail, pending, fuel)?),
-                Box::new(self.transition(p, b, tail, pending, fuel)?),
-            ));
-        }
-        // A constructor can be behind a nonrecursive pure wrapper.
-        // Substitute its checked body without changing a recursive call.
-        if self.initial.is_empty() {
-            if let Apply(i, xs) = v {
-                if *i != self.worker {
-                    let Equations::Return(body) = p.functions[*i].equations.as_ref().ok()? else {
-                        return None;
-                    };
-                    let expanded = bind_with(Reduction::Conversion, body, xs, fuel).ok()?;
-                    if !matches!(expanded, Construct(..)) {
-                        return None;
-                    }
-                    return self.transition(p, &expanded, tail, pending, fuel);
-                }
-            }
-        }
-        let mut recur = None;
-        let output = if let Construct(k, j, xs) = v {
-            let fields = &p.families[*k].variants[*j].1;
-            let mut values = Vec::new();
-            for (sort, x) in fields.iter().zip(xs) {
-                if *sort == Sort::Word {
-                    self.word(p, x, fuel)?;
-                    values.push(Some(x.clone()));
-                } else {
-                    recur = Some(x);
-                    values.push(None);
-                }
-            }
-            Some((*j, values))
-        } else {
-            recur = Some(v);
-            None
-        };
-        let call = if let Some(t) = recur {
-            let Apply(i, xs) = t else { return None };
-            let [Slot(child), rest @ ..] = xs.as_slice() else {
-                return None;
-            };
-            if *i != self.worker || *child != tail? {
-                return None;
-            }
-            if self.initial.is_empty() {
-                if rest.len() != self.forwarded {
-                    return None;
-                }
-                for x in rest {
-                    self.word(p, x, fuel)?;
-                }
-                return Some(Step::Return {
-                    call: Some(rest.to_vec()),
-                    output,
-                });
-            }
-            let mut args = rest.to_vec();
-            let selector = args.get_mut(self.control)?;
-            match selector {
-                Binary(Op::Add, a, b) => *selector = Lit(literal(a)?.wrapping_add(literal(b)?)),
-                Binary(Op::Sub, a, b) => *selector = Lit(literal(a)?.wrapping_sub(literal(b)?)),
-                _ => (),
-            }
-            let mut states = Vec::new();
-            Self::targets(p, selector, &mut states, DEPTH, fuel)?;
-            for &next in &states {
-                if !pending.contains(&next) {
-                    if pending.len() >= CONTEXT {
-                        return None;
-                    }
-                    pending.push(next);
-                }
-            }
-            if !matches!(selector, Lit(_)) && !self.choices.iter().any(|(x, _)| x == selector) {
-                self.choices.push((selector.clone(), states));
-            }
-            for x in rest {
-                self.word(p, x, fuel)?;
-            }
-            Some(args)
-        } else {
-            None
-        };
-        Some(Step::Return { call, output })
     }
 }
 
@@ -291,7 +264,7 @@ pub fn machine(p: &Program, member: usize) -> Option<Machine> {
                 _ => return None,
             };
             let body = bind_with(Reduction::Conversion, arm, &slots, &mut fuel).ok()?;
-            steps.push(m.transition(p, &body, tail, &mut pending, &mut fuel)?);
+            steps.push(transition(&mut m, p, &body, tail, &mut pending, &mut fuel)?);
         }
         m.phases.push((phase, steps));
     }
@@ -386,7 +359,7 @@ pub fn register_pass(p: &Program, i: usize) -> Option<RegisterPass> {
             [Sort::Word, Sort::Data(_)] => Some(f.inputs.len() + 1),
             _ => return None,
         };
-        steps.push(m.transition(p, arm, tail, &mut vec![], &mut fuel)?);
+        steps.push(transition(&mut m, p, arm, tail, &mut vec![], &mut fuel)?);
     }
     Some(RegisterPass { machine: m, steps })
 }

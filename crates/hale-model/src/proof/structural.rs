@@ -1,6 +1,6 @@
 //! First-order, total constructor equations over signed words and
 //! inductive payloads. A rejected equation affects only its callers.
-use super::Term;
+use super::{Compare, Term};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Input, result or pattern-slot type in a checked equation.
@@ -415,4 +415,497 @@ impl Capacity {
         Some(tails)
     }
 
+}
+
+// The Guarded group (the fourth cut of the proof seam): the structural
+// search's results that name a `Guarded` law, the cursor and result
+// inductions, the byte expansion and consumption, and the reader machine.
+// Search, fuel and mutation stay in `hale-types`.
+
+/// Evidence for a constructor comparison that needs a word-level
+/// condition to show that some of its arms cannot be reached.
+#[derive(Debug)]
+pub struct Guarded {
+    pub slots: Vec<(usize, Sort)>,
+    pub left: Value,
+    pub right: Value,
+    pub names: Vec<usize>,
+    pub indicator: Term,
+    /// A finite guard domain recovered from the routing of a shifted field.
+    pub range: Option<super::bits::Window>,
+    pub structure: Comparison,
+    /// Word tests discharged by the opt-in offset comparison.
+    pub offsets: Vec<Offset>,
+    /// Original terms and the checked field or mask projection.
+    pub recovery: Option<Recovery>,
+}
+
+/// The arguments abstracted by the proof and their original specializations.
+#[derive(Debug)]
+pub struct Lemma {
+    pub params: Vec<(Sort, Value)>,
+    pub left: Value,
+    pub right: Value,
+    pub bits: Vec<BitLaw>,
+    pub guarded: Vec<Guarded>,
+}
+
+/// A consumer commutes with each builder at the indicated argument.
+#[derive(Debug)]
+pub struct Transport {
+    pub producer: usize,
+    pub consumer: usize,
+    pub helpers: Vec<(usize, usize)>,
+    pub lemma: Lemma,
+}
+
+/// Induction on a producer whose recursive cases can be checked in
+/// stages, each over an arbitrary suffix and its observed result.
+#[derive(Debug)]
+pub struct Staged {
+    pub left: Value,
+    pub right: Value,
+    pub intermediate: Sort,
+    pub lemmas: Vec<Lemma>,
+    pub arms: Vec<StagedArm>,
+}
+
+#[derive(Debug)]
+pub struct StagedArm {
+    /// The recursive child and the consumer applied to the suffix slot.
+    pub continuation: Option<(usize, Value)>,
+    pub steps: Vec<Stage>,
+}
+
+#[derive(Debug)]
+pub struct Stage {
+    /// Actual constructor slots for a shared continuation lemma.
+    /// The original arm passes its fields in declaration order.
+    pub arguments: Option<Vec<usize>>,
+    /// Actual suffixes supplied to this general step, starting with the
+    /// induction hypothesis. A terminal step does not need a suffix.
+    pub actual: Option<[Value; 2]>,
+    pub lemma: usize,
+}
+
+/// One exhaustive pattern for a comparison without recursive assumptions.
+/// The field slots follow the unchanged parameters of the caller.
+#[derive(Debug)]
+pub struct Inspection {
+    pub input: Value,
+    pub fields: Vec<Sort>,
+    pub paths: [Vec<Conversion>; 2],
+    pub guard: Option<Guarded>,
+}
+
+/// A checked equality along one side of a reader comparison.
+#[derive(Debug)]
+pub enum Conversion {
+    /// Apply the separately checked reader equation to the actual operands.
+    Reader { context: Value, args: Vec<Value> },
+    /// Definitional reduction, possibly over an arbitrary unread suffix.
+    Reduce {
+        left: Value,
+        right: Value,
+        suffix: Option<(Sort, Value)>,
+    },
+    /// Congruence over all occurrences of one proved word equality.
+    /// The hole is the first slot after the case fields.
+    Word {
+        context: Value,
+        equation: Box<Guarded>,
+    },
+}
+
+/// One constructor pattern in a complete recursive case split.
+/// Only the final case can assume the equation on a strict tail.
+#[derive(Debug)]
+pub struct Prefix {
+    pub input: Value,
+    pub fields: Vec<Sort>,
+    pub tail: Option<usize>,
+    pub laws: Vec<BitLaw>,
+    pub guard: Option<Box<Guarded>>,
+}
+
+/// For h(p(x), y) and k(q(x), y), prove h(z, y) = k(m(z), y)
+/// for every z and m(p(x)) = q(x) for every x.
+#[derive(Debug)]
+pub struct Composition {
+    pub producer: usize,
+    pub consumer: usize,
+    pub intermediate: usize,
+    pub reference_producer: usize,
+    pub reference_consumer: usize,
+    pub outer: Lemma,
+    pub inner: Lemma,
+}
+
+#[derive(Debug)]
+pub struct Case {
+    pub prefix: usize,
+    pub steps: usize,
+    pub child: Option<usize>,
+    pub bits: Vec<BitLaw>,
+    pub closed: bool,
+    pub prefix_rule: Option<(usize, Lemma)>,
+}
+
+#[derive(Debug)]
+pub struct CursorProof {
+    pub family: usize,
+    pub spine: usize,
+    pub empty: usize,
+    pub link: usize,
+    pub tail: usize,
+    pub reader: usize,
+    pub cursor: Value,
+    pub observers: Vec<(usize, Lemma)>,
+    pub cases: Vec<Case>,
+}
+
+#[derive(Debug)]
+pub struct ResultState {
+    pub parameters: Vec<Sort>,
+    pub result: Value,
+    pub equality: Option<Guarded>,
+    pub witnesses: Vec<Value>,
+}
+
+#[derive(Debug)]
+pub struct FoldResults {
+    pub cell: ByteOutput,
+    pub steps: [Value; 2],
+    pub states: Vec<ResultState>,
+}
+
+#[derive(Debug)]
+pub struct Segment {
+    /// In construction order, from suffix to head.
+    pub heads: Vec<Value>,
+    /// None for a leaf, otherwise the registers passed with the child.
+    pub next: Option<Vec<Value>>,
+}
+
+#[derive(Debug)]
+pub struct Expansion {
+    pub member: usize,
+    pub worker: usize,
+    pub output: usize,
+    pub cell: ByteOutput,
+    pub initial: Vec<i64>,
+    pub fixed: Vec<bool>,
+    pub prefix: Vec<Value>,
+    pub arms: Vec<Segment>,
+    pub suffix: usize,
+    pub stride: usize,
+    pub bytes: bool,
+}
+
+
+impl Expansion {
+    pub fn overhead(&self) -> usize {
+        self.prefix.len() + self.suffix
+    }
+
+}
+
+#[derive(Debug)]
+pub enum Step {
+    Test(Compare, [Value; 2], Box<Step>, Box<Step>),
+    // A call without an output node passes the complete result on.
+    Return {
+        call: Option<Vec<Value>>,
+        output: Option<(usize, Vec<Option<Value>>)>,
+    },
+}
+
+#[derive(Debug)]
+pub struct Machine {
+    pub worker: usize,
+    /// Number of forwarded words before the contiguous block of literals.
+    pub control: usize,
+    /// Nonconstant selectors and the literal successors to check at replay.
+    pub choices: Vec<(Value, Vec<i64>)>,
+    /// Total caller-supplied words, in their original order.
+    pub forwarded: usize,
+    /// Disjoint bit insertions discovered in word helpers.
+    pub inserts: BTreeSet<(u64, u32)>,
+    pub initial: Vec<i64>,
+    pub phases: Vec<(i64, Vec<Step>)>,
+    pub helpers: BTreeSet<usize>,
+    pub shifts: BTreeSet<(u64, u32)>,
+}
+
+#[derive(Debug)]
+pub struct Consumption {
+    pub member: usize,
+    pub machine: Machine,
+    pub output: usize,
+    pub cell: ByteOutput,
+    pub stride: usize,
+    pub credits: Vec<usize>,
+}
+
+// The Derivation group (the fifth cut of the proof seam): a structural proof
+// and every auxiliary induction it rests on, with the pure traversals that
+// count and classify them. Search stays in `hale-types`.
+
+/// One independently proved universal equation used while reducing
+/// constructor cases of an outer structural induction.
+#[derive(Debug)]
+pub struct FoldStep {
+    pub entry: usize,
+    pub reference: usize,
+    pub left: Value,
+    pub right: Value,
+    pub proof: Derivation,
+}
+
+/// One equality used at a particular application site. The slot
+/// following the public parameters is the hole in the context.
+#[derive(Debug)]
+pub struct Rewrite {
+    pub entry: usize,
+    pub reference: usize,
+    pub context: Value,
+    pub args: Vec<Value>,
+    pub reverse: bool,
+    pub proof: RewriteProof,
+}
+
+/// A local induction may quantify a masked argument. Such an equation
+/// may be instantiated here but never cached as an unrestricted fact.
+#[derive(Debug)]
+pub enum RewriteProof {
+    Universal(Derivation),
+    Restricted {
+        lemma: Lemma,
+        /// Only these helper equations are universal. The enclosing
+        /// induction remains local to the validated call arguments.
+        steps: Vec<FoldStep>,
+    },
+}
+
+/// A structural proof and every auxiliary induction on which it depends.
+#[derive(Debug)]
+pub enum Derivation {
+    Modular(Modular),
+    /// Compare the public equations before exposing the constructors of
+    /// an arbitrary argument. No induction hypothesis is available.
+    Guard(Box<Guarded>),
+    Transport(Box<Transport>),
+    Supply(Box<Supply>),
+    Cursor(Box<CursorProof>),
+    Direct(Lemma),
+    /// Equality of a single field proves equality of the enclosing
+    /// constructors. The slot after the public inputs denotes the field.
+    Congruence {
+        context: Value,
+        hole: Sort,
+        lemma: Lemma,
+    },
+    /// A fresh, exhaustive split inside each constructor case. The
+    /// induction hypothesis remains universal over the word parameter.
+    Split { lemma: Lemma, slot: usize, value: i64 },
+    /// A separately proved equation used while reducing the constructor
+    /// cases of a second induction. Neither induction assumes the claim.
+    Fold { family: usize, helper: Box<Lemma>, outer: Box<Lemma> },
+    /// One or more independently proved universal equations applied inside
+    /// the constructor cases of an outer induction.
+    FoldSteps {
+        steps: Vec<FoldStep>,
+        outer: Box<Lemma>,
+    },
+    /// Every corresponding expression agrees after replacing the
+    /// selected callees and applying the induction hypothesis on a child.
+    Aligned(Vec<FoldStep>),
+    /// A smaller aligned proof after unfolding nonrecursive callees.
+    Inline {
+        steps: Vec<FoldStep>,
+        unfold: Vec<usize>,
+    },
+    Measure(Measure),
+    /// Rewriting through case equations can leave conversion steps
+    /// between consecutive equalities. Replay checks those too.
+    Rewrite { steps: Vec<Rewrite>, through_cases: bool },
+    /// After `at` unconditional substitutions, distribute the consumer
+    /// over its conditional first argument. All further substitutions
+    /// are unconditional equalities under the original test.
+    Dispatch {
+        steps: Vec<Rewrite>,
+        at: usize,
+        call: Box<Value>,
+    },
+    /// The last frontier used in this replayed equation.
+    Closure { round: usize, steps: Vec<Rewrite> },
+    Prefixes(Vec<Prefix>),
+    /// Exhaustive, nonrecursive prefix cases. A different continuation
+    /// must be justified by a separate universal equation.
+    Inspect {
+        cases: Vec<Inspection>,
+        reader: Option<Box<FoldStep>>,
+    },
+    /// A universal auxiliary equation applied before comparing the
+    /// result of each sequence prefix.
+    FoldPrefixes {
+        family: usize,
+        helper: Box<Lemma>,
+        split: Option<(usize, i64)>,
+        cases: Vec<Prefix>,
+    },
+    /// Simultaneous equations over the reachable values of a word register.
+    Phases(Vec<Lemma>),
+    Staged(Staged),
+    FoldResults(Box<FoldResults>),
+    /// Prove equality on *every* intermediate input, then apply it to
+    /// the common producer at the actual arguments of the claim.
+    Precompose {
+        producer: usize,
+        outer: Lemma,
+    },
+    Compose(Box<Composition>),
+}
+
+impl Derivation {
+    /// Number of additional structural proofs reconstructed when this
+    /// seed is used once. Count every occurrence in a rewritten tree,
+    /// including auxiliary equations hidden behind a single application.
+    pub fn extra_inductions(&self) -> usize {
+        match self {
+            Self::Fold { .. } | Self::FoldPrefixes { .. } | Self::Compose(_) => 1,
+            Self::Aligned(steps) | Self::Inline { steps, .. } | Self::FoldSteps { steps, .. } => {
+                steps
+                    .iter()
+                    .map(|step| 1 + step.proof.extra_inductions())
+                    .sum()
+            }
+            Self::Inspect { reader, .. } => reader
+                .as_ref()
+                .map_or(0, |r| 1 + r.proof.extra_inductions()),
+            Self::Transport(plan) => plan.helpers.len(),
+            // The step summaries, extension and empty-cursor equation
+            // precede the induction comparing the two allowances.
+            Self::Supply(plan) => plan.summaries.len() + 2,
+            Self::Cursor(plan) => plan.observers.len(),
+            Self::Phases(lemmas) => lemmas.len(),
+            Self::Staged(plan) => plan.lemmas.len(),
+            Self::FoldResults(plan) => plan.states.len(),
+            Self::Measure(plan) => plan.steps.len(),
+            Self::Rewrite { steps, .. }
+            | Self::Closure { steps, .. }
+            | Self::Dispatch { steps, .. } => {
+                steps
+                    .iter()
+                    .map(|step| match &step.proof {
+                        RewriteProof::Universal(p) => 1 + p.extra_inductions(),
+                        RewriteProof::Restricted { steps, .. } => {
+                            1 + steps
+                                .iter()
+                                .map(|s| 1 + s.proof.extra_inductions())
+                                .sum::<usize>()
+                        }
+                    })
+                    .sum::<usize>()
+                    + usize::from(matches!(self, Self::Dispatch { .. }))
+            }
+            Self::Direct(_)
+            | Self::Congruence { .. }
+            | Self::Guard(_)
+            | Self::Modular(_)
+            | Self::Prefixes(_)
+            | Self::Split { .. }
+            | Self::Precompose { .. } => 0,
+        }
+    }
+
+    /// Only opt-in inductions and their consumers use these rules.
+    pub fn uses_offsets(&self) -> bool {
+        let uses = |l: &Lemma| l.guarded.iter().any(|g| !g.offsets.is_empty());
+        let prefixes = |cs: &[Prefix]| {
+            cs.iter().any(|c| c.guard.as_ref().is_some_and(|g| !g.offsets.is_empty()))
+        };
+        match self {
+            Self::FoldPrefixes { helper, cases, .. } => uses(helper) || prefixes(cases),
+            Self::Prefixes(cs) => prefixes(cs),
+            Self::Inspect { cases, reader } => {
+                reader.as_ref().is_some_and(|r| r.proof.uses_offsets())
+                    || cases
+                        .iter()
+                        .any(|c| c.guard.as_ref().is_some_and(|g| !g.offsets.is_empty()))
+            }
+            Self::Cursor(p) => p.observers.iter().any(|(_, l)| uses(l)),
+            Self::Guard(g) => !g.offsets.is_empty(),
+            Self::FoldResults(p) => p
+                .states
+                .iter()
+                .filter_map(|s| s.equality.as_ref())
+                .any(|g| !g.offsets.is_empty()),
+            Self::Direct(l) | Self::Congruence { lemma: l, .. } | Self::Split { lemma: l, .. } => {
+                uses(l)
+            }
+            Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
+            Self::Aligned(steps) | Self::Inline { steps, .. } => {
+                steps.iter().any(|s| s.proof.uses_offsets())
+            }
+            Self::FoldSteps { steps, outer } => {
+                uses(outer) || steps.iter().any(|s| s.proof.uses_offsets())
+            }
+            Self::Rewrite { steps, .. }
+            | Self::Closure { steps, .. }
+            | Self::Dispatch { steps, .. } => steps.iter().any(|s| match &s.proof {
+                RewriteProof::Universal(p) => p.uses_offsets(),
+                RewriteProof::Restricted { lemma, steps } => {
+                    uses(lemma) || steps.iter().any(|s| s.proof.uses_offsets())
+                }
+            }),
+            _ => false,
+        }
+    }
+
+    pub fn uses_bits(&self) -> bool {
+        let uses = |l: &Lemma| !l.bits.is_empty() || !l.guarded.is_empty();
+        let prefixes = |cs: &[Prefix]| {
+            cs.iter().any(|c| c.guard.is_some() || !c.laws.is_empty())
+        };
+        match self {
+            Self::Modular(m) => m.terminal.is_some(),
+            Self::Cursor(p) => {
+                p.observers.iter().any(|(_, l)| uses(l))
+                    || p.cases.iter().any(|c| !c.bits.is_empty())
+            }
+            Self::Transport(_) | Self::Supply(_) => false,
+            Self::Inspect { cases, reader } => {
+                reader.as_ref().is_some_and(|r| r.proof.uses_bits())
+                    || cases.iter().any(|c| c.guard.is_some())
+            }
+            Self::Guard(_) => true,
+            Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
+            Self::Aligned(steps) | Self::Inline { steps, .. } => {
+                steps.iter().any(|s| s.proof.uses_bits())
+            }
+            Self::FoldSteps { steps, outer } => {
+                uses(outer) || steps.iter().any(|s| s.proof.uses_bits())
+            }
+            Self::Direct(l)
+            | Self::Congruence { lemma: l, .. }
+            | Self::Split { lemma: l, .. }
+            | Self::Precompose { outer: l, .. } => uses(l),
+            Self::Measure(m) => !m.laws.is_empty(),
+            Self::Rewrite { steps, .. }
+            | Self::Closure { steps, .. }
+            | Self::Dispatch { steps, .. } => steps.iter().any(|s| match &s.proof {
+                RewriteProof::Universal(p) => p.uses_bits(),
+                RewriteProof::Restricted { lemma, steps } => {
+                    uses(lemma) || steps.iter().any(|s| s.proof.uses_bits())
+                }
+            }),
+            Self::Compose(c) => uses(&c.outer) || uses(&c.inner),
+            Self::FoldPrefixes { helper, cases, .. } => uses(helper) || prefixes(cases),
+            Self::Prefixes(cs) => prefixes(cs),
+            Self::Phases(lemmas) => lemmas.iter().any(uses),
+            Self::Staged(p) => p.lemmas.iter().any(uses),
+            Self::FoldResults(p) => p.states.iter().any(|s| s.equality.is_some()),
+        }
+    }
 }
